@@ -26,6 +26,8 @@ Start with [docs/architecture.md](docs/architecture.md), which links every other
 | Run the tests           | `cargo test`                                             |
 
 Building needs the MSVC Rust toolchain and the Visual Studio C++ build tools for each target.
+It also needs the [Npcap SDK](https://npcap.com/#download), with `LIBPCAP_LIBDIR` set to its `Lib\x64` or `Lib\ARM64` folder.
+The tests on Windows need Npcap's DLLs on the search path, where Npcap's WinPcap API-compatible mode puts them.
 On any other system, Sniffer builds and its tests run, but the app only says that it runs on Windows 11.
 
 ## Code
