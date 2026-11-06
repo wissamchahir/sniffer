@@ -1,29 +1,33 @@
-use iced::widget::{button, center, column, row, text};
-use iced::{Element, Length, Subscription};
-use sniffer_engine::adapter::{CaptureAdapter, Origin, choose};
+use std::collections::HashMap;
+use std::net::Ipv4Addr;
+use std::time::SystemTime;
+
+use iced::{Element, Subscription};
+use sniffer_engine::adapter::{CaptureAdapter, choose};
 use sniffer_engine::capture::{CaptureEnd, CaptureEvent, Statistics};
-use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem};
+use sniffer_engine::location::Location;
+use sniffer_engine::npcap::{Npcap, NpcapProblem};
 use sniffer_engine::peers::Peers;
 
+use crate::dashboard;
 use crate::npcap_screen;
 use crate::system::{System, Target};
-
-const SPACING: u32 = 12;
-const ADDRESS_WIDTH: u32 = 160;
-const NUMBER_WIDTH: u32 = 150;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Message {
     CheckNpcap,
     DownloadNpcap,
     AddressesChanged,
+    Tick,
     Start,
     Stop,
     Captured(Vec<CaptureEvent>),
+    Select(Ipv4Addr),
+    CloseDetails,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Source {
+pub(crate) enum Source {
     Found(CaptureAdapter),
     Absent,
     Unlisted(String),
@@ -39,7 +43,7 @@ impl Source {
         }
     }
 
-    fn target(&self) -> Option<Target> {
+    pub(crate) fn target(&self) -> Option<Target> {
         match self {
             Self::Found(adapter) => Some(Target {
                 adapter: adapter.name.clone(),
@@ -48,37 +52,25 @@ impl Source {
             Self::Absent | Self::Unlisted(_) => None,
         }
     }
-
-    fn describe(&self) -> String {
-        match self {
-            Self::Found(adapter) if adapter.origin == Origin::ThisPc => format!(
-                "This PC: {}. \
-                 With no console adapter, Sniffer captures this PC's own traffic.",
-                adapter.description
-            ),
-            Self::Found(adapter) => format!("{}: {}", adapter.origin, adapter.description),
-            Self::Absent => "No console adapter and no internet connection. \
-                 Turn on Mobile Hotspot or Internet Connection Sharing in Windows."
-                .to_owned(),
-            Self::Unlisted(error) => format!("Sniffer couldn't list the network adapters: {error}"),
-        }
-    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Capture {
+pub(crate) enum Capture {
     Stopped,
     Running,
     Paused(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Session {
-    npcap: Npcap,
-    source: Source,
-    capture: Capture,
-    statistics: Option<Statistics>,
-    peers: Peers,
+pub(crate) struct Session {
+    pub(crate) npcap: Npcap,
+    pub(crate) source: Source,
+    pub(crate) capture: Capture,
+    pub(crate) statistics: Option<Statistics>,
+    pub(crate) peers: Peers,
+    pub(crate) locations: HashMap<Ipv4Addr, Location>,
+    pub(crate) selected: Option<Ipv4Addr>,
+    pub(crate) now: SystemTime,
 }
 
 impl Session {
@@ -87,6 +79,8 @@ impl Session {
             self.capture = Capture::Running;
             self.statistics = None;
             self.peers = Peers::default();
+            self.locations.clear();
+            self.selected = None;
         }
     }
 
@@ -101,10 +95,15 @@ impl Session {
         }
     }
 
-    fn record(&mut self, events: Vec<CaptureEvent>) {
+    fn record(&mut self, events: Vec<CaptureEvent>, locate: fn(Ipv4Addr) -> Location) {
         for event in events {
             match event {
-                CaptureEvent::Datagram(datagram) => self.peers.record(datagram),
+                CaptureEvent::Datagram(datagram) => {
+                    self.peers.record(datagram);
+                    self.locations
+                        .entry(datagram.remote)
+                        .or_insert_with(|| locate(datagram.remote));
+                }
                 CaptureEvent::Statistics(statistics) => self.statistics = Some(statistics),
                 CaptureEvent::Ended(CaptureEnd::Stopped) => {}
                 CaptureEvent::Ended(CaptureEnd::Finished) => {
@@ -117,16 +116,15 @@ impl Session {
         }
     }
 
-    fn status(&self) -> String {
-        match &self.capture {
-            Capture::Stopped => "Stopped.".to_owned(),
-            Capture::Running => self.statistics.map_or_else(
-                || "Capturing.".to_owned(),
-                |statistics| format!("Capturing. Kernel drops: {}", statistics.dropped),
-            ),
-            Capture::Paused(reason) => {
-                format!("Paused: {reason}. Sniffer starts again when the adapter comes back.")
+    pub(crate) fn status(&self) -> String {
+        match (&self.capture, self.statistics) {
+            (Capture::Running, Some(statistics)) => {
+                format!("Kernel drops: {}", statistics.dropped)
             }
+            (Capture::Paused(reason), _) => {
+                format!("{reason}. Sniffer starts again when the adapter comes back.")
+            }
+            (Capture::Stopped | Capture::Running, _) => String::new(),
         }
     }
 }
@@ -134,19 +132,22 @@ impl Session {
 #[derive(Debug, PartialEq, Eq)]
 enum Screen {
     Npcap(NpcapProblem),
-    Ready(Session),
+    Ready(Box<Session>),
 }
 
 impl Screen {
     fn detect(system: &System) -> Self {
         match (system.detect_npcap)() {
-            Ok(npcap) => Self::Ready(Session {
+            Ok(npcap) => Self::Ready(Box::new(Session {
                 npcap,
                 source: Source::find(system),
                 capture: Capture::Stopped,
                 statistics: None,
                 peers: Peers::default(),
-            }),
+                locations: HashMap::new(),
+                selected: None,
+                now: (system.clock)(),
+            })),
             Err(problem) => Self::Npcap(problem),
         }
     }
@@ -175,6 +176,11 @@ impl Sniffer {
                     session.follow_source();
                 }
             }
+            Message::Tick => {
+                if let Screen::Ready(session) = &mut self.screen {
+                    session.now = (self.system.clock)();
+                }
+            }
             Message::Start => {
                 if let Screen::Ready(session) = &mut self.screen {
                     session.start();
@@ -187,7 +193,17 @@ impl Sniffer {
             }
             Message::Captured(events) => {
                 if let Screen::Ready(session) = &mut self.screen {
-                    session.record(events);
+                    session.record(events, self.system.locate);
+                }
+            }
+            Message::Select(address) => {
+                if let Screen::Ready(session) = &mut self.screen {
+                    session.selected = Some(address);
+                }
+            }
+            Message::CloseDetails => {
+                if let Screen::Ready(session) = &mut self.screen {
+                    session.selected = None;
                 }
             }
         }
@@ -196,7 +212,7 @@ impl Sniffer {
     pub(crate) fn view(&self) -> Element<'_, Message> {
         match &self.screen {
             Screen::Npcap(problem) => npcap_screen::view(*problem),
-            Screen::Ready(session) => ready(session),
+            Screen::Ready(session) => dashboard::view(session),
         }
     }
 
@@ -204,56 +220,16 @@ impl Sniffer {
         let Screen::Ready(session) = &self.screen else {
             return Subscription::none();
         };
-        let addresses =
-            Subscription::run(self.system.address_changes).map(|()| Message::AddressesChanged);
-        match (&session.capture, session.source.target()) {
-            (Capture::Running, Some(target)) => Subscription::batch([
-                addresses,
-                Subscription::run_with(target, self.system.capture).map(Message::Captured),
-            ]),
-            _ => addresses,
+        let mut subscriptions = vec![
+            Subscription::run(self.system.address_changes).map(|()| Message::AddressesChanged),
+            Subscription::run(self.system.seconds).map(|()| Message::Tick),
+        ];
+        if let (Capture::Running, Some(target)) = (&session.capture, session.source.target()) {
+            subscriptions
+                .push(Subscription::run_with(target, self.system.capture).map(Message::Captured));
         }
+        Subscription::batch(subscriptions)
     }
-}
-
-fn ready(session: &Session) -> Element<'_, Message> {
-    let mut lines =
-        column![text(format!("Npcap {} is ready.", session.npcap.version))].spacing(SPACING);
-    if session.npcap.access == CaptureAccess::Administrators {
-        lines = lines.push(text(
-            "Npcap asks for administrator approval each time a capture starts.",
-        ));
-    }
-    let control = if session.capture == Capture::Stopped {
-        button("Start").on_press_maybe(session.source.target().map(|_| Message::Start))
-    } else {
-        button("Stop").on_press(Message::Stop)
-    };
-    lines = lines
-        .push(text(session.source.describe()))
-        .push(row![control, text(session.status())].spacing(SPACING));
-    let mut table = column![row![
-        cell("Address", ADDRESS_WIDTH),
-        cell("Packets sent", NUMBER_WIDTH),
-        cell("Bytes sent", NUMBER_WIDTH),
-        cell("Packets received", NUMBER_WIDTH),
-        cell("Bytes received", NUMBER_WIDTH),
-    ]]
-    .spacing(SPACING);
-    for peer in session.peers.iter() {
-        table = table.push(row![
-            cell(peer.address.to_string(), ADDRESS_WIDTH),
-            cell(peer.sent.packets.to_string(), NUMBER_WIDTH),
-            cell(peer.sent.bytes.to_string(), NUMBER_WIDTH),
-            cell(peer.received.packets.to_string(), NUMBER_WIDTH),
-            cell(peer.received.bytes.to_string(), NUMBER_WIDTH),
-        ]);
-    }
-    center(lines.push(table)).width(Length::Fill).into()
-}
-
-fn cell<'a>(content: impl text::IntoFragment<'a>, width: u32) -> Element<'a, Message> {
-    text(content).width(width).into()
 }
 
 #[cfg(test)]
@@ -269,18 +245,42 @@ mod tests {
     use iced::futures::stream::{self, BoxStream};
     use iced_test::simulator;
     use sniffer_engine::adapter::{Adapter, InterfaceAddress};
+    use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEnd, CaptureEvent, Statistics};
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::location::{Continent, Country, Location, Network};
     use sniffer_engine::npcap::{Npcap, NpcapInstall, NpcapProblem};
 
     use super::{Message, Sniffer};
     use crate::system::{System, Target};
 
+    const START_OF_SESSION: Duration = Duration::from_secs(1_793_999_535);
+
     thread_local! {
         static DETECTIONS: RefCell<VecDeque<Result<Npcap, NpcapProblem>>> = RefCell::default();
         static LISTINGS: RefCell<VecDeque<Result<Vec<Adapter>, String>>> = RefCell::default();
         static INTERNET: Cell<Option<IpAddr>> = const { Cell::new(None) };
+        static NOW: Cell<SystemTime> = const { Cell::new(SystemTime::UNIX_EPOCH) };
         static DOWNLOADS_OPENED: Cell<u32> = const { Cell::new(0) };
+        static LOOKUPS: Cell<u32> = const { Cell::new(0) };
+    }
+
+    fn locate(address: Ipv4Addr) -> Location {
+        LOOKUPS.set(LOOKUPS.get() + 1);
+        if address == Ipv4Addr::new(74, 125, 250, 129) {
+            Location {
+                country: Some(Country {
+                    code: "US".to_owned(),
+                    continent: Some(Continent::Americas),
+                }),
+                network: Some(Network {
+                    number: 15_169,
+                    name: "Google LLC".to_owned(),
+                }),
+            }
+        } else {
+            Location::default()
+        }
     }
 
     fn detect() -> Result<Npcap, NpcapProblem> {
@@ -299,7 +299,11 @@ mod tests {
         INTERNET.get()
     }
 
-    fn one_change() -> BoxStream<'static, ()> {
+    fn clock() -> SystemTime {
+        NOW.get()
+    }
+
+    fn one_tick() -> BoxStream<'static, ()> {
         stream::iter([()]).boxed()
     }
 
@@ -321,12 +325,16 @@ mod tests {
     ) -> Sniffer {
         DETECTIONS.set(detections.into_iter().collect());
         LISTINGS.set(listings.into_iter().collect());
+        NOW.set(SystemTime::UNIX_EPOCH + START_OF_SESSION);
         Sniffer::new(System {
             detect_npcap: detect,
             list_adapters: list,
             internet_address,
-            address_changes: one_change,
+            clock,
+            seconds: one_tick,
+            address_changes: one_tick,
             capture: one_batch,
+            locate,
             open_npcap_download: open_download,
         })
     }
@@ -349,7 +357,7 @@ mod tests {
             description: description.to_owned(),
             addresses: vec![InterfaceAddress {
                 address,
-                network: sniffer_engine::block::AddressBlock::new(address, 24).expect("a block"),
+                network: AddressBlock::new(address, 24).expect("a block"),
             }],
         }
     }
@@ -363,6 +371,10 @@ mod tests {
 
     const SHARING_OFF: [u8; 4] = [169, 254, 105, 10];
     const SHARING_ON: [u8; 4] = [192, 168, 137, 1];
+    const THIS_PC_NOTICE: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
+         Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
+    const APPROVAL_NOTICE: &str =
+        "Npcap asks for administrator approval each time a capture starts.";
 
     fn online() {
         INTERNET.set(Some(IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17))));
@@ -385,12 +397,12 @@ mod tests {
         }
     }
 
-    fn datagram(direction: Direction, bytes: u16) -> CaptureEvent {
+    fn datagram(remote: [u8; 4], direction: Direction, bytes: u16) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote: Ipv4Addr::new(74, 125, 250, 129),
+            remote: Ipv4Addr::from(remote),
             direction,
             bytes,
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535),
+            time: SystemTime::UNIX_EPOCH + START_OF_SESSION,
         })
     }
 
@@ -456,48 +468,59 @@ mod tests {
     }
 
     #[test]
-    fn check_again_opens_sniffer_once_npcap_is_installed() {
+    fn check_again_opens_the_dashboard_once_npcap_is_installed() {
         online();
         let mut sniffer = sniffer(
             [Err(NpcapProblem::Missing), npcap(NPCAP_1_88, false)],
             [Ok(pc(SHARING_OFF))],
         );
         click(&mut sniffer, "Check again");
-        assert!(shows(&sniffer, "Npcap 1.88 is ready."));
-        assert!(!shows(
-            &sniffer,
-            "Npcap asks for administrator approval each time a capture starts."
-        ));
+        for line in [
+            "Sniffer",
+            "Session",
+            "STOPPED",
+            "Start",
+            "Npcap 1.88",
+            "0 peers",
+        ] {
+            assert!(shows(&sniffer, line), "{line}");
+        }
+        assert!(shows(&sniffer, "Press Start, then join a session."));
+        assert!(!shows(&sniffer, APPROVAL_NOTICE));
     }
 
     #[test]
     fn warns_about_the_approval_prompt_in_admin_only_mode() {
         let sniffer = sniffer([npcap(NPCAP_1_88, true)], [Ok(pc(SHARING_OFF))]);
-        assert!(shows(
-            &sniffer,
-            "Npcap asks for administrator approval each time a capture starts."
-        ));
+        assert!(shows(&sniffer, APPROVAL_NOTICE));
     }
 
     #[test]
     fn names_the_console_adapter_it_found() {
         online();
         let sniffer = ready([Ok(pc(SHARING_ON))]);
-        assert!(shows(
-            &sniffer,
-            "Mobile Hotspot: Microsoft Wi-Fi Direct Virtual Adapter #2"
-        ));
+        for line in [
+            "Mobile Hotspot",
+            "Microsoft Wi-Fi Direct Virtual Adapter #2",
+            "192.168.137.0/24",
+        ] {
+            assert!(shows(&sniffer, line), "{line}");
+        }
+        assert!(!shows(&sniffer, THIS_PC_NOTICE));
     }
 
     #[test]
     fn captures_this_pc_when_no_console_adapter_exists() {
         online();
         let sniffer = ready([Ok(pc(SHARING_OFF))]);
-        assert!(shows(
-            &sniffer,
-            "This PC: Intel(R) Wi-Fi 6 AX201 160MHz. \
-             With no console adapter, Sniffer captures this PC's own traffic."
-        ));
+        for line in [
+            "This PC",
+            "Intel(R) Wi-Fi 6 AX201 160MHz",
+            "192.168.1.0/24",
+            THIS_PC_NOTICE,
+        ] {
+            assert!(shows(&sniffer, line), "{line}");
+        }
     }
 
     #[test]
@@ -508,9 +531,10 @@ mod tests {
             "No console adapter and no internet connection. \
              Turn on Mobile Hotspot or Internet Connection Sharing in Windows."
         ));
+        assert!(shows(&sniffer, "No adapter"));
         click(&mut sniffer, "Start");
         sniffer.update(Message::Start);
-        assert!(shows(&sniffer, "Stopped."));
+        assert!(shows(&sniffer, "STOPPED"));
     }
 
     #[test]
@@ -520,6 +544,7 @@ mod tests {
             &sniffer,
             "Sniffer couldn't list the network adapters: PacketGetAdapterNames: access denied"
         ));
+        assert!(shows(&sniffer, "No adapter"));
     }
 
     #[test]
@@ -527,29 +552,65 @@ mod tests {
         online();
         let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
         click(&mut sniffer, "Start");
-        assert!(shows(&sniffer, "Capturing."));
+        assert!(shows(&sniffer, "CAPTURING"));
+        assert!(shows(&sniffer, "Waiting for traffic."));
         sniffer.update(Message::Captured(vec![
-            datagram(Direction::Sent, 48),
-            datagram(Direction::Received, 60),
-            datagram(Direction::Sent, 48),
+            datagram([74, 125, 250, 129], Direction::Sent, 48),
+            datagram([74, 125, 250, 129], Direction::Received, 60),
+            datagram([74, 125, 250, 129], Direction::Sent, 48),
+            datagram([1, 1, 1, 1], Direction::Sent, 32),
             CaptureEvent::Statistics(Statistics {
-                received: 3,
+                received: 4,
                 dropped: 0,
             }),
         ]));
-        assert!(shows(&sniffer, "Capturing. Kernel drops: 0"));
         for line in [
-            "Address",
-            "Packets sent",
-            "Bytes sent",
-            "Packets received",
-            "Bytes received",
+            "Kernel drops: 0",
+            "2 peers",
+            "ADDRESS",
+            "SENT",
+            "RECEIVED",
+            "LAST PACKET",
+            "74.125.250.129",
+            "96 B",
+            "2 packets",
+            "60 B",
+            "1 packet",
+            "1.1.1.1",
+            "0 packets",
+            "now",
         ] {
             assert!(shows(&sniffer, line), "{line}");
         }
-        for value in ["74.125.250.129", "2", "96", "1", "60"] {
-            assert!(shows(&sniffer, value), "{value}");
-        }
+    }
+
+    #[test]
+    fn counts_one_peer_in_the_singular() {
+        online();
+        let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
+        click(&mut sniffer, "Start");
+        sniffer.update(Message::Captured(vec![datagram(
+            [74, 125, 250, 129],
+            Direction::Sent,
+            48,
+        )]));
+        assert!(shows(&sniffer, "1 peer"));
+    }
+
+    #[test]
+    fn ages_the_last_packet_time_every_second() {
+        online();
+        let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
+        click(&mut sniffer, "Start");
+        sniffer.update(Message::Captured(vec![datagram(
+            [74, 125, 250, 129],
+            Direction::Received,
+            60,
+        )]));
+        NOW.set(SystemTime::UNIX_EPOCH + START_OF_SESSION + Duration::from_secs(5));
+        assert!(shows(&sniffer, "now"));
+        sniffer.update(Message::Tick);
+        assert!(shows(&sniffer, "5 s ago"));
     }
 
     #[test]
@@ -557,9 +618,13 @@ mod tests {
         online();
         let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
         click(&mut sniffer, "Start");
-        sniffer.update(Message::Captured(vec![datagram(Direction::Sent, 48)]));
+        sniffer.update(Message::Captured(vec![datagram(
+            [74, 125, 250, 129],
+            Direction::Sent,
+            48,
+        )]));
         click(&mut sniffer, "Stop");
-        assert!(shows(&sniffer, "Stopped."));
+        assert!(shows(&sniffer, "STOPPED"));
         assert!(shows(&sniffer, "74.125.250.129"));
         click(&mut sniffer, "Start");
         assert!(!shows(&sniffer, "74.125.250.129"));
@@ -567,19 +632,21 @@ mod tests {
 
     #[test]
     fn pauses_when_the_capture_fails_and_resumes_when_the_adapter_returns() {
-        online();
-        let mut sniffer = ready([Ok(pc(SHARING_ON)), Ok(pc(SHARING_ON))]);
+        let mut sniffer = ready([Ok(pc(SHARING_ON)), Ok(pc(SHARING_OFF)), Ok(pc(SHARING_ON))]);
         click(&mut sniffer, "Start");
         sniffer.update(Message::Captured(vec![
-            datagram(Direction::Received, 60),
+            datagram([74, 125, 250, 129], Direction::Received, 60),
             CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned())),
         ]));
+        assert!(shows(&sniffer, "PAUSED"));
         assert!(shows(
             &sniffer,
-            "Paused: read error. Sniffer starts again when the adapter comes back."
+            "read error. Sniffer starts again when the adapter comes back."
         ));
         sniffer.update(Message::AddressesChanged);
-        assert!(shows(&sniffer, "Capturing."));
+        assert!(shows(&sniffer, "PAUSED"));
+        sniffer.update(Message::AddressesChanged);
+        assert!(shows(&sniffer, "CAPTURING"));
         assert!(shows(&sniffer, "74.125.250.129"));
     }
 
@@ -588,11 +655,11 @@ mod tests {
         let mut sniffer = ready([Ok(pc(SHARING_ON)), Ok(pc(SHARING_ON)), Ok(pc(SHARING_OFF))]);
         click(&mut sniffer, "Start");
         sniffer.update(Message::AddressesChanged);
-        assert!(shows(&sniffer, "Capturing."));
+        assert!(shows(&sniffer, "CAPTURING"));
         sniffer.update(Message::AddressesChanged);
         assert!(shows(
             &sniffer,
-            "Paused: the adapter is gone. Sniffer starts again when the adapter comes back."
+            "the adapter is gone. Sniffer starts again when the adapter comes back."
         ));
     }
 
@@ -604,13 +671,13 @@ mod tests {
         sniffer.update(Message::Captured(vec![CaptureEvent::Ended(
             CaptureEnd::Stopped,
         )]));
-        assert!(shows(&sniffer, "Capturing."));
+        assert!(shows(&sniffer, "CAPTURING"));
         sniffer.update(Message::Captured(vec![CaptureEvent::Ended(
             CaptureEnd::Finished,
         )]));
         assert!(shows(
             &sniffer,
-            "Paused: the capture ended. Sniffer starts again when the adapter comes back."
+            "the capture ended. Sniffer starts again when the adapter comes back."
         ));
     }
 
@@ -619,9 +686,12 @@ mod tests {
         let mut sniffer = sniffer([Err(NpcapProblem::Missing)], []);
         for message in [
             Message::AddressesChanged,
+            Message::Tick,
             Message::Start,
             Message::Stop,
-            Message::Captured(vec![datagram(Direction::Sent, 48)]),
+            Message::Captured(vec![datagram([74, 125, 250, 129], Direction::Sent, 48)]),
+            Message::Select(Ipv4Addr::new(74, 125, 250, 129)),
+            Message::CloseDetails,
         ] {
             sniffer.update(message);
         }
@@ -629,16 +699,106 @@ mod tests {
         assert_eq!(messages_of(&sniffer), []);
     }
 
-    #[test]
-    fn listens_for_address_changes_and_runs_the_capture_only_while_capturing() {
+    fn capturing_two_peers() -> Sniffer {
         online();
         let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
-        assert_eq!(messages_of(&sniffer), [Message::AddressesChanged]);
+        click(&mut sniffer, "Start");
+        sniffer.update(Message::Captured(vec![
+            datagram([74, 125, 250, 129], Direction::Sent, 48),
+            datagram([74, 125, 250, 129], Direction::Received, 60),
+            datagram([74, 125, 250, 129], Direction::Sent, 48),
+            datagram([1, 1, 1, 1], Direction::Sent, 32),
+        ]));
+        sniffer
+    }
+
+    #[test]
+    fn shows_the_country_and_network_of_each_peer() {
+        let sniffer = capturing_two_peers();
+        for line in [
+            "COUNTRY",
+            "NETWORK",
+            "US",
+            "Google LLC",
+            "AS15169",
+            "Unknown",
+        ] {
+            assert!(shows(&sniffer, line), "{line}");
+        }
+    }
+
+    #[test]
+    fn looks_up_each_peer_once() {
+        let _ = capturing_two_peers();
+        assert_eq!(LOOKUPS.get(), 2);
+    }
+
+    #[test]
+    fn clicking_a_peer_opens_its_details_until_closed() {
+        let mut sniffer = capturing_two_peers();
+        assert!(!shows(&sniffer, "Continent"));
+        click(&mut sniffer, "74.125.250.129");
+        for line in [
+            "Connection",
+            "Sent",
+            "96 B, 2 packets",
+            "Received",
+            "60 B, 1 packet",
+            "Last packet",
+            "Location",
+            "Country",
+            "Continent",
+            "Americas",
+            "Network",
+            "ISP",
+            "AS number",
+        ] {
+            assert!(shows(&sniffer, line), "{line}");
+        }
+        click(&mut sniffer, "Close");
+        assert!(!shows(&sniffer, "Continent"));
+    }
+
+    #[test]
+    fn details_say_unknown_where_the_built_in_data_has_nothing() {
+        let mut sniffer = capturing_two_peers();
+        click(&mut sniffer, "1.1.1.1");
+        assert!(shows(&sniffer, "32 B, 1 packet"));
+        assert!(!shows(&sniffer, "Americas"));
+        let unknown = simulator(sniffer.view()).find("Unknown").is_ok();
+        assert!(unknown);
+    }
+
+    #[test]
+    fn start_closes_the_details_and_forgets_the_old_peers() {
+        let mut sniffer = capturing_two_peers();
+        click(&mut sniffer, "74.125.250.129");
+        click(&mut sniffer, "Stop");
+        assert!(shows(&sniffer, "Continent"));
+        click(&mut sniffer, "Start");
+        assert!(!shows(&sniffer, "Continent"));
+        sniffer.update(Message::Captured(vec![datagram(
+            [74, 125, 250, 129],
+            Direction::Sent,
+            48,
+        )]));
+        assert_eq!(LOOKUPS.get(), 3);
+    }
+
+    #[test]
+    fn listens_for_addresses_and_seconds_and_runs_the_capture_only_while_capturing() {
+        online();
+        let mut sniffer = ready([Ok(pc(SHARING_OFF))]);
+        assert_eq!(
+            messages_of(&sniffer),
+            [Message::AddressesChanged, Message::Tick]
+        );
         click(&mut sniffer, "Start");
         assert_eq!(
             messages_of(&sniffer),
             [
                 Message::AddressesChanged,
+                Message::Tick,
                 Message::Captured(vec![CaptureEvent::Statistics(Statistics {
                     received: 2,
                     dropped: 0,

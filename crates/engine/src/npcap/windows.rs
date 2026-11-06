@@ -121,7 +121,7 @@ fn npcap_folder() -> Option<PathBuf> {
 mod tests {
     use std::process::Command;
 
-    use super::{is_admin_only, is_service_registered};
+    use super::{detect, is_admin_only, is_service_registered};
 
     fn registry_query(arguments: &[&str]) -> Option<String> {
         let output = Command::new("reg")
@@ -150,5 +150,17 @@ mod tests {
         ]);
         let expected = setting.is_some_and(|text| text.trim_end().ends_with("0x1"));
         assert_eq!(is_admin_only(), expected);
+    }
+
+    #[test]
+    fn detects_the_version_the_npcap_installer_registered() {
+        let registered = registry_query(&[
+            "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NpcapInst",
+            "/v",
+            "DisplayVersion",
+        ])
+        .and_then(|text| text.split_whitespace().last().map(str::to_owned));
+        let detected = detect().ok().map(|npcap| npcap.version.to_string());
+        assert_eq!(detected, registered);
     }
 }

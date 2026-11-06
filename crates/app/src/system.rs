@@ -1,11 +1,13 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, SystemTime};
 
 use iced::futures::StreamExt;
-use iced::futures::channel::mpsc::UnboundedReceiver;
+use iced::futures::channel::mpsc::{self, UnboundedReceiver};
 use iced::futures::stream::{self, BoxStream};
 use sniffer_engine::adapter::Adapter;
 use sniffer_engine::block::AddressBlock;
 use sniffer_engine::capture::CaptureEvent;
+use sniffer_engine::location::Location;
 use sniffer_engine::npcap::{Npcap, NpcapProblem};
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -19,9 +21,22 @@ pub(crate) struct System {
     pub(crate) detect_npcap: fn() -> Result<Npcap, NpcapProblem>,
     pub(crate) list_adapters: fn() -> Result<Vec<Adapter>, String>,
     pub(crate) internet_address: fn() -> Option<IpAddr>,
+    pub(crate) clock: fn() -> SystemTime,
+    pub(crate) seconds: fn() -> BoxStream<'static, ()>,
     pub(crate) address_changes: fn() -> BoxStream<'static, ()>,
     pub(crate) capture: fn(&Target) -> BoxStream<'static, Vec<CaptureEvent>>,
+    pub(crate) locate: fn(Ipv4Addr) -> Location,
     pub(crate) open_npcap_download: fn(),
+}
+
+pub(crate) fn seconds() -> BoxStream<'static, ()> {
+    let (sender, ticks) = mpsc::unbounded();
+    std::thread::spawn(move || {
+        while sender.unbounded_send(()).is_ok() {
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
+    ticks.boxed()
 }
 
 pub(crate) fn batched(
@@ -94,7 +109,16 @@ mod tests {
     use iced::futures::executor::block_on;
     use sniffer_engine::capture::{CaptureEnd, CaptureEvent, Statistics};
 
-    use super::batched;
+    use super::{batched, seconds};
+
+    #[test]
+    fn ticks_once_a_second_until_nobody_listens() {
+        let mut ticks = seconds();
+        let started = std::time::Instant::now();
+        assert_eq!(block_on(ticks.next()), Some(()));
+        assert_eq!(block_on(ticks.next()), Some(()));
+        assert!(started.elapsed() >= std::time::Duration::from_secs(1));
+    }
 
     fn statistics(received: u32) -> CaptureEvent {
         CaptureEvent::Statistics(Statistics {

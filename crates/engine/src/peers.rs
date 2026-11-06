@@ -56,6 +56,11 @@ impl Peers {
     }
 
     #[must_use]
+    pub fn get(&self, address: Ipv4Addr) -> Option<&Peer> {
+        self.by_address.get(&address)
+    }
+
+    #[must_use]
     pub fn count(&self) -> usize {
         self.arrival_order.len()
     }
@@ -126,6 +131,13 @@ mod tests {
         assert_eq!(addresses, ["162.159.207.0", "74.125.250.129", "1.1.1.1"]);
         assert_eq!(peers.count(), 3);
         assert!(!peers.is_empty());
+        assert_eq!(
+            peers
+                .get(Ipv4Addr::new(74, 125, 250, 129))
+                .map(|peer| peer.sent.packets),
+            Some(1)
+        );
+        assert_eq!(peers.get(Ipv4Addr::new(8, 8, 8, 8)), None);
     }
 
     #[test]
