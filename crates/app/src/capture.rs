@@ -11,6 +11,7 @@ use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{Command, Failure, Host, engine, options, unwritable};
 use crate::frame::{self, Frame};
+use crate::lookups;
 use crate::session;
 use crate::storage;
 
@@ -160,6 +161,9 @@ pub(crate) fn follow(
         let stored = sniffer.storage.read(Clone::clone);
         let text = frame.render((host.clock)(), location::locate)
             + &storage::lines(&frame.peers, &stored)
+            + &sniffer
+                .lookups
+                .read(|found| lookups::lines(&frame.peers, |address| found.answers(address)))
             + &extra()?;
         if shown.as_ref() != Some(&text) {
             let separator = if shown.is_some() { "\n" } else { "" };
@@ -206,6 +210,7 @@ pub(crate) mod tests {
     use sniffer_engine::capturing::CaptureSystem;
     use sniffer_engine::datagram::{Datagram, Direction, Ports};
     use sniffer_engine::folders::Folders;
+    use sniffer_engine::lookups::Unplugged;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
@@ -299,6 +304,7 @@ pub(crate) mod tests {
             Parts {
                 capture: Box::new(self),
                 folders,
+                lookups: Box::new(Unplugged),
             }
         }
     }

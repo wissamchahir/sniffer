@@ -380,6 +380,7 @@ pub(super) mod tests {
             folders: Err(crate::folders::FolderError(
                 "the flood measurement keeps no history".to_owned(),
             )),
+            lookups: Box::new(crate::lookups::Unplugged),
         })
         .expect("the services start");
         assert!(crate::service::tests::until(

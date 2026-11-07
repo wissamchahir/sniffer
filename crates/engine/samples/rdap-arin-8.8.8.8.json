@@ -1,0 +1,214 @@
+{
+  "cidr0_cidrs": [
+    {
+      "v4prefix": "8.8.8.0",
+      "length": 24
+    }
+  ],
+  "endAddress": "8.8.8.255",
+  "entities": [
+    {
+      "entities": [
+        {
+          "handle": "ABUSE5250-ARIN",
+          "objectClassName": "entity",
+          "port43": "whois.arin.net",
+          "roles": [
+            "abuse"
+          ],
+          "status": [
+            "validated"
+          ],
+          "vcardArray": [
+            "vcard",
+            [
+              [
+                "version",
+                {},
+                "text",
+                "4.0"
+              ],
+              [
+                "adr",
+                {
+                  "label": "1600 Amphitheatre Parkway\nMountain View\nCA\n94043\nUnited States"
+                },
+                "text",
+                [
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  ""
+                ]
+              ],
+              [
+                "fn",
+                {},
+                "text",
+                "Abuse"
+              ],
+              [
+                "org",
+                {},
+                "text",
+                "Google Inc."
+              ],
+              [
+                "kind",
+                {},
+                "text",
+                "group"
+              ],
+              [
+                "email",
+                {},
+                "text",
+                "network-abuse@google.com"
+              ],
+              [
+                "tel",
+                {
+                  "type": [
+                    "work",
+                    "voice"
+                  ]
+                },
+                "text",
+                "+1-650-253-0000"
+              ]
+            ]
+          ]
+        },
+        {
+          "handle": "ZG39-ARIN",
+          "objectClassName": "entity",
+          "port43": "whois.arin.net",
+          "roles": [
+            "technical",
+            "administrative"
+          ],
+          "status": [
+            "validated"
+          ],
+          "vcardArray": [
+            "vcard",
+            [
+              [
+                "version",
+                {},
+                "text",
+                "4.0"
+              ],
+              [
+                "adr",
+                {
+                  "label": "1600 Amphitheatre Parkway\nMountain View\nCA\n94043\nUnited States"
+                },
+                "text",
+                [
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                  ""
+                ]
+              ],
+              [
+                "fn",
+                {},
+                "text",
+                "Google LLC"
+              ],
+              [
+                "org",
+                {},
+                "text",
+                "Google LLC"
+              ],
+              [
+                "kind",
+                {},
+                "text",
+                "group"
+              ],
+              [
+                "email",
+                {},
+                "text",
+                "arin-contact@google.com"
+              ],
+              [
+                "tel",
+                {
+                  "type": [
+                    "work",
+                    "voice"
+                  ]
+                },
+                "text",
+                "+1-650-253-0000"
+              ]
+            ]
+          ]
+        }
+      ],
+      "handle": "GOGL",
+      "objectClassName": "entity",
+      "port43": "whois.arin.net",
+      "roles": [
+        "registrant"
+      ],
+      "vcardArray": [
+        "vcard",
+        [
+          [
+            "version",
+            {},
+            "text",
+            "4.0"
+          ],
+          [
+            "fn",
+            {},
+            "text",
+            "Google LLC"
+          ],
+          [
+            "adr",
+            {
+              "label": "1600 Amphitheatre Parkway\nMountain View\nCA\n94043\nUnited States"
+            },
+            "text",
+            [
+              "",
+              "",
+              "",
+              "",
+              "",
+              "",
+              ""
+            ]
+          ],
+          [
+            "kind",
+            {},
+            "text",
+            "org"
+          ]
+        ]
+      ]
+    }
+  ],
+  "handle": "NET-8-8-8-0-2",
+  "ipVersion": "v4",
+  "name": "GOGL",
+  "objectClassName": "ip network",
+  "parentHandle": "NET-8-0-0-0-0",
+  "startAddress": "8.8.8.0",
+  "type": "DIRECT ALLOCATION"
+}

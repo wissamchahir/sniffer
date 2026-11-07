@@ -307,6 +307,7 @@ mod tests {
 
     fn sniffer(folders: Result<Folders, FolderError>, pc: OnePc) -> Sniffer {
         Sniffer::assemble(Parts {
+            lookups: Box::new(crate::lookups::Unplugged),
             capture: Box::new(pc),
             folders,
         })

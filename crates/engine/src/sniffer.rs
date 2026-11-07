@@ -1,5 +1,6 @@
 use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
 use crate::folders::{FolderError, Folders};
+use crate::lookups::{self, LookupService, LookupSystem, Lookups};
 use crate::service::Sink;
 use crate::service::{Changes, Handle, StartError, start};
 use crate::session::{Numbers, Owners, Session, SessionService};
@@ -8,6 +9,7 @@ use crate::storage::{Event, Reply, StorageService, Stored};
 pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
     pub folders: Result<Folders, FolderError>,
+    pub lookups: Box<dyn LookupSystem>,
 }
 
 #[cfg(windows)]
@@ -17,6 +19,7 @@ impl Parts {
         Self {
             capture: Box::new(crate::capturing::WindowsCapture),
             folders: Folders::locate(),
+            lookups: Box::new(lookups::WindowsLookups),
         }
     }
 }
@@ -27,16 +30,21 @@ pub struct Sniffer {
     pub storage: Handle<StorageService>,
     flush: Option<Sink<Event>>,
     pub session: Option<Handle<SessionService>>,
+    pub lookups: Handle<LookupService>,
 }
 
 impl Sniffer {
     pub fn assemble(parts: Parts) -> Result<Self, StartError> {
-        let Parts { capture, folders } = parts;
+        let Parts {
+            capture: capture_system,
+            folders,
+            lookups: lookup_system,
+        } = parts;
         let changes = Changes::default();
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            move |publisher, mailbox| CaptureService::new(publisher, capture, mailbox),
+            move |publisher, mailbox| CaptureService::new(publisher, capture_system, mailbox),
         );
         capture.and_then(|capture| {
             let feed = capture.commands();
@@ -52,17 +60,27 @@ impl Sniffer {
                     service
                 },
             )
-            .map(|storage| {
+            .and_then(|storage| {
                 capture.send(Command::Choose(
                     storage.read(|stored| stored.notebook.choice().clone()),
                 ));
-                Self {
+                let feeds = capture.commands();
+                start(
+                    Lookups::default(),
+                    &changes.doorbell(),
+                    move |publisher, mailbox| {
+                        feeds.send(Command::Subscribe(mailbox.sink(lookups::Event::Feed)));
+                        LookupService::new(publisher, lookup_system, mailbox)
+                    },
+                )
+                .map(|lookup_service| Self {
                     changes,
                     capture,
                     storage,
                     flush,
                     session: None,
-                }
+                    lookups: lookup_service,
+                })
             })
         })
     }
@@ -92,19 +110,22 @@ impl Sniffer {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     use super::{Parts, Sniffer};
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
+    use crate::datagram::{Datagram, Direction};
     use crate::folders::FolderError;
+    use crate::lookups::{Lookup, Unplugged};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
     use crate::service::tests::until;
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 
     struct OnePc;
 
@@ -138,8 +159,19 @@ mod tests {
         fn open(
             &self,
             _adapter: &CaptureAdapter,
-            _events: Sink<CaptureEvent>,
+            events: Sink<CaptureEvent>,
         ) -> Result<(), String> {
+            events.deliver(CaptureEvent::Datagram(Datagram {
+                ports: crate::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
+                remote: GOOGLE,
+                local: THIS_PC,
+                direction: Direction::Sent,
+                bytes: 100,
+                time: SystemTime::UNIX_EPOCH,
+            }));
             Ok(())
         }
     }
@@ -151,10 +183,11 @@ mod tests {
     }
 
     #[test]
-    fn starts_the_capture_service_on_the_shared_doorbell() {
+    fn starts_the_capture_and_lookups_services_on_the_shared_doorbell() {
         let sniffer = Sniffer::assemble(Parts {
             capture: Box::new(OnePc),
             folders: Err(FolderError("no folders in this test".to_owned())),
+            lookups: Box::new(Unplugged),
         })
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
@@ -163,5 +196,12 @@ mod tests {
             capturing.state(),
             CaptureState::Capturing { .. }
         )));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.lookups.read(|lookups| {
+                lookups
+                    .answers(GOOGLE)
+                    .is_some_and(|answers| answers.hostname == Lookup::Offline)
+            })
+        }));
     }
 }
