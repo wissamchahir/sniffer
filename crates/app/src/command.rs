@@ -5,7 +5,7 @@ use std::time::SystemTime;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-use crate::capture;
+use crate::{capture, storage};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
@@ -21,7 +21,7 @@ pub(crate) struct Command<'text> {
     pub(crate) run: Run,
 }
 
-const GROUPS: &[&[Command<'static>]] = &[COMMANDS, capture::COMMANDS];
+const GROUPS: &[&[Command<'static>]] = &[COMMANDS, capture::COMMANDS, storage::COMMANDS];
 
 const COMMANDS: &[Command<'static>] = &[Command {
     name: "help",

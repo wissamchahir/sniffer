@@ -1,0 +1,234 @@
+use std::fs;
+use std::path::Path;
+
+use crate::database::{Database, DatabaseError};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum File {
+    Notebook,
+    History,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Unopened {
+    Held,
+    Newer { found: i64, known: i64 },
+    Failed(String),
+}
+
+impl From<DatabaseError> for Unopened {
+    fn from(error: DatabaseError) -> Self {
+        if error.is_busy() {
+            Self::Held
+        } else {
+            Self::Failed(error.to_string())
+        }
+    }
+}
+
+const NOTEBOOK_LAYOUTS: &[&str] = &["
+    CREATE TABLE peers(
+        address INTEGER PRIMARY KEY,
+        label TEXT,
+        label_changed INTEGER,
+        note TEXT,
+        note_changed INTEGER
+    ) STRICT;
+    CREATE TABLE lists(name TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE members(
+        list TEXT NOT NULL REFERENCES lists(name) ON DELETE CASCADE,
+        address INTEGER NOT NULL,
+        PRIMARY KEY(list, address)
+    ) STRICT;
+    CREATE TABLE rules(
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        note TEXT,
+        is_on INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        PRIMARY KEY(kind, value)
+    ) STRICT;
+    CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+"];
+
+const HISTORY_LAYOUTS: &[&str] = &["
+    CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+    CREATE TABLE joins(
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL,
+        PRIMARY KEY(sniff, address, first)
+    ) STRICT;
+    CREATE INDEX joins_by_address ON joins(address, first);
+    CREATE TABLE peers(
+        address INTEGER PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        sniffs INTEGER NOT NULL,
+        joins INTEGER NOT NULL
+    ) STRICT;
+"];
+
+impl File {
+    fn name<'name>(self) -> &'name str {
+        match self {
+            Self::Notebook => "Sniffer.sqlite",
+            Self::History => "History.sqlite",
+        }
+    }
+
+    fn settings<'sql>(self) -> &'sql str {
+        match self {
+            Self::Notebook => {
+                "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;"
+            }
+            Self::History => {
+                "PRAGMA auto_vacuum = INCREMENTAL; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;"
+            }
+        }
+    }
+
+    fn layouts<'sql>(self) -> &'sql [&'sql str] {
+        match self {
+            Self::Notebook => NOTEBOOK_LAYOUTS,
+            Self::History => HISTORY_LAYOUTS,
+        }
+    }
+
+    pub(crate) fn open(self, folder: &Path) -> Result<Database, Unopened> {
+        fs::create_dir_all(folder).map_err(|error| Unopened::Failed(error.to_string()))?;
+        let database = Database::open(&folder.join(self.name()))?;
+        database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
+        let found = number(&database, "PRAGMA user_version")?;
+        let layouts = self.layouts();
+        let known = i64::try_from(layouts.len()).unwrap_or(i64::MAX);
+        if found > known {
+            return Err(Unopened::Newer { found, known });
+        }
+        database.execute(self.settings())?;
+        database.transaction(|database| {
+            for (version, layout) in (1..)
+                .zip(layouts)
+                .skip_while(|(version, _)| *version <= found)
+            {
+                database.execute(layout)?;
+                database.execute(&format!("PRAGMA user_version = {version}"))?;
+            }
+            Ok(())
+        })?;
+        Ok(database)
+    }
+}
+
+pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
+    let mut found = 0;
+    database.prepare(sql)?.rows(&[], |row| {
+        found = row.integer(0)?.unwrap_or_default();
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{File, Unopened, number};
+    use crate::database::Database;
+    use crate::database::tests::Scratch;
+
+    fn text(database: &Database, sql: &str) -> Option<String> {
+        let mut found = None;
+        database
+            .prepare(sql)
+            .expect("a pragma")
+            .rows(&[], |row| {
+                found = row.text(0)?;
+                Ok(())
+            })
+            .expect("its answer");
+        found
+    }
+
+    #[test]
+    fn opens_each_file_in_wal_with_its_own_sync_mode() {
+        let scratch = Scratch::new("files-modes");
+        let folder = scratch.path().join("Sniffer");
+        let notebook = File::Notebook.open(&folder).expect("Sniffer.sqlite opens");
+        assert!(folder.join("Sniffer.sqlite").is_file());
+        assert_eq!(
+            text(&notebook, "PRAGMA journal_mode"),
+            Some("wal".to_owned())
+        );
+        assert_eq!(number(&notebook, "PRAGMA synchronous"), Ok(2));
+        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(1));
+        assert_eq!(number(&notebook, "PRAGMA foreign_keys"), Ok(1));
+        let history = File::History.open(&folder).expect("History.sqlite opens");
+        assert!(folder.join("History.sqlite").is_file());
+        assert_eq!(
+            text(&history, "PRAGMA journal_mode"),
+            Some("wal".to_owned())
+        );
+        assert_eq!(number(&history, "PRAGMA synchronous"), Ok(1));
+        assert_eq!(number(&history, "PRAGMA auto_vacuum"), Ok(2));
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(1));
+    }
+
+    #[test]
+    fn only_one_opener_holds_a_file_at_a_time() {
+        let scratch = Scratch::new("files-held");
+        let first = File::Notebook
+            .open(scratch.path())
+            .expect("the first opener");
+        assert_eq!(
+            File::Notebook.open(scratch.path()).err(),
+            Some(Unopened::Held)
+        );
+        drop(first);
+        let again = File::Notebook
+            .open(scratch.path())
+            .expect("it opens once the first lets go");
+        assert_eq!(number(&again, "SELECT count(*) FROM peers"), Ok(0));
+    }
+
+    #[test]
+    fn refuses_a_layout_newer_than_it_knows() {
+        let scratch = Scratch::new("files-newer");
+        let future = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        future
+            .execute("PRAGMA user_version = 9; CREATE TABLE later(number INTEGER);")
+            .expect("a newer layout");
+        drop(future);
+        let before = std::fs::read(scratch.path().join("History.sqlite")).expect("its bytes");
+        assert_eq!(
+            File::History.open(scratch.path()).err(),
+            Some(Unopened::Newer { found: 9, known: 1 })
+        );
+        assert_eq!(
+            std::fs::read(scratch.path().join("History.sqlite")).ok(),
+            Some(before)
+        );
+        assert!(!scratch.path().join("History.sqlite-wal").exists());
+    }
+
+    #[test]
+    fn says_why_a_folder_cannot_be_made() {
+        let scratch = Scratch::new("files-folder");
+        let blocker = scratch.path().join("Sniffer");
+        std::fs::write(&blocker, "a file where the folder goes").expect("a file");
+        assert!(matches!(
+            File::Notebook.open(&blocker).err(),
+            Some(Unopened::Failed(reason)) if !reason.is_empty()
+        ));
+        let corrupt = scratch.path().join("corrupt");
+        std::fs::create_dir_all(&corrupt).expect("a folder");
+        std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
+        assert_eq!(
+            File::Notebook.open(&corrupt).err(),
+            Some(Unopened::Failed("file is not a database".to_owned()))
+        );
+    }
+}

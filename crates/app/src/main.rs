@@ -4,6 +4,8 @@ mod capture;
 mod command;
 #[cfg(any(windows, test))]
 mod frame;
+#[cfg(any(windows, test))]
+mod storage;
 #[cfg(windows)]
 mod windows;
 

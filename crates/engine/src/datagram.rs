@@ -1,7 +1,9 @@
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
-use etherparse::{IpNumber, NetSlice, SlicedPacket, TransportSlice};
+use etherparse::{
+    IpNumber, Ipv4HeaderSlice, NetSlice, SlicedPacket, TransportSlice, UdpHeaderSlice,
+};
 
 use crate::block::AddressBlock;
 use crate::special;
@@ -53,8 +55,21 @@ impl Datagram {
         let Some(NetSlice::Ipv4(ipv4)) = &packet.net else {
             return None;
         };
+        if !packet.link_exts.is_empty() {
+            return None;
+        }
         let header = ipv4.header();
-        if header.protocol() != IpNumber::UDP || carries_infrastructure(packet.transport.as_ref()) {
+        if header.protocol() != IpNumber::UDP {
+            return None;
+        }
+        let ports = match &packet.transport {
+            Some(TransportSlice::Udp(udp)) => [udp.source_port(), udp.destination_port()],
+            _ => first_fragment(&header, ipv4.payload().payload)?,
+        };
+        if ports
+            .iter()
+            .any(|port| [DOMAIN_NAME_PORT, NETWORK_TIME_PORT].contains(port))
+        {
             return None;
         }
         let (source, destination) = (header.source_addr(), header.destination_addr());
@@ -74,24 +89,235 @@ impl Datagram {
     }
 }
 
-fn carries_infrastructure(transport: Option<&TransportSlice<'_>>) -> bool {
-    let Some(TransportSlice::Udp(udp)) = transport else {
-        return false;
-    };
-    [udp.source_port(), udp.destination_port()]
-        .iter()
-        .any(|port| [DOMAIN_NAME_PORT, NETWORK_TIME_PORT].contains(port))
+fn first_fragment(header: &Ipv4HeaderSlice<'_>, payload: &[u8]) -> Option<[u16; 2]> {
+    if header.fragments_offset().value() != 0 {
+        return None;
+    }
+    let udp = UdpHeaderSlice::from_slice(payload).ok()?;
+    (usize::from(udp.length()) >= payload.len())
+        .then(|| [udp.source_port(), udp.destination_port()])
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
-    use etherparse::PacketBuilder;
+    use etherparse::{PacketBuilder, VlanId};
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use super::{Datagram, Direction, Link};
     use crate::block::AddressBlock;
+    use crate::special;
+
+    #[derive(Clone, Copy, Debug)]
+    pub(crate) enum Piece {
+        Whole,
+        First,
+        Later,
+    }
+
+    #[derive(Clone, Debug)]
+    pub(crate) struct Spec {
+        pub(crate) source: Ipv4Addr,
+        pub(crate) destination: Ipv4Addr,
+        pub(crate) ports: (u16, u16),
+        pub(crate) payload: usize,
+        pub(crate) trailing: usize,
+        pub(crate) has_tag: bool,
+        pub(crate) piece: Piece,
+    }
+
+    pub(crate) fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn address(local: Ipv4Addr) -> impl Strategy<Value = Ipv4Addr> {
+        let local = local.to_bits() & 0xffff_ff00;
+        prop_oneof![
+            3 => any::<u8>().prop_map(move |host| Ipv4Addr::from(local | u32::from(host))),
+            3 => any::<u32>().prop_map(Ipv4Addr::from),
+            1 => any::<u16>().prop_map(|host| Ipv4Addr::from(0x0a00_0000 | u32::from(host))),
+            1 => Just(Ipv4Addr::BROADCAST),
+        ]
+    }
+
+    pub(crate) fn spec(local: Ipv4Addr) -> impl Strategy<Value = Spec> {
+        (
+            (address(local), address(local)),
+            prop_oneof![1 => Just(53_u16), 1 => Just(123), 6 => any::<u16>()],
+            any::<u16>(),
+            0_usize..1600,
+            0_usize..16,
+            prop::bool::weighted(0.2),
+            prop_oneof![
+                3 => Just(Piece::Whole),
+                2 => Just(Piece::First),
+                1 => Just(Piece::Later)
+            ],
+        )
+            .prop_map(
+                |((source, destination), port, other_port, payload, trailing, has_tag, piece)| {
+                    Spec {
+                        source,
+                        destination,
+                        ports: if payload % 2 == 0 {
+                            (port, other_port)
+                        } else {
+                            (other_port, port)
+                        },
+                        payload,
+                        trailing,
+                        has_tag,
+                        piece,
+                    }
+                },
+            )
+    }
+
+    pub(crate) fn frame_of(spec: &Spec) -> Vec<u8> {
+        let ethernet = PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
+        let mut frame = Vec::new();
+        let payload = vec![0; spec.payload];
+        let written = if spec.has_tag {
+            ethernet
+                .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
+                .ipv4(spec.source.octets(), spec.destination.octets(), 64)
+                .udp(spec.ports.0, spec.ports.1)
+                .write(&mut frame, &payload)
+        } else {
+            ethernet
+                .ipv4(spec.source.octets(), spec.destination.octets(), 64)
+                .udp(spec.ports.0, spec.ports.1)
+                .write(&mut frame, &payload)
+        };
+        written.expect("the frame is built");
+        match (spec.piece, spec.has_tag) {
+            (_, true) => frame,
+            (Piece::Whole, false) => with_trailing_bytes(frame, spec.trailing),
+            (Piece::First, false) => fragment(&frame, 0, true, 8 + spec.payload / 2),
+            (Piece::Later, false) => fragment(&frame, 1, false, spec.payload / 2),
+        }
+    }
+
+    fn with_trailing_bytes(mut frame: Vec<u8>, trailing: usize) -> Vec<u8> {
+        frame.resize(frame.len() + trailing, 0);
+        let ip_bytes = u16::try_from(frame.len() - ETHERNET_BYTES).expect("a length");
+        frame[16..18].copy_from_slice(&ip_bytes.to_be_bytes());
+        frame[24..26].fill(0);
+        let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[ETHERNET_BYTES..])
+            .expect("a header")
+            .to_header()
+            .calc_header_checksum();
+        frame[24..26].copy_from_slice(&header_checksum.to_be_bytes());
+        frame
+    }
+
+    pub(crate) fn expected(
+        spec: &Spec,
+        network: AddressBlock,
+    ) -> Option<(Ipv4Addr, Direction, u16)> {
+        let bytes = match (spec.piece, spec.has_tag) {
+            (_, true) | (Piece::Later, false) => return None,
+            (Piece::Whole, false) => 28 + spec.payload + spec.trailing,
+            (Piece::First, false) => 28 + spec.payload / 2,
+        };
+        if [spec.ports.0, spec.ports.1]
+            .iter()
+            .any(|port| [53, 123].contains(port))
+        {
+            return None;
+        }
+        let (remote, direction) = match (
+            network.contains(spec.source),
+            network.contains(spec.destination),
+        ) {
+            (true, false) => (spec.destination, Direction::Sent),
+            (false, true) => (spec.source, Direction::Received),
+            (true, true) | (false, false) => return None,
+        };
+        special::is_public(remote).then(|| {
+            (
+                remote,
+                direction,
+                u16::try_from(bytes).expect("a frame under 64 KiB"),
+            )
+        })
+    }
+
+    const NOT_GLOBALLY_REACHABLE: [(u32, u32); 8] = [
+        (0x0a00_0000, 8),
+        (0x6440_0000, 10),
+        (0x7f00_0000, 8),
+        (0xa9fe_0000, 16),
+        (0xac10_0000, 12),
+        (0xc0a8_0000, 16),
+        (0xe000_0000, 4),
+        (0xf000_0000, 4),
+    ];
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn finds_no_public_address_in_a_block_the_rfcs_keep_off_the_internet(
+            block in prop::sample::select(NOT_GLOBALLY_REACHABLE.to_vec()),
+            host in any::<u32>(),
+        ) {
+            let (first, prefix_length) = block;
+            let address = Ipv4Addr::from(first | (host >> prefix_length));
+            prop_assert!(!special::is_public(address));
+        }
+
+        #[test]
+        fn locates_any_address_with_a_two_letter_country_or_none(address in any::<u32>()) {
+            let location = crate::location::locate(Ipv4Addr::from(address));
+            prop_assert!(location.country.is_none_or(|country| country.code.len() == 2
+                && country.code.bytes().all(|letter| letter.is_ascii_uppercase())));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_every_generated_frame_as_the_model_says(spec in spec(Ipv4Addr::from(CONSOLE))) {
+            let read = Datagram::read(&frame_of(&spec), Link::Ethernet, network(), time())
+                .map(|datagram| (datagram.remote, datagram.direction, datagram.bytes));
+            prop_assert_eq!(read, expected(&spec, network()));
+        }
+
+        #[test]
+        fn reads_any_change_to_a_frame_without_panicking(
+            spec in spec(Ipv4Addr::from(CONSOLE)),
+            changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
+            kept in proptest::option::of(any::<prop::sample::Index>()),
+            is_ethernet in any::<bool>(),
+            first in any::<u32>(),
+            prefix_length in 0_u8..=32,
+        ) {
+            let mut frame = frame_of(&spec);
+            for (place, byte) in changes {
+                let place = place.index(frame.len());
+                frame[place] = byte;
+            }
+            if let Some(kept) = kept {
+                frame.truncate(kept.index(frame.len() + 1));
+            }
+            let link = if is_ethernet { Link::Ethernet } else { Link::Ip };
+            let network = AddressBlock::new(Ipv4Addr::from(first), prefix_length).expect("a block");
+            let read = Datagram::read(&frame, link, network, time());
+            prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
+            let raw = Datagram::read(frame.get(14..).unwrap_or_default(), Link::Ip, network, time());
+            prop_assert!(raw.is_none_or(|datagram| network.contains(datagram.local)));
+        }
+    }
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
     const PLAYER: [u8; 4] = [81, 12, 40, 7];
@@ -223,19 +449,60 @@ mod tests {
         assert_eq!(read(&[]), None);
     }
 
-    #[test]
-    fn counts_a_fragment_whose_ports_it_cannot_see() {
-        let mut frame = udp(CONSOLE, PLAYER, (6672, 6672), 10);
-        frame[20] = 0x20;
-        let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[14..])
+    const ETHERNET_BYTES: usize = 14;
+    const IP_HEADER_BYTES: usize = 20;
+
+    fn fragment(whole: &[u8], offset_in_eight_bytes: u16, has_more: bool, kept: usize) -> Vec<u8> {
+        let ip_bytes = IP_HEADER_BYTES + kept;
+        let mut frame = whole[..ETHERNET_BYTES + ip_bytes].to_vec();
+        let flags = if has_more { 0x2000 } else { 0 };
+        frame[16..18].copy_from_slice(&u16::try_from(ip_bytes).expect("a length").to_be_bytes());
+        frame[20..22].copy_from_slice(&(flags | offset_in_eight_bytes).to_be_bytes());
+        let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[ETHERNET_BYTES..])
             .expect("a header")
             .to_header()
             .calc_header_checksum();
         frame[24..26].copy_from_slice(&header_checksum.to_be_bytes());
-        assert_eq!(
-            read(&frame).map(|datagram| datagram.direction),
-            Some(Direction::Sent)
-        );
+        frame
+    }
+
+    #[test]
+    fn counts_a_fragmented_datagram_once_by_the_bytes_of_its_first_fragment() {
+        let whole = udp(CONSOLE, PLAYER, (6672, 6672), 3000);
+        let first = read(&fragment(&whole, 0, true, 1480)).expect("the first fragment counts");
+        assert_eq!((first.direction, first.bytes), (Direction::Sent, 1500));
+        assert_eq!(read(&fragment(&whole, 185, true, 1480)), None);
+        assert_eq!(read(&fragment(&whole, 370, false, 48)), None);
+    }
+
+    #[test]
+    fn drops_the_first_fragment_of_domain_name_traffic() {
+        let answer = udp([1, 1, 1, 1], CONSOLE, (53, 60795), 3000);
+        assert_eq!(read(&fragment(&answer, 0, true, 1480)), None);
+    }
+
+    #[test]
+    fn drops_a_first_fragment_too_short_for_its_header_or_its_own_bytes() {
+        let whole = udp(CONSOLE, PLAYER, (6672, 6672), 3000);
+        assert_eq!(read(&fragment(&whole, 0, true, 7)), None);
+        let mut claims_less = fragment(&whole, 0, true, 1480);
+        claims_less[38..40].copy_from_slice(&1000_u16.to_be_bytes());
+        assert_eq!(read(&claims_less), None);
+        let mut claims_most = fragment(&whole, 0, true, 8);
+        claims_most[38..40].copy_from_slice(&65_515_u16.to_be_bytes());
+        assert_eq!(read(&claims_most).map(|datagram| datagram.bytes), Some(28));
+    }
+
+    #[test]
+    fn drops_a_vlan_tagged_frame_as_the_kernel_filter_does() {
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
+            .ipv4(CONSOLE, PLAYER, 64)
+            .udp(6672, 6672)
+            .write(&mut frame, &[0; 100])
+            .expect("the frame is built");
+        assert_eq!(read(&frame), None);
     }
 
     #[test]

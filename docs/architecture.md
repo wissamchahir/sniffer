@@ -8,6 +8,7 @@
 | Capture         | Npcap, through the `pcap` crate                                      |
 | Packet reading  | `etherparse`                                                         |
 | IP lookups      | `maxminddb`                                                          |
+| Storage         | SQLite, the copy that comes with Windows, `winsqlite3.dll`           |
 | Downloads       | Windows' own HTTP stack, through the `windows` crate                 |
 | Console sharing | Windows Mobile Hotspot or Internet Connection Sharing, set up by you |
 
@@ -19,6 +20,11 @@ See [capture.md](capture.md).
 ## Peer details
 
 See [peer-details.md](peer-details.md).
+
+## Storage
+
+Where Sniffer keeps labels, lists, notes and history.
+See [storage.md](storage.md).
 
 ## Requirements
 
@@ -34,3 +40,4 @@ See [console-sharing.md](console-sharing.md).
 
 - Capture only listens, and never sends, spoofs or redirects traffic.
 - Sniffer never looks up usernames.
+- Labels, lists, notes and history stay on the PC.

@@ -11,6 +11,7 @@ use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{Command, Failure, Host, engine, options, unwritable};
 use crate::frame::{self, Frame};
+use crate::storage;
 
 const STOPPED: &str = "Sniffer's capture service stopped.";
 
@@ -35,10 +36,15 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn choice(options: &HashMap<&str, &str>) -> Choice {
-    options
-        .get("--adapter")
-        .map_or(Choice::Automatic, |id| Choice::Named(AdapterId::of(id)))
+fn choice(options: &HashMap<&str, &str>, sniffer: &Sniffer) -> Choice {
+    options.get("--adapter").map_or_else(
+        || {
+            sniffer
+                .storage
+                .read(|stored| stored.notebook.choice().clone())
+        },
+        |id| Choice::Named(AdapterId::of(id)),
+    )
 }
 
 fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
@@ -66,6 +72,7 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
             frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
         )
     });
+    let _ = sniffer.stop();
     let is_listed = matches!(frame.source, Source::Found(_) | Source::Absent);
     let text = if is_listed {
         listing
@@ -82,10 +89,11 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
 
 fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter"])?;
-    let choice = choice(&options);
     let sniffer = engine(host)?;
+    let choice = choice(&options, &sniffer);
     sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     let frame = settle(&sniffer, |frame| frame.choice == choice)?;
+    let _ = sniffer.stop();
     write!(output, "{}", frame.render((host.clock)(), location::locate))
         .map_err(|error| unwritable(&error))?;
     if frame.can_capture() {
@@ -97,7 +105,6 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
 
 fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter", "--for"])?;
-    let choice = choice(&options);
     let duration = options
         .get("--for")
         .map(|seconds| {
@@ -109,6 +116,7 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         })
         .transpose()?;
     let sniffer = engine(host)?;
+    let choice = choice(&options, &sniffer);
     sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     sniffer.capture.send(CaptureCommand::Start);
     let mut frame = settle(&sniffer, |frame| {
@@ -116,18 +124,22 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     })?;
     let deadline = duration.and_then(|duration| Instant::now().checked_add(duration));
     let mut shown: Option<String> = None;
-    loop {
-        let text = frame.render((host.clock)(), location::locate);
+    let watched = loop {
+        let stored = sniffer.storage.read(Clone::clone);
+        let text =
+            frame.render((host.clock)(), location::locate) + &storage::lines(&frame.peers, &stored);
         if shown.as_ref() != Some(&text) {
             let separator = if shown.is_some() { "\n" } else { "" };
-            write!(output, "{separator}{text}").map_err(|error| unwritable(&error))?;
+            if let Some(error) = write!(output, "{separator}{text}").err() {
+                break Err(unwritable(&error));
+            }
             shown = Some(text);
         }
         if matches!(
             frame.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
         ) {
-            return Err(Failure::Reported);
+            break Err(Failure::Reported);
         }
         let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
             deadline
@@ -135,27 +147,33 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 .min(STATISTICS_INTERVAL)
         });
         if !sniffer.capture.is_running() {
-            return Err(Failure::Unable(STOPPED.to_owned()));
+            break Err(Failure::Unable(STOPPED.to_owned()));
         }
         if wait.is_zero() {
-            return Ok(());
+            break Ok(());
         }
         thread::sleep(wait);
         frame = sniffer.capture.read(Frame::of);
-    }
+    };
+    let _ = sniffer.stop();
+    watched
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::path::PathBuf;
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Duration;
+    use std::{env, fs, process};
 
     use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEvent, Statistics};
     use sniffer_engine::capturing::CaptureSystem;
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::folders::Folders;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
@@ -208,6 +226,27 @@ pub(crate) mod tests {
         pub(crate) is_watching: bool,
         pub(crate) opening: Opening,
         pub(crate) watch: Mutex<Option<Sink<()>>>,
+        pub(crate) folder: Folder,
+    }
+
+    pub(crate) struct Folder(PathBuf);
+
+    impl Folder {
+        pub(crate) fn unique() -> Self {
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            Self(env::temp_dir().join(format!("sniffer-app-{}-{number}", process::id())))
+        }
+
+        pub(crate) fn folders(&self) -> Folders {
+            Folders::under(&self.0.join("Roaming"), &self.0.join("Local"))
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     impl Pc {
@@ -219,12 +258,15 @@ pub(crate) mod tests {
                 is_watching: true,
                 opening,
                 watch: Mutex::new(None),
+                folder: Folder::unique(),
             }
         }
 
         pub(crate) fn parts(self) -> Parts {
+            let folders = Ok(self.folder.folders());
             Parts {
                 capture: Box::new(self),
+                folders,
             }
         }
     }
@@ -498,7 +540,8 @@ pub(crate) mod tests {
             Pc::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
-                    datagram(google, Direction::Received, 480),
+                    datagram(Ipv4Addr::new(81, 2, 69, 160), Direction::Received, 64),
+                    datagram(google, Direction::Sent, 480),
                     datagram(documentation, Direction::Sent, 100),
                     datagram(google, Direction::Received, 1_200),
                 ]),
@@ -508,10 +551,10 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
-                 Country  Address         Network               Sent             Received           Last packet\n\
-                 US       74.125.250.129  Google LLC (AS15169)  0 B, 0 packets   1.6 kB, 2 packets  120 s ago\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets     120 s ago\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
+                 Country  Address         Network               Sent             Received          Last packet\n\
+                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago\n\
+                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago\n"
             )
         );
     }
