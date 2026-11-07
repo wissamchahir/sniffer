@@ -14,8 +14,13 @@ It only listens, and never sends, spoofs or redirects traffic.
 | Every UDP port                                | DNS on port 53 and NTP on port 123                   |
 | Rockstar, Sony and Microsoft networks         | Private, reserved, multicast and broadcast addresses |
 
+A fragmented datagram counts once, from its first fragment, which carries its ports.
+
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.
+
+An address joins the peer list only once your console sends to it, so a flood of made-up addresses never fills the list.
+Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leaves out.
 
 ## Finding the adapter
 

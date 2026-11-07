@@ -1,0 +1,69 @@
+#![cfg(windows)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
+
+use sniffer_engine::capturing::PEER_LIMIT;
+use sniffer_engine::datagram::{Datagram, Direction};
+use sniffer_engine::peers::Peers;
+
+struct Counting;
+
+static HELD: AtomicUsize = AtomicUsize::new(0);
+static MOST_HELD: AtomicUsize = AtomicUsize::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        let held = HELD.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        MOST_HELD.fetch_max(held, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        HELD.fetch_sub(layout.size(), Ordering::Relaxed);
+        unsafe { System.dealloc(pointer, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn filled(count: u32) -> Peers {
+    let mut peers = Peers::default();
+    for host in 0..count {
+        peers.record(Datagram {
+            remote: Ipv4Addr::from(0x5100_0000 + host),
+            local: Ipv4Addr::new(192, 168, 137, 23),
+            direction: Direction::Sent,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH,
+        });
+    }
+    peers
+}
+
+#[test]
+#[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
+fn measures_the_memory_each_peer_holds() {
+    println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
+    for count in [
+        1_000,
+        10_000,
+        u32::try_from(PEER_LIMIT).expect("the limit fits"),
+    ] {
+        let before = HELD.load(Ordering::Relaxed);
+        MOST_HELD.store(before, Ordering::Relaxed);
+        let peers = filled(count);
+        let held = HELD.load(Ordering::Relaxed) - before;
+        let most = MOST_HELD.load(Ordering::Relaxed) - before;
+        let snapshot = peers.clone();
+        let with_snapshot = HELD.load(Ordering::Relaxed) - before;
+        println!(
+            "{count:>5}  {held:>10}  {:>14}  {most:>23}  {with_snapshot:>16}",
+            held / usize::try_from(count).expect("a count")
+        );
+        assert_eq!(snapshot.count(), usize::try_from(count).expect("a count"));
+    }
+}

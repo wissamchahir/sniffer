@@ -139,7 +139,7 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
 #[must_use]
 pub fn filter(network: AddressBlock) -> String {
     format!(
-        "ip and udp and not port 53 and not port 123 and \
+        "ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
          ((src net {network} and not dst net {network}) or \
          (dst net {network} and not src net {network}))"
     )
@@ -210,6 +210,7 @@ mod tests {
         CaptureEnd, CaptureEvent, Frames, Next, Reporter, Statistics, filter, filtered, run,
     };
     use crate::block::AddressBlock;
+    use crate::datagram::tests::{fixed, frame_of, spec};
     use crate::datagram::{Datagram, Direction};
     use crate::peers::{Peers, Traffic};
 
@@ -220,32 +221,41 @@ mod tests {
 
     impl Recording {
         fn write(cut_bytes: usize) -> Self {
+            let frames: Vec<(u32, u32, Vec<u8>)> = THIS_PC
+                .lines()
+                .map(|line| {
+                    let (time, frame) = line.split_once(' ').expect("a time and a frame");
+                    let (seconds, microseconds) =
+                        time.split_once('.').expect("seconds and microseconds");
+                    let bytes = frame
+                        .as_bytes()
+                        .chunks(2)
+                        .map(|pair| {
+                            let pair = std::str::from_utf8(pair).expect("hex digits");
+                            u8::from_str_radix(pair, 16).expect("a hex byte")
+                        })
+                        .collect();
+                    (
+                        seconds.parse().expect("seconds"),
+                        microseconds.parse().expect("microseconds"),
+                        bytes,
+                    )
+                })
+                .collect();
+            Self::of(&frames, cut_bytes)
+        }
+
+        pub(super) fn of(frames: &[(u32, u32, Vec<u8>)], cut_bytes: usize) -> Self {
             let mut file = Vec::new();
             for number in [0xa1b2_c3d4_u32, 0x0004_0002, 0, 0, 65_535, 1] {
                 file.extend_from_slice(&number.to_le_bytes());
             }
-            for line in THIS_PC.lines() {
-                let (time, frame) = line.split_once(' ').expect("a time and a frame");
-                let (seconds, microseconds) =
-                    time.split_once('.').expect("seconds and microseconds");
-                let bytes: Vec<u8> = frame
-                    .as_bytes()
-                    .chunks(2)
-                    .map(|pair| {
-                        let pair = std::str::from_utf8(pair).expect("hex digits");
-                        u8::from_str_radix(pair, 16).expect("a hex byte")
-                    })
-                    .collect();
+            for (seconds, microseconds, bytes) in frames {
                 let length = u32::try_from(bytes.len()).expect("a frame length");
-                for number in [
-                    seconds.parse::<u32>().expect("seconds"),
-                    microseconds.parse::<u32>().expect("microseconds"),
-                    length,
-                    length,
-                ] {
+                for number in [*seconds, *microseconds, length, length] {
                     file.extend_from_slice(&number.to_le_bytes());
                 }
-                file.extend_from_slice(&bytes);
+                file.extend_from_slice(bytes);
             }
             file.truncate(file.len() - cut_bytes);
             let path = env::temp_dir().join(format!(
@@ -353,6 +363,82 @@ mod tests {
         let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(summary(&peers(&events)), expected_peers());
+    }
+
+    fn fragments(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> [Vec<u8>; 2] {
+        let mut whole = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv4(source, destination, 64)
+            .udp(ports.0, ports.1)
+            .write(&mut whole, &[0; 3000])
+            .expect("the datagram is built");
+        [(0x2000_u16, 1480_usize), (185, 1480)].map(|(flags_and_offset, kept)| {
+            let mut frame = whole[..34 + kept].to_vec();
+            frame[16..18]
+                .copy_from_slice(&u16::try_from(20 + kept).expect("a length").to_be_bytes());
+            frame[20..22].copy_from_slice(&flags_and_offset.to_be_bytes());
+            let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[14..])
+                .expect("a header")
+                .to_header()
+                .calc_header_checksum();
+            frame[24..26].copy_from_slice(&header_checksum.to_be_bytes());
+            frame
+        })
+    }
+
+    #[test]
+    fn the_kernel_filter_counts_fragments_as_the_reader_does() {
+        let [game_first, game_later] =
+            fragments([192, 168, 18, 17], [74, 125, 250, 129], (50_000, 3478));
+        let [answer_first, answer_later] =
+            fragments([1, 1, 1, 1], [192, 168, 18, 17], (53, 50_001));
+        let frames: Vec<(u32, u32, Vec<u8>)> = [game_first, game_later, answer_first, answer_later]
+            .into_iter()
+            .map(|frame| (1_793_999_534, 0, frame))
+            .collect();
+        let expected = vec![(
+            "74.125.250.129".to_owned(),
+            Traffic {
+                packets: 1,
+                bytes: 1500,
+            },
+            Traffic::default(),
+        )];
+        let recording = Recording::of(&frames, 0);
+        assert_eq!(summary(&peers(&replay(&mut recording.open()).0)), expected);
+        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let kept = std::iter::from_fn(|| match capture.next_frame() {
+            Next::Frame { bytes, .. } => Some(bytes.len()),
+            Next::Idle | Next::Finished | Next::Failed(_) => None,
+        })
+        .collect::<Vec<_>>();
+        assert_eq!(kept, [1514]);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(fixed(64))]
+
+        #[test]
+        fn the_kernel_filter_keeps_every_frame_the_reader_keeps(
+            specs in proptest::collection::vec(spec(Ipv4Addr::new(192, 168, 18, 17)), 1..24),
+            seconds in 0_u32..=2_147_483_647,
+            microseconds in 0_u32..1_000_000,
+        ) {
+            let frames: Vec<(u32, u32, Vec<u8>)> = specs
+                .iter()
+                .map(|spec| (seconds, microseconds, frame_of(spec)))
+                .collect();
+            let recording = Recording::of(&frames, 0);
+            let datagrams = |events: Vec<CaptureEvent>| {
+                events
+                    .into_iter()
+                    .filter(|event| matches!(event, CaptureEvent::Datagram(_)))
+                    .collect::<Vec<_>>()
+            };
+            let read = datagrams(replay(&mut recording.open()).0);
+            let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+            proptest::prop_assert_eq!(datagrams(replay(&mut capture).0), read);
+        }
     }
 
     #[test]
@@ -550,7 +636,7 @@ mod tests {
     fn filters_udp_crossing_the_console_network_without_domain_name_or_time() {
         assert_eq!(
             filter(AddressBlock::try_from("192.168.137.0/24").expect("a block")),
-            "ip and udp and not port 53 and not port 123 and \
+            "ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
              ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
              (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))"
         );

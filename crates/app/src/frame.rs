@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, Choice, Origin};
-use sniffer_engine::capturing::{CaptureState, Capturing, Source};
+use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
 use sniffer_engine::location::{Location, Network};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::{Peer, Peers, Traffic};
@@ -25,6 +25,8 @@ pub(crate) struct Frame {
     pub(crate) offer: Option<CaptureAdapter>,
     pub(crate) state: CaptureState,
     pub(crate) peers: Peers,
+    pub(crate) unanswered: u64,
+    pub(crate) left_out: u64,
 }
 
 impl Frame {
@@ -41,6 +43,8 @@ impl Frame {
             offer: capturing.offer(),
             state: capturing.state().clone(),
             peers: capturing.peers().clone(),
+            unanswered: capturing.unanswered(),
+            left_out: capturing.left_out(),
         }
     }
 
@@ -93,10 +97,30 @@ impl Frame {
             lines.push(NOT_FOLLOWING.to_owned());
         }
         lines.push(state(&self.state));
-        lines.push(match self.peers.count() {
+        let count = match self.peers.count() {
             1 => "1 peer".to_owned(),
+            PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
             count => format!("{count} peers"),
-        });
+        };
+        let unanswered = match self.unanswered {
+            0 => None,
+            1 => Some("1 packet from an address your console never answered".to_owned()),
+            packets => Some(format!(
+                "{packets} packets from addresses your console never answered"
+            )),
+        };
+        let left_out = match self.left_out {
+            0 => None,
+            1 => Some("1 packet to a new address left out".to_owned()),
+            packets => Some(format!("{packets} packets to new addresses left out")),
+        };
+        lines.push(
+            iter::once(count)
+                .chain(unanswered)
+                .chain(left_out)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
         let rows = self.peers.iter().map(|peer| row(peer, now, &locate));
         let header = [
             "Country",
@@ -314,9 +338,11 @@ fn table(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
 mod tests {
     use sniffer_engine::adapter::{CaptureAdapter, Choice, Origin};
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, Source};
+    use sniffer_engine::capturing::{CaptureState, PEER_LIMIT, Source};
+    use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 
+    use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::location::{Location, Network};
@@ -325,6 +351,42 @@ mod tests {
     use super::{Frame, network, since, traffic};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
+
+    #[test]
+    fn says_when_the_peer_table_is_full_and_how_many_packets_it_left_out() {
+        let mut frame = stopped(
+            Some(Ok(Npcap {
+                version: NpcapVersion::MINIMUM,
+                access: CaptureAccess::StandardUser,
+            })),
+            Source::Unchecked,
+        );
+        let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
+        for host in 0..limit {
+            frame.peers.record(Datagram {
+                remote: Ipv4Addr::from(0x5100_0000 + host),
+                local: Ipv4Addr::new(192, 168, 137, 23),
+                direction: Direction::Sent,
+                bytes: 48,
+                time: NOW,
+            });
+        }
+        frame.unanswered = 7;
+        frame.left_out = 3;
+        let text = frame.render(NOW, |_| Location::default());
+        assert_eq!(
+            text.lines().find(|line| line.starts_with("20000 peers")),
+            Some(
+                "20000 peers, the most Sniffer keeps, 7 packets from addresses your console never answered, 3 packets to new addresses left out"
+            )
+        );
+        frame.left_out = 1;
+        assert!(
+            frame
+                .render(NOW, |_| Location::default())
+                .contains(", 1 packet to a new address left out\n")
+        );
+    }
 
     fn stopped(npcap: Option<Result<Npcap, NpcapProblem>>, source: Source) -> Frame {
         Frame {
@@ -336,6 +398,8 @@ mod tests {
             offer: None,
             state: CaptureState::Stopped,
             peers: Peers::default(),
+            unanswered: 0,
+            left_out: 0,
         }
     }
 
@@ -392,7 +456,7 @@ mod tests {
 
     #[test]
     fn names_an_adapter_without_a_description_by_its_windows_id() {
-        let address = std::net::Ipv4Addr::new(10, 0, 0, 2);
+        let address = Ipv4Addr::new(10, 0, 0, 2);
         let adapter = CaptureAdapter {
             name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
             description: String::new(),

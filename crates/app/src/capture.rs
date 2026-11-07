@@ -498,7 +498,8 @@ pub(crate) mod tests {
             Pc::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
-                    datagram(google, Direction::Received, 480),
+                    datagram(Ipv4Addr::new(81, 2, 69, 160), Direction::Received, 64),
+                    datagram(google, Direction::Sent, 480),
                     datagram(documentation, Direction::Sent, 100),
                     datagram(google, Direction::Received, 1_200),
                 ]),
@@ -508,10 +509,10 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
-                 Country  Address         Network               Sent             Received           Last packet\n\
-                 US       74.125.250.129  Google LLC (AS15169)  0 B, 0 packets   1.6 kB, 2 packets  120 s ago\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets     120 s ago\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
+                 Country  Address         Network               Sent             Received          Last packet\n\
+                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago\n\
+                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago\n"
             )
         );
     }

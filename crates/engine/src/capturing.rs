@@ -6,13 +6,15 @@ use std::net::IpAddr;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
 use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
-use crate::datagram::Datagram;
+use crate::datagram::{Datagram, Direction};
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Peers;
 use crate::service::{Cancel, Mailbox, Moment, Publisher, Service, Sink};
 
 #[cfg(windows)]
 pub use windows::WindowsCapture;
+
+pub const PEER_LIMIT: usize = 20_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunNumber(u64);
@@ -121,6 +123,8 @@ pub struct Capturing {
     choice: Choice,
     state: CaptureState,
     peers: Peers,
+    unanswered: u64,
+    left_out: u64,
     last_run: u64,
     list: u64,
 }
@@ -134,6 +138,8 @@ impl Default for Capturing {
             choice: Choice::Automatic,
             state: CaptureState::Stopped,
             peers: Peers::default(),
+            unanswered: 0,
+            left_out: 0,
             last_run: 0,
             list: 0,
         }
@@ -154,6 +160,16 @@ impl Capturing {
     #[must_use]
     pub fn peers(&self) -> &Peers {
         &self.peers
+    }
+
+    #[must_use]
+    pub fn unanswered(&self) -> u64 {
+        self.unanswered
+    }
+
+    #[must_use]
+    pub fn left_out(&self) -> u64 {
+        self.left_out
     }
 
     #[must_use]
@@ -269,6 +285,8 @@ impl Capturing {
             return;
         };
         self.peers = Peers::default();
+        self.unanswered = 0;
+        self.left_out = 0;
         self.list = self.list.saturating_add(1);
         self.state = CaptureState::Capturing {
             run: self.next_run(adapter),
@@ -314,7 +332,19 @@ impl Capturing {
             return false;
         }
         match event {
-            CaptureEvent::Datagram(datagram) => self.peers.record(datagram),
+            CaptureEvent::Datagram(datagram) => {
+                if self.peers.get(datagram.remote).is_none() {
+                    if datagram.direction == Direction::Received {
+                        self.unanswered = self.unanswered.saturating_add(1);
+                        return false;
+                    }
+                    if self.peers.count() >= PEER_LIMIT {
+                        self.left_out = self.left_out.saturating_add(1);
+                        return false;
+                    }
+                }
+                self.peers.record(datagram);
+            }
             CaptureEvent::Statistics(latest) => *statistics = Some(latest),
             CaptureEvent::Idle => {}
             CaptureEvent::Ended(end) => {
@@ -544,8 +574,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Listing, Run,
-        RunNumber, Source,
+        CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Listing, PEER_LIMIT,
+        Run, RunNumber, Source,
     };
     use crate::adapter::{
         Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -688,11 +718,71 @@ mod tests {
         assert_eq!(capturing.offer(), None);
     }
 
+    fn from(remote: Ipv4Addr, direction: Direction) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            remote,
+            local: Ipv4Addr::new(192, 168, 137, 23),
+            direction,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH,
+        })
+    }
+
+    #[test]
+    fn counts_a_flood_from_addresses_the_console_never_answered_without_keeping_them() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        for host in 0..1000_u32 {
+            let stranger = Ipv4Addr::from(0x5100_0000 + host);
+            assert!(!capturing.captured(RunNumber(1), from(stranger, Direction::Received)));
+        }
+        assert_eq!(capturing.peers().count(), 1);
+        assert_eq!(capturing.unanswered(), 1000);
+        assert!(capturing.captured(RunNumber(1), datagram(Direction::Received)));
+        assert_eq!(
+            capturing
+                .peers()
+                .get(Ipv4Addr::from(PLAYER))
+                .map(|peer| (peer.sent.packets, peer.received.packets)),
+            Some((1, 1))
+        );
+        capturing.start();
+        assert_eq!(capturing.unanswered(), 0);
+    }
+
+    #[test]
+    fn keeps_no_more_peers_than_its_limit() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        let first = 0x5100_0000_u32;
+        let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
+        for host in 0..=limit {
+            capturing.captured(
+                RunNumber(1),
+                from(Ipv4Addr::from(first + host), Direction::Sent),
+            );
+        }
+        assert_eq!(capturing.peers().count(), PEER_LIMIT);
+        assert_eq!((capturing.unanswered(), capturing.left_out()), (0, 1));
+        assert!(!capturing.captured(
+            RunNumber(1),
+            from(Ipv4Addr::from(first + limit + 1), Direction::Received)
+        ));
+        assert_eq!((capturing.unanswered(), capturing.left_out()), (1, 1));
+        assert!(capturing.captured(
+            RunNumber(1),
+            from(Ipv4Addr::from(first), Direction::Received)
+        ));
+        capturing.start();
+        assert_eq!(capturing.left_out(), 0);
+    }
+
     #[test]
     fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Received)));
+        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(
             capturing.state(),
@@ -706,7 +796,7 @@ mod tests {
     fn resumes_when_the_hotspot_comes_back_on_another_adapter() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Received)));
+        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
@@ -1270,7 +1360,7 @@ mod tests {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         assert!(bench.handle.send(Command::Start));
         assert!(bench.opened(1));
-        assert!(bench.capture(0, datagram(Direction::Received)));
+        assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.capture(
             0,
             CaptureEvent::Statistics(Statistics {
@@ -1297,7 +1387,7 @@ mod tests {
         }))));
         assert!(bench.handle.send(Command::Start));
         assert!(bench.opened(1));
-        assert!(bench.capture(0, datagram(Direction::Received)));
+        assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.capture(0, CaptureEvent::Idle));
         assert!(bench.settle(|capturing| capturing.peers().count() == 1));
         let opened = heard.recv_timeout(PATIENCE).expect("a run opens");
@@ -1322,6 +1412,29 @@ mod tests {
     }
 
     #[test]
+    fn feeds_no_datagram_from_an_address_the_console_never_answered() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        let (feed, heard) = std::sync::mpsc::channel();
+        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
+            feed.send(item).is_ok()
+        }))));
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        assert!(bench.capture(0, datagram(Direction::Received)));
+        assert!(bench.capture(0, datagram(Direction::Sent)));
+        assert!(bench.settle(|capturing| capturing.peers().count() == 1));
+        assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+        assert!(matches!(
+            heard.recv_timeout(PATIENCE),
+            Ok(Feed::Datagram(Datagram {
+                direction: Direction::Sent,
+                ..
+            }))
+        ));
+        assert_eq!(bench.handle.read(Capturing::unanswered), 1);
+    }
+
+    #[test]
     fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
@@ -1334,10 +1447,10 @@ mod tests {
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
         assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(Feed::Paused(RunNumber(1))));
-        assert!(!bench.capture(0, datagram(Direction::Received)));
+        assert!(!bench.capture(0, datagram(Direction::Sent)));
         bench.change_addresses(pc(HOME, IDLE, SHARED));
         assert!(bench.opened(2));
-        assert!(bench.capture(1, datagram(Direction::Received)));
+        assert!(bench.capture(1, datagram(Direction::Sent)));
         assert!(bench.settle(|capturing| capturing.peers().count() == 1));
         let delivered: Vec<Feed> = heard.try_iter().collect();
         assert!(
