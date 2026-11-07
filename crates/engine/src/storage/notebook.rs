@@ -157,7 +157,7 @@ impl Notebook {
                 Ok(())
             })?;
         database
-            .prepare("SELECT kind, value, note, is_on FROM rules ORDER BY changed, kind, value")?
+            .prepare("SELECT kind, value, note, is_on FROM rules ORDER BY rowid")?
             .rows(&[], |row| {
                 let kind = row.text(0)?.as_deref().and_then(RuleKind::named);
                 let pattern = row.text(1)?.unwrap_or_default();

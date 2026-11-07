@@ -10,13 +10,13 @@ use sniffer_engine::block::AddressBlock;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::hiding::{MemoryRules, Observed, Proposal, RuleBook, Target};
-use sniffer_engine::lists::ip_types::{
-    Answer, Classification, IpType, Lookups, Matched, Registered,
-};
+use sniffer_engine::lists::hiding::{Approved, Observed, Proposal, RuleBook, Target};
+use sniffer_engine::lists::ip_types::{Classification, IpType, Lookups, Matched};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
 use sniffer_engine::location;
+use sniffer_engine::peers::Peers;
 use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::storage::{Stored, StoredRules};
 
 use crate::capture::STOPPED;
 use crate::command::{Command, Failure, Host, engine, options, unwritable};
@@ -48,6 +48,12 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
         summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type",
         run: types,
     },
+    Command {
+        name: "unhide",
+        usage: "sniffer unhide KIND RULE",
+        summary: "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it",
+        run: unhide,
+    },
 ];
 
 const HIDES: [&str; 5] = [
@@ -78,18 +84,6 @@ const TYPE_NAMES: [(&str, IpType); 8] = [
     ("unknown", IpType::Unknown),
 ];
 
-struct Unasked;
-
-impl Lookups for Unasked {
-    fn host_name(&self, _address: Ipv4Addr) -> Answer<&str> {
-        Answer::Waiting
-    }
-
-    fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
-        Answer::Waiting
-    }
-}
-
 fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--for", "--try", "--from"])?;
     let longest = seconds(&options)?;
@@ -116,6 +110,7 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let text = sniffer
         .lists
         .read(|lists| render(lists, (host.clock)(), trial.as_ref()));
+    let _ = sniffer.stop();
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
@@ -146,7 +141,12 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     }
     let sniffer = engine(host)?;
     wait(&sniffer, None, Lists::is_loaded);
-    let text = sniffer.lists.read(|lists| typed_rows(lists, addresses));
+    let answered = sniffer
+        .lookups
+        .read(|lookups| lookups.answered(addresses.iter().copied()));
+    let text = sniffer
+        .lists
+        .read(|lists| typed_rows(lists, addresses, &answered));
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
@@ -154,11 +154,18 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let options = options(arguments, &OPTIONS)?;
     let longest = seconds(&options)?
         .ok_or_else(|| Failure::Usage("--for is needed, in seconds.".to_owned()))?;
-    let book = rule_book(arguments, &options)?;
+    let approvals = approvals(arguments, &options)?;
     let choice = options
         .get("--adapter")
         .map_or(Choice::Automatic, |id| Choice::Named(AdapterId::of(id)));
     let sniffer = engine(host)?;
+    let mut book =
+        RuleBook::open(Box::new(StoredRules::open(&sniffer.storage))).map_err(Failure::Unable)?;
+    for (target, approved) in approvals {
+        if !book.rules().iter().any(|kept| kept.target == target) {
+            book.add(approved).map_err(Failure::Unable)?;
+        }
+    }
     sniffer.capture.send(CaptureCommand::Choose(choice));
     sniffer.capture.send(CaptureCommand::Start);
     let deadline = Instant::now().checked_add(longest);
@@ -176,11 +183,14 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     }
     wait(&sniffer, None, Lists::is_loaded);
     let frame = sniffer.capture.read(Frame::of);
+    let answered = sniffer
+        .lookups
+        .read(|lookups| lookups.answered(frame.peers.iter().map(|peer| peer.address)));
     let observed: Vec<Observed> = sniffer.lists.read(|lists| {
         frame
             .peers
             .iter()
-            .map(|peer| lists.observe(peer.address, &Unasked))
+            .map(|peer| lists.observe(peer.address, &answered))
             .collect()
     });
     let sorted = book.sort(observed);
@@ -203,6 +213,8 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let text = frame.render_shown((host.clock)(), location::locate, |address| {
         sorted.shown.iter().any(|peer| peer.address == address)
     });
+    drop(book);
+    let _ = sniffer.stop();
     write!(output, "{text}{rows}").map_err(|error| unwritable(&error))?;
     if matches!(
         frame.state,
@@ -214,11 +226,100 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     }
 }
 
-fn typed_rows(lists: &Lists, addresses: Vec<Ipv4Addr>) -> String {
+fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    let [kind, given] = arguments else {
+        return Err(Failure::Usage(
+            "unhide takes a kind and its rule, as a hidden peer's rule names them.".to_owned(),
+        ));
+    };
+    let name = format!("--hide-{kind}");
+    if !HIDES.contains(&name.as_str()) {
+        return Err(Failure::Usage(format!(
+            "{kind} is no kind of rule: address, block, network, organization or type."
+        )));
+    }
+    let target = TYPE_NAMES
+        .iter()
+        .find(|(_, ip_type)| kind == "type" && type_name(*ip_type).eq_ignore_ascii_case(given))
+        .map_or_else(
+            || target(&name, given),
+            |(_, ip_type)| Ok(Target::Type(*ip_type)),
+        )?;
+    let sniffer = engine(host)?;
+    if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
+        return Err(Failure::Unable(problem.to_string()));
+    }
+    let mut book =
+        RuleBook::open(Box::new(StoredRules::open(&sniffer.storage))).map_err(Failure::Unable)?;
+    let id = book
+        .rules()
+        .iter()
+        .find(|rule| rule.target == target)
+        .map(|rule| rule.id)
+        .ok_or_else(|| {
+            Failure::Unable(format!("No kept hide rule hides {}.", describe(&target)))
+        })?;
+    book.remove(id).map_err(Failure::Unable)?;
+    let _ = sniffer.stop();
+    writeln!(
+        output,
+        "The rule for {} hides no peer from now on.",
+        describe(&target)
+    )
+    .map_err(|error| unwritable(&error))
+}
+
+pub(crate) fn joined(
+    sniffer: &Sniffer,
+    book: &RuleBook,
+    peers: &Peers,
+    stored: &Stored,
+) -> HashMap<Ipv4Addr, [String; 4]> {
+    let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
+    let answered = sniffer
+        .lookups
+        .read(|lookups| lookups.answered(addresses.iter().copied()));
+    let observed: Vec<Observed> = sniffer.lists.read(|lists| {
+        addresses
+            .iter()
+            .map(|address| lists.observe(*address, &answered))
+            .collect()
+    });
+    let sorted = book.sort(observed);
+    let shown = sorted.shown.iter().map(|peer| (peer, "No".to_owned()));
+    let hidden = sorted.hidden.iter().map(|(peer, rule)| {
+        (
+            peer,
+            format!("Rule {}, {}", rule.id.0, describe(&rule.target)),
+        )
+    });
+    shown
+        .chain(hidden)
+        .map(|(peer, hiding)| {
+            let label = stored
+                .notebook
+                .peer(peer.address)
+                .and_then(|notes| notes.label.as_ref());
+            (
+                peer.address,
+                [
+                    typed(peer.classification),
+                    peer.organization
+                        .as_deref()
+                        .map_or_else(|| "Unknown".to_owned(), crate::storage::shown),
+                    label.map_or_else(String::new, |label| crate::storage::shown(&label.text)),
+                    hiding,
+                ],
+            )
+        })
+        .collect()
+}
+
+fn typed_rows(lists: &Lists, addresses: Vec<Ipv4Addr>, lookups: &dyn Lookups) -> String {
     addresses
         .into_iter()
         .fold(String::new(), |mut rows, address| {
-            let _ = writeln!(rows, "{}", typed_row(&lists.observe(address, &Unasked)));
+            let _ = writeln!(rows, "{}", typed_row(&lists.observe(address, lookups)));
             rows
         })
 }
@@ -231,12 +332,15 @@ fn typed_row(peer: &Observed) -> String {
     )
 }
 
-fn rule_book(arguments: &[String], options: &HashMap<&str, &str>) -> Result<RuleBook, Failure> {
+fn approvals(
+    arguments: &[String],
+    options: &HashMap<&str, &str>,
+) -> Result<Vec<(Target, Approved)>, Failure> {
     let mut unconfirmed: Vec<&str> = options
         .get("--confirm")
         .map(|confirmed| confirmed.split(',').collect())
         .unwrap_or_default();
-    let mut book = RuleBook::open(Box::new(MemoryRules::default())).map_err(Failure::Unable)?;
+    let mut approvals = Vec::new();
     for (name, given) in arguments.iter().filter_map(|argument| {
         HIDES
             .iter()
@@ -244,7 +348,8 @@ fn rule_book(arguments: &[String], options: &HashMap<&str, &str>) -> Result<Rule
             .and_then(|name| options.get(name).map(|given| (*name, *given)))
     }) {
         let rule = format!("{}:{given}", name.trim_start_matches("--hide-"));
-        let approved = match RuleBook::propose(target(name, given)?, None) {
+        let target = target(name, given)?;
+        let approved = match RuleBook::propose(target.clone(), None) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) if unconfirmed.contains(&rule.as_str()) => {
                 unconfirmed.retain(|confirmed| *confirmed != rule);
@@ -262,13 +367,13 @@ fn rule_book(arguments: &[String], options: &HashMap<&str, &str>) -> Result<Rule
                 )));
             }
         };
-        book.add(approved).map_err(Failure::Unable)?;
+        approvals.push((target, approved));
     }
     match unconfirmed.first() {
         Some(stray) => Err(Failure::Usage(format!(
             "--confirm {stray} confirms no rule that warns."
         ))),
-        None => Ok(book),
+        None => Ok(approvals),
     }
 }
 
@@ -591,9 +696,7 @@ pub(crate) mod tests {
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || Parts {
-            folders: Err(sniffer_engine::folders::FolderError(
-                "this test keeps no history".to_owned(),
-            )),
+            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(
                 adapters.clone(),
@@ -759,6 +862,30 @@ pub(crate) mod tests {
             "{}",
             outcome.output
         );
+    }
+
+    #[test]
+    fn keeps_each_hide_rule_for_the_next_run() {
+        let root = fresh("kept-rules");
+        let run = |arguments: &[&str]| {
+            run_with(
+                arguments,
+                kept(root.clone(), vec![wi_fi()], vec![datagram([9, 9, 9, 9])]),
+            )
+        };
+        assert_eq!(run(&["lists"]).code, 0);
+        let hiding = ["types", "--for", "1", "--hide-address", "9.9.9.9"];
+        for outcome in [run(&hiding), run(&hiding), run(&["types", "--for", "1"])] {
+            assert_eq!(outcome.code, 0, "{}", outcome.errors);
+            assert!(
+                outcome.output.ends_with(
+                    "1 hidden\n\
+                     9.9.9.9          Unknown (provisional), hidden by rule 1: address 9.9.9.9\n"
+                ),
+                "{}",
+                outcome.output
+            );
+        }
     }
 
     #[test]
