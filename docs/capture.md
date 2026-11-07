@@ -26,3 +26,16 @@ Game relays live in those networks, and dropping them hides the players behind t
 | This PC, with no console    | The adapter Windows uses for the internet  |
 
 Windows keeps idle Wi-Fi Direct adapters with link-local 169.254.x.x addresses, and Sniffer skips those.
+
+## Choosing the adapter yourself
+
+You can pick the adapter yourself, from every adapter Npcap can capture on.
+
+| Choice          | Sniffer captures on                                              |
+| --------------- | ---------------------------------------------------------------- |
+| Automatic       | The adapter found as in the table above, the default             |
+| A named adapter | That adapter, with the same filter, whatever its address or kind |
+
+The list shows each adapter's name, its IPv4 address, and which one Automatic would pick.
+When the chosen adapter goes away, Sniffer pauses as it does for the hotspot, and never falls back to another adapter.
+The command-line program takes the same choice, and lists the adapters it can capture on.

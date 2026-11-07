@@ -333,6 +333,19 @@ impl Capturing {
         true
     }
 
+    fn end(
+        &mut self,
+        number: RunNumber,
+        end: CaptureEnd,
+        listing: Option<Result<Listing, String>>,
+    ) {
+        if self.captured(number, CaptureEvent::Ended(end))
+            && let Some(listing) = listing
+        {
+            self.listed(listing);
+        }
+    }
+
     fn next_run(&mut self, adapter: CaptureAdapter) -> Run {
         self.last_run = self.last_run.saturating_add(1);
         Run {
@@ -360,7 +373,6 @@ pub struct CaptureService {
     mailbox: Mailbox<Self>,
     watch: Option<Box<dyn Send>>,
     open_run: Option<(RunNumber, Cancel)>,
-    settled_failure: Option<RunNumber>,
     subscribers: Vec<Sink<Feed>>,
 }
 
@@ -377,7 +389,6 @@ impl CaptureService {
             mailbox,
             watch: None,
             open_run: None,
-            settled_failure: None,
             subscribers: Vec::new(),
         }
     }
@@ -435,22 +446,11 @@ impl CaptureService {
         let live = self
             .capturing
             .read(|capturing| capturing.live_run().cloned());
-        let phase = self.capturing.read(Capturing::mark).phase;
-        match (live, phase) {
-            (Some(run), _)
-                if self.open_run.as_ref().map(|(number, _)| *number) != Some(run.number) =>
-            {
+        match live {
+            Some(run) if self.open_run.as_ref().map(|(number, _)| *number) != Some(run.number) => {
                 self.open(&run)
             }
-            (_, Phase::Failed(number)) if self.settled_failure != Some(number) => {
-                self.settled_failure = Some(number);
-                let listing = self.listing();
-                listing.is_some_and(|listing| {
-                    self.capturing.update(|capturing| capturing.listed(listing));
-                    true
-                })
-            }
-            _ => false,
+            Some(_) | None => false,
         }
     }
 
@@ -464,9 +464,9 @@ impl CaptureService {
         let Some(reason) = self.system.open(&run.adapter, events).err() else {
             return false;
         };
-        self.capturing.update(|capturing| {
-            capturing.captured(number, CaptureEvent::Ended(CaptureEnd::Failed(reason)));
-        });
+        let listing = self.listing();
+        self.capturing
+            .update(|capturing| capturing.end(number, CaptureEnd::Failed(reason), listing));
         true
     }
 
@@ -513,6 +513,13 @@ impl Service for CaptureService {
                 event: CaptureEvent::Idle,
                 ..
             } => {}
+            Event::Captured {
+                run,
+                event: CaptureEvent::Ended(end),
+            } => {
+                let listing = self.listing();
+                self.apply(|capturing| capturing.end(run, end, listing));
+            }
             Event::Captured { run, event } => {
                 let datagram = match &event {
                     CaptureEvent::Datagram(datagram) => Some(*datagram),
@@ -1085,6 +1092,8 @@ mod tests {
         watches: Vec<Sink<()>>,
         captures: Vec<(CaptureAdapter, Sink<CaptureEvent>)>,
         refusal: Option<String>,
+        reader: Option<View<Capturing>>,
+        read_while_listing: Vec<CaptureState>,
     }
 
     struct Fake(Arc<Mutex<Machine>>);
@@ -1105,6 +1114,13 @@ mod tests {
         fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
             let mut machine = self.machine();
             machine.listings += 1;
+            if let Some(state) = machine
+                .reader
+                .as_ref()
+                .map(|reader| reader.read(|capturing| capturing.state().clone()))
+            {
+                machine.read_while_listing.push(state);
+            }
             machine.adapters.clone().unwrap_or_else(|| Ok(Vec::new()))
         }
 
@@ -1250,6 +1266,29 @@ mod tests {
     }
 
     #[test]
+    fn opens_a_capture_once_however_much_it_delivers() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        assert!(bench.capture(0, datagram(Direction::Received)));
+        assert!(bench.capture(
+            0,
+            CaptureEvent::Statistics(Statistics {
+                received: 1,
+                dropped: 0,
+            })
+        ));
+        assert!(bench.settle(|capturing| matches!(
+            capturing.state(),
+            CaptureState::Capturing {
+                statistics: Some(_),
+                ..
+            }
+        ) && capturing.peers().count() == 1));
+        assert_eq!(bench.with(|machine| machine.captures.len()), 1);
+    }
+
+    #[test]
     fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
@@ -1359,6 +1398,28 @@ mod tests {
         ));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
         assert_eq!(bench.with(|machine| machine.listings), listings + 1);
+    }
+
+    #[test]
+    fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        let reader = bench.handle.view();
+        bench.with(|machine| {
+            machine.adapters = Some(Ok(pc(HOME, IDLE, IDLE)));
+            machine.reader = Some(reader);
+        });
+        assert!(bench.capture(
+            0,
+            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+        ));
+        assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
+        let read = bench.with(|machine| machine.read_while_listing.clone());
+        assert!(
+            matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
+            "{read:?}"
+        );
     }
 
     fn subscribed(bench: &Bench) -> std::sync::mpsc::Receiver<Feed> {

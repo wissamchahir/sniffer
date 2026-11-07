@@ -11,7 +11,7 @@ pub use windows::{AddressWatch, internet_address};
 
 const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
-const DEVICE_PREFIX: &str = "\\Device\\NPF_";
+const DEVICE_PREFIX: &str = "\\DEVICE\\NPF_";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AdapterId(String);
@@ -19,11 +19,8 @@ pub struct AdapterId(String);
 impl AdapterId {
     #[must_use]
     pub fn of(name: &str) -> Self {
-        Self(
-            name.strip_prefix(DEVICE_PREFIX)
-                .unwrap_or(name)
-                .to_uppercase(),
-        )
+        let name = name.to_uppercase();
+        Self(name.strip_prefix(DEVICE_PREFIX).unwrap_or(&name).to_owned())
     }
 }
 
@@ -359,6 +356,10 @@ mod tests {
         );
         assert_eq!(
             AdapterId::of("\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}"),
+            wifi.id()
+        );
+        assert_eq!(
+            AdapterId::of("\\device\\npf_{8eaf1b11-c398-4664-a300-6f4b82485ce5}"),
             wifi.id()
         );
         assert_eq!(Choice::default(), Choice::Automatic);
