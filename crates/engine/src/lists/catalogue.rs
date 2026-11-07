@@ -1,0 +1,764 @@
+use super::formats::{AddressFormat, After};
+use super::json::Part::{Any, Each, Key};
+use crate::http::Conditional;
+
+const CAPTURE_LIMIT: u64 = 5_000_000;
+const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
+
+pub(crate) struct Entry<'list> {
+    pub(crate) key: &'list str,
+    pub(crate) owner: &'list str,
+    pub(crate) kind: Kind<'list>,
+    pub(crate) source: Source<'list>,
+    pub(crate) every: Every,
+    pub(crate) credit: Option<&'list str>,
+}
+
+pub(crate) enum Kind<'list> {
+    Addresses {
+        role: Role,
+        format: AddressFormat<'list>,
+    },
+    Categories,
+    HostingNetworks,
+    Shares,
+    Makers,
+    Special,
+    Countries,
+    Networks,
+    Cities,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Role {
+    GameServer,
+    Vpn,
+    Satellite,
+    Hosting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Download<'list> {
+    pub(crate) address: &'list str,
+    pub(crate) expected: Expected,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Expected {
+    pub(crate) measured: u64,
+    pub(crate) conditional: Conditional,
+}
+
+pub(crate) enum Source<'list> {
+    BuiltIn,
+    Feed(Download<'list>),
+    Page {
+        page: Download<'list>,
+        link: Link<'list>,
+        file: Expected,
+    },
+    Checksummed {
+        file: Download<'list>,
+        checksum: Download<'list>,
+    },
+    Monthly {
+        prefix: &'list str,
+        suffix: &'list str,
+        packed: Expected,
+        unpacked: u64,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Link<'list> {
+    pub(crate) starts: &'list str,
+    pub(crate) ends: &'list str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Every {
+    Days(u64),
+    Month,
+    Never,
+}
+
+impl Entry<'_> {
+    pub(crate) fn is_large(&self) -> bool {
+        let largest = match self.source {
+            Source::BuiltIn => 0,
+            Source::Feed(download) => download.expected.measured,
+            Source::Page { page, file, .. } => page.expected.measured.max(file.measured),
+            Source::Checksummed { file, .. } => file.expected.measured,
+            Source::Monthly { packed, .. } => packed.measured,
+        };
+        largest > CAPTURE_LIMIT
+    }
+}
+
+const DAILY: Every = Every::Days(1);
+const WEEKLY: Every = Every::Days(7);
+const MONTHLY: Every = Every::Days(30);
+use Conditional::{IfChanged, Unconditional};
+use Role::{GameServer, Hosting, Satellite, Vpn};
+
+pub(crate) const CATALOGUE: &[Entry<'static>] = &[
+    Entry {
+        key: "iana",
+        owner: "IANA",
+        kind: Kind::Special,
+        source: Source::Feed(Download {
+            address: "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
+            expected: Expected {
+                measured: 2_445,
+                conditional: Unconditional,
+            },
+        }),
+        every: MONTHLY,
+        credit: None,
+    },
+    Entry {
+        key: "steam",
+        owner: "Valve",
+        kind: Kind::Addresses {
+            role: GameServer,
+            format: AddressFormat::Json {
+                paths: &[&[Key("pops"), Any, Key("relays"), Each, Key("ipv4")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
+            expected: Expected {
+                measured: 28_807,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "nordvpn",
+        owner: "NordVPN",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[&[Each, Key("station")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
+            expected: Expected {
+                measured: 326_310,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "mullvad",
+        owner: "Mullvad",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[&[Each, Key("ipv4_addr_in")], &[Each, Key("ipv4_v2ray")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://api.mullvad.net/www/relays/all/",
+            expected: Expected {
+                measured: 294_007,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "pia",
+        owner: "Private Internet Access",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
+                after: After::Signature,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://serverlist.piaservers.net/vpninfo/servers/v6",
+            expected: Expected {
+                measured: 183_075,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "ivpn",
+        owner: "IVPN",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[
+                    &[Key("wireguard"), Each, Key("hosts"), Each, Key("host")],
+                    &[Key("wireguard"), Each, Key("hosts"), Each, Key("v2ray")],
+                    &[Key("openvpn"), Each, Key("hosts"), Each, Key("host")],
+                ],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://api.ivpn.net/v5/servers.json",
+            expected: Expected {
+                measured: 73_754,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "windscribe",
+        owner: "Windscribe",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Json {
+                paths: &[
+                    &[Key("data"), Each, Key("nodes"), Each, Key("ip")],
+                    &[Key("data"), Each, Key("nodes"), Each, Key("ip2")],
+                    &[Key("data"), Each, Key("nodes"), Each, Key("ip3")],
+                ],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://assets.windscribe.com/serverlist/desktop/1/1",
+            expected: Expected {
+                measured: 233_861,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "google-vpn",
+        owner: "Google",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Geofeed,
+        },
+        source: Source::Feed(Download {
+            address: "https://www.gstatic.com/vpn/geofeed",
+            expected: Expected {
+                measured: 573_332,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "cloudflare-warp",
+        owner: "Cloudflare",
+        kind: Kind::Addresses {
+            role: Vpn,
+            format: AddressFormat::Fixed(&["104.28.0.0/14"]),
+        },
+        source: Source::BuiltIn,
+        every: Every::Never,
+        credit: None,
+    },
+    Entry {
+        key: "aws",
+        owner: "AWS",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Json {
+                paths: &[&[Key("prefixes"), Each, Key("ip_prefix")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://ip-ranges.amazonaws.com/ip-ranges.json",
+            expected: Expected {
+                measured: 2_753_473,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "google-cloud",
+        owner: "Google Cloud",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Json {
+                paths: &[&[Key("prefixes"), Each, Key("ipv4Prefix")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://www.gstatic.com/ipranges/cloud.json",
+            expected: Expected {
+                measured: 117_975,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "azure",
+        owner: "Azure",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Json {
+                paths: &[&[
+                    Key("values"),
+                    Each,
+                    Key("properties"),
+                    Key("addressPrefixes"),
+                    Each,
+                ]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Page {
+            page: Download {
+                address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
+                expected: Expected {
+                    measured: 128_294,
+                    conditional: Unconditional,
+                },
+            },
+            link: Link {
+                starts: "https://download.microsoft.com/",
+                ends: ".json",
+            },
+            file: Expected {
+                measured: 4_570_790,
+                conditional: IfChanged,
+            },
+        },
+        every: WEEKLY,
+        credit: None,
+    },
+    Entry {
+        key: "oracle",
+        owner: "Oracle Cloud",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Json {
+                paths: &[&[Key("regions"), Each, Key("cidrs"), Each, Key("cidr")]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
+            expected: Expected {
+                measured: 236_787,
+                conditional: IfChanged,
+            },
+        }),
+        every: WEEKLY,
+        credit: None,
+    },
+    Entry {
+        key: "digitalocean",
+        owner: "DigitalOcean",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Geofeed,
+        },
+        source: Source::Feed(Download {
+            address: "https://www.digitalocean.com/geo/google.csv",
+            expected: Expected {
+                measured: 53_286,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "linode",
+        owner: "Linode",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Geofeed,
+        },
+        source: Source::Feed(Download {
+            address: "https://geoip.linode.com/",
+            expected: Expected {
+                measured: 192_744,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "vultr",
+        owner: "Vultr",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Geofeed,
+        },
+        source: Source::Feed(Download {
+            address: "https://geofeed.constant.com/",
+            expected: Expected {
+                measured: 21_039,
+                conditional: Unconditional,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "cloudflare",
+        owner: "Cloudflare",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Lines,
+        },
+        source: Source::Feed(Download {
+            address: "https://www.cloudflare.com/ips-v4",
+            expected: Expected {
+                measured: 230,
+                conditional: Unconditional,
+            },
+        }),
+        every: MONTHLY,
+        credit: None,
+    },
+    Entry {
+        key: "fastly",
+        owner: "Fastly",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Json {
+                paths: &[&[Key("addresses"), Each]],
+                after: After::Nothing,
+            },
+        },
+        source: Source::Feed(Download {
+            address: "https://api.fastly.com/public-ip-list",
+            expected: Expected {
+                measured: 451,
+                conditional: Unconditional,
+            },
+        }),
+        every: MONTHLY,
+        credit: None,
+    },
+    Entry {
+        key: "starlink",
+        owner: "Starlink",
+        kind: Kind::Addresses {
+            role: Satellite,
+            format: AddressFormat::Geofeed,
+        },
+        source: Source::Feed(Download {
+            address: "https://geoip.starlinkisp.net/feed.csv",
+            expected: Expected {
+                measured: 160_844,
+                conditional: IfChanged,
+            },
+        }),
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "ipverse",
+        owner: "ipverse",
+        kind: Kind::Categories,
+        source: Source::Feed(Download {
+            address: "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
+            expected: Expected {
+                measured: 70_098_296,
+                conditional: IfChanged,
+            },
+        }),
+        every: WEEKLY,
+        credit: None,
+    },
+    Entry {
+        key: "brianhama",
+        owner: "brianhama",
+        kind: Kind::HostingNetworks,
+        source: Source::Feed(Download {
+            address: "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
+            expected: Expected {
+                measured: 24_159,
+                conditional: IfChanged,
+            },
+        }),
+        every: WEEKLY,
+        credit: Some(BRIANHAMA_LICENSE),
+    },
+    Entry {
+        key: "apnic",
+        owner: "APNIC",
+        kind: Kind::Shares,
+        source: Source::Feed(Download {
+            address: "https://stats.labs.apnic.net/aspop/?f=c",
+            expected: Expected {
+                measured: 3_884_963,
+                conditional: Unconditional,
+            },
+        }),
+        every: WEEKLY,
+        credit: Some(
+            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. Re-use with attribution permitted.",
+        ),
+    },
+    Entry {
+        key: "user-country",
+        owner: "ip-location-db",
+        kind: Kind::Countries,
+        source: Source::Checksummed {
+            file: Download {
+                address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb",
+                expected: Expected {
+                    measured: 2_601_056,
+                    conditional: Unconditional,
+                },
+            },
+            checksum: Download {
+                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country-ipv4.mmdb.sha256",
+                expected: Expected {
+                    measured: 89,
+                    conditional: IfChanged,
+                },
+            },
+        },
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "origin-asn",
+        owner: "ip-location-db",
+        kind: Kind::Networks,
+        source: Source::Checksummed {
+            file: Download {
+                address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn-ipv4.mmdb",
+                expected: Expected {
+                    measured: 7_131_162,
+                    conditional: Unconditional,
+                },
+            },
+            checksum: Download {
+                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn-ipv4.mmdb.sha256",
+                expected: Expected {
+                    measured: 87,
+                    conditional: IfChanged,
+                },
+            },
+        },
+        every: DAILY,
+        credit: None,
+    },
+    Entry {
+        key: "dbip-city-lite",
+        owner: "DB-IP",
+        kind: Kind::Cities,
+        source: Source::Monthly {
+            prefix: "https://download.db-ip.com/free/dbip-city-lite-",
+            suffix: ".mmdb.gz",
+            packed: Expected {
+                measured: 60_125_343,
+                conditional: IfChanged,
+            },
+            unpacked: 126_873_350,
+        },
+        every: Every::Month,
+        credit: Some("IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0."),
+    },
+    Entry {
+        key: "ieee-oui",
+        owner: "IEEE",
+        kind: Kind::Makers,
+        source: Source::Feed(Download {
+            address: "https://standards-oui.ieee.org/oui/oui.csv",
+            expected: Expected {
+                measured: 3_870_579,
+                conditional: IfChanged,
+            },
+        }),
+        every: MONTHLY,
+        credit: None,
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+    use std::net::Ipv4Addr;
+
+    use super::{CATALOGUE, Kind, Source};
+    use crate::cache::FileName;
+    use crate::http::HttpsAddress;
+    use crate::lists::formats::addresses;
+
+    const EXCERPTS: &[(&str, &str, [u8; 4])] = &[
+        (
+            "steam",
+            r#"{"revision":1793736599,"pops":{"ams":{"desc":"Amsterdam (Netherlands)","geo":[4.9,52.37],"relays":[{"ipv4":"155.133.248.36","port_range":[27015,27060]}]}}}"#,
+            [155, 133, 248, 36],
+        ),
+        (
+            "nordvpn",
+            r#"[{"ipv6_station":"","station":"89.35.28.131"}]"#,
+            [89, 35, 28, 131],
+        ),
+        (
+            "mullvad",
+            r#"[{"hostname":"al-tia-wg-001","ipv4_addr_in":"45.142.26.2","ipv6_addr_in":"2a04:27c0:0:e::f001"},{"ipv4_addr_in":"146.70.141.154","ipv4_v2ray":"146.70.141.155"}]"#,
+            [146, 70, 141, 155],
+        ),
+        (
+            "pia",
+            "{\"regions\":[{\"servers\":{\"wg\":[{\"ip\":\"158.173.25.24\",\"cn\":\"newyork434\"}]}}]}\n\nZXdPoNfGmU\n",
+            [158, 173, 25, 24],
+        ),
+        (
+            "ivpn",
+            r#"{"wireguard":[{"hosts":[{"host":"149.22.83.100","local_ip":"172.16.0.1/12","v2ray":"149.22.83.102"}]}],"openvpn":[{"hosts":[{"host":"149.22.83.97"}]}],"config":{"api":{"ips":["198.50.177.220"]}}}"#,
+            [149, 22, 83, 97],
+        ),
+        (
+            "windscribe",
+            r#"{"data":[{"name":"US Central","nodes":[{"ip":"198.44.138.19","ip2":"198.44.138.20","ip3":"198.44.138.21"}]}]}"#,
+            [198, 44, 138, 21],
+        ),
+        (
+            "google-vpn",
+            "# <pre>\n136.23.48.0/25,US,US-NY,New York City,\n# </pre>\n",
+            [136, 23, 48, 1],
+        ),
+        ("cloudflare-warp", "", [104, 31, 255, 255]),
+        (
+            "aws",
+            r#"{"syncToken":"1794052025","prefixes":[{"ip_prefix":"3.5.140.0/22","region":"ap-northeast-2"}],"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
+            [3, 5, 143, 255],
+        ),
+        (
+            "google-cloud",
+            r#"{"prefixes":[{"ipv4Prefix":"34.1.208.0/20","scope":"africa-south1"},{"ipv6Prefix":"2600:1900:8000::/44"}]}"#,
+            [34, 1, 223, 255],
+        ),
+        (
+            "azure",
+            r#"{"values":[{"name":"ActionGroup","properties":{"addressPrefixes":["4.145.74.52/30","2603:1000:4::40/122"]}}]}"#,
+            [4, 145, 74, 53],
+        ),
+        (
+            "oracle",
+            r#"{"regions":[{"region":"mx-monterrey-1","cidrs":[{"cidr":"40.233.0.0/19","tags":["OCI"]}],"ipv6_cidrs":[{"cidr":"2603:c028:8000::/35"}]}]}"#,
+            [40, 233, 31, 255],
+        ),
+        (
+            "digitalocean",
+            "5.101.96.0/21,NL,NL-NH,Amsterdam,1098 XH\n",
+            [5, 101, 103, 255],
+        ),
+        (
+            "linode",
+            "# ip_prefix, alpha2code, region, city, postal_code\n2600:3c00::/32,US,US-TX,Richardson,\n72.14.177.0/24,US,US-TX,Richardson,\n",
+            [72, 14, 177, 9],
+        ),
+        (
+            "vultr",
+            "# Last Updated: 2026-11-06 21:36:17\n43.224.32.0/22,JP,JP-13,Shinagawa-ku,142-0002\n",
+            [43, 224, 35, 255],
+        ),
+        (
+            "cloudflare",
+            "173.245.48.0/20\n103.21.244.0/22",
+            [103, 21, 247, 255],
+        ),
+        (
+            "fastly",
+            r#"{"addresses":["23.235.32.0/20"],"ipv6_addresses":["2a04:4e40::/32"]}"#,
+            [23, 235, 47, 255],
+        ),
+        (
+            "starlink",
+            "9.161.65.0/24,CA,CA-NU,Hope Bay,\n",
+            [9, 161, 65, 9],
+        ),
+    ];
+
+    #[test]
+    fn reads_each_address_list_from_an_excerpt_of_its_real_feed() {
+        for entry in CATALOGUE {
+            let Kind::Addresses { format, .. } = &entry.kind else {
+                continue;
+            };
+            let (_, excerpt, inside) = EXCERPTS
+                .iter()
+                .find(|(key, _, _)| *key == entry.key)
+                .unwrap_or_else(|| panic!("{} has an excerpt", entry.key));
+            let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
+            assert!(blocks.contains(Ipv4Addr::from(*inside)), "{}", entry.key);
+        }
+    }
+
+    #[test]
+    fn names_every_list_by_a_file_name_and_fetches_it_over_https() {
+        let mut keys = HashSet::new();
+        for entry in CATALOGUE {
+            assert!(FileName::new(entry.key).is_some(), "{}", entry.key);
+            assert!(keys.insert(entry.key), "{} twice", entry.key);
+            let addresses = match &entry.source {
+                Source::BuiltIn => vec![],
+                Source::Feed(download) => vec![download.address.to_owned()],
+                Source::Page { page, .. } => vec![page.address.to_owned()],
+                Source::Checksummed { file, checksum } => {
+                    vec![file.address.to_owned(), checksum.address.to_owned()]
+                }
+                Source::Monthly { prefix, suffix, .. } => vec![format!("{prefix}2026-11{suffix}")],
+            };
+            for address in addresses {
+                assert!(HttpsAddress::parse(&address).is_ok(), "{address}");
+            }
+        }
+    }
+
+    #[test]
+    fn waits_for_the_capture_to_stop_only_for_lists_over_five_megabytes() {
+        let large: HashSet<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.is_large())
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(
+            large,
+            HashSet::from(["ipverse", "origin-asn", "dbip-city-lite"])
+        );
+    }
+
+    #[test]
+    fn credits_the_owners_whose_licenses_ask_for_it() {
+        let credited: HashSet<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.credit.is_some())
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(
+            credited,
+            HashSet::from(["brianhama", "apnic", "dbip-city-lite"])
+        );
+        let brianhama = CATALOGUE
+            .iter()
+            .find(|entry| entry.key == "brianhama")
+            .and_then(|entry| entry.credit)
+            .expect("brianhama's notice");
+        assert!(brianhama.starts_with("MIT License\n\nCopyright (c) 2025 Brian Hamachek"));
+    }
+}

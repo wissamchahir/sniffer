@@ -15,7 +15,7 @@ use crate::lookups;
 use crate::session;
 use crate::storage;
 
-const STOPPED: &str = "Sniffer's capture service stopped.";
+pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -305,6 +305,7 @@ pub(crate) mod tests {
                 capture: Box::new(self),
                 folders,
                 lookups: Box::new(Unplugged),
+                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
             }
         }
     }

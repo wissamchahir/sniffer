@@ -1,0 +1,38 @@
+# Hiding peers
+
+How you take noise out of the peer list, such as servers, trackers and other addresses that aren't players.
+
+## What hiding does
+
+Hiding only changes what the list shows.
+Sniffer still captures and counts a hidden peer.
+Sniffer never blocks a peer's traffic, since capture only listens and Sniffer never changes the firewall.
+
+The list says how many peers are hidden, and names the rule that hid each one.
+
+## Hide rules
+
+| Hide by        | Matches                                                | Comes from                  |
+| -------------- | ------------------------------------------------------ | --------------------------- |
+| Address        | One IPv4 address                                       | Captured packets            |
+| Address block  | Every address in a block, such as `203.0.113.0/24`     | You                         |
+| Network        | Every address announced by one AS number               | ip-location-db `origin-asn` |
+| Organization   | Every address RDAP registers to one organization       | RDAP                        |
+| Type           | Every peer of one type, such as Hosting                | [ip-types.md](ip-types.md)  |
+
+When more than one rule matches a peer, the first rule added is the one named.
+Every rule has an optional note saying why, and can be turned off without deleting it.
+An organization rule matches once that peer's RDAP answer arrives, and a type rule once its type is known.
+
+## Game company networks
+
+Sniffer warns before a rule hides a network in the Game server list from [ip-types.md](ip-types.md), such as Rockstar's or Sony's, and before a rule hides the Game server type.
+Game relays live in those networks, and players behind a relay show only as that relay.
+The rule is added only once you confirm it.
+
+## On the command line
+
+`sniffer types --for N` takes `--hide-address`, `--hide-block`, `--hide-network`, `--hide-organization` and `--hide-type`, each once.
+A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`.
+Rules are numbered in the order you give them.
+A rule that warns runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.

@@ -6,11 +6,12 @@ use std::time::SystemTime;
 use windows::Win32::Networking::WinHttp::{
     URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
     WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
-    WINHTTP_OPTION_DECOMPRESSION, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_URL,
-    WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_ETAG, WINHTTP_QUERY_LAST_MODIFIED,
-    WINHTTP_QUERY_RETRY_AFTER, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpCrackUrl, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption,
-    WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_OPTION_DECOMPRESSION,
+    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_URL, WINHTTP_QUERY_CONTENT_LENGTH,
+    WINHTTP_QUERY_ETAG, WINHTTP_QUERY_LAST_MODIFIED, WINHTTP_QUERY_RETRY_AFTER,
+    WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
+    WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
@@ -97,6 +98,8 @@ impl WinHttp {
             )
         })?;
         request.set(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES)?;
+        unsafe { WinHttpSetOption(Some(request.0), WINHTTP_OPTION_CLIENT_CERT_CONTEXT, None) }
+            .map_err(|error| error.to_string())?;
         let headers: Vec<u16> = outgoing
             .headers
             .iter()
@@ -243,6 +246,7 @@ mod tests {
         "https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb";
     const GITHUB_PAGE: &str = "https://github.com/ipverse/as-metadata";
     const STEAM_RELAYS: &str = "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730";
+    const MULLVAD_RELAYS: &str = "https://api.mullvad.net/www/relays/all/";
     const WHILE_CAPTURING: Ceiling = Ceiling(5_000_000);
     const BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP: Ceiling = Ceiling(1_000);
     const WINHTTP_CALLBACK_FLAG_HANDLES: u32 =
@@ -452,6 +456,27 @@ mod tests {
         assert_eq!(incoming.status, 200);
         assert!(incoming.final_address.starts_with("https://"));
         assert_ne!(incoming.final_address, RELEASE);
+    }
+
+    #[test]
+    fn downloads_from_a_server_that_asks_for_a_certificate_it_does_not_need() {
+        let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+        let mut relays = Vec::new();
+        let fetched = http.fetch(
+            &Request {
+                address: &address(MULLVAD_RELAYS),
+                validators: &Validators::default(),
+                conditional: Conditional::Unconditional,
+                ceiling: WHILE_CAPTURING,
+                accept: Accept::Anything,
+            },
+            &mut relays,
+        );
+        assert!(
+            matches!(fetched, Ok(Fetched::Changed { .. })),
+            "{fetched:?}"
+        );
+        assert!(relays.starts_with(b"["));
     }
 
     #[test]

@@ -62,6 +62,15 @@ impl Frame {
     }
 
     pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
+        self.render_shown(now, locate, |_| true)
+    }
+
+    pub(crate) fn render_shown(
+        &self,
+        now: SystemTime,
+        locate: impl Fn(Ipv4Addr) -> Location,
+        is_shown: impl Fn(Ipv4Addr) -> bool,
+    ) -> String {
         let npcap = match self.npcap {
             None => return "Sniffer is checking Npcap.\n".to_owned(),
             Some(Err(problem)) => return format!("{}\n", trouble(problem)),
@@ -125,7 +134,12 @@ impl Frame {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        let rows = self.peers.iter().map(|peer| {
+        let shown: Vec<&Peer> = self
+            .peers
+            .iter()
+            .filter(|peer| is_shown(peer.address))
+            .collect();
+        let rows = shown.iter().map(|peer| {
             let mut cells = row(peer, now, &locate);
             cells.push(session::column(self.sessions.as_ref(), peer.address));
             cells
@@ -139,7 +153,7 @@ impl Frame {
             "Last packet",
             "Session",
         ];
-        if !self.peers.is_empty() {
+        if !shown.is_empty() {
             lines.extend(table(
                 iter::once(header.map(str::to_owned).to_vec()).chain(rows),
             ));

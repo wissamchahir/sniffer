@@ -1,0 +1,821 @@
+use std::net::Ipv4Addr;
+
+use super::catalogue::{CATALOGUE, Entry, Kind, Role};
+use super::index::Category;
+use super::refresh::Index;
+use super::{Lists, Shelved};
+
+const GAME_NETWORKS: [(&str, &[u32]); 6] = [
+    ("Rockstar", &[46_555, 202_021]),
+    ("Sony", &[33_353, 25_562]),
+    ("Valve", &[32_590]),
+    ("Blizzard", &[57_976]),
+    ("Riot", &[6_507]),
+    ("Bungie", &[394_073]),
+];
+const SATELLITE_NETWORKS: [(&str, &[u32]); 8] = [
+    ("Starlink", &[14_593]),
+    ("Viasat", &[7_155]),
+    ("Hughes", &[6_621, 28_613, 265_705, 17_648]),
+    ("Eutelsat", &[29_286, 800]),
+    ("SES", &[12_684, 60_725]),
+    ("Kacific", &[135_409]),
+    ("Yahsat", &[206_283]),
+    ("Hispasat", &[197_991]),
+];
+const HOSTING_SHARE_BELOW: u32 = 100;
+const FLAGGED_HOSTING_SHARE_UP_TO: u32 = 300;
+const MOBILE_PARTS: [&str; 3] = ["mobile", "wireless", "mbb"];
+const MOBILE_DOMAINS: [&str; 4] = [
+    "myvzw.com",
+    "mycingular.net",
+    "threembb.co.uk",
+    "coucou-networks.fr",
+];
+const FIXED_WORDS: [&str; 7] = [
+    "ftth",
+    "dsl",
+    "cable",
+    "hfc",
+    "fixed",
+    "bredband",
+    "broadband",
+];
+const REGISTRY_WORDS: [&str; 6] = ["MOBILE", "H3G", "HI3G", "UMTS", "MBB", "GPRS"];
+const REGISTRY_WHOLE_WORDS: [&str; 3] = ["3G", "4G", "5G"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum IpType {
+    Local,
+    GameServer,
+    Vpn,
+    Satellite,
+    Hosting,
+    Mobile,
+    Isp,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matched<'list> {
+    List(&'list str),
+    Company { name: &'list str, network: u32 },
+    Network { owner: &'list str, network: u32 },
+    HostName,
+    Registration,
+    Nothing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Typing<'list> {
+    pub ip_type: IpType,
+    pub matched: Matched<'list>,
+    pub is_stale: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Classification<'list> {
+    Known(Typing<'list>),
+    Provisional(Typing<'list>),
+}
+
+impl<'list> Classification<'list> {
+    #[must_use]
+    pub fn typing(&self) -> Typing<'list> {
+        match self {
+            Self::Known(typing) | Self::Provisional(typing) => *typing,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer<T> {
+    Waiting,
+    Offline,
+    Failed,
+    Nothing,
+    Found(T),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Registered {
+    pub name: Option<String>,
+    pub remarks: Vec<String>,
+    pub organization: Option<String>,
+}
+
+pub trait Lookups {
+    fn host_name(&self, address: Ipv4Addr) -> Answer<&str>;
+
+    fn registered(&self, address: Ipv4Addr) -> Answer<&Registered>;
+}
+
+impl Lists {
+    #[must_use]
+    pub fn classify(&self, address: Ipv4Addr, lookups: &dyn Lookups) -> Classification<'static> {
+        self.classify_on(address, self.network(address), lookups)
+    }
+
+    pub(crate) fn network(&self, address: Ipv4Addr) -> Option<u32> {
+        self.globals
+            .atlas
+            .locate(address)
+            .network
+            .map(|network| network.number)
+    }
+
+    pub(crate) fn classify_on(
+        &self,
+        address: Ipv4Addr,
+        network: Option<u32>,
+        lookups: &dyn Lookups,
+    ) -> Classification<'static> {
+        let listed = |role| self.listed(address, role);
+        let company = |companies, ip_type| self.company(network, companies, ip_type);
+        let settled = self
+            .local(address)
+            .or_else(|| listed(Role::GameServer))
+            .or_else(|| company(&GAME_NETWORKS, IpType::GameServer))
+            .or_else(|| listed(Role::Vpn))
+            .or_else(|| listed(Role::Satellite))
+            .or_else(|| company(&SATELLITE_NETWORKS, IpType::Satellite))
+            .or_else(|| listed(Role::Hosting));
+        if let Some(typing) = settled {
+            return Classification::Known(typing);
+        }
+        let host_name = lookups.host_name(address);
+        let is_named_fixed = reading(host_name, names_a_fixed_line);
+        let is_named_mobile = reading(host_name, names_a_mobile_line);
+        let is_registered_mobile = reading(lookups.registered(address), |registered| {
+            registered
+                .name
+                .iter()
+                .chain(&registered.remarks)
+                .any(|text| registers_a_mobile_network(text))
+        });
+        let otherwise = network
+            .and_then(|network| self.registered(network))
+            .unwrap_or(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            });
+        let is_mobile = either(is_named_mobile, is_registered_mobile);
+        let mobile = Typing {
+            ip_type: IpType::Mobile,
+            matched: if is_named_mobile == Some(true) {
+                Matched::HostName
+            } else {
+                Matched::Registration
+            },
+            is_stale: false,
+        };
+        match both(is_named_fixed.map(|is_fixed| !is_fixed), is_mobile) {
+            Some(true) => Classification::Known(mobile),
+            Some(false) => Classification::Known(otherwise),
+            None if is_mobile == Some(true) => Classification::Provisional(mobile),
+            None => Classification::Provisional(otherwise),
+        }
+    }
+
+    fn held(&self, is_wanted: impl Fn(&Kind<'_>) -> bool) -> Option<(&Entry<'static>, &Shelved)> {
+        CATALOGUE
+            .iter()
+            .zip(&self.shelved)
+            .find(|(entry, _)| is_wanted(&entry.kind))
+    }
+
+    fn local(&self, address: Ipv4Addr) -> Option<Typing<'static>> {
+        (!self.globals.registry.is_public(address)).then(|| {
+            let held = self.held(|kind| matches!(kind, Kind::Special));
+            Typing {
+                ip_type: IpType::Local,
+                matched: Matched::List(held.map_or("IANA", |(entry, _)| entry.owner)),
+                is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale),
+            }
+        })
+    }
+
+    fn listed(&self, address: Ipv4Addr, wanted: Role) -> Option<Typing<'static>> {
+        CATALOGUE
+            .iter()
+            .zip(&self.shelved)
+            .find_map(
+                |(entry, shelved)| match (&entry.kind, shelved.index.as_deref()) {
+                    (Kind::Addresses { role, .. }, Some(Index::Blocks(blocks)))
+                        if *role == wanted && blocks.contains(address) =>
+                    {
+                        Some(Typing {
+                            ip_type: ip_type(wanted),
+                            matched: Matched::List(entry.owner),
+                            is_stale: shelved.is_stale,
+                        })
+                    }
+                    _ => None,
+                },
+            )
+    }
+
+    fn company<'list>(
+        &self,
+        network: Option<u32>,
+        companies: &[(&'list str, &[u32])],
+        ip_type: IpType,
+    ) -> Option<Typing<'list>> {
+        let network = network?;
+        let (name, _) = companies
+            .iter()
+            .find(|(_, networks)| networks.contains(&network))?;
+        Some(Typing {
+            ip_type,
+            matched: Matched::Company { name, network },
+            is_stale: self
+                .held(|kind| matches!(kind, Kind::Networks))
+                .is_some_and(|(_, shelved)| shelved.is_stale),
+        })
+    }
+
+    fn registered(&self, network: u32) -> Option<Typing<'static>> {
+        let category = self.found(|index| match index {
+            Index::Categories(categories) => categories.of(network),
+            _ => None,
+        });
+        let share = self.found(|index| match index {
+            Index::Shares(shares) => Some(shares.highest(network)),
+            _ => None,
+        });
+        let is_flagged = self
+            .found(|index| {
+                matches!(index, Index::Networks(networks) if networks.has(network)).then_some(())
+            })
+            .is_some();
+        let is_stale = CATALOGUE.iter().zip(&self.shelved).any(|(entry, shelved)| {
+            shelved.is_stale
+                && matches!(
+                    entry.kind,
+                    Kind::Networks | Kind::Categories | Kind::Shares | Kind::HostingNetworks
+                )
+        });
+        let typing = |ip_type, entry: &Entry<'static>| Typing {
+            ip_type,
+            matched: Matched::Network {
+                owner: entry.owner,
+                network,
+            },
+            is_stale,
+        };
+        match (category, share) {
+            (Some((Category::Hosting, entry, _)), Some((highest, ..)))
+                if highest.unwrap_or(0) < HOSTING_SHARE_BELOW
+                    || (is_flagged && highest.unwrap_or(0) <= FLAGGED_HOSTING_SHARE_UP_TO) =>
+            {
+                Some(typing(IpType::Hosting, entry))
+            }
+            (_, Some((Some(_), entry, _))) | (Some((Category::Isp, entry, _)), _) => {
+                Some(typing(IpType::Isp, entry))
+            }
+            _ => None,
+        }
+    }
+}
+
+pub(crate) fn game_networks() -> impl Iterator<Item = (String, u32)> {
+    GAME_NETWORKS.iter().flat_map(|(name, networks)| {
+        networks
+            .iter()
+            .map(move |network| ((*name).to_owned(), *network))
+    })
+}
+
+fn ip_type(role: Role) -> IpType {
+    match role {
+        Role::GameServer => IpType::GameServer,
+        Role::Vpn => IpType::Vpn,
+        Role::Satellite => IpType::Satellite,
+        Role::Hosting => IpType::Hosting,
+    }
+}
+
+fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Option<bool> {
+    match answer {
+        Answer::Waiting | Answer::Offline => None,
+        Answer::Failed | Answer::Nothing => Some(false),
+        Answer::Found(found) => Some(says(found)),
+    }
+}
+
+fn either(left: Option<bool>, right: Option<bool>) -> Option<bool> {
+    match (left, right) {
+        (Some(true), _) | (_, Some(true)) => Some(true),
+        (Some(false), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
+fn both(left: Option<bool>, right: Option<bool>) -> Option<bool> {
+    either(left.map(|is_true| !is_true), right.map(|is_true| !is_true)).map(|is_true| !is_true)
+}
+
+fn names_a_fixed_line(host_name: &str) -> bool {
+    let host_name = host_name.to_ascii_lowercase();
+    FIXED_WORDS.iter().any(|word| host_name.contains(word))
+}
+
+fn names_a_mobile_line(host_name: &str) -> bool {
+    let host_name = host_name.to_ascii_lowercase();
+    let host_name = host_name.trim_end_matches('.');
+    let has_a_mobile_part = host_name
+        .split(|character: char| matches!(character, '.' | '-' | '_') || character.is_ascii_digit())
+        .any(|part| MOBILE_PARTS.contains(&part));
+    let is_in_a_mobile_domain = MOBILE_DOMAINS.iter().any(|domain| {
+        host_name == *domain
+            || host_name
+                .strip_suffix(domain)
+                .is_some_and(|rest| rest.ends_with('.'))
+    });
+    has_a_mobile_part || is_in_a_mobile_domain
+}
+
+fn registers_a_mobile_network(text: &str) -> bool {
+    let text = text.to_ascii_uppercase();
+    REGISTRY_WORDS.iter().any(|word| text.contains(word))
+        || text
+            .split(|character: char| !character.is_ascii_alphanumeric())
+            .any(|word| REGISTRY_WHOLE_WORDS.contains(&word))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::ops::Deref;
+    use std::sync::Arc;
+
+    use super::{
+        Answer, Classification, IpType, Lookups, Matched, Registered, Typing, names_a_fixed_line,
+        names_a_mobile_line, registers_a_mobile_network,
+    };
+    use crate::lists::catalogue::CATALOGUE;
+    use crate::lists::index::{self, Blocks, Categories, Category, Networks, Shares};
+    use crate::lists::refresh::Index;
+    use crate::lists::{Globals, Lists, Shelved};
+    use crate::location::{Atlas, Database, Layout};
+    use crate::special::Registry;
+
+    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
+    const SOME_HOSTING: u32 = 3_000;
+    const HOSTING_UNDER_THE_CAP: u32 = 3_001;
+    const HOSTING_AT_THE_CAP: u32 = 3_002;
+    const FLAGGED_AT_ITS_CAP: u32 = 3_003;
+    const ISP_UNKNOWN_TO_APNIC: u32 = 3_004;
+    const FLAGGED_ONLY: u32 = 3_005;
+    const FLAGGED_OVER_ITS_CAP: u32 = 3_006;
+    const COUNTED_BY_APNIC: u32 = 3_007;
+
+    struct Heard {
+        host_name: Answer<String>,
+        registered: Answer<Box<Registered>>,
+    }
+
+    impl Lookups for Heard {
+        fn host_name(&self, _address: Ipv4Addr) -> Answer<&str> {
+            lent(&self.host_name)
+        }
+
+        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+            lent(&self.registered)
+        }
+    }
+
+    fn lent<Held: Deref>(answer: &Answer<Held>) -> Answer<&Held::Target> {
+        match answer {
+            Answer::Waiting => Answer::Waiting,
+            Answer::Offline => Answer::Offline,
+            Answer::Failed => Answer::Failed,
+            Answer::Nothing => Answer::Nothing,
+            Answer::Found(found) => Answer::Found(found),
+        }
+    }
+
+    const SILENT: Heard = Heard {
+        host_name: Answer::Nothing,
+        registered: Answer::Nothing,
+    };
+
+    fn blocks(texts: &[&str]) -> Index {
+        Index::Blocks(Blocks::new(
+            texts.iter().filter_map(|text| index::range(text)).collect(),
+        ))
+    }
+
+    fn shelves(mut held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
+        Lists {
+            shelved: CATALOGUE
+                .iter()
+                .map(|entry| Shelved {
+                    index: held
+                        .iter()
+                        .position(|(key, _)| *key == entry.key)
+                        .map(|position| Arc::new(held.swap_remove(position).1)),
+                    is_stale: stale.contains(&entry.key),
+                    ..Shelved::default()
+                })
+                .collect(),
+            ..Lists::default()
+        }
+    }
+
+    fn world(stale: &[&str]) -> Lists {
+        shelves(
+            vec![
+                ("steam", blocks(&["8.8.8.0/24"])),
+                (
+                    "nordvpn",
+                    blocks(&["8.8.8.0/24", "9.9.9.0/24", "5.5.5.0/24"]),
+                ),
+                ("starlink", blocks(&["4.4.4.0/24"])),
+                (
+                    "aws",
+                    blocks(&["9.9.9.0/24", "4.4.4.0/24", "6.6.6.0/24", "5.5.5.0/24"]),
+                ),
+                (
+                    "ipverse",
+                    Index::Categories(Categories::new(vec![
+                        (SOME_HOSTING, Category::Hosting),
+                        (HOSTING_UNDER_THE_CAP, Category::Hosting),
+                        (HOSTING_AT_THE_CAP, Category::Hosting),
+                        (FLAGGED_AT_ITS_CAP, Category::Hosting),
+                        (FLAGGED_OVER_ITS_CAP, Category::Hosting),
+                        (ISP_UNKNOWN_TO_APNIC, Category::Isp),
+                    ])),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(Shares::new(vec![
+                        (HOSTING_UNDER_THE_CAP, 99),
+                        (HOSTING_AT_THE_CAP, 100),
+                        (FLAGGED_AT_ITS_CAP, 300),
+                        (FLAGGED_OVER_ITS_CAP, 301),
+                        (COUNTED_BY_APNIC, 5),
+                    ])),
+                ),
+                (
+                    "brianhama",
+                    Index::Networks(Networks::new(vec![
+                        FLAGGED_AT_ITS_CAP,
+                        FLAGGED_OVER_ITS_CAP,
+                        FLAGGED_ONLY,
+                    ])),
+                ),
+            ],
+            stale,
+        )
+    }
+
+    fn known(ip_type: IpType, matched: Matched<'static>) -> Classification<'static> {
+        Classification::Known(Typing {
+            ip_type,
+            matched,
+            is_stale: false,
+        })
+    }
+
+    fn by(owner: &str, network: u32) -> Matched<'_> {
+        Matched::Network { owner, network }
+    }
+
+    #[test]
+    fn keeps_the_first_row_that_matches_and_names_whose_list_it_was() {
+        let lists = world(&[]);
+        let rockstar = Matched::Company {
+            name: "Rockstar",
+            network: 46_555,
+        };
+        let starlink = Matched::Company {
+            name: "Starlink",
+            network: 14_593,
+        };
+        for (address, network, expected) in [
+            (
+                [192, 168, 1, 1],
+                None,
+                known(IpType::Local, Matched::List("IANA")),
+            ),
+            (
+                [8, 8, 8, 8],
+                None,
+                known(IpType::GameServer, Matched::List("Valve")),
+            ),
+            (
+                [5, 5, 5, 5],
+                Some(46_555),
+                known(IpType::GameServer, rockstar),
+            ),
+            (
+                [9, 9, 9, 9],
+                None,
+                known(IpType::Vpn, Matched::List("NordVPN")),
+            ),
+            (
+                [9, 9, 9, 9],
+                Some(14_593),
+                known(IpType::Vpn, Matched::List("NordVPN")),
+            ),
+            (
+                [4, 4, 4, 4],
+                None,
+                known(IpType::Satellite, Matched::List("Starlink")),
+            ),
+            (
+                [6, 6, 6, 6],
+                Some(14_593),
+                known(IpType::Satellite, starlink),
+            ),
+            (
+                [6, 6, 6, 6],
+                None,
+                known(IpType::Hosting, Matched::List("AWS")),
+            ),
+            (
+                [7, 7, 7, 7],
+                Some(SOME_HOSTING),
+                known(IpType::Hosting, by("ipverse", SOME_HOSTING)),
+            ),
+            ([7, 7, 7, 7], None, known(IpType::Unknown, Matched::Nothing)),
+        ] {
+            assert_eq!(
+                lists.classify_on(Ipv4Addr::from(address), network, &SILENT),
+                expected,
+                "{address:?} on {network:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn caps_registered_hosting_by_its_share_of_a_country_users() {
+        let lists = world(&[]);
+        for (network, expected) in [
+            (
+                HOSTING_UNDER_THE_CAP,
+                known(IpType::Hosting, by("ipverse", HOSTING_UNDER_THE_CAP)),
+            ),
+            (
+                HOSTING_AT_THE_CAP,
+                known(IpType::Isp, by("APNIC", HOSTING_AT_THE_CAP)),
+            ),
+            (
+                FLAGGED_AT_ITS_CAP,
+                known(IpType::Hosting, by("ipverse", FLAGGED_AT_ITS_CAP)),
+            ),
+            (
+                FLAGGED_OVER_ITS_CAP,
+                known(IpType::Isp, by("APNIC", FLAGGED_OVER_ITS_CAP)),
+            ),
+            (
+                ISP_UNKNOWN_TO_APNIC,
+                known(IpType::Isp, by("ipverse", ISP_UNKNOWN_TO_APNIC)),
+            ),
+            (
+                COUNTED_BY_APNIC,
+                known(IpType::Isp, by("APNIC", COUNTED_BY_APNIC)),
+            ),
+            (FLAGGED_ONLY, known(IpType::Unknown, Matched::Nothing)),
+        ] {
+            assert_eq!(
+                lists.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT),
+                expected,
+                "{network}"
+            );
+        }
+        let without_apnic = shelves(
+            vec![(
+                "ipverse",
+                Index::Categories(Categories::new(vec![(SOME_HOSTING, Category::Hosting)])),
+            )],
+            &[],
+        );
+        assert_eq!(
+            without_apnic.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), &SILENT),
+            known(IpType::Unknown, Matched::Nothing)
+        );
+    }
+
+    #[test]
+    fn reads_mobile_from_the_answers_and_waits_for_them() {
+        let lists = world(&[]);
+        let mobile_pool = Registered {
+            name: None,
+            remarks: vec!["Mobile pool".to_owned()],
+            organization: None,
+        };
+        let hosting = Typing {
+            ip_type: IpType::Hosting,
+            matched: by("ipverse", SOME_HOSTING),
+            is_stale: false,
+        };
+        let named = Typing {
+            ip_type: IpType::Mobile,
+            matched: Matched::HostName,
+            is_stale: false,
+        };
+        let registered = Typing {
+            matched: Matched::Registration,
+            ..named
+        };
+        for (host_name, answer, expected) in [
+            (
+                Answer::Found("109.56.0.1.mobile.3.dk".to_owned()),
+                Answer::Nothing,
+                Classification::Known(named),
+            ),
+            (
+                Answer::Found("abts-north-dynamic-78.145.186.223.airtelbroadband.in".to_owned()),
+                Answer::Found(Box::new(mobile_pool.clone())),
+                Classification::Known(hosting),
+            ),
+            (
+                Answer::Nothing,
+                Answer::Found(Box::new(Registered {
+                    name: Some("H3GUK".to_owned()),
+                    ..Registered::default()
+                })),
+                Classification::Known(registered),
+            ),
+            (
+                Answer::Failed,
+                Answer::Failed,
+                Classification::Known(hosting),
+            ),
+            (
+                Answer::Waiting,
+                Answer::Nothing,
+                Classification::Provisional(hosting),
+            ),
+            (
+                Answer::Found("x.example.net".to_owned()),
+                Answer::Offline,
+                Classification::Provisional(hosting),
+            ),
+            (
+                Answer::Waiting,
+                Answer::Found(Box::new(mobile_pool.clone())),
+                Classification::Provisional(registered),
+            ),
+        ] {
+            let heard = Heard {
+                host_name,
+                registered: answer,
+            };
+            assert_eq!(
+                lists.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), &heard),
+                expected
+            );
+        }
+        assert_eq!(
+            lists.classify_on(
+                Ipv4Addr::new(6, 6, 6, 6),
+                None,
+                &Heard {
+                    host_name: Answer::Found("109.56.0.1.mobile.3.dk".to_owned()),
+                    registered: Answer::Nothing,
+                }
+            ),
+            known(IpType::Hosting, Matched::List("AWS"))
+        );
+        assert_eq!(Classification::Provisional(hosting).typing(), hosting);
+    }
+
+    #[test]
+    fn marks_a_registered_network_stale_when_any_list_it_relied_on_is() {
+        for stale in ["origin-asn", "ipverse", "apnic", "brianhama"] {
+            let lists = world(&[stale]);
+            for network in [FLAGGED_AT_ITS_CAP, COUNTED_BY_APNIC] {
+                assert!(
+                    lists
+                        .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT)
+                        .typing()
+                        .is_stale,
+                    "{stale} {network}"
+                );
+            }
+        }
+        assert!(
+            !world(&["aws"])
+                .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(FLAGGED_AT_ITS_CAP), &SILENT)
+                .typing()
+                .is_stale
+        );
+    }
+
+    #[test]
+    fn marks_a_match_from_a_stale_list() {
+        let lists = world(&["aws", "origin-asn", "ipverse", "iana"]);
+        for (address, network) in [
+            ([6, 6, 6, 6], None),
+            ([5, 5, 5, 5], Some(46_555)),
+            ([7, 7, 7, 7], Some(SOME_HOSTING)),
+            ([10, 0, 0, 1], None),
+        ] {
+            assert!(
+                lists
+                    .classify_on(Ipv4Addr::from(address), network, &SILENT)
+                    .typing()
+                    .is_stale,
+                "{address:?}"
+            );
+        }
+        assert!(
+            !lists
+                .classify_on(Ipv4Addr::new(9, 9, 9, 9), None, &SILENT)
+                .typing()
+                .is_stale
+        );
+        assert_eq!(
+            Lists::default().classify_on(Ipv4Addr::new(10, 0, 0, 1), None, &SILENT),
+            known(IpType::Local, Matched::List("IANA"))
+        );
+    }
+
+    #[test]
+    fn finds_the_network_of_an_address_in_the_atlas() {
+        let atlas = Atlas::built_in();
+        let database =
+            Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
+        atlas.install(Layout::Networks, Arc::new(database));
+        let mut lists = shelves(
+            vec![(
+                "ipverse",
+                Index::Categories(Categories::new(vec![(64_500, Category::Isp)])),
+            )],
+            &[],
+        );
+        lists.globals = Globals {
+            atlas: Box::leak(Box::new(atlas)),
+            registry: Box::leak(Box::new(Registry::built_in())),
+        };
+        assert_eq!(
+            lists.classify(Ipv4Addr::new(1, 2, 3, 4), &SILENT),
+            known(IpType::Isp, by("ipverse", 64_500))
+        );
+    }
+
+    #[test]
+    fn reads_mobile_names_from_the_measured_carriers() {
+        for name in [
+            "92.40.0.2.threembb.co.uk",
+            "1.sub-72-104-245.myvzw.com",
+            "mobile-166-187-132-001.mycingular.net",
+            "178.115.10.216.wireless.dyn.drei.com",
+            "109.56.0.1.mobile.3.dk",
+            "109.56.0.2.mobile.3.dk",
+            "x.coucou-networks.fr.",
+            "a-mbb-b.example.net",
+        ] {
+            assert!(names_a_mobile_line(name), "{name}");
+        }
+        for name in [
+            "95-209-113-12.bredband.example.se",
+            "abts-north-dynamic-246.32.79.171.airtelbroadband.in",
+            "automobile.example.com",
+            "notmyvzw.com",
+            "myvzw.com.example.net",
+        ] {
+            assert!(!names_a_mobile_line(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn reads_fixed_lines_from_the_measured_carriers() {
+        for name in [
+            "static-176-165-124-120.ftth.abo.bbox.fr",
+            "95-209-113-12.bredband.example.se",
+            "86-93-76-224.FIXED.kpn.net",
+            "abts-north-dynamic-246.32.79.171.airtelbroadband.in",
+            "c-1-2-3-4.hsd1.cable.example.net",
+        ] {
+            assert!(names_a_fixed_line(name), "{name}");
+        }
+        assert!(!names_a_fixed_line("109.56.0.1.mobile.3.dk"));
+    }
+
+    #[test]
+    fn reads_mobile_registrations_from_the_measured_carriers() {
+        for text in [
+            "H3GUK Mobile Broadband Service",
+            "FR-FREEMOBILE-20230404",
+            "MF-MOSCOW-MBB-FIXEDIP GPRS pool for APN",
+            "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
+            "pool 5g",
+        ] {
+            assert!(registers_a_mobile_network(text), "{text}");
+        }
+        for text in [
+            "UK-TM-20091118",
+            "RELIANCEJIO-IN",
+            "CORE2",
+            "AS34G4",
+            "4GB storage",
+        ] {
+            assert!(!registers_a_mobile_network(text), "{text}");
+        }
+    }
+}

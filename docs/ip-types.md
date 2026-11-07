@@ -1,0 +1,109 @@
+# IP types
+
+Sniffer checks each peer from the top of the table down and keeps the first type that matches.
+Next to the type, it names whose list matched, like NordVPN, AWS or Starlink.
+The type is marked stale when a list it relied on is stale.
+The lists behind each type are in [ip-data.md](ip-data.md).
+
+| Order | Type        | Means                                                        |
+| ----- | ----------- | ------------------------------------------------------------ |
+| 1     | Local       | A private or reserved address                                |
+| 2     | Game server | A game company's server or relay                             |
+| 3     | VPN         | A VPN company's server                                       |
+| 4     | Satellite   | A satellite internet connection                              |
+| 5     | Hosting     | A cloud or hosting company's server, from its published list |
+| 6     | Mobile      | A phone or router on a mobile carrier                        |
+| 7     | Hosting     | A network registered to a hosting company                    |
+| 8     | ISP         | A home or office internet connection                         |
+| 9     | Unknown     | None of the above                                            |
+
+Game server and Satellite come before Hosting, because several game and satellite networks are also listed as hosting.
+Mobile comes before registered hosting networks, because those lists wrongly count some mobile carriers as hosting.
+
+## Rules
+
+### Local
+
+The address is in an IANA special-purpose range that isn't globally reachable.
+
+### Game server
+
+The address is on Valve's Steam relay list, or its network is one of these.
+
+| Company  | Networks           |
+| -------- | ------------------ |
+| Rockstar | AS46555, AS202021  |
+| Sony     | AS33353, AS25562   |
+| Valve    | AS32590            |
+| Blizzard | AS57976            |
+| Riot     | AS6507             |
+| Bungie   | AS394073           |
+
+Activision, Epic, Nintendo, EA, Bandai Namco and Behaviour stay off the list until a capture shows game traffic from their networks.
+Ubisoft, Xbox, Capcom, FromSoftware, Psyonix and Innersloth have no network of their own, so their servers show as Hosting.
+
+### VPN
+
+The address is on a VPN company's list.
+
+### Satellite
+
+The address is in Starlink's feed, or its network is one of these.
+
+| Company   | Networks                            |
+| --------- | ----------------------------------- |
+| Starlink  | AS14593                             |
+| Viasat    | AS7155                              |
+| Hughes    | AS6621, AS28613, AS265705, AS17648  |
+| Eutelsat  | AS29286, AS800                      |
+| SES       | AS12684, AS60725                    |
+| Kacific   | AS135409                            |
+| Yahsat    | AS206283                            |
+| Hispasat  | AS197991                            |
+
+Sniffer never matches satellite networks by name, because unrelated networks also carry names like Starlink or EchoStar.
+
+### Hosting, from published lists
+
+The address is on a cloud or hosting company's own list, like AWS or Azure.
+
+### Mobile
+
+The peer's reverse DNS name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
+Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
+Either way, a reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
+Until a peer's reverse DNS and RDAP answers arrive, its type is provisional, and it shows what the answers so far point to.
+
+### Hosting, from registered networks
+
+ipverse lists the network as `hosting`, and it serves under 1% of any country's internet users in APNIC's counts.
+A network brianhama's list also counts as hosting may serve up to 3%.
+The cap keeps out home and mobile carriers that ipverse lists as hosting by mistake.
+Until APNIC's counts are downloaded, no network counts as hosting this way.
+
+### ISP
+
+APNIC counts users on the network in any country, or APNIC doesn't list it and ipverse calls it `isp`.
+
+### Unknown
+
+Anything else, like a government or business network.
+
+## Limits
+
+| Peer                                                                          | Shows as  | Why                                                |
+| ----------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
+| A phone on a carrier that hides it, like T-Mobile US, EE, Jio, TIM or MegaFon | ISP       | The carrier's records do not say mobile            |
+| A VPN with no public server list, like ExpressVPN, Proton or IPVanish         | Hosting   | Its servers sit on cloud and hosting networks      |
+| A VPN that runs through home connections, like Mysterium                      | ISP       | Its exits are real home connections                |
+| An Xbox service                                                               | Hosting   | Xbox services run on Azure                         |
+| A plane or ship on Viasat or Eutelsat                                         | Satellite | Those networks also carry aviation and sea traffic |
+
+A mobile address on a console means a phone hotspot or a 4G or 5G router, and Sniffer cannot tell which.
+
+## Measured so far
+
+The reverse DNS rules were checked on 775 addresses from 31 carriers, and named no fixed line as mobile.
+The RDAP rules also call some fixed lines mobile, like a Spanish cable network whose remarks mention mobile and Wi-Fi.
+The 1% and 3% caps were checked on 17 known networks.
+Both get checked again on real captures before Sniffer relies on them.

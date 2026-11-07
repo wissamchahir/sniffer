@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
 use crate::folders::{FolderError, Folders};
+use crate::lists::{Lists, ListsService, ListsSystem};
 use crate::lookups::{self, LookupService, LookupSystem, Lookups};
 use crate::service::Sink;
 use crate::service::{Changes, Handle, StartError, start};
@@ -10,6 +13,7 @@ pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
     pub folders: Result<Folders, FolderError>,
     pub lookups: Box<dyn LookupSystem>,
+    pub lists: Arc<dyn ListsSystem>,
 }
 
 #[cfg(windows)]
@@ -20,6 +24,7 @@ impl Parts {
             capture: Box::new(crate::capturing::WindowsCapture),
             folders: Folders::locate(),
             lookups: Box::new(lookups::WindowsLookups),
+            lists: Arc::new(crate::lists::WindowsLists),
         }
     }
 }
@@ -31,6 +36,7 @@ pub struct Sniffer {
     flush: Option<Sink<Event>>,
     pub session: Option<Handle<SessionService>>,
     pub lookups: Handle<LookupService>,
+    pub lists: Handle<ListsService>,
 }
 
 impl Sniffer {
@@ -39,6 +45,7 @@ impl Sniffer {
             capture: capture_system,
             folders,
             lookups: lookup_system,
+            lists: lists_system,
         } = parts;
         let changes = Changes::default();
         let capture = start(
@@ -73,13 +80,31 @@ impl Sniffer {
                         LookupService::new(publisher, lookup_system, mailbox)
                     },
                 )
-                .map(|lookup_service| Self {
-                    changes,
-                    capture,
-                    storage,
-                    flush,
-                    session: None,
-                    lookups: lookup_service,
+                .and_then(|lookup_service| {
+                    let commands = capture.commands();
+                    start(
+                        Lists::default(),
+                        &changes.doorbell(),
+                        move |publisher, mailbox| {
+                            ListsService::new(
+                                publisher,
+                                lists_system,
+                                mailbox,
+                                Box::new(move |feed| {
+                                    commands.send(Command::Subscribe(feed));
+                                }),
+                            )
+                        },
+                    )
+                    .map(|lists| Self {
+                        changes,
+                        capture,
+                        storage,
+                        flush,
+                        session: None,
+                        lookups: lookup_service,
+                        lists,
+                    })
                 })
             })
         })
@@ -110,6 +135,7 @@ impl Sniffer {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     use super::{Parts, Sniffer};
@@ -119,6 +145,8 @@ mod tests {
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
     use crate::datagram::{Datagram, Direction};
     use crate::folders::FolderError;
+    use crate::lists::Lists;
+    use crate::lists::tests::Pc;
     use crate::lookups::{Lookup, Unplugged};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
@@ -183,11 +211,14 @@ mod tests {
     }
 
     #[test]
-    fn starts_the_capture_and_lookups_services_on_the_shared_doorbell() {
+    fn starts_every_service_on_the_shared_doorbell() {
+        let mut pc = Pc::new("sniffer");
+        pc.can_exchange = false;
         let sniffer = Sniffer::assemble(Parts {
             capture: Box::new(OnePc),
             folders: Err(FolderError("no folders in this test".to_owned())),
             lookups: Box::new(Unplugged),
+            lists: Arc::new(pc),
         })
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
@@ -203,5 +234,8 @@ mod tests {
                     .is_some_and(|answers| answers.hostname == Lookup::Offline)
             })
         }));
+        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+            .lists
+            .read(Lists::is_idle)));
     }
 }
