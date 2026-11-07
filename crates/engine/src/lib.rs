@@ -11,6 +11,7 @@ pub mod capturing;
 pub mod connectivity;
 pub mod datagram;
 pub mod folders;
+pub mod http;
 pub mod location;
 mod notification;
 pub mod npcap;

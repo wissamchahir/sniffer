@@ -70,8 +70,13 @@ fn start_on(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
+    use std::ffi::{CStr, c_char, c_void};
+    use std::fs::File;
     use std::net::{Ipv4Addr, UdpSocket};
+    use std::os::windows::io::IntoRawHandle;
+    use std::path::Path;
+    use std::ptr::NonNull;
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
@@ -79,6 +84,28 @@ mod tests {
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, STATISTICS_INTERVAL};
+
+    const ERROR_BUFFER_BYTES: usize = 256;
+
+    unsafe extern "C" {
+        fn pcap_hopen_offline(handle: isize, error: *mut c_char) -> *mut c_void;
+    }
+
+    pub(in crate::capture) fn open_recording(path: &Path) -> pcap::Capture<pcap::Offline> {
+        let handle = File::open(path)
+            .expect("the recording opens")
+            .into_raw_handle();
+        let mut error = [0_u8; ERROR_BUFFER_BYTES];
+        let capture =
+            unsafe { pcap_hopen_offline(handle.addr().cast_signed(), error.as_mut_ptr().cast()) };
+        let capture = NonNull::new(capture.cast()).unwrap_or_else(|| {
+            panic!(
+                "libpcap can't read the recording: {:?}",
+                CStr::from_bytes_until_nul(&error)
+            )
+        });
+        pcap::Capture::from(capture)
+    }
 
     #[test]
     fn reports_why_a_capture_could_not_start() {

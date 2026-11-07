@@ -68,6 +68,7 @@ pub(super) fn remove_entry(path: &Path) -> io::Result<()> {
 
 pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let partial = open_for_delete(source)?;
+    let old_copy = open_for_delete(target);
     let target = target.as_os_str();
     let prefix: &OsStr = if target
         .encode_wide()
@@ -85,7 +86,7 @@ pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let information = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     let name_length = length(name_bytes)?;
     let buffer_size = length(size)?;
-    unsafe {
+    let renamed = unsafe {
         (*information).Anonymous.Flags = FILE_RENAME_REPLACE_IF_EXISTS
             | FILE_RENAME_POSIX_SEMANTICS
             | FILE_RENAME_IGNORE_READONLY_ATTRIBUTE;
@@ -102,5 +103,7 @@ pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
             buffer_size,
         )
     }
-    .map_err(os_error)
+    .map_err(os_error);
+    drop(old_copy);
+    renamed
 }
