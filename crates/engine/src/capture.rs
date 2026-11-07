@@ -355,6 +355,7 @@ mod tests {
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(162, 159, 207, 0),
+                local: Ipv4Addr::new(192, 168, 18, 17),
                 direction: Direction::Sent,
                 bytes: 48,
                 time: SystemTime::UNIX_EPOCH + Duration::from_micros(1_793_999_534_137_643),
@@ -537,6 +538,7 @@ mod tests {
             events,
             [CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(74, 125, 250, 129),
+                local: Ipv4Addr::new(192, 168, 18, 17),
                 direction: Direction::Sent,
                 bytes: 48,
                 time,

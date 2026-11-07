@@ -86,6 +86,7 @@ mod tests {
     fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> Datagram {
         Datagram {
             remote: Ipv4Addr::from(remote),
+            local: Ipv4Addr::new(192, 168, 137, 23),
             direction,
             bytes,
             time: at(seconds),

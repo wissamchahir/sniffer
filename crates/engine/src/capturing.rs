@@ -4,7 +4,7 @@ mod windows;
 use std::fmt;
 use std::net::IpAddr;
 
-use crate::adapter::{Adapter, CaptureAdapter, Origin, choose, console, find};
+use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
 use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
 use crate::datagram::Datagram;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -83,6 +83,7 @@ struct Mark {
 }
 
 pub enum Command {
+    Choose(Choice),
     Start,
     Stop,
     CheckNpcap,
@@ -103,7 +104,7 @@ struct Listing {
 impl Listing {
     fn holds(&self, adapter: &CaptureAdapter) -> bool {
         match adapter.origin {
-            Origin::ThisPc => find(&self.adapters, Origin::ThisPc, self.internet_address)
+            Origin::ThisPc | Origin::Chosen => find(&self.adapters, adapter, self.internet_address)
                 .is_some_and(|found| {
                     found.name == adapter.name && found.network == adapter.network
                 }),
@@ -117,6 +118,7 @@ pub struct Capturing {
     npcap: Option<Result<Npcap, NpcapProblem>>,
     listing: Option<Result<Listing, String>>,
     is_following_adapters: bool,
+    choice: Choice,
     state: CaptureState,
     peers: Peers,
     last_run: u64,
@@ -129,6 +131,7 @@ impl Default for Capturing {
             npcap: None,
             listing: None,
             is_following_adapters: false,
+            choice: Choice::Automatic,
             state: CaptureState::Stopped,
             peers: Peers::default(),
             last_run: 0,
@@ -159,12 +162,37 @@ impl Capturing {
     }
 
     #[must_use]
-    pub fn source(&self) -> Source {
+    pub fn choice(&self) -> &Choice {
+        &self.choice
+    }
+
+    #[must_use]
+    pub fn adapters(&self) -> &[Adapter] {
         match &self.listing {
-            None => Source::Unchecked,
-            Some(Err(reason)) => Source::Unlisted(reason.clone()),
-            Some(Ok(listing)) => choose(&listing.adapters, listing.internet_address)
-                .map_or(Source::Absent, Source::Found),
+            Some(Ok(listing)) => &listing.adapters,
+            Some(Err(_)) | None => &[],
+        }
+    }
+
+    #[must_use]
+    pub fn automatic(&self) -> Option<CaptureAdapter> {
+        let Some(Ok(listing)) = &self.listing else {
+            return None;
+        };
+        choose(&listing.adapters, listing.internet_address)
+    }
+
+    #[must_use]
+    pub fn source(&self) -> Source {
+        match (&self.listing, &self.choice) {
+            (None, _) => Source::Unchecked,
+            (Some(Err(reason)), _) => Source::Unlisted(reason.clone()),
+            (Some(Ok(_)), Choice::Automatic) => {
+                self.automatic().map_or(Source::Absent, Source::Found)
+            }
+            (Some(Ok(listing)), Choice::Named(id)) => {
+                chosen(&listing.adapters, id).map_or(Source::Absent, Source::Found)
+            }
         }
     }
 
@@ -266,11 +294,7 @@ impl Capturing {
                 | CaptureState::Failed { .. } => None,
             };
             if let Some(run) = following {
-                self.state = match find(
-                    &listing.adapters,
-                    run.adapter.origin,
-                    listing.internet_address,
-                ) {
+                self.state = match find(&listing.adapters, &run.adapter, listing.internet_address) {
                     Some(adapter) => CaptureState::Capturing {
                         run: self.next_run(adapter),
                         statistics: None,
@@ -474,6 +498,7 @@ impl Service for CaptureService {
 
     fn command(&mut self, command: Command, _now: Moment) {
         match command {
+            Command::Choose(choice) => self.apply(|capturing| capturing.choice = choice),
             Command::Start => self.apply(Capturing::start),
             Command::Stop => self.apply(Capturing::stop),
             Command::CheckNpcap => self.check_npcap(),
@@ -515,7 +540,9 @@ mod tests {
         CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Listing, Run,
         RunNumber, Source,
     };
-    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, Origin, Sharing};
+    use crate::adapter::{
+        Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
+    };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
     use crate::datagram::{Datagram, Direction};
@@ -526,7 +553,7 @@ mod tests {
     const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
     const OTHER_HOTSPOT: &str = "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}";
     const PLAYER: [u8; 4] = [74, 125, 250, 129];
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = Duration::from_secs(1);
 
     fn npcap() -> Npcap {
         Npcap {
@@ -586,6 +613,7 @@ mod tests {
     fn datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
             remote: Ipv4Addr::from(PLAYER),
+            local: Ipv4Addr::new(192, 168, 137, 23),
             direction,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH,
@@ -729,6 +757,93 @@ mod tests {
     fn names_a_run_by_its_number() {
         assert_eq!(RunNumber(3).to_string(), "3");
         assert_eq!(u64::from(RunNumber(3)), 3);
+    }
+
+    fn named(name: &str) -> Choice {
+        Choice::Named(AdapterId::of(name))
+    }
+
+    #[test]
+    fn lists_every_adapter_and_what_automatic_would_pick() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        assert_eq!(capturing.adapters().len(), 3);
+        assert_eq!(
+            capturing.automatic().map(|picked| picked.name),
+            Some(HOTSPOT.to_owned())
+        );
+        capturing.choice = named(WIFI);
+        assert_eq!(capturing.choice(), &named(WIFI));
+        assert!(matches!(capturing.source(), Source::Found(found) if found.name == WIFI));
+        assert_eq!(
+            capturing.automatic().map(|picked| picked.name),
+            Some(HOTSPOT.to_owned())
+        );
+        assert_eq!(Capturing::default().adapters(), []);
+        assert_eq!(Capturing::default().automatic(), None);
+        let mut unlisted = Capturing::default();
+        unlisted.listed(Err("access denied".to_owned()));
+        assert_eq!(unlisted.adapters(), []);
+    }
+
+    #[test]
+    fn pauses_when_the_chosen_adapter_goes_away_and_never_falls_back() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.choice = named(WIFI);
+        capturing.start();
+        assert_eq!(running(&capturing), Some((RunNumber(1), WIFI.to_owned())));
+        let mut without_wifi = pc(HOME, SHARED, IDLE);
+        without_wifi.remove(0);
+        capturing.listed(Ok(listing(without_wifi, SHARED)));
+        assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
+        assert_eq!(capturing.offer(), None);
+        let before = capturing.mark();
+        capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
+        assert_eq!(running(&capturing), Some((RunNumber(2), WIFI.to_owned())));
+        assert!(matches!(
+            capturing.announcements(before).as_slice(),
+            [Feed::Resumed(Run {
+                number: RunNumber(2),
+                ..
+            })]
+        ));
+    }
+
+    #[test]
+    fn follows_the_chosen_adapter_onto_a_new_network() {
+        let mut capturing = ready(pc(HOME, IDLE, IDLE));
+        capturing.choice = named(WIFI);
+        capturing.start();
+        let moved = [10, 0, 0, 5];
+        capturing.listed(Ok(listing(pc(moved, IDLE, IDLE), HOME)));
+        assert!(matches!(
+            capturing.state(),
+            CaptureState::Capturing { run, .. }
+                if run.number == RunNumber(2)
+                    && run.adapter.name == WIFI
+                    && run.adapter.network == AddressBlock::try_from("10.0.0.0/24").expect("a block")
+        ));
+    }
+
+    #[test]
+    fn a_named_adapter_that_is_not_there_starts_nothing() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.choice = named("{NOT-THERE}");
+        assert_eq!(capturing.source(), Source::Absent);
+        capturing.start();
+        assert_eq!(capturing.state(), &CaptureState::Stopped);
+    }
+
+    #[test]
+    fn a_new_choice_takes_effect_at_the_next_start() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        capturing.choice = named(WIFI);
+        assert_eq!(
+            running(&capturing),
+            Some((RunNumber(1), HOTSPOT.to_owned()))
+        );
+        capturing.start();
+        assert_eq!(running(&capturing), Some((RunNumber(2), WIFI.to_owned())));
     }
 
     #[test]
@@ -1321,6 +1436,21 @@ mod tests {
         ));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Failed { .. })));
         assert_eq!(bench.with(|machine| machine.listings), listings);
+    }
+
+    #[test]
+    fn opens_the_adapter_you_choose() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        assert!(bench.handle.send(Command::Choose(named(WIFI))));
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        assert_eq!(
+            bench.with(|machine| machine
+                .captures
+                .first()
+                .map(|(adapter, _)| adapter.name.clone())),
+            Some(WIFI.to_owned())
+        );
     }
 
     #[test]

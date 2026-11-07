@@ -1,12 +1,13 @@
 use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 
-use windows::Win32::Foundation::HANDLE;
 use windows::Win32::NetworkManagement::IpHelper::{
-    CancelMibChangeNotify2, GetBestRoute2, MIB_IPFORWARD_ROW2, MIB_NOTIFICATION_TYPE,
-    MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
+    GetBestRoute2, MIB_IPFORWARD_ROW2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
+    NotifyUnicastIpAddressChange,
 };
 use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_INET};
+
+use crate::notification::Registration;
 
 const DOCUMENTATION_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
@@ -36,38 +37,24 @@ pub fn internet_address() -> Option<IpAddr> {
 type Callback = Box<dyn Fn() + Send + Sync>;
 
 pub struct AddressWatch {
-    handle: HANDLE,
-    callback: *mut Callback,
+    _registration: Registration<Callback>,
 }
-
-unsafe impl Send for AddressWatch {}
 
 impl AddressWatch {
     pub fn start(on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        let callback: *mut Callback = Box::into_raw(Box::new(Box::new(on_change)));
-        let mut handle = HANDLE::default();
-        let registered = unsafe {
+        let callback: Callback = Box::new(on_change);
+        let registration = Registration::start(callback, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
                 AF_INET,
                 Some(address_changed),
-                Some(callback.cast_const().cast()),
+                Some(callback.cast()),
                 true,
-                &raw mut handle,
+                handle,
             )
-        };
-        if registered.is_err() {
-            drop(unsafe { Box::from_raw(callback) });
-            return None;
-        }
-        Some(Self { handle, callback })
-    }
-}
-
-impl Drop for AddressWatch {
-    fn drop(&mut self) {
-        if unsafe { CancelMibChangeNotify2(self.handle) }.is_ok() {
-            drop(unsafe { Box::from_raw(self.callback) });
-        }
+        })?;
+        Some(Self {
+            _registration: registration,
+        })
     }
 }
 
@@ -76,8 +63,7 @@ unsafe extern "system" fn address_changed(
     _row: *const MIB_UNICASTIPADDRESS_ROW,
     _change: MIB_NOTIFICATION_TYPE,
 ) {
-    let callback = unsafe { &*callback.cast::<Callback>() };
-    callback();
+    unsafe { Registration::<Callback>::deliver(callback, |callback| callback()) };
 }
 
 #[cfg(test)]

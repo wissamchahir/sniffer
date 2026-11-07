@@ -36,6 +36,7 @@ pub enum Direction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Datagram {
     pub remote: Ipv4Addr,
+    pub local: Ipv4Addr,
     pub direction: Direction,
     pub bytes: u16,
     pub time: SystemTime,
@@ -57,13 +58,15 @@ impl Datagram {
             return None;
         }
         let (source, destination) = (header.source_addr(), header.destination_addr());
-        let (remote, direction) = match (network.contains(source), network.contains(destination)) {
-            (true, false) => (destination, Direction::Sent),
-            (false, true) => (source, Direction::Received),
-            (true, true) | (false, false) => return None,
-        };
+        let (remote, local, direction) =
+            match (network.contains(source), network.contains(destination)) {
+                (true, false) => (destination, source, Direction::Sent),
+                (false, true) => (source, destination, Direction::Received),
+                (true, true) | (false, false) => return None,
+            };
         special::is_public(remote).then_some(Self {
             remote,
+            local,
             direction,
             bytes: header.total_len(),
             time,
@@ -122,6 +125,7 @@ mod tests {
             read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)),
             Some(Datagram {
                 remote: Ipv4Addr::from(PLAYER),
+                local: Ipv4Addr::from(CONSOLE),
                 direction: Direction::Sent,
                 bytes: 128,
                 time: time(),
@@ -130,9 +134,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_two_devices_on_the_console_network_apart() {
+        let phone = [192, 168, 137, 50];
+        let from_console = read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)).expect("a datagram");
+        let from_phone = read(&udp(phone, PLAYER, (6672, 6672), 100)).expect("a datagram");
+        assert_eq!(from_console.local, Ipv4Addr::from(CONSOLE));
+        assert_eq!(from_phone.local, Ipv4Addr::from(phone));
+        assert_ne!(from_console, from_phone);
+    }
+
+    #[test]
     fn reads_a_datagram_the_console_receives() {
         let datagram = read(&udp(PLAYER, CONSOLE, (61455, 6672), 20)).expect("a datagram");
         assert_eq!(datagram.remote, Ipv4Addr::from(PLAYER));
+        assert_eq!(datagram.local, Ipv4Addr::from(CONSOLE));
         assert_eq!(datagram.direction, Direction::Received);
         assert_eq!(datagram.bytes, 48);
     }

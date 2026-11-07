@@ -412,7 +412,7 @@ mod tests {
         Changes, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake, start, start_on,
     };
 
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = Duration::from_secs(1);
 
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     struct Tally {
@@ -707,7 +707,9 @@ mod tests {
             assert!(sink.deliver(number));
         }
         assert!(handle.send(()));
-        let position = numbers.iter().take(2_001).position(|number| number == 0);
+        let position = (0..50)
+            .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+            .position(|number| number == 0);
         assert!(
             position.is_some_and(|position| position < 50),
             "{position:?}"
@@ -721,7 +723,9 @@ mod tests {
         let handle =
             start((), &changes.doorbell(), move |_, _| Slow { handled }).expect("it starts");
         let view = handle.view();
-        assert!(handle.stop());
+        let (stopped, stopping) = mpsc::channel();
+        thread::spawn(move || stopped.send(handle.stop()));
+        assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
         assert!(!view.is_live());
         assert_eq!(numbers.try_iter().last(), Some(u32::MAX));
     }
@@ -829,15 +833,14 @@ mod tests {
         let reader = thread::spawn(move || {
             view.read(|tally| {
                 let _ = entered.send(());
-                thread::sleep(Duration::from_millis(600));
+                thread::sleep(PATIENCE);
                 tally.added
             })
         });
         assert_eq!(reading.recv_timeout(PATIENCE), Ok(()));
         assert!(handle.send(Order::Add(1)));
-        let started = Instant::now();
         assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
-        assert!(started.elapsed() < Duration::from_millis(300));
+        assert!(!reader.is_finished());
         assert_eq!(reader.join().ok(), Some(0));
     }
 
