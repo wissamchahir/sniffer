@@ -6,7 +6,7 @@ Instructions for AI coding agents working on Sniffer.
 
 A P2P sniffer in Rust for Windows 11, for PC and consoles.
 It shows who is in your game session, from your console's traffic passing through the PC.
-Start with [docs/architecture.md](docs/architecture.md), which links every other doc.
+Start with [docs/README.md](docs/README.md), which links every doc, and [docs/development/architecture.md](docs/development/architecture.md) for how Sniffer is built.
 
 ## Rules that never bend
 
@@ -19,19 +19,8 @@ Start with [docs/architecture.md](docs/architecture.md), which links every other
 
 ## Build and test
 
-| Task                       | Command                                                                  |
-| -------------------------- | ------------------------------------------------------------------------ |
-| Build for x64 Windows      | `cargo build --release --target x86_64-pc-windows-msvc`                  |
-| Build for ARM64 Windows    | `cargo build --release --target aarch64-pc-windows-msvc`                 |
-| Run the tests              | `cargo test`                                                             |
-| Watch a capture on the PC  | `target\x86_64-pc-windows-msvc\release\sniffer.exe watch --for 10`       |
-| Record a capture on the PC | `target\x86_64-pc-windows-msvc\release\sniffer.exe record FILE --for 10` |
-| Analyse a recording        | `target\x86_64-pc-windows-msvc\release\sniffer.exe analyse FILE`         |
-
-Building needs the MSVC Rust toolchain and the Visual Studio C++ build tools for each target.
-It also needs the [Npcap SDK](https://npcap.com/#download), with `LIBPCAP_LIBDIR` set to its `Lib\x64` or `Lib\ARM64` folder.
-The tests on Windows need Npcap's DLLs on the search path, where Npcap's WinPcap API-compatible mode puts them.
-On any other system, Sniffer builds and its tests run, but the app only says that it runs on Windows 11.
+How to build Sniffer, and what it needs, is in [docs/development/building.md](docs/development/building.md).
+Run the tests with `cargo test`, as [docs/development/testing.md](docs/development/testing.md) says.
 
 ## Code
 

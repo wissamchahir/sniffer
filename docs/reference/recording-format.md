@@ -1,0 +1,92 @@
+# Recording format
+
+The file `sniffer record` writes, and `sniffer analyse` reads.
+How to record a session is in [recording.md](../guides/recording.md).
+
+## Lines
+
+A recording is UTF-8 text, one entry per line, each ending in a line feed.
+Its first line is `sniffer-recording 1`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
+
+| Entry             | Line                                         | Fields                                                                                 |
+| ----------------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`    | The run's number, how Sniffer found the adapter, its network, and the adapter's ID     |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`    | The same, for a run that follows the adapter coming back                               |
+| A run paused      | `TIME paused RUN`                            | The run's number                                                                       |
+| A run closed      | `TIME closed RUN`                            | The run's number                                                                       |
+| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES`     | Your device's address and port, the peer's address and port, and the IPv4 total length |
+| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES` | The same, for a packet from the peer                                                   |
+| A note            | `TIME note TEXT`                             | The line you typed                                                                     |
+| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`       | The packets Npcap's kernel received and dropped in that run so far                     |
+| The end           | `TIME ended`                                 | That the recording stopped cleanly                                                     |
+
+`ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
+The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.
+In a note, each control or white-space character becomes a space, and the note is trimmed at both ends.
+Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`, and any other text is kept as it is.
+
+Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
+Statistics lines are written only when the counts change.
+
+## An example
+
+The first lines of a real recording of this PC's own traffic, `crates/engine/tests/recordings/this-pc.recording`:
+
+```text
+sniffer-recording 1
+1794063115.220388 note home
+1794063115.274221 started 1 this-pc 192.168.1.0/24 {8EAF1B11-C398-4664-A300-6F4B82485CE5}
+1794063117.235372 statistics 1 2 0
+1794063118.238209 statistics 1 5 0
+1794063117.428687 sent 192.168.1.17:59716 74.125.250.129:19302 48
+1794063117.437985 received 192.168.1.17:59716 74.125.250.129:19302 60
+```
+
+It ends with these lines:
+
+```text
+1794063142.497428 statistics 1 72 0
+1794063145.274629 closed 1
+1794063145.274667 ended
+```
+
+## Reading
+
+`sniffer analyse` reads a line only when writing it back gives the same text, so a leading zero, a lowercase adapter ID or an extra space is refused.
+A line that ends in a carriage return and a line feed reads as one that ends in a line feed.
+
+| The file                                 | `sniffer analyse` says                                                           |
+| ---------------------------------------- | -------------------------------------------------------------------------------- |
+| Doesn't start with `sniffer-recording 1` | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops |
+| Has a line Sniffer doesn't write         | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops  |
+| Ends in the middle of a line             | The report, cut short, with that last line left out                              |
+| Ends after a whole line, with no `ended` | The report, stopped without its end line                                         |
+
+Sniffer writes the file through a buffer it empties every second and at the end, so Ctrl+C or a crash loses up to the last second, and leaves no `ended` line.
+`sniffer record` creates a new file, and never overwrites one.
+
+## The session numbers file
+
+`sniffer analyse FILE --numbers NEW` saves the report's last section alone, for `sniffer watch --numbers NEW`.
+This one comes from the real recording above, on this PC, where one number could be measured.
+
+```text
+## Session numbers
+
+- Recording: sniffer-recorder-done-when.recording, 30.000408 s, 50 packets
+- Quiet after: not measured, the recording has no gaps to measure
+- Left after: not measured, the recording has no gaps to measure
+- Packets to show: 26 packets, from 1 unlisted addresses at home, one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home
+- Stream gap: not measured, the recording has no gaps to measure
+- Stream lasts: not measured, Stream gap was not measured
+- Together within: not measured, the recording has no silent peers to measure
+- Together count: not measured, the recording has no join whose playing stretch had a relay
+- Voice smallest: not measured, the recording has no party chat at home
+- Voice largest: not measured, the recording has no party chat at home
+- Relaying above: not measured, nothing at the console tells which player relays others
+```
+
+Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
+A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
+`sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
+The file names no address, and its recording's name becomes `the recording` when the name holds an address.

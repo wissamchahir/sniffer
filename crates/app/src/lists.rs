@@ -1080,7 +1080,7 @@ pub(crate) mod tests {
         assert!(
             outcome
                 .output
-                .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0.")
+                .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.")
         );
     }
 

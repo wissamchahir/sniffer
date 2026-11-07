@@ -31,4 +31,4 @@ Sniffer runs as a standard user.
 Only Npcap's admin-only mode makes a capture ask for administrator approval.
 
 Sniffer never turns Mobile Hotspot or Internet Connection Sharing on or off.
-You set it up in Windows, as in [console-sharing.md](console-sharing.md), and Sniffer only reads its state and finds the adapter.
+You set it up in Windows, as in [console-sharing.md](../getting-started/console-sharing.md), and Sniffer only finds the adapter it shares on.

@@ -1,0 +1,114 @@
+# Architecture
+
+How Sniffer is built, for developers who change it.
+What each part does for the user is in the concepts and reference docs, listed in [the index](../README.md).
+Every public type an interface builds on is in [engine-api.md](engine-api.md).
+
+## Rules
+
+The design keeps these, and a change that breaks one is refused.
+
+- Capture only listens, and never sends, spoofs or redirects traffic.
+- Sniffer never looks up usernames.
+- Labels, lists, notes and history stay on the PC.
+- Only RDAP and reverse DNS lookups see a peer's address.
+
+## Crates
+
+| Crate            | Folder          | Owns                                                                                         |
+| ---------------- | --------------- | -------------------------------------------------------------------------------------------- |
+| `sniffer-engine` | `crates/engine` | Capture, peers, storage, lookups, lists and IP types, the session model, recording, analysis |
+| `sniffer`        | `crates/app`    | The command-line program, `sniffer.exe`, built only on the engine's public types             |
+
+On any system but Windows, `sniffer.exe` only says that it runs on Windows 11, and every test still runs.
+Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
+
+## Stack
+
+| Layer             | Built with                                                           |
+| ----------------- | -------------------------------------------------------------------- |
+| Language          | Rust                                                                 |
+| Capture           | Npcap, through the `pcap` crate                                      |
+| Packet reading    | `etherparse`                                                         |
+| IP lookups        | `maxminddb`                                                          |
+| Unpacking lists   | Gzip, through <https://crates.io/crates/flate2> and its Rust backend |
+| Storage           | SQLite, the copy that comes with Windows, `winsqlite3.dll`           |
+| Downloads         | Windows' own HTTP stack, WinHTTP, through the `windows` crate        |
+| Reverse DNS       | Windows' `DnsQueryRaw`                                               |
+| Console sharing   | Windows Mobile Hotspot or Internet Connection Sharing, set up by you |
+
+## Services
+
+Each part of the engine is a service: one thread that owns its state, takes commands, and publishes snapshots of its state.
+
+```text
+                    Npcap
+                      │
+                      ▼
+               capture thread, one per run
+                      │ datagrams
+                      ▼
+              ┌───────────────┐   Feed: Started, Resumed, Datagram, Paused, Closed
+              │   capturing   │──────────┬───────────┬───────────┬────────────┐
+              │  peer table   │          ▼           ▼           ▼            ▼
+              └───────────────┘       storage     lookups     session     recorder
+                      │                  │           │           │            │
+                      ▼                  ▼           ▼           ▼            ▼
+              ┌──────────────────────────────────────────────────────────────────┐
+              │ Changes: every service rings it when its state changes            │
+              └──────────────────────────────────────────────────────────────────┘
+                      │
+                      ▼
+              sniffer.exe reads each service's snapshot and prints a frame
+```
+
+The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
+
+### The service model
+
+`crates/engine/src/service.rs` holds the model every service follows.
+
+- A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
+- `service::start` runs it on its own thread, named after `THREAD`, and returns a `Handle`.
+- The thread calls `begin`, then takes queued commands first, and otherwise waits for an event until `due()` and calls `wake` when that time comes.
+- `Publisher::update` changes the state under a lock and rings `Changes`, and a reader gets a shared snapshot, so reading never blocks a service.
+- Rings in a burst merge into one, so a reader wakes once for many changes.
+- `Handle::stop` asks the thread to stop and waits for it, and dropping a `Handle` only asks.
+- When a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
+
+### Threads
+
+| Thread           | Started by                    | Does                                                                         |
+| ---------------- | ----------------------------- | ---------------------------------------------------------------------------- |
+| `capturing`      | `Sniffer::assemble`           | Checks Npcap, finds the adapter, runs captures, and keeps the peer table     |
+| `capture`        | `capturing`, once per run     | Reads packets from Npcap, waking at least once a second                      |
+| `storage`        | `Sniffer::assemble`           | Saves labels, lists, notes, hide rules, the adapter choice and history       |
+| `lookups`        | `Sniffer::assemble`           | Asks RDAP and reverse DNS about each public peer, and keeps the answers      |
+| `lookups-fetch`  | `lookups`                     | Makes the RDAP requests, one at a time                                       |
+| `lists`          | `Sniffer::assemble`           | Loads the lists, refreshes the ones that are due, and answers IP types       |
+| `lists-download` | `lists`, once per refresh     | Downloads and checks one list                                                |
+| `lists-trial`    | `lists`, once per trial       | Fetches one list once from another address, and keeps nothing                |
+| `session`        | `Sniffer::measure`            | Turns the feed into each peer's kind and state, from an analyser's numbers   |
+| `recorder`       | `recorder::start`             | Writes each item of the feed to a recording                                  |
+
+Windows also calls Sniffer back on its own threads: when an adapter's address changes, when the internet connection comes or goes, and when a DNS answer arrives.
+Each callback only sends an event to its service.
+
+## From a packet to a row
+
+1. Npcap applies the capture filter: IPv4 UDP, a datagram's first fragment only, not port 53 or 123, and only packets that cross the adapter's network boundary.
+2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size.
+3. `capturing` counts packets from addresses your console never answered and packets left out once the table holds 20,000 peers, and records the rest in the peer table.
+4. It rings `Changes`, and sends each datagram it kept on its feed.
+5. `sniffer watch` reads a snapshot each second, adds each peer's country and network from the data built into the .exe, and prints the frame when its text changes.
+
+## Where the engine keeps state
+
+| State                                    | Kept in                                    | Survives a restart |
+| ---------------------------------------- | ------------------------------------------ | ------------------ |
+| The peer table and the session model     | Memory                                     | No                 |
+| Labels, lists, notes, hide rules, choice | `Sniffer.sqlite`                           | Yes                |
+| History                                  | `History.sqlite`, saved every 5 seconds    | Yes                |
+| Downloaded lists, RDAP and DNS answers   | `%LOCALAPPDATA%\Sniffer\Cache\`            | Yes                |
+
+Where each file lives is in [storage.md](../reference/storage.md).

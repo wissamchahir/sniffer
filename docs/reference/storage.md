@@ -1,0 +1,29 @@
+# Storage
+
+Where Sniffer keeps its data on the PC.
+Nothing here ever leaves the PC.
+
+## Folders
+
+| Data                                           | File                                    | If lost              |
+| ---------------------------------------------- | --------------------------------------- | -------------------- |
+| Labels, lists, notes, hide rules and settings  | `%APPDATA%\Sniffer\Sniffer.sqlite`      | Your own words, gone |
+| Peer history, one entry per peer per capture   | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
+| Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
+
+Sniffer finds both folders through Windows' known folders, not environment variables.
+It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.
+A recording goes only where you name it.
+
+## Format
+
+Both databases are SQLite, the copy that comes with Windows.
+
+| File             | Mode             | Survives                                                                              |
+| ---------------- | ---------------- | ------------------------------------------------------------------------------------- |
+| `Sniffer.sqlite` | WAL, full sync   | A crash or a power cut, for every change                                              |
+| `History.sqlite` | WAL, normal sync | A crash loses at most the last 5 seconds, and a power cut can lose the last saves too |
+
+A label, list or note is saved the moment you change it.
+History is counted in memory, and saved within 5 seconds of a change, when a capture starts, pauses or closes, and when Sniffer stops.
+Sniffer never writes per packet, and never stores packet contents.

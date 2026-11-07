@@ -1,0 +1,65 @@
+# Measurements
+
+Every number Sniffer uses, and where it comes from.
+A number comes from a real capture, a measurement or a published source, and the few that come from none are marked as chosen, so a capture can replace them.
+
+## Capture
+
+| Number                                       | Value             | From                                                                                   |
+| -------------------------------------------- | ----------------- | -------------------------------------------------------------------------------------- |
+| The oldest Npcap Sniffer runs on             | 1.86              | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed |
+| Peers a capture keeps                        | 20,000            | The most players Session-Sniffer keeps, from its wiki                                  |
+| Memory of 20,000 peers                       | 1,998,864 bytes   | Measured on the PC with a counting allocator                                           |
+| Ports left out                               | 53 and 123        | DNS and NTP                                                                            |
+| A first fragment                             | Fragment offset 0 | RFC 791                                                                                |
+| How often `watch` and the statistics refresh | 1 second          | Chosen                                                                                 |
+
+How fast the capture was measured to run is in [limits.md](limits.md).
+
+## Session numbers
+
+Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.
+
+| Number          | Measured so far                                                              |
+| --------------- | ---------------------------------------------------------------------------- |
+| Packets to show | 26 packets, from one recording of this PC's own traffic                      |
+| Every other one | Not yet, since it needs a console recording of a real game session           |
+
+## Lists
+
+| Number                                 | Value                                     | From                                                      |
+| -------------------------------------- | ----------------------------------------- | --------------------------------------------------------- |
+| How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says |
+| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-07, and the factor chosen   |
+| How often Sniffer checks for due lists | Every hour                                | Chosen                                                    |
+| The largest download during a capture  | 5 MB                                      | Chosen                                                    |
+| A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                    |
+| Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen                                                    |
+| A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                    |
+| Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks              |
+
+## Lookups
+
+| Number                            | Value                            | From                                                                                |
+| --------------------------------- | -------------------------------- | ----------------------------------------------------------------------------------- |
+| The RDAP bootstrap file's ceiling | 22,516 bytes                     | 4 times IANA's file, measured at 5,629 bytes                                        |
+| An RDAP answer's ceiling          | 73,904 bytes                     | 4 times the largest answer measured, 18,476 bytes from RIPE                         |
+| Time between two LACNIC requests  | 6 seconds                        | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms |
+| RIPE's pause after it answers 429 | Until midnight UTC               | RIPE's docs, since RIPE sends no `Retry-After`                                      |
+| How long an RDAP answer is kept   | 24 hours                         | Chosen, since no registry publishes one                                             |
+| How long a hostname is kept       | Its DNS record's lifetime        | RFC 2181                                                                            |
+| Retries after a failed lookup     | 1 minute, doubling up to 6 hours | Chosen                                                                              |
+| The longest hostname, and label   | 253 and 63 characters            | DNS's limits                                                                        |
+
+## Storage and downloads
+
+| Number                      | Value                                                        | From                                        |
+| --------------------------- | ------------------------------------------------------------ | ------------------------------------------- |
+| How often history is saved  | Within 5 seconds of a change                                 | Chosen                                      |
+| The longest cache file name | 255 characters                                               | Microsoft's page on the maximum path length |
+| Download timeouts           | Windows' defaults: 60 s to connect, 30 s to send and receive | Microsoft's page on `WinHttpSetTimeouts`    |
+
+## IP types
+
+The mobile rules of [ip-types.md](../concepts/ip-types.md) were checked on 775 addresses from 31 carriers, and the hosting caps on 17 known networks, before any capture.
+Both get checked again on real captures.

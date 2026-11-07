@@ -1,0 +1,408 @@
+# Engine API
+
+Everything a front end needs from the `sniffer_engine` crate, with an example of each.
+The command-line program in `crates/app` is a working front end built on the same calls.
+How the services run is in [architecture.md](architecture.md).
+
+## The shape
+
+```text
+ window thread                          engine threads
+ ─────────────                          ──────────────
+ Sniffer::assemble(Parts::windows()) ─► one thread per service
+ sniffer.changes.wait(..)   ◄─ rings ── any service changed its state
+ sniffer.capture.read(..)   ◄─ snapshot of the published state
+ sniffer.capture.send(..)   ─► command, handled in order
+ Command::Subscribe(sink)   ◄─ every Feed item, in order
+```
+
+- Each service publishes one state value; a window reads a snapshot and never blocks a service.
+- All services ring one doorbell, `Changes`, so a window has one thing to wait on.
+- Commands are queued and handled in order; `send` returns `false` once the service has been asked to stop.
+- Rings in a burst merge into one, so a window wakes once for many changes.
+
+## Starting and stopping
+
+`sniffer::Parts` holds the operating system pieces, and `Parts::windows()` gives the real ones.
+`sniffer::Sniffer` holds one `service::Handle` per service and the shared `service::Changes`.
+
+```rust
+use sniffer_engine::sniffer::{Parts, Sniffer};
+
+let mut sniffer = Sniffer::assemble(Parts::windows())
+    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+// ... run the window ...
+if !sniffer.stop() {
+    // a service thread had panicked
+}
+```
+
+`Sniffer::stop(self) -> bool` stops the capture, has storage save the last counts, then stops storage, and returns `false` if either thread had panicked; call it on exit so history keeps the last seconds.
+The lookups, lists and session services are asked to stop when `Sniffer` drops.
+`Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+
+`assemble` fails with `service::StartError { thread, reason }` when a thread can't start; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
+`Handle::stop` stops the service, waits for its thread, and returns `false` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+
+## Waiting for changes
+
+`Changes::wait(longest)` returns `Wake::Changed` when any service published, or `Wake::Quiet` after `longest`.
+
+```rust
+use std::time::Duration;
+use sniffer_engine::service::Wake;
+
+loop {
+    if let Wake::Changed = sniffer.changes.wait(Duration::from_millis(250)) {
+        redraw(&sniffer);
+    }
+}
+```
+
+`Changes` holds a channel's receiver, which can't be shared between threads, so a window on its own event loop calls `wait(Duration::ZERO)` from its own timer, which returns at once.
+
+## The capture service
+
+`sniffer.capture` is a `Handle<capturing::CaptureService>`, and its state is `capturing::Capturing`.
+
+### Reading its state
+
+```rust
+sniffer.capture.read(|capturing| {
+    let npcap = capturing.npcap();              // None until checked, then Ok(Npcap) or Err(NpcapProblem)
+    let state = capturing.state();              // &CaptureState
+    let adapters = capturing.adapters();        // &[Adapter], every adapter Npcap can capture on
+    let automatic = capturing.automatic();      // Option<CaptureAdapter>, Automatic's pick
+    let choice = capturing.choice();            // &Choice, Automatic or Named(AdapterId)
+    let source = capturing.source();            // Source: what the capture would use now, and why
+    let is_following = capturing.is_following_adapters();
+    let peers = capturing.peers();              // &Peers, everyone seen in this session
+});
+```
+
+| Type                      | Values                                                                                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                              |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                      |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                     |
+| `capture::Statistics`     | `received` and `dropped`, the kernel's packet counts in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                   |
+| `capturing::Source`       | `Unchecked`; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Npcap couldn't list the adapters |
+
+`Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
+A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
+Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
+`Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
+
+### Adapters
+
+| Type                        | Fields                                                                                                                                                    |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `adapter::Adapter`          | `name`, `description`, `addresses: Vec<InterfaceAddress>`; `id()` gives its `AdapterId`                                                                   |
+| `adapter::InterfaceAddress` | `address: Ipv4Addr`, `network: AddressBlock`                                                                                                              |
+| `adapter::CaptureAdapter`   | `name`, `description`, `network`, `origin`; `id()`                                                                                                        |
+| `adapter::Origin`           | `Console(Sharing)`, `ThisPc`, `Chosen`, with `Display` giving "Mobile Hotspot", "Internet Connection Sharing", "This PC" and "Your choice"                |
+| `adapter::Sharing`          | `MobileHotspot`, `InternetConnectionSharing`                                                                                                              |
+| `adapter::AdapterId`        | the adapter's Windows ID, the GUID in its Npcap name, shown with `Display`; `AdapterId::of(name)` puts it in capitals and drops the `\Device\NPF_` prefix |
+| `adapter::Choice`           | `Automatic` (the default), `Named(AdapterId)`                                                                                                             |
+
+A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choose`.
+
+### Commands
+
+| Command                          | What it does                                                                                                                   |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `Command::Start`                 | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
+| `Command::Stop`                  | Stops; the peers stay until the next start                                                                                     |
+| `Command::Choose(Choice)`        | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
+| `Command::CheckNpcap`            | Checks Npcap again, as after the user installs it                                                                              |
+| `Command::Subscribe(Sink<Feed>)` | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
+
+```rust
+use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::capturing::Command;
+
+sniffer.capture.send(Command::Choose(Choice::Named(AdapterId::of(&adapter.name))));
+sniffer.capture.send(Command::Start);
+```
+
+### The feed
+
+`capturing::Feed` is the ordered stream of every packet the peer table admits, for a recorder or a live graph: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(RunNumber)`, `Closed(RunNumber)`.
+
+```rust
+use std::sync::mpsc;
+use sniffer_engine::capturing::{Command, Feed};
+use sniffer_engine::service::Sink;
+
+let (sender, receiver) = mpsc::channel();
+sniffer.capture.send(Command::Subscribe(Sink::new(move |item: Feed| sender.send(item).is_ok())));
+for item in receiver {
+    if let Feed::Datagram(datagram) = item { /* ... */ }
+}
+```
+
+Packets from addresses never answered, packets left out of a full table, and the kernel's statistics never reach the feed.
+A sink returning `false` unsubscribes itself.
+`Sink::cancellable()` also gives a `Cancel`, and dropping that `Cancel` unsubscribes the sink.
+
+## Peers
+
+| Type                  | Fields                                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `peers::Peers`        | `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                                                                       |
+| `peers::Peer`         | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                               |
+| `peers::Traffic`      | `packets`, `bytes`                                                                                                       |
+| `datagram::Datagram`  | `remote`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
+| `datagram::Direction` | `Sent`, `Received`                                                                                                       |
+
+```rust
+let rows: Vec<_> = sniffer.capture.read(|capturing| {
+    capturing.peers().iter().map(|peer| (peer.address, peer.received.packets, peer.last_packet)).collect()
+});
+```
+
+## Where a peer is
+
+`location::locate(Ipv4Addr) -> Location` reads the built-in ip-location-db data, no network involved.
+
+| Type                  | Fields                                                            |
+| --------------------- | ----------------------------------------------------------------- |
+| `location::Location`  | `country: Option<Country>`, `network: Option<Network>`            |
+| `location::Country`   | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
+| `location::Network`   | `number`, the AS number; `name`                                   |
+| `location::Continent` | `Africa`, `Americas`, `Asia`, `Europe`, `Oceania`, with `Display` |
+
+```rust
+let location = sniffer_engine::location::locate(peer.address);
+let country = location.country.map(|country| country.code).unwrap_or_default();
+```
+
+`special::is_public(Ipv4Addr)` says whether an address is a public one, from IANA's special-purpose registry.
+
+## Connectivity
+
+`connectivity::ConnectivityWatch::start(on_change) -> Option<Self>`, on Windows only, calls `on_change` with a `connectivity::Reach` at once and each time Windows' connectivity hint changes, until the watch is dropped: `Unknown`, `Offline`, `LocalOnly`, `Internet`, `CaptivePortal`, `Hidden`; `is_online()` is true only for `Internet`.
+
+## Storage
+
+`sniffer.storage` is a `Handle<storage::StorageService>`; it keeps `Sniffer.sqlite` in `%APPDATA%\Sniffer` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
+History records itself from the capture feed; a window only reads it.
+
+### Reading its state
+
+`storage::Stored` is the published state:
+
+| Field                          | Meaning                                                                    |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `notebook: Notebook`           | labels, notes, your own lists, hide rules and the adapter choice, as saved |
+| `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
+| `history: Option<Problem>`     | why `History.sqlite` can't be used, if it can't                            |
+| `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
+
+```rust
+sniffer.storage.read(|stored| {
+    let label = stored.notebook.peer(address).and_then(|notes| notes.label.as_ref()).map(|label| label.text.clone());
+    let rules = stored.notebook.rules().to_vec();     // Vec<HideRule>
+    let lists: Vec<String> = stored.notebook.lists().map(str::to_owned).collect();
+    let choice = stored.notebook.choice().clone();    // the remembered adapter Choice
+});
+```
+
+| Type                 | Fields                                                                                                                                                                                                     |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                               |
+| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                              |
+| `storage::HideRule`  | `kind: RuleKind`, `pattern`, `note: Option<String>`, `is_on`                                                                                                                                               |
+| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                      |
+| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Refused(Refusal)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
+| `storage::Refusal`   | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`                                                                                                                                                |
+
+### Commands
+
+Each command carries a `Reply`, and `storage::ask` sends one and waits for its answer.
+Every edit is saved the moment it is made.
+
+| Command                                            | Answer                             |
+| -------------------------------------------------- | ---------------------------------- |
+| `Command::Edit(Edit, Reply<()>)`                   | `Ok(())`, or the `Problem`         |
+| `Command::History(Query, Reply<Vec<PeerHistory>>)` | every peer, or one, with its joins |
+
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where `text: None` clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { kind, pattern }`; and `Choose(Choice)`.
+
+```rust
+use sniffer_engine::storage::{self, Command, Edit, Query};
+
+storage::ask(&sniffer.storage, |reply| Command::Edit(Edit::Label { peer: address, text: Some("Sam".to_owned()) }, reply))
+    .map_err(|problem| problem.to_string())?;
+let everyone = storage::ask(&sniffer.storage, |reply| Command::History(Query::Everyone, reply))
+    .map_err(|problem| problem.to_string())?;
+```
+
+`ask` blocks until storage answers, so a window calls it off its own thread, or uses `Reply::to(Sink::new(..))` or `Reply::channel()` to get the answer as a message.
+A `Reply` dropped unanswered delivers `Err(Problem::Stopped)`, and `Notebook::peers()` gives every peer with notes.
+
+| Type                   | Fields                                                                                                                             |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<Join>`, `join_count`; `rejoins()` |
+| `storage::Join`        | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`                                                                     |
+
+Choosing an adapter in a window sends both `storage` `Edit::Choose(choice)`, to remember it, and the capture's `Command::Choose(choice)`, since `assemble` copies the saved choice into the capture only once, at start.
+`PeerHistory::rejoins()` is 0 for every peer today, since history counts a join and a sniff together.
+
+## Limits on the peer table
+
+The peer table admits an address only once the console or PC sends to it, and holds at most `capturing::PEER_LIMIT`, 20,000, the most players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
+
+| Call                      | Meaning                                                         |
+| ------------------------- | --------------------------------------------------------------- |
+| `Capturing::unanswered()` | packets from addresses never answered, counted but never listed |
+| `Capturing::left_out()`   | packets to new addresses left out once the table is full        |
+
+```rust
+let (unanswered, left_out) = sniffer.capture.read(|capturing| (capturing.unanswered(), capturing.left_out()));
+```
+
+## Recording a session
+
+`recorder::start(&sniffer, output)` starts a `Handle<recorder::Recorder>` that writes the first line, every `Feed` item, the kernel's statistics when they change, and an end line to `output`, any `Box<dyn Write + Send>`, such as a new file.
+Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
+`recorder::Command::Note(recording::Note)` adds a timestamped note; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+
+```rust
+let file = Box::new(std::fs::File::create_new(path).map_err(|error| error.to_string())?);
+let recorder = sniffer_engine::recorder::start(&sniffer, file)
+    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+if let Some(note) = sniffer_engine::recording::Note::new("joining") {
+    recorder.send(sniffer_engine::recorder::Command::Note(note));
+}
+let written = recorder.read(|progress| progress.datagrams);
+```
+
+A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)` and `Facts::render`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.
+
+## The session model
+
+The session model says who each peer is and what it is doing, from numbers measured in a recording.
+It starts only when given numbers, so without a report every peer is unmeasured.
+
+```rust
+use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+
+let text = std::fs::read_to_string(report_path).map_err(|error| error.to_string())?;
+let numbers = Numbers::read(&text).map_err(|refusal| refusal.to_string())?;
+sniffer
+    .measure(numbers, Box::new(EveryAddressUnlisted))
+    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+```
+
+`sniffer.session` is then `Some(Handle<SessionService>)`, published as `session::Session`, and calling `measure` again replaces it.
+`Session::peer(address)`, `phase()` and `numbers()` read one peer, the session's phase and the numbers in use.
+
+```rust
+if let Some(session) = &sniffer.session {
+    session.read(|session| {
+        for peer in session.peers() {
+            // peer.address, peer.kind, peer.state, peer.rejoins, peer.latest, peer.earlier
+        }
+    });
+}
+```
+
+| Type                   | Values                                                                                                                                      |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session::Kind`        | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                 |
+| `session::State`       | `Active`, `Quiet`, `BehindRelay(Ipv4Addr)`, `Left`, `Paused`                                                                                |
+| `session::PeerSession` | `address`, `kind`, `state`, `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                   |
+| `session::Join`        | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
+| `session::Phase`       | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |
+| `session::Owner`       | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all |
+| `session::Numbers`     | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                      |
+| `session::Refusal`     | why a report can't be used, naming the number                                                                                               |
+
+## Lookups
+
+`sniffer.lookups` is a `Handle<lookups::LookupService>`.
+It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+These two are the only calls that ever send a peer's address anywhere.
+
+```rust
+use sniffer_engine::lookups::{Hostname, Lookup};
+
+let answers = sniffer.lookups.read(|lookups| lookups.answers(address));   // Option<Answers>
+if let Some(answers) = answers {
+    if let Lookup::Found(registration) = &answers.registration {
+        // registration.organization, registration.first, registration.last, registration.name,
+        // registration.country, registration.abuse, registration.remarks
+    }
+    if let Lookup::Found(Hostname::Verified(name)) = &answers.hostname {
+        // a name whose forward lookup returns the address
+    }
+}
+```
+
+| Type                    | Values                                                                                                                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookups::Answers`      | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                       |
+| `lookups::Lookup<T>`    | `Waiting`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`; `Nothing`, no record; `Found(T)`                              |
+| `lookups::Registration` | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks` |
+| `lookups::Hostname`     | `Verified(String)`, `Unverified(String)`                                                                                                 |
+
+`Command::LookUp(Ipv4Addr)` asks for a peer the capture hasn't fed, such as one picked from history.
+
+## IP types and lists
+
+`sniffer.lists` is a `Handle<lists::ListsService>`.
+It loads the built-in data at once, then downloads and refreshes every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, on its own schedule; a list that fails keeps its last good copy.
+Its published state is `lists::Lists`.
+
+```rust
+use sniffer_engine::lists::ip_types::{Classification, IpType, Matched};
+
+let answered = sniffer.lookups.read(|lookups| lookups.answered(addresses.iter().copied()));         // lookups::Answered, the RDAP and DNS answers so far
+let classification = sniffer.lists.read(|lists| lists.classify(address, &answered));
+let typing = classification.typing();
+// typing.ip_type: IpType, typing.matched: Matched, typing.is_stale: bool
+let is_final = matches!(classification, Classification::Known(_));                   // Provisional while lookups wait
+```
+
+| Type                       | Values                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
+| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type |
+| `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
+| `ip_types::Lookups`        | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
+
+`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn` or `Updated(SystemTime)`.
+`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download runs, and `problem()` why the lists can't be kept.
+`lists::credits()` gives each owner and credit their license asks for, for an About screen.
+`lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
+`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list, though nothing captured carries a hardware address.
+
+`lookups::Answered` implements `ip_types::Lookups`; a failed lookup reads as still waiting, since the lookups service retries it, so that type stays provisional.
+
+## Hiding peers
+
+Hiding only changes what a window lists: hidden peers are still captured, counted, recorded and kept in history.
+Rules are kept in `Sniffer.sqlite` through `storage::StoredRules`, saved the moment they change, in the order they were added.
+Rule numbers are given again at each start, so a window names a rule by its target, as `sniffer unhide` does.
+
+```rust
+use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
+use sniffer_engine::storage::StoredRules;
+
+let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)))?;
+match RuleBook::propose(Target::Block(block), Some("my router's neighbours".to_owned())) {
+    Proposal::Clear(approved) => { book.add(approved)?; }
+    Proposal::Warn(warned) => { /* say a Game server network carries relays and players; then */ book.add(warned.confirm())?; }
+}
+let observed: Vec<_> = peers.iter().map(|peer| sniffer.lists.read(|lists| lists.observe(peer.address, &answered))).collect();
+let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden with the rule that hid each
+```
+
+| Type               | Values                                                                                                       |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `hiding::Target`   | `Address(Ipv4Addr)`, `Block(AddressBlock)`, `Network(u32)`, `Organization(String)`, `Type(IpType)`           |
+| `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                      |
+| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
+| `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                       |

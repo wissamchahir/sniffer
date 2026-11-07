@@ -1,0 +1,46 @@
+# Peers
+
+Who Sniffer counts as a peer in your session, and the states a peer goes through.
+What Sniffer captures to find them is in [capture.md](capture.md).
+
+## Who counts as a peer
+
+Sniffer's session model sorts every address the console talks to into one of four kinds.
+
+| Kind        | Means                                                                          |
+| ----------- | ------------------------------------------------------------------------------ |
+| Unconfirmed | A public address outside every company list, with too few packets each way yet |
+| Player      | A public address outside every company list, talking both ways                 |
+| Relay       | A company server carrying a steady game stream                                 |
+| Service     | Any other company server                                                       |
+
+An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
+
+Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
+`sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
+While capturing live, Sniffer counts every address as outside the company lists, so `sniffer watch` names no peer a relay or a service; only `sniffer analyse` knows the company networks.
+
+## Peer states
+
+| State        | When                                                              |
+| ------------ | ----------------------------------------------------------------- |
+| Active       | Packets keep arriving                                             |
+| Quiet        | No packet for longer than an active player's gaps                 |
+| Behind relay | Went quiet together with many others while a relay stream started |
+| Left         | No packet for longer than any player still in the session         |
+| Paused       | The capture adapter is down                                       |
+
+A packet from a quiet or behind-relay peer makes it active again, without counting a rejoin.
+Only a packet after left counts as a rejoin.
+A peer behind a relay also counts as left when its relay leaves.
+
+## Relays
+
+Some games move a player onto a relay when a direct link fails, often because of NAT.
+The player's own address then goes silent, and their traffic arrives from the relay.
+
+| Relay       | What Sniffer sees                                            |
+| ----------- | ------------------------------------------------------------ |
+| Game server | A company address, like Rockstar's, carrying several players |
+
+Sniffer can't split the players inside a relay, so a relay stays one row.

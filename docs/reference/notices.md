@@ -1,0 +1,115 @@
+# Notices
+
+Every notice a license asks Sniffer to show, for the data it reads and the code built into `sniffer.exe`.
+Sniffer itself is under the [GPL-3.0](../../LICENSE), and `sniffer about` prints its data credits.
+The beta zip holds this file as `NOTICES.md`.
+
+## Data
+
+| Owner          | Credit                                                                                                                   | How Sniffer gets it   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------- |
+| DB-IP          | IP Geolocation by DB-IP, <https://db-ip.com>, under CC BY 4.0, <https://creativecommons.org/licenses/by/4.0/>            | Downloaded each month |
+| APNIC          | Users per network by APNIC, <https://stats.labs.apnic.net/aspop/>. (C) APNIC Pty/Ltd. Re-use with attribution permitted. | Downloaded each week  |
+| brianhama      | The bad-asn-list, under the MIT License below                                                                            | Downloaded each week  |
+| ip-location-db | Under the PDDL, which asks for nothing; its country and AS files are built into `sniffer.exe`                            | Built in, then daily  |
+| ipverse        | Under CC0, which asks for nothing                                                                                        | Downloaded each week  |
+
+Every other list names no license, as [ip-data.md](ip-data.md) says.
+
+### brianhama's bad-asn-list
+
+```text
+MIT License
+
+Copyright (c) 2025 Brian Hamachek
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Code built into `sniffer.exe`
+
+These crates are compiled into `sniffer.exe` for x64 and ARM64.
+Where a crate offers several licenses, Sniffer uses the one in the License used column.
+Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you install Npcap yourself, and Windows ships the rest.
+
+| Crate                                           | Version | Offered under             | License used | Copyright                                                    |
+| ----------------------------------------------- | ------- | ------------------------- | ------------ | ------------------------------------------------------------ |
+| <https://crates.io/crates/adler2>               | 2.0.1   | 0BSD OR MIT OR Apache-2.0 | 0BSD         | None needed                                                  |
+| <https://crates.io/crates/arrayvec>             | 0.7.8   | MIT OR Apache-2.0         | MIT          | Copyright (c) Ulrik Sverdrup "bluss" 2015-2023               |
+| <https://crates.io/crates/bitflags>             | 1.3.2   | MIT/Apache-2.0            | MIT          | Copyright (c) 2014 The Rust Project Developers               |
+| <https://crates.io/crates/cfg-if>               | 1.0.5   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014 Alex Crichton                             |
+| <https://crates.io/crates/crc32fast>            | 1.5.4   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors  |
+| <https://crates.io/crates/errno>                | 0.2.8   | MIT/Apache-2.0            | MIT          | Copyright (c) 2014 Chris Wong                                |
+| <https://crates.io/crates/etherparse>           | 0.21.0  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/flate2>               | 1.1.11  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014-2026 Alex Crichton                        |
+| <https://crates.io/crates/ipnetwork>            | 0.21.1  | MIT OR Apache-2.0         | MIT          | Copyright 2020 Developers of the ipnetwork project           |
+| <https://crates.io/crates/libc>                 | 0.2.191 | MIT OR Apache-2.0         | MIT          | Copyright (c) The Rust Project Developers                    |
+| <https://crates.io/crates/maxminddb>            | 0.32.0  | ISC                       | ISC          | Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com> |
+| <https://crates.io/crates/memchr>               | 2.8.3   | Unlicense OR MIT          | Unlicense    | None needed                                                  |
+| <https://crates.io/crates/miniz_oxide>          | 0.9.1   | MIT OR Zlib OR Apache-2.0 | Zlib         | None needed                                                  |
+| <https://crates.io/crates/pcap>                 | 2.5.0   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2015 The pcap Developers                       |
+| <https://crates.io/crates/serde>                | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/serde_core>           | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/simd-adler32>         | 0.3.10  | MIT                       | MIT          | Copyright (c) [2021] [Marvin Countryman]                     |
+| <https://crates.io/crates/thiserror>            | 2.0.21  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/winapi>               | 0.3.9   | MIT/Apache-2.0            | MIT          | Copyright (c) 2015-2018 The winapi-rs Developers             |
+| <https://crates.io/crates/windows>              | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-collections>  | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-core>         | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-future>       | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-link>         | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-numerics>     | 0.3.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-result>       | 0.4.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-strings>      | 0.5.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-sys>          | 0.36.1  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows-threading>    | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
+| <https://crates.io/crates/windows_aarch64_msvc> | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+| <https://crates.io/crates/windows_x86_64_msvc>  | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
+
+### The MIT License
+
+For every crate above that Sniffer uses under the MIT License, with its copyright line from the table.
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+### The ISC License of <https://crates.io/crates/maxminddb>
+
+```text
+ISC License
+
+Copyright (c) 2015, Gregory J. Oschwald <oschwald@gmail.com>
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```
