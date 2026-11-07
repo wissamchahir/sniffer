@@ -11,6 +11,7 @@ use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{Command, Failure, Host, engine, options, unwritable};
 use crate::frame::{self, Frame};
+use crate::session;
 use crate::storage;
 
 const STOPPED: &str = "Sniffer's capture service stopped.";
@@ -30,21 +31,26 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
     Command {
         name: "watch",
-        usage: "sniffer watch [--adapter ID] [--for N]",
-        summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it",
+        usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT]",
+        summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
         run: watch,
     },
 ];
 
 fn choice(options: &HashMap<&str, &str>, sniffer: &Sniffer) -> Choice {
-    options.get("--adapter").map_or_else(
-        || {
-            sniffer
-                .storage
-                .read(|stored| stored.notebook.choice().clone())
-        },
-        |id| Choice::Named(AdapterId::of(id)),
-    )
+    chosen(options).unwrap_or_else(|| stored(sniffer))
+}
+
+fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
+    options
+        .get("--adapter")
+        .map(|id| Choice::Named(AdapterId::of(id)))
+}
+
+fn stored(sniffer: &Sniffer) -> Choice {
+    sniffer
+        .storage
+        .read(|stored| stored.notebook.choice().clone())
 }
 
 fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
@@ -103,8 +109,9 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     }
 }
 
-fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--adapter", "--for"])?;
+pub(crate) fn watching(
+    options: &HashMap<&str, &str>,
+) -> Result<(Option<Choice>, Option<Duration>), Failure> {
     let duration = options
         .get("--for")
         .map(|seconds| {
@@ -115,19 +122,45 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             })
         })
         .transpose()?;
-    let sniffer = engine(host)?;
-    let choice = choice(&options, &sniffer);
+    Ok((chosen(options), duration))
+}
+
+fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    let options = options(arguments, &["--adapter", "--for", "--numbers"])?;
+    let (choice, duration) = watching(&options)?;
+    let mut sniffer = engine(host)?;
+    if let Some(report) = options.get("--numbers") {
+        session::measure(&mut sniffer, report)?;
+    }
+    let watched = follow(&sniffer, choice, duration, output, host, &mut || {
+        Ok(String::new())
+    });
+    let _ = sniffer.stop();
+    watched
+}
+
+pub(crate) fn follow(
+    sniffer: &Sniffer,
+    choice: Option<Choice>,
+    duration: Option<Duration>,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+    extra: &mut dyn FnMut() -> Result<String, Failure>,
+) -> Result<(), Failure> {
+    let choice = choice.unwrap_or_else(|| stored(sniffer));
     sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     sniffer.capture.send(CaptureCommand::Start);
-    let mut frame = settle(&sniffer, |frame| {
+    let mut frame = settle(sniffer, |frame| {
         frame.choice == choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
     })?;
+    frame.sessions = session::sessions(sniffer);
     let deadline = duration.and_then(|duration| Instant::now().checked_add(duration));
     let mut shown: Option<String> = None;
-    let watched = loop {
+    loop {
         let stored = sniffer.storage.read(Clone::clone);
-        let text =
-            frame.render((host.clock)(), location::locate) + &storage::lines(&frame.peers, &stored);
+        let text = frame.render((host.clock)(), location::locate)
+            + &storage::lines(&frame.peers, &stored)
+            + &extra()?;
         if shown.as_ref() != Some(&text) {
             let separator = if shown.is_some() { "\n" } else { "" };
             if let Some(error) = write!(output, "{separator}{text}").err() {
@@ -154,9 +187,8 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         }
         thread::sleep(wait);
         frame = sniffer.capture.read(Frame::of);
-    };
-    let _ = sniffer.stop();
-    watched
+        frame.sessions = session::sessions(sniffer);
+    }
 }
 
 #[cfg(test)]
@@ -172,7 +204,7 @@ pub(crate) mod tests {
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEvent, Statistics};
     use sniffer_engine::capturing::CaptureSystem;
-    use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::datagram::{Datagram, Direction, Ports};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::service::Sink;
@@ -515,8 +547,8 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
-                 Country  Address         Network               Sent             Received        Last packet\n\
-                 US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago\n"
+                 Country  Address         Network               Sent             Received        Last packet  Session\n\
+                 US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unmeasured\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -526,6 +558,10 @@ pub(crate) mod tests {
         CaptureEvent::Datagram(Datagram {
             remote,
             local: WI_FI_ADDRESS,
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
             direction,
             bytes,
             time: now() - Duration::from_secs(120),
@@ -552,10 +588,97 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
-                 Country  Address         Network               Sent             Received          Last packet\n\
-                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago\n"
+                 Country  Address         Network               Sent             Received          Last packet  Session\n\
+                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unmeasured\n\
+                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Unmeasured\n"
             )
+        );
+    }
+
+    const REPORT: &str = "## Session numbers\n\n\
+        - Recording: synthetic.recording, 60 s, 900 packets\n\
+        - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
+        - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
+        - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+        - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+        - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+        - Together within: 2 s, from 3 players, of a test, relay\n\
+        - Together count: 3 peers, from 1 switch, of a test, relay\n\
+        - Voice smallest: not measured, no party chat\n\
+        - Voice largest: not measured, no party chat\n\
+        - Relaying above: not measured, no peer relay\n";
+
+    fn report(name: &str, text: &str) -> PathBuf {
+        let path = env::temp_dir().join(format!("sniffer-{}-{name}", process::id()));
+        fs::write(&path, text).expect("the report is written");
+        path
+    }
+
+    #[test]
+    fn shows_each_peers_session_kind_and_state_with_a_report() {
+        let path = report("measured.md", REPORT);
+        let google = Ipv4Addr::new(74, 125, 250, 129);
+        let documentation = Ipv4Addr::new(198, 51, 100, 7);
+        let outcome = watch(
+            &["--for", "1", "--numbers", &path.to_string_lossy()],
+            move || {
+                Pc::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(vec![
+                        datagram(google, Direction::Sent, 100),
+                        datagram(google, Direction::Received, 100),
+                        datagram(google, Direction::Sent, 100),
+                        datagram(google, Direction::Received, 100),
+                        datagram(documentation, Direction::Sent, 100),
+                    ]),
+                )
+            },
+        );
+        fs::remove_file(&path).expect("the report is removed");
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
+                 Country  Address         Network               Sent              Received          Last packet  Session\n\
+                 US       74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Player, active\n\
+                 Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Unconfirmed, active\n"
+            )
+        );
+    }
+
+    #[test]
+    fn refuses_a_report_it_cannot_read_or_trust() {
+        let missing = env::temp_dir().join("sniffer-no-such-report.md");
+        let outcome = watch(&["--numbers", &missing.to_string_lossy()], || {
+            Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome
+                .errors
+                .starts_with("Sniffer couldn't read the report "),
+            "{}",
+            outcome.errors
+        );
+        let path = report(
+            "unmeasured.md",
+            &REPORT.replace(
+                "- Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active",
+                "- Quiet after: not measured, no players",
+            ),
+        );
+        let outcome = watch(&["--numbers", &path.to_string_lossy()], || {
+            Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        fs::remove_file(&path).expect("the report is removed");
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome
+                .errors
+                .ends_with(": Quiet after was not measured: no players.\n"),
+            "{}",
+            outcome.errors
         );
     }
 
@@ -747,7 +870,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,
-            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N]\n"
+            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
         );
     }
 }

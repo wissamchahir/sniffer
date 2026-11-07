@@ -5,6 +5,10 @@ mod command;
 #[cfg(any(windows, test))]
 mod frame;
 #[cfg(any(windows, test))]
+mod recording;
+#[cfg(any(windows, test))]
+mod session;
+#[cfg(any(windows, test))]
 mod storage;
 #[cfg(windows)]
 mod windows;

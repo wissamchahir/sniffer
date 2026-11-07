@@ -557,6 +557,10 @@ mod tests {
         let count = u32::try_from(crate::capturing::PEER_LIMIT).expect("the limit fits");
         let datagrams = (0..count)
             .map(|index| crate::datagram::Datagram {
+                ports: crate::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
                 remote: Ipv4Addr::from(0x0A00_0000 + index),
                 local: Ipv4Addr::new(192, 168, 18, 17),
                 direction: Direction::Sent,
