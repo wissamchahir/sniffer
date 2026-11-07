@@ -1,0 +1,339 @@
+use std::collections::HashMap;
+use std::io::{self, Write};
+use std::time::SystemTime;
+
+use sniffer_engine::service::StartError;
+use sniffer_engine::sniffer::{Parts, Sniffer};
+
+use crate::capture;
+
+pub(crate) struct Host<'host> {
+    pub(crate) parts: &'host dyn Fn() -> Parts,
+    pub(crate) clock: &'host dyn Fn() -> SystemTime,
+}
+
+pub(crate) type Run = fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), Failure>;
+
+pub(crate) struct Command<'text> {
+    pub(crate) name: &'text str,
+    pub(crate) usage: &'text str,
+    pub(crate) summary: &'text str,
+    pub(crate) run: Run,
+}
+
+const GROUPS: &[&[Command<'static>]] = &[COMMANDS, capture::COMMANDS];
+
+const COMMANDS: &[Command<'static>] = &[Command {
+    name: "help",
+    usage: "sniffer help",
+    summary: "Lists every command with its usage",
+    run: help,
+}];
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Usage(String),
+    Unable(String),
+    Reported,
+}
+
+impl Failure {
+    fn code(&self) -> u8 {
+        match self {
+            Self::Usage(_) => 2,
+            Self::Unable(_) | Self::Reported => 1,
+        }
+    }
+}
+
+pub(crate) fn unwritable(error: &io::Error) -> Failure {
+    Failure::Unable(format!("Sniffer couldn't write its output: {error}"))
+}
+
+pub(crate) fn unable_to_start(error: &StartError) -> Failure {
+    Failure::Unable(format!(
+        "Sniffer couldn't start its {} thread: {}",
+        error.thread, error.reason
+    ))
+}
+
+pub(crate) fn engine(host: &Host<'_>) -> Result<Sniffer, Failure> {
+    Sniffer::assemble((host.parts)()).map_err(|error| unable_to_start(&error))
+}
+
+pub(crate) fn run(
+    arguments: &[String],
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    host: &Host<'_>,
+) -> u8 {
+    match dispatch(arguments, output, host) {
+        Ok(()) => 0,
+        Err(failure) => {
+            if let Failure::Usage(message) | Failure::Unable(message) = &failure {
+                let _ = writeln!(errors, "{message}");
+            }
+            failure.code()
+        }
+    }
+}
+
+fn dispatch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    let Some((name, rest)) = arguments.split_first() else {
+        return help(&[], output, host);
+    };
+    let command = commands()
+        .find(|command| command.name == name)
+        .ok_or_else(|| Failure::Usage(format!("Unknown command {name}.\n\n{}", listing())))?;
+    (command.run)(rest, output, host).map_err(|failure| match failure {
+        Failure::Usage(problem) => Failure::Usage(format!("{problem}\nUsage: {}", command.usage)),
+        Failure::Unable(_) | Failure::Reported => failure,
+    })
+}
+
+fn commands() -> impl Iterator<Item = &'static Command<'static>> {
+    GROUPS.iter().flat_map(|group| group.iter())
+}
+
+fn listing() -> String {
+    let width = commands()
+        .map(|command| command.usage.len())
+        .max()
+        .unwrap_or_default();
+    let lines: Vec<String> = commands()
+        .map(|command| format!("  {:width$}  {}", command.usage, command.summary))
+        .collect();
+    format!("Commands:\n{}", lines.join("\n"))
+}
+
+pub(crate) fn options<'given>(
+    arguments: &'given [String],
+    names: &[&str],
+) -> Result<HashMap<&'given str, &'given str>, Failure> {
+    let mut given = HashMap::new();
+    let mut rest = arguments.iter().map(String::as_str);
+    while let Some(name) = rest.next() {
+        if !names.contains(&name) {
+            return Err(Failure::Usage(format!("Unknown option {name}.")));
+        }
+        let argument = rest
+            .next()
+            .filter(|argument| !argument.starts_with("--"))
+            .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))?;
+        if given.insert(name, argument).is_some() {
+            return Err(Failure::Usage(format!("{name} is given twice.")));
+        }
+    }
+    Ok(given)
+}
+
+fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
+    options(arguments, &[])?;
+    writeln!(output, "{}", listing()).map_err(|error| unwritable(&error))
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::collections::HashSet;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, SystemTime};
+
+    use sniffer_engine::capture::STATISTICS_INTERVAL;
+    use sniffer_engine::sniffer::Parts;
+
+    use sniffer_engine::service::StartError;
+
+    use super::{Failure, Host, commands, options, run, unable_to_start};
+
+    pub(crate) struct Outcome {
+        pub(crate) code: u8,
+        pub(crate) output: String,
+        pub(crate) errors: String,
+    }
+
+    const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
+
+    pub(crate) fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
+    }
+
+    pub(crate) fn run_with(
+        arguments: &[&str],
+        parts: impl Fn() -> Parts + Send + 'static,
+    ) -> Outcome {
+        let arguments: Vec<String> = arguments
+            .iter()
+            .map(|&argument| argument.to_owned())
+            .collect();
+        let (sender, receiver) = mpsc::channel();
+        thread::spawn(move || {
+            let (mut output, mut errors) = (Vec::new(), Vec::new());
+            let host = Host {
+                parts: &parts,
+                clock: &now,
+            };
+            let code = run(&arguments, &mut output, &mut errors, &host);
+            let _ = sender.send(Outcome {
+                code,
+                output: String::from_utf8(output).expect("the output is text"),
+                errors: String::from_utf8(errors).expect("the errors are text"),
+            });
+        });
+        receiver
+            .recv_timeout(PATIENCE)
+            .expect("the command ends in time")
+    }
+
+    fn run_without_engine(arguments: &[&str]) -> Outcome {
+        run_with(arguments, || -> Parts { unreachable!("no engine") })
+    }
+
+    const HELP_LINE: &str = "  sniffer help";
+
+    #[test]
+    fn help_lists_every_command_with_its_usage() {
+        let outcome = run_without_engine(&["help"]);
+        assert_eq!(outcome.code, 0);
+        assert!(outcome.output.starts_with("Commands:\n"));
+        assert!(
+            outcome
+                .output
+                .lines()
+                .any(|line| line.starts_with(HELP_LINE)
+                    && line.ends_with("  Lists every command with its usage"))
+        );
+        for command in commands() {
+            assert!(
+                outcome
+                    .output
+                    .lines()
+                    .any(|line| line.trim_start().starts_with(command.usage)
+                        && line.ends_with(command.summary)),
+                "{} is missing from help",
+                command.name
+            );
+        }
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn runs_help_when_no_command_is_given() {
+        let outcome = run_without_engine(&[]);
+        assert_eq!(outcome.code, 0);
+        assert_eq!(outcome.output, run_without_engine(&["help"]).output);
+    }
+
+    #[test]
+    fn refuses_an_unknown_command_with_the_list_of_commands() {
+        let outcome = run_without_engine(&["sniff"]);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.output, "");
+        assert!(
+            outcome
+                .errors
+                .starts_with("Unknown command sniff.\n\nCommands:\n")
+        );
+        assert!(outcome.errors.contains(HELP_LINE));
+    }
+
+    #[test]
+    fn refuses_an_option_a_command_does_not_take_with_its_usage() {
+        let outcome = run_without_engine(&["help", "--for", "10"]);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Unknown option --for.\nUsage: sniffer help\n"
+        );
+    }
+
+    #[test]
+    fn every_command_has_its_own_name() {
+        let mut names = HashSet::new();
+        for command in commands() {
+            assert!(
+                names.insert(command.name),
+                "two commands are named {}",
+                command.name
+            );
+        }
+    }
+
+    fn given(arguments: &[&str]) -> Vec<String> {
+        arguments
+            .iter()
+            .map(|&argument| argument.to_owned())
+            .collect()
+    }
+
+    #[test]
+    fn reads_each_option_with_its_value_in_any_order() {
+        let arguments = given(&["--for", "10", "--adapter", "{8EAF1B11}"]);
+        let found = options(&arguments, &["--adapter", "--for"]).expect("the options are known");
+        assert_eq!(found.get("--adapter"), Some(&"{8EAF1B11}"));
+        assert_eq!(found.get("--for"), Some(&"10"));
+    }
+
+    #[test]
+    fn refuses_an_option_without_its_value() {
+        let arguments = given(&["--for"]);
+        assert_eq!(
+            options(&arguments, &["--for"]),
+            Err(Failure::Usage("--for needs a value.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn refuses_an_option_as_the_value_of_another() {
+        let arguments = given(&["--adapter", "--for", "10"]);
+        assert_eq!(
+            options(&arguments, &["--adapter", "--for"]),
+            Err(Failure::Usage("--adapter needs a value.".to_owned()))
+        );
+        let arguments = given(&["--adapter", "--for"]);
+        assert_eq!(
+            options(&arguments, &["--adapter"]),
+            Err(Failure::Usage("--adapter needs a value.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn refuses_an_option_given_twice() {
+        let arguments = given(&["--for", "10", "--for", "20"]);
+        assert_eq!(
+            options(&arguments, &["--for"]),
+            Err(Failure::Usage("--for is given twice.".to_owned()))
+        );
+    }
+
+    #[test]
+    fn fails_when_its_output_is_closed() {
+        let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
+        let parts = || unreachable!("no engine");
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+        };
+        let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
+        assert_eq!(code, 1);
+        assert_eq!(
+            String::from_utf8(errors).expect("the errors are text"),
+            "Sniffer couldn't write its output: failed to write whole buffer\n"
+        );
+    }
+
+    #[test]
+    fn says_which_thread_could_not_start() {
+        let error = StartError {
+            thread: "capturing".to_owned(),
+            reason: "Resource temporarily unavailable (os error 35)".to_owned(),
+        };
+        assert_eq!(
+            unable_to_start(&error),
+            Failure::Unable(
+                "Sniffer couldn't start its capturing thread: Resource temporarily unavailable (os error 35)".to_owned()
+            )
+        );
+    }
+}

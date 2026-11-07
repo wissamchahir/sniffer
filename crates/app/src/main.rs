@@ -1,5 +1,16 @@
+#[cfg(any(windows, test))]
+mod capture;
+#[cfg(any(windows, test))]
+mod command;
+#[cfg(any(windows, test))]
+mod frame;
 #[cfg(windows)]
-fn main() {}
+mod windows;
+
+#[cfg(windows)]
+fn main() -> std::process::ExitCode {
+    windows::main()
+}
 
 #[cfg(not(windows))]
 fn main() -> std::process::ExitCode {

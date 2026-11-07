@@ -1,0 +1,710 @@
+use std::collections::HashMap;
+use std::io::Write;
+use std::time::{Duration, Instant};
+use std::{iter, thread};
+
+use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
+use sniffer_engine::location;
+use sniffer_engine::sniffer::Sniffer;
+
+use crate::command::{Command, Failure, Host, engine, options, unwritable};
+use crate::frame::{self, Frame};
+
+const STOPPED: &str = "Sniffer's capture service stopped.";
+
+pub(crate) const COMMANDS: &[Command<'static>] = &[
+    Command {
+        name: "adapters",
+        usage: "sniffer adapters",
+        summary: "Lists every adapter Npcap can capture on, and the one Automatic picks",
+        run: adapters,
+    },
+    Command {
+        name: "status",
+        usage: "sniffer status [--adapter ID]",
+        summary: "Prints Npcap's state, the adapter Sniffer would capture on and why, and exits",
+        run: status,
+    },
+    Command {
+        name: "watch",
+        usage: "sniffer watch [--adapter ID] [--for N]",
+        summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it",
+        run: watch,
+    },
+];
+
+fn choice(options: &HashMap<&str, &str>) -> Choice {
+    options
+        .get("--adapter")
+        .map_or(Choice::Automatic, |id| Choice::Named(AdapterId::of(id)))
+}
+
+fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
+    let is_ready = |frame: &Frame| frame.is_settled() && is_done(frame);
+    iter::repeat_with(|| {
+        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
+        (
+            sniffer.capture.read(Frame::of),
+            sniffer.capture.is_running(),
+        )
+    })
+    .find(|(frame, is_running)| !is_running || is_ready(frame))
+    .map(|(frame, _)| frame)
+    .filter(is_ready)
+    .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))
+}
+
+fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    options(arguments, &[])?;
+    let sniffer = engine(host)?;
+    settle(&sniffer, |_| true)?;
+    let (frame, listing) = sniffer.capture.read(|capturing| {
+        (
+            Frame::of(capturing),
+            frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
+        )
+    });
+    let is_listed = matches!(frame.source, Source::Found(_) | Source::Absent);
+    let text = if is_listed {
+        listing
+    } else {
+        frame.render((host.clock)(), location::locate)
+    };
+    write!(output, "{text}").map_err(|error| unwritable(&error))?;
+    if is_listed {
+        Ok(())
+    } else {
+        Err(Failure::Reported)
+    }
+}
+
+fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    let options = options(arguments, &["--adapter"])?;
+    let choice = choice(&options);
+    let sniffer = engine(host)?;
+    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+    let frame = settle(&sniffer, |frame| frame.choice == choice)?;
+    write!(output, "{}", frame.render((host.clock)(), location::locate))
+        .map_err(|error| unwritable(&error))?;
+    if frame.can_capture() {
+        Ok(())
+    } else {
+        Err(Failure::Reported)
+    }
+}
+
+fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    let options = options(arguments, &["--adapter", "--for"])?;
+    let choice = choice(&options);
+    let duration = options
+        .get("--for")
+        .map(|seconds| {
+            seconds.parse().map(Duration::from_secs).map_err(|_| {
+                Failure::Usage(format!(
+                    "--for takes a whole number of seconds, not {seconds}."
+                ))
+            })
+        })
+        .transpose()?;
+    let sniffer = engine(host)?;
+    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+    sniffer.capture.send(CaptureCommand::Start);
+    let mut frame = settle(&sniffer, |frame| {
+        frame.choice == choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
+    })?;
+    let deadline = duration.and_then(|duration| Instant::now().checked_add(duration));
+    let mut shown: Option<String> = None;
+    loop {
+        let text = frame.render((host.clock)(), location::locate);
+        if shown.as_ref() != Some(&text) {
+            let separator = if shown.is_some() { "\n" } else { "" };
+            write!(output, "{separator}{text}").map_err(|error| unwritable(&error))?;
+            shown = Some(text);
+        }
+        if matches!(
+            frame.state,
+            CaptureState::Stopped | CaptureState::Failed { .. }
+        ) {
+            return Err(Failure::Reported);
+        }
+        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(STATISTICS_INTERVAL)
+        });
+        if !sniffer.capture.is_running() {
+            return Err(Failure::Unable(STOPPED.to_owned()));
+        }
+        if wait.is_zero() {
+            return Ok(());
+        }
+        thread::sleep(wait);
+        frame = sniffer.capture.read(Frame::of);
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
+    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::capture::{CaptureEvent, Statistics};
+    use sniffer_engine::capturing::CaptureSystem;
+    use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use sniffer_engine::service::Sink;
+    use sniffer_engine::sniffer::Parts;
+
+    use crate::command::tests::{Outcome, now, run_with};
+
+    pub(crate) const STANDARD: Npcap = Npcap {
+        version: NpcapVersion::MINIMUM,
+        access: CaptureAccess::StandardUser,
+    };
+    pub(crate) const WI_FI_ID: &str = "{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
+    const WI_FI_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+    const HOTSPOT_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
+    pub(crate) const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
+
+    pub(crate) fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
+        Adapter {
+            name: format!("\\Device\\NPF_{id}"),
+            description: description.to_owned(),
+            addresses: vec![InterfaceAddress {
+                address,
+                network: AddressBlock::new(address, 24).expect("a /24 block"),
+            }],
+        }
+    }
+
+    pub(crate) fn wi_fi() -> Adapter {
+        adapter(WI_FI_ID, "Intel(R) Wi-Fi 6 AX201 160MHz", WI_FI_ADDRESS)
+    }
+
+    pub(crate) fn hotspot() -> Adapter {
+        adapter(
+            "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
+            "Microsoft Wi-Fi Direct Virtual Adapter #2",
+            HOTSPOT_ADDRESS,
+        )
+    }
+
+    pub(crate) enum Opening {
+        Delivers(Vec<CaptureEvent>),
+        Fails(String),
+        Lists(Vec<Adapter>),
+        Panics,
+    }
+
+    pub(crate) struct Pc {
+        pub(crate) npcap: Option<Result<Npcap, NpcapProblem>>,
+        pub(crate) adapters: Mutex<Result<Vec<Adapter>, String>>,
+        pub(crate) internet_address: Option<IpAddr>,
+        pub(crate) is_watching: bool,
+        pub(crate) opening: Opening,
+        pub(crate) watch: Mutex<Option<Sink<()>>>,
+    }
+
+    impl Pc {
+        pub(crate) fn with(adapters: Vec<Adapter>, opening: Opening) -> Self {
+            Self {
+                npcap: Some(Ok(STANDARD)),
+                adapters: Mutex::new(Ok(adapters)),
+                internet_address: Some(IpAddr::V4(WI_FI_ADDRESS)),
+                is_watching: true,
+                opening,
+                watch: Mutex::new(None),
+            }
+        }
+
+        pub(crate) fn parts(self) -> Parts {
+            Parts {
+                capture: Box::new(self),
+            }
+        }
+    }
+
+    impl CaptureSystem for Pc {
+        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            self.npcap.expect("this PC's Npcap check fails")
+        }
+
+        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+            self.adapters.lock().expect("the adapters").clone()
+        }
+
+        fn internet_address(&self) -> Option<IpAddr> {
+            self.internet_address
+        }
+
+        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+            self.is_watching.then(|| {
+                *self.watch.lock().expect("the watch") = Some(changes);
+                Box::new(()) as Box<dyn Send>
+            })
+        }
+
+        fn open(
+            &self,
+            _adapter: &CaptureAdapter,
+            events: Sink<CaptureEvent>,
+        ) -> Result<(), String> {
+            match &self.opening {
+                Opening::Delivers(delivered) => {
+                    for event in delivered {
+                        events.deliver(event.clone());
+                    }
+                }
+                Opening::Fails(reason) => return Err(reason.clone()),
+                Opening::Lists(adapters) => {
+                    *self.adapters.lock().expect("the adapters") = Ok(adapters.clone());
+                    let watch = self.watch.lock().expect("the watch");
+                    watch.as_ref().expect("a watch").deliver(());
+                }
+                Opening::Panics => panic!("the capture can't open"),
+            }
+            Ok(())
+        }
+    }
+
+    fn adapters(pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+        run_with(&["adapters"], move || pc().parts())
+    }
+
+    const NO_PICK: &str =
+        "Automatic picks no adapter: no console adapter and no internet connection.\n";
+
+    #[test]
+    fn lists_every_adapter_with_the_one_automatic_picks() {
+        let loopback = Adapter {
+            name: "\\Device\\NPF_Loopback".to_owned(),
+            description: "Adapter for loopback traffic capture".to_owned(),
+            addresses: Vec::new(),
+        };
+        let outcome =
+            adapters(move || Pc::with(vec![wi_fi(), hotspot(), loopback.clone()], Opening::Panics));
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            "ID                                      Name                                       IPv4 addresses    Automatic\n\
+             {8EAF1B11-C398-4664-A300-6F4B82485CE5}  Intel(R) Wi-Fi 6 AX201 160MHz              192.168.1.17/24\n\
+             {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}  Microsoft Wi-Fi Direct Virtual Adapter #2  192.168.137.1/24  Mobile Hotspot\n\
+             LOOPBACK                                Adapter for loopback traffic capture       None\n"
+        );
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn says_when_automatic_picks_no_adapter() {
+        let outcome = adapters(|| Pc {
+            internet_address: None,
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            format!(
+                "ID                                      Name                           IPv4 addresses    Automatic\n\
+                 {WI_FI_ID}  Intel(R) Wi-Fi 6 AX201 160MHz  192.168.1.17/24\n{NO_PICK}"
+            )
+        );
+    }
+
+    #[test]
+    fn says_when_npcap_lists_no_adapter() {
+        let outcome = adapters(|| Pc::with(Vec::new(), Opening::Panics));
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            format!("Npcap lists no adapter.\n{NO_PICK}")
+        );
+    }
+
+    #[test]
+    fn fails_to_list_adapters_without_npcap() {
+        let outcome = adapters(|| Pc {
+            npcap: Some(Err(NpcapProblem::Missing)),
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.output.starts_with("Npcap is missing."));
+    }
+
+    #[test]
+    fn fails_when_windows_cannot_list_the_adapters() {
+        let outcome = adapters(|| Pc {
+            adapters: Mutex::new(Err("PacketGetAdapterNames failed".to_owned())),
+            ..Pc::with(Vec::new(), Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            "Npcap 1.86, captures as a standard user\n\
+             Sniffer couldn't list the network adapters: PacketGetAdapterNames failed\n\
+             Stopped\n0 peers\n"
+        );
+    }
+
+    fn status(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+        let arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
+        run_with(&arguments, move || pc().parts())
+    }
+
+    #[test]
+    fn names_the_adapter_it_would_capture_on_and_why() {
+        let outcome = status(&[], || Pc::with(vec![wi_fi(), hotspot()], Opening::Panics));
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            "Npcap 1.86, captures as a standard user\n\
+             Adapter: Microsoft Wi-Fi Direct Virtual Adapter #2, Mobile Hotspot, 192.168.137.0/24\n\
+             Stopped\n0 peers\n"
+        );
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn names_the_adapter_given_by_its_windows_id() {
+        let named = format!("\\device\\npf_{}", WI_FI_ID.to_lowercase());
+        let outcome = status(&["--adapter", &named], || {
+            Pc::with(vec![hotspot(), wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            "Npcap 1.86, captures as a standard user\n\
+             Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\n\
+             Stopped\n0 peers\n"
+        );
+    }
+
+    #[test]
+    fn fails_when_the_named_adapter_is_not_there() {
+        let outcome = status(
+            &["--adapter", "{00000000-0000-0000-0000-000000000000}"],
+            || Pc::with(vec![wi_fi()], Opening::Panics),
+        );
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            "Npcap 1.86, captures as a standard user\n\
+             No adapter has the ID {00000000-0000-0000-0000-000000000000}. Run sniffer adapters to see every adapter.\n\
+             Stopped\n0 peers\n"
+        );
+    }
+
+    #[test]
+    fn says_when_the_named_adapter_has_no_ipv4_address() {
+        let bluetooth = Adapter {
+            name: "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}".to_owned(),
+            description: "Bluetooth Device (Personal Area Network)".to_owned(),
+            addresses: Vec::new(),
+        };
+        let outcome = status(
+            &["--adapter", "{1f2e3d4c-5b6a-4798-8a9b-0c1d2e3f4a5b}"],
+            move || Pc::with(vec![wi_fi(), bluetooth.clone()], Opening::Panics),
+        );
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            "Npcap 1.86, captures as a standard user\n\
+             The adapter {1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B} has no IPv4 address, so Sniffer can't capture on it.\n\
+             Stopped\n0 peers\n"
+        );
+    }
+
+    #[test]
+    fn fails_with_what_to_do_when_npcap_is_broken() {
+        let outcome = status(&[], || Pc {
+            npcap: Some(Err(NpcapProblem::Broken)),
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            "Npcap is installed, but Sniffer can't load it. Repair it with FixInstall.bat in Npcap's folder, or reinstall it from https://npcap.com/#download.\n"
+        );
+    }
+
+    #[test]
+    fn refuses_an_option_status_does_not_take() {
+        let never = || Pc::with(Vec::new(), Opening::Panics);
+        let outcome = status(&["--for", "10"], never);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(
+            outcome.errors,
+            "Unknown option --for.\nUsage: sniffer status [--adapter ID]\n"
+        );
+    }
+
+    fn watch(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+        let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
+        run_with(&arguments, move || pc().parts())
+    }
+
+    fn last_frame(output: &str) -> &str {
+        output.rsplit("\n\n").next().expect("a frame")
+    }
+
+    const STANDARD_LINE: &str = "Npcap 1.86, captures as a standard user\n";
+    const WI_FI_LINE: &str = "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\n";
+
+    #[test]
+    fn watches_this_pcs_own_traffic_when_no_console_adapter_exists() {
+        let outcome = watch(&["--for", "1"], || {
+            Pc::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![
+                    datagram(Ipv4Addr::new(74, 125, 250, 129), Direction::Sent, 384),
+                    CaptureEvent::Statistics(Statistics {
+                        received: 120,
+                        dropped: 3,
+                    }),
+                ]),
+            )
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
+                 Country  Address         Network               Sent             Received        Last packet\n\
+                 US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago\n"
+            )
+        );
+        assert_eq!(outcome.errors, "");
+    }
+
+    fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            remote,
+            local: WI_FI_ADDRESS,
+            direction,
+            bytes,
+            time: now() - Duration::from_secs(120),
+        })
+    }
+
+    #[test]
+    fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
+        let google = Ipv4Addr::new(74, 125, 250, 129);
+        let documentation = Ipv4Addr::new(198, 51, 100, 7);
+        let outcome = watch(&["--for", "1"], move || {
+            Pc::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![
+                    datagram(google, Direction::Received, 480),
+                    datagram(documentation, Direction::Sent, 100),
+                    datagram(google, Direction::Received, 1_200),
+                ]),
+            )
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
+                 Country  Address         Network               Sent             Received           Last packet\n\
+                 US       74.125.250.129  Google LLC (AS15169)  0 B, 0 packets   1.6 kB, 2 packets  120 s ago\n\
+                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets     120 s ago\n"
+            )
+        );
+    }
+
+    #[test]
+    fn prints_a_frame_only_when_it_changes() {
+        let outcome = watch(&["--for", "2"], || {
+            Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            format!("{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n0 peers\n")
+        );
+    }
+
+    #[test]
+    fn captures_on_the_adapter_named_by_its_windows_id_in_any_case() {
+        let outcome = watch(
+            &["--adapter", &WI_FI_ID.to_lowercase(), "--for", "0"],
+            || Pc::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())),
+        );
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            outcome.output,
+            format!(
+                "{STANDARD_LINE}Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\nCapturing, run 1\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn refuses_a_named_adapter_that_is_not_there_without_falling_back() {
+        let outcome = watch(
+            &[
+                "--adapter",
+                "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}",
+            ],
+            || Pc::with(vec![wi_fi()], Opening::Panics),
+        );
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            format!(
+                "{STANDARD_LINE}No adapter has the ID {{00000000-0000-0000-0000-000000000000}}. Run sniffer adapters to see every adapter.\nStopped\n0 peers\n"
+            )
+        );
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn says_how_to_get_npcap_when_it_is_missing() {
+        let outcome = watch(&[], || Pc {
+            npcap: Some(Err(NpcapProblem::Missing)),
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            "Npcap is missing. Its license doesn't let Sniffer install it for you, so install it from https://npcap.com/#download, then run Sniffer again.\n"
+        );
+    }
+
+    #[test]
+    fn says_why_it_cannot_capture_without_a_console_or_internet() {
+        let outcome = watch(&[], || Pc {
+            internet_address: None,
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            format!(
+                "{STANDARD_LINE}No console adapter and no internet connection. Turn on Mobile Hotspot or Internet Connection Sharing in Windows.\nStopped\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn says_why_it_cannot_list_the_adapters() {
+        let outcome = watch(&[], || Pc {
+            adapters: Mutex::new(Err("PacketGetAdapterNames failed".to_owned())),
+            ..Pc::with(Vec::new(), Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            outcome.output,
+            format!(
+                "{STANDARD_LINE}Sniffer couldn't list the network adapters: PacketGetAdapterNames failed\nStopped\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn pauses_when_the_adapter_goes_away() {
+        let outcome = watch(&["--for", "1"], || {
+            Pc::with(vec![wi_fi()], Opening::Lists(Vec::new()))
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn pauses_without_falling_back_when_the_named_adapter_goes_away() {
+        let outcome = watch(&["--adapter", WI_FI_ID, "--for", "1"], || {
+            Pc::with(vec![wi_fi(), hotspot()], Opening::Lists(vec![hotspot()]))
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\n\
+                 Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn offers_a_console_adapter_that_appears_while_capturing_this_pc() {
+        let outcome = watch(&["--for", "1"], || {
+            Pc::with(vec![wi_fi()], Opening::Lists(vec![wi_fi(), hotspot()]))
+        });
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}Microsoft Wi-Fi Direct Virtual Adapter #2 appeared for a console, with Mobile Hotspot. Run sniffer watch again to capture it.\nCapturing, run 1\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn ends_saying_why_when_the_capture_fails() {
+        let outcome = watch(&[], || {
+            Pc::with(
+                vec![wi_fi()],
+                Opening::Fails("The adapter refused Npcap".to_owned()),
+            )
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn says_when_windows_does_not_report_address_changes() {
+        let outcome = watch(&["--for", "0"], || Pc {
+            is_watching: false,
+            ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+        });
+        assert_eq!(
+            outcome.output,
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.\nCapturing, run 1\n0 peers\n"
+            )
+        );
+    }
+
+    #[test]
+    fn stops_when_the_capture_service_dies_while_capturing() {
+        let outcome = watch(&[], || Pc::with(vec![wi_fi()], Opening::Panics));
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.errors, "Sniffer's capture service stopped.\n");
+    }
+
+    #[test]
+    fn stops_when_the_capture_service_dies_while_checking_npcap() {
+        let outcome = watch(&[], || Pc {
+            npcap: None,
+            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.output, "");
+        assert_eq!(outcome.errors, "Sniffer's capture service stopped.\n");
+    }
+
+    #[test]
+    fn refuses_a_duration_that_is_not_whole_seconds() {
+        let never = || Pc::with(Vec::new(), Opening::Panics);
+        let outcome = watch(&["--for", "1.5"], never);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(
+            outcome.errors,
+            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N]\n"
+        );
+    }
+}

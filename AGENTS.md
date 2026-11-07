@@ -19,11 +19,12 @@ Start with [docs/architecture.md](docs/architecture.md), which links every other
 
 ## Build and test
 
-| Task                    | Command                                                  |
-| ----------------------- | -------------------------------------------------------- |
-| Build for x64 Windows   | `cargo build --release --target x86_64-pc-windows-msvc`  |
-| Build for ARM64 Windows | `cargo build --release --target aarch64-pc-windows-msvc` |
-| Run the tests           | `cargo test`                                             |
+| Task                      | Command                                                            |
+| ------------------------- | ------------------------------------------------------------------ |
+| Build for x64 Windows     | `cargo build --release --target x86_64-pc-windows-msvc`            |
+| Build for ARM64 Windows   | `cargo build --release --target aarch64-pc-windows-msvc`           |
+| Run the tests             | `cargo test`                                                       |
+| Watch a capture on the PC | `target\x86_64-pc-windows-msvc\release\sniffer.exe watch --for 10` |
 
 Building needs the MSVC Rust toolchain and the Visual Studio C++ build tools for each target.
 It also needs the [Npcap SDK](https://npcap.com/#download), with `LIBPCAP_LIBDIR` set to its `Lib\x64` or `Lib\ARM64` folder.
