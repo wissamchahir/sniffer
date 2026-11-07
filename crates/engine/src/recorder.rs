@@ -349,6 +349,7 @@ mod tests {
 
     fn engine(pc: &Pc) -> Sniffer {
         let sniffer = Sniffer::assemble(Parts {
+            lookups: Box::new(crate::lookups::Unplugged),
             folders: Err(crate::folders::FolderError(
                 "this test keeps no history".to_owned(),
             )),

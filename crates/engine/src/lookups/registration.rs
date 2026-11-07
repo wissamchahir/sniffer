@@ -1,0 +1,421 @@
+use std::collections::VecDeque;
+use std::net::Ipv4Addr;
+
+use crate::json::Json;
+
+const COUNTRY_LETTERS: usize = 2;
+const INVISIBLE: [(char, char); 21] = [
+    ('\u{ad}', '\u{ad}'),
+    ('\u{600}', '\u{605}'),
+    ('\u{61c}', '\u{61c}'),
+    ('\u{6dd}', '\u{6dd}'),
+    ('\u{70f}', '\u{70f}'),
+    ('\u{890}', '\u{891}'),
+    ('\u{8e2}', '\u{8e2}'),
+    ('\u{180e}', '\u{180e}'),
+    ('\u{200b}', '\u{200f}'),
+    ('\u{2028}', '\u{202e}'),
+    ('\u{2060}', '\u{2064}'),
+    ('\u{2066}', '\u{206f}'),
+    ('\u{feff}', '\u{feff}'),
+    ('\u{fff9}', '\u{fffb}'),
+    ('\u{110bd}', '\u{110bd}'),
+    ('\u{110cd}', '\u{110cd}'),
+    ('\u{13430}', '\u{1343f}'),
+    ('\u{1bca0}', '\u{1bca3}'),
+    ('\u{1d173}', '\u{1d17a}'),
+    ('\u{e0001}', '\u{e0001}'),
+    ('\u{e0020}', '\u{e007f}'),
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registration {
+    pub first: Ipv4Addr,
+    pub last: Ipv4Addr,
+    pub name: Option<String>,
+    pub organization: Option<String>,
+    pub country: Option<String>,
+    pub abuse: Option<String>,
+    pub remarks: Vec<String>,
+}
+
+impl Registration {
+    #[must_use]
+    pub fn read(answer: &Json, address: Ipv4Addr) -> Option<Self> {
+        let first: Ipv4Addr = answer.member("startAddress")?.text()?.parse().ok()?;
+        let last: Ipv4Addr = answer.member("endAddress")?.text()?.parse().ok()?;
+        if !(first..=last).contains(&address) {
+            return None;
+        }
+        let entities = answer.member("entities").map_or(&[][..], Json::items);
+        Some(Self {
+            first,
+            last,
+            name: answer.member("name").and_then(Json::text).and_then(clean),
+            organization: organization(entities),
+            country: answer
+                .member("country")
+                .and_then(Json::text)
+                .filter(|code| {
+                    code.len() == COUNTRY_LETTERS
+                        && code.bytes().all(|byte| byte.is_ascii_alphabetic())
+                })
+                .map(str::to_ascii_uppercase),
+            abuse: abuse(entities),
+            remarks: answer
+                .member("remarks")
+                .map_or(&[][..], Json::items)
+                .iter()
+                .flat_map(|remark| remark.member("description").map_or(&[][..], Json::items))
+                .filter_map(|line| line.text().and_then(clean))
+                .collect(),
+        })
+    }
+
+    #[must_use]
+    pub fn contains(&self, address: Ipv4Addr) -> bool {
+        (self.first..=self.last).contains(&address)
+    }
+}
+
+fn organization(entities: &[Json]) -> Option<String> {
+    entities
+        .iter()
+        .find(|entity| has_role(entity, "registrant") && property(entity, "kind") == Some("org"))
+        .and_then(|entity| property(entity, "fn"))
+        .and_then(clean)
+}
+
+fn abuse(entities: &[Json]) -> Option<String> {
+    let mut waiting: VecDeque<&Json> = entities.iter().collect();
+    while let Some(entity) = waiting.pop_front() {
+        if has_role(entity, "abuse")
+            && let Some(email) = property(entity, "email").and_then(clean)
+        {
+            return Some(email);
+        }
+        waiting.extend(entity.member("entities").map_or(&[][..], Json::items));
+    }
+    None
+}
+
+fn has_role(entity: &Json, role: &str) -> bool {
+    entity
+        .member("roles")
+        .map_or(&[][..], Json::items)
+        .iter()
+        .any(|named| named.text() == Some(role))
+}
+
+fn property<'answer>(entity: &'answer Json, name: &str) -> Option<&'answer str> {
+    entity
+        .member("vcardArray")?
+        .items()
+        .get(1)?
+        .items()
+        .iter()
+        .find(|field| field.items().first().and_then(Json::text) == Some(name))?
+        .items()
+        .get(3)?
+        .text()
+}
+
+fn clean(text: &str) -> Option<String> {
+    let cleaned: String = text
+        .chars()
+        .filter(|character| {
+            !character.is_control()
+                && !INVISIBLE
+                    .iter()
+                    .any(|(first, last)| (first..=last).contains(&character))
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::Registration;
+    use crate::json::Json;
+    use crate::json::tests::{object, text};
+
+    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+
+    pub(crate) fn entity(roles: &[&str], fields: &[(&str, &str)], nested: Vec<Json>) -> Json {
+        let card = fields
+            .iter()
+            .map(|(name, content)| {
+                Json::List(vec![
+                    text(name),
+                    object(vec![]),
+                    text("text"),
+                    text(content),
+                ])
+            })
+            .collect();
+        object(vec![
+            (
+                "roles",
+                Json::List(roles.iter().map(|role| text(role)).collect()),
+            ),
+            (
+                "vcardArray",
+                Json::List(vec![text("vcard"), Json::List(card)]),
+            ),
+            ("entities", Json::List(nested)),
+        ])
+    }
+
+    pub(crate) fn answer(first: &str, last: &str, members: Vec<(&str, Json)>) -> Json {
+        let mut all = vec![("startAddress", text(first)), ("endAddress", text(last))];
+        all.extend(members);
+        object(all)
+    }
+
+    #[test]
+    fn reads_arin_whose_abuse_contact_sits_inside_the_registrant() {
+        let abuse = entity(
+            &["abuse"],
+            &[("fn", "Abuse"), ("email", "network-abuse@google.com")],
+            vec![],
+        );
+        let registrant = entity(
+            &["registrant"],
+            &[("fn", "Google LLC"), ("kind", "org")],
+            vec![abuse],
+        );
+        let arin = answer(
+            "8.8.8.0",
+            "8.8.8.255",
+            vec![
+                ("name", text("GOGL")),
+                ("entities", Json::List(vec![registrant])),
+            ],
+        );
+        assert_eq!(
+            Registration::read(&arin, GOOGLE),
+            Some(Registration {
+                first: Ipv4Addr::new(8, 8, 8, 0),
+                last: Ipv4Addr::new(8, 8, 8, 255),
+                name: Some("GOGL".to_owned()),
+                organization: Some("Google LLC".to_owned()),
+                country: None,
+                abuse: Some("network-abuse@google.com".to_owned()),
+                remarks: vec![],
+            })
+        );
+    }
+
+    #[test]
+    fn prefers_the_organization_among_registrants_and_the_top_level_abuse_contact() {
+        let maintainer = entity(
+            &["registrant"],
+            &[("fn", "RIPE-NCC-MNT"), ("kind", "individual")],
+            vec![],
+        );
+        let organization = entity(
+            &["registrant"],
+            &[("fn", "RIPE NCC"), ("kind", "org")],
+            vec![entity(
+                &["abuse"],
+                &[("email", "nested@example.net")],
+                vec![],
+            )],
+        );
+        let operations = entity(
+            &["abuse"],
+            &[("fn", "RIPE NCC Operations"), ("email", "abuse@ripe.net")],
+            vec![],
+        );
+        let ripe = answer(
+            "193.0.0.0",
+            "193.0.7.255",
+            vec![
+                ("country", text("nl")),
+                (
+                    "entities",
+                    Json::List(vec![maintainer, organization, operations]),
+                ),
+                (
+                    "remarks",
+                    Json::List(vec![object(vec![(
+                        "description",
+                        Json::List(vec![text("Mobile Broadband Service"), Json::Null]),
+                    )])]),
+                ),
+            ],
+        );
+        let registration = Registration::read(&ripe, Ipv4Addr::new(193, 0, 6, 139));
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.organization.as_deref()),
+            Some("RIPE NCC")
+        );
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.abuse.as_deref()),
+            Some("abuse@ripe.net")
+        );
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.country.as_deref()),
+            Some("NL")
+        );
+        assert_eq!(
+            registration.map(|found| found.remarks),
+            Some(vec!["Mobile Broadband Service".to_owned()])
+        );
+    }
+
+    #[test]
+    fn says_nothing_where_the_registry_lists_no_abuse_contact_or_registrant() {
+        let afrinic = answer(
+            "196.216.2.0",
+            "196.216.3.255",
+            vec![(
+                "entities",
+                Json::List(vec![entity(
+                    &["technical"],
+                    &[("fn", "Infrastructure Team"), ("email", "a@b.net")],
+                    vec![],
+                )]),
+            )],
+        );
+        let registration = Registration::read(&afrinic, Ipv4Addr::new(196, 216, 2, 1));
+        assert_eq!(registration.as_ref().map(|found| &found.abuse), Some(&None));
+        assert_eq!(registration.map(|found| found.organization), Some(None));
+    }
+
+    #[test]
+    fn cleans_control_characters_a_registrant_could_hide_in_its_name() {
+        let hostile = answer(
+            "8.8.8.0",
+            "8.8.8.255",
+            vec![
+                ("name", text("\u{1b}[2J\u{7}")),
+                ("country", text("Netherlands")),
+                (
+                    "entities",
+                    Json::List(vec![entity(
+                        &["registrant"],
+                        &[("kind", "org"), ("fn", "Evil\u{1b}[31m Corp\n")],
+                        vec![],
+                    )]),
+                ),
+            ],
+        );
+        let registration = Registration::read(&hostile, GOOGLE);
+        assert_eq!(
+            registration.as_ref().map(|found| &found.name),
+            Some(&Some("[2J".to_owned()))
+        );
+        assert_eq!(
+            registration.as_ref().map(|found| &found.country),
+            Some(&None)
+        );
+        assert_eq!(
+            registration.map(|found| found.organization),
+            Some(Some("Evil[31m Corp".to_owned()))
+        );
+    }
+
+    #[test]
+    fn drops_invisible_and_direction_characters_that_disguise_a_name() {
+        let hostile = answer(
+            "8.8.8.0",
+            "8.8.8.255",
+            vec![
+                ("name", text("GOGL\u{202e}")),
+                (
+                    "entities",
+                    Json::List(vec![
+                        entity(
+                            &["registrant"],
+                            &[
+                                ("kind", "org"),
+                                (
+                                    "fn",
+                                    "Evil \u{202e}proC\u{202c} Goo\u{200b}gle\u{2028}LLC\u{feff}",
+                                ),
+                            ],
+                            vec![],
+                        ),
+                        entity(
+                            &["abuse"],
+                            &[("email", "abuse@\u{2067}example.com\u{e0041}\u{ad}")],
+                            vec![],
+                        ),
+                    ]),
+                ),
+                (
+                    "remarks",
+                    Json::List(vec![object(vec![(
+                        "description",
+                        Json::List(vec![text("line\u{2029}two\u{61c}")]),
+                    )])]),
+                ),
+            ],
+        );
+        let registration = Registration::read(&hostile, GOOGLE);
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.name.as_deref()),
+            Some("GOGL")
+        );
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.organization.as_deref()),
+            Some("Evil proC GoogleLLC")
+        );
+        assert_eq!(
+            registration
+                .as_ref()
+                .and_then(|found| found.abuse.as_deref()),
+            Some("abuse@example.com")
+        );
+        assert_eq!(
+            registration.map(|found| found.remarks),
+            Some(vec!["linetwo".to_owned()])
+        );
+    }
+
+    #[test]
+    fn names_no_organization_when_only_a_maintainer_is_registered() {
+        let maintainer_only = answer(
+            "217.38.7.0",
+            "217.38.7.255",
+            vec![(
+                "entities",
+                Json::List(vec![entity(
+                    &["registrant"],
+                    &[("fn", "BTNET-MNT"), ("kind", "individual")],
+                    vec![],
+                )]),
+            )],
+        );
+        let registration = Registration::read(&maintainer_only, Ipv4Addr::new(217, 38, 7, 69));
+        assert_eq!(registration.map(|found| found.organization), Some(None));
+    }
+
+    #[test]
+    fn refuses_an_answer_that_does_not_cover_the_address_asked_about() {
+        let elsewhere = answer("1.1.1.0", "1.1.1.255", vec![]);
+        let broken = answer("8.8.8", "8.8.8.255", vec![]);
+        assert_eq!(Registration::read(&elsewhere, GOOGLE), None);
+        assert_eq!(Registration::read(&broken, GOOGLE), None);
+        assert_eq!(Registration::read(&Json::Null, GOOGLE), None);
+        let covering = Registration::read(&answer("8.8.0.0", "8.8.255.255", vec![]), GOOGLE);
+        assert_eq!(
+            covering.map(|found| found.contains(Ipv4Addr::new(8, 8, 4, 4))),
+            Some(true)
+        );
+    }
+}

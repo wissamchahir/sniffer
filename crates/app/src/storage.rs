@@ -327,6 +327,7 @@ mod tests {
         fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
             let folder = self.0.clone();
             run_with(arguments, move || Parts {
+                lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
@@ -539,6 +540,7 @@ mod tests {
         let scratch = Scratch::new("held");
         let folder = scratch.0.clone();
         let holder = sniffer_engine::sniffer::Sniffer::assemble(Parts {
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
             folders: Ok(Folders::under(
                 &folder.join("Roaming"),

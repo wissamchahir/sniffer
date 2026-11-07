@@ -321,6 +321,7 @@ mod tests {
     fn assembled(pc: &Pc, numbers: Numbers) -> Sniffer {
         pc.is_present.store(true, Ordering::Release);
         let mut sniffer = Sniffer::assemble(Parts {
+            lookups: Box::new(crate::lookups::Unplugged),
             folders: Err(crate::folders::FolderError(
                 "this test keeps no history".to_owned(),
             )),
@@ -463,6 +464,7 @@ mod tests {
         let pc = Pc::default();
         pc.is_present.store(true, Ordering::Release);
         let mut sniffer = Sniffer::assemble(Parts {
+            lookups: Box::new(crate::lookups::Unplugged),
             folders: Err(crate::folders::FolderError(
                 "this test keeps no history".to_owned(),
             )),

@@ -9,6 +9,10 @@
 
 ## Network
 
-| Detail            | Source                      |
-| ----------------- | --------------------------- |
-| ISP and AS number | ip-location-db `origin-asn` |
+| Detail                                 | Source                      |
+| -------------------------------------- | --------------------------- |
+| ISP and AS number                      | ip-location-db `origin-asn` |
+| Organization and address block         | RDAP                        |
+| Registered country                     | RDAP                        |
+| Abuse contact                          | RDAP                        |
+| Hostname, verified when it points back | Reverse DNS                 |

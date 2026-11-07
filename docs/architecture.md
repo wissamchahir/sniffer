@@ -26,6 +26,11 @@ See [recording.md](recording.md).
 
 See [peer-details.md](peer-details.md).
 
+## IP data
+
+Every list and lookup Sniffer reads, who owns it, and how it stays current.
+See [ip-data.md](ip-data.md).
+
 ## Storage
 
 Where Sniffer keeps labels, lists, notes and history.
@@ -46,3 +51,4 @@ See [console-sharing.md](console-sharing.md).
 - Capture only listens, and never sends, spoofs or redirects traffic.
 - Sniffer never looks up usernames.
 - Labels, lists, notes and history stay on the PC.
+- Only RDAP and reverse DNS lookups see a peer's address.
