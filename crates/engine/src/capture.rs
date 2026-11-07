@@ -211,7 +211,7 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{fixed, frame_of, spec};
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::peers::{Peers, Traffic};
 
     const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
@@ -450,6 +450,10 @@ mod tests {
             Some(&CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(162, 159, 207, 0),
                 local: Ipv4Addr::new(192, 168, 18, 17),
+                ports: Ports {
+                    local: 57_365,
+                    remote: 3478
+                },
                 direction: Direction::Sent,
                 bytes: 48,
                 time: SystemTime::UNIX_EPOCH + Duration::from_micros(1_793_999_534_137_643),
@@ -665,6 +669,10 @@ mod tests {
             [CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(74, 125, 250, 129),
                 local: Ipv4Addr::new(192, 168, 18, 17),
+                ports: Ports {
+                    local: 50_000,
+                    remote: 3478
+                },
                 direction: Direction::Sent,
                 bytes: 48,
                 time,

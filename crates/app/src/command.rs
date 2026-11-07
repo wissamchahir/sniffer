@@ -1,15 +1,18 @@
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, BufRead, Write};
+use std::sync::Mutex;
 use std::time::SystemTime;
 
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-use crate::{capture, storage};
+use crate::{capture, recording, storage};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
+    pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
+    pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
 }
 
 pub(crate) type Run = fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), Failure>;
@@ -21,7 +24,12 @@ pub(crate) struct Command<'text> {
     pub(crate) run: Run,
 }
 
-const GROUPS: &[&[Command<'static>]] = &[COMMANDS, capture::COMMANDS, storage::COMMANDS];
+const GROUPS: &[&[Command<'static>]] = &[
+    COMMANDS,
+    capture::COMMANDS,
+    storage::COMMANDS,
+    recording::COMMANDS,
+];
 
 const COMMANDS: &[Command<'static>] = &[Command {
     name: "help",
@@ -135,7 +143,8 @@ fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Resul
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashSet;
-    use std::sync::mpsc;
+    use std::io::{self, Write};
+    use std::sync::{Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, SystemTime};
 
@@ -145,6 +154,7 @@ pub(crate) mod tests {
     use sniffer_engine::service::StartError;
 
     use super::{Failure, Host, commands, options, run, unable_to_start};
+    use crate::recording;
 
     pub(crate) struct Outcome {
         pub(crate) code: u8,
@@ -162,16 +172,36 @@ pub(crate) mod tests {
         arguments: &[&str],
         parts: impl Fn() -> Parts + Send + 'static,
     ) -> Outcome {
+        run_typing(arguments, parts, "")
+    }
+
+    pub(crate) fn run_typing(
+        arguments: &[&str],
+        parts: impl Fn() -> Parts + Send + 'static,
+        typed: &str,
+    ) -> Outcome {
+        run_creating(arguments, parts, typed, recording::create)
+    }
+
+    pub(crate) fn run_creating(
+        arguments: &[&str],
+        parts: impl Fn() -> Parts + Send + 'static,
+        typed: &str,
+        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    ) -> Outcome {
         let arguments: Vec<String> = arguments
             .iter()
             .map(|&argument| argument.to_owned())
             .collect();
         let (sender, receiver) = mpsc::channel();
+        let typed = typed.to_owned();
         thread::spawn(move || {
             let (mut output, mut errors) = (Vec::new(), Vec::new());
             let host = Host {
                 parts: &parts,
                 clock: &now,
+                typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
+                create: &create,
             };
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
@@ -185,7 +215,7 @@ pub(crate) mod tests {
             .expect("the command ends in time")
     }
 
-    fn run_without_engine(arguments: &[&str]) -> Outcome {
+    pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
         run_with(arguments, || -> Parts { unreachable!("no engine") })
     }
 
@@ -314,6 +344,8 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            typed: &Mutex::new(None),
+            create: &recording::create,
         };
         let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
         assert_eq!(code, 1);

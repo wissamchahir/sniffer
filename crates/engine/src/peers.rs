@@ -11,7 +11,7 @@ pub struct Traffic {
 }
 
 impl Traffic {
-    fn add(&mut self, bytes: u16) {
+    pub(crate) fn add(&mut self, bytes: u16) {
         self.packets += 1;
         self.bytes += u64::from(bytes);
     }
@@ -77,7 +77,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Peer, Peers, Traffic};
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{Datagram, Direction, Ports};
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -87,6 +87,10 @@ mod tests {
         Datagram {
             remote: Ipv4Addr::from(remote),
             local: Ipv4Addr::new(192, 168, 137, 23),
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
             direction,
             bytes,
             time: at(seconds),

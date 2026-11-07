@@ -4,6 +4,7 @@
 )]
 
 pub mod adapter;
+pub mod analysis;
 pub mod block;
 pub mod cache;
 pub mod capture;
@@ -17,7 +18,10 @@ pub mod location;
 mod notification;
 pub mod npcap;
 pub mod peers;
+pub mod recorder;
+pub mod recording;
 pub mod service;
+pub mod session;
 pub mod sniffer;
 pub mod special;
 pub mod storage;

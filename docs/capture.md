@@ -32,6 +32,9 @@ Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leave
 
 Windows keeps idle Wi-Fi Direct adapters with link-local 169.254.x.x addresses, and Sniffer skips those.
 
+The hotspot adapter disappears when the hotspot stops.
+Sniffer then pauses every timer, shows peers as paused, and reopens the adapter when it comes back.
+
 ## Choosing the adapter yourself
 
 You can pick the adapter yourself, from every adapter Npcap can capture on.
@@ -44,3 +47,39 @@ You can pick the adapter yourself, from every adapter Npcap can capture on.
 The list shows each adapter's name, its IPv4 address, and which one Automatic would pick.
 When the chosen adapter goes away, Sniffer pauses as it does for the hotspot, and never falls back to another adapter.
 The command-line program takes the same choice, and lists the adapters it can capture on.
+
+## Who counts as a peer
+
+Sniffer sorts every address the console talks to into one of three kinds.
+
+| Kind    | Means                                                          | Shows as                   |
+| ------- | -------------------------------------------------------------- | -------------------------- |
+| Player  | A public address outside every company list, talking both ways | A row in the player list   |
+| Relay   | A company server carrying a steady game stream                 | One row, marked as a relay |
+| Service | Any other company server                                       | Hidden                     |
+
+An address becomes a player only after packets go both ways, so one stray probe never shows up.
+
+## Peer states
+
+| State        | When                                                              |
+| ------------ | ----------------------------------------------------------------- |
+| Active       | Packets keep arriving                                             |
+| Quiet        | No packet for longer than an active player's gaps                 |
+| Behind relay | Went quiet together with many others while a relay stream started |
+| Left         | No packet for longer than any player still in the session         |
+| Paused       | The capture adapter is down                                       |
+
+A packet from a quiet or behind-relay peer makes it active again, without counting a rejoin.
+Only a packet after left counts as a rejoin.
+
+## Relays
+
+Some games move a player onto a relay when a direct link fails, often because of NAT.
+The player's own address then goes silent, and their traffic arrives from the relay.
+
+| Relay       | What Sniffer sees                                            |
+| ----------- | ------------------------------------------------------------ |
+| Game server | A company address, like Rockstar's, carrying several players |
+
+Sniffer can't split the players inside a relay, so a relay stays one row.

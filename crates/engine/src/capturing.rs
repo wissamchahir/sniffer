@@ -582,7 +582,7 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::tests::until;
     use crate::service::{Changes, Doorbell, Sink, View, start};
@@ -652,6 +652,10 @@ mod tests {
         CaptureEvent::Datagram(Datagram {
             remote: Ipv4Addr::from(PLAYER),
             local: Ipv4Addr::new(192, 168, 137, 23),
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
             direction,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH,
@@ -720,6 +724,10 @@ mod tests {
 
     fn from(remote: Ipv4Addr, direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
+            ports: Ports {
+                local: 3074,
+                remote: 3074,
+            },
             remote,
             local: Ipv4Addr::new(192, 168, 137, 23),
             direction,

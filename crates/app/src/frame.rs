@@ -8,6 +8,8 @@ use sniffer_engine::location::{Location, Network};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::{Peer, Peers, Traffic};
 
+use crate::session::{self, Sessions};
+
 const DOWNLOAD: &str = "https://npcap.com/#download";
 const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
                        Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
@@ -27,6 +29,7 @@ pub(crate) struct Frame {
     pub(crate) peers: Peers,
     pub(crate) unanswered: u64,
     pub(crate) left_out: u64,
+    pub(crate) sessions: Option<Sessions>,
 }
 
 impl Frame {
@@ -45,6 +48,7 @@ impl Frame {
             peers: capturing.peers().clone(),
             unanswered: capturing.unanswered(),
             left_out: capturing.left_out(),
+            sessions: None,
         }
     }
 
@@ -121,7 +125,11 @@ impl Frame {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        let rows = self.peers.iter().map(|peer| row(peer, now, &locate));
+        let rows = self.peers.iter().map(|peer| {
+            let mut cells = row(peer, now, &locate);
+            cells.push(session::column(self.sessions.as_ref(), peer.address));
+            cells
+        });
         let header = [
             "Country",
             "Address",
@@ -129,6 +137,7 @@ impl Frame {
             "Sent",
             "Received",
             "Last packet",
+            "Session",
         ];
         if !self.peers.is_empty() {
             lines.extend(table(
@@ -364,6 +373,10 @@ mod tests {
         let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
         for host in 0..limit {
             frame.peers.record(Datagram {
+                ports: sniffer_engine::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
                 remote: Ipv4Addr::from(0x5100_0000 + host),
                 local: Ipv4Addr::new(192, 168, 137, 23),
                 direction: Direction::Sent,
@@ -400,6 +413,7 @@ mod tests {
             peers: Peers::default(),
             unanswered: 0,
             left_out: 0,
+            sessions: None,
         }
     }
 

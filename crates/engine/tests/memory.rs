@@ -34,6 +34,10 @@ fn filled(count: u32) -> Peers {
     let mut peers = Peers::default();
     for host in 0..count {
         peers.record(Datagram {
+            ports: sniffer_engine::datagram::Ports {
+                local: 3074,
+                remote: 3074,
+            },
             remote: Ipv4Addr::from(0x5100_0000 + host),
             local: Ipv4Addr::new(192, 168, 137, 23),
             direction: Direction::Sent,

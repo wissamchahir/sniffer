@@ -1,0 +1,220 @@
+use super::{Numbers, Owners, Session};
+use crate::recording::Entry;
+
+impl Session {
+    #[must_use]
+    pub fn replay(
+        numbers: Numbers,
+        entries: impl IntoIterator<Item = Entry>,
+        owners: &dyn Owners,
+    ) -> Self {
+        let mut session = Self::new(numbers);
+        for entry in entries {
+            match entry {
+                Entry::Started { .. } => session.start(),
+                Entry::Resumed { .. } => session.resume(),
+                Entry::Paused { .. } => session.pause(),
+                Entry::Closed { .. } => session.close(),
+                Entry::Datagram(datagram) => {
+                    session.record(datagram, owners.owner(datagram.remote));
+                }
+                Entry::Note { .. } | Entry::Statistics { .. } | Entry::Ended { .. } => {}
+            }
+        }
+        session
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+    use std::net::Ipv4Addr;
+    use std::time::{Duration, SystemTime};
+
+    use crate::adapter::{AdapterId, Origin};
+    use crate::analysis::{self, numbers};
+    use crate::block::AddressBlock;
+    use crate::capture::Statistics;
+    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::location;
+    use crate::recording::{self, Entry, FIRST_LINE, Note, Opening};
+    use crate::session::numbers::tests::{REPORT, report_with};
+    use crate::session::{
+        EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
+    };
+
+    const THIS_PC: &str = include_str!("../../tests/recordings/this-pc.recording");
+    const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
+
+    fn at(milliseconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH
+            + Duration::from_secs(1_793_999_534)
+            + Duration::from_millis(milliseconds)
+    }
+
+    fn opening(run: u64) -> Opening {
+        Opening {
+            run,
+            origin: Origin::ThisPc,
+            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            adapter: AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}"),
+        }
+    }
+
+    fn played(remote: [u8; 4], milliseconds: std::ops::Range<u64>) -> Vec<Entry> {
+        milliseconds
+            .step_by(100)
+            .flat_map(|moment| {
+                [Direction::Sent, Direction::Received].map(|direction| {
+                    Entry::Datagram(Datagram {
+                        remote: Ipv4Addr::from(remote),
+                        local: Ipv4Addr::new(192, 168, 18, 17),
+                        ports: Ports {
+                            local: 6672,
+                            remote: 6672,
+                        },
+                        direction,
+                        bytes: 120,
+                        time: at(moment),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    fn written_and_read(entries: &[Entry]) -> Vec<Entry> {
+        let text: String = std::iter::once(FIRST_LINE.to_owned())
+            .chain(entries.iter().map(ToString::to_string))
+            .map(|line| line + "\n")
+            .collect();
+        recording::entries(Cursor::new(text))
+            .collect::<Result<Vec<_>, _>>()
+            .expect("the recording reads")
+    }
+
+    #[test]
+    fn replays_a_recording_as_the_live_model_runs_it() {
+        let numbers = Numbers::read(&report_with(
+            "Together count",
+            Some("2 peers, from 1 relay switch, the fewest seen"),
+        ))
+        .expect("the report reads");
+        let mut entries = vec![Entry::Started {
+            time: at(0),
+            opening: opening(1),
+        }];
+        entries.extend(played(PLAYERS[0], 0..10_000));
+        entries.extend(played(PLAYERS[1], 0..10_000));
+        entries.push(Entry::Note {
+            time: at(10_000),
+            note: Note::new("playing").expect("a note"),
+        });
+        entries.extend(played(PLAYERS[2], 10_000..20_000));
+        entries.push(Entry::Paused {
+            time: at(20_000),
+            run: 1,
+        });
+        entries.push(Entry::Resumed {
+            time: at(90_000),
+            opening: opening(2),
+        });
+        entries.extend(played(PLAYERS[2], 90_000..95_000));
+        entries.push(Entry::Statistics {
+            time: at(95_000),
+            run: 2,
+            statistics: Statistics {
+                received: 9,
+                dropped: 0,
+            },
+        });
+        entries.push(Entry::Closed {
+            time: at(95_000),
+            run: 2,
+        });
+        entries.push(Entry::Ended { time: at(95_001) });
+        let replayed = Session::replay(
+            numbers.clone(),
+            written_and_read(&entries),
+            &EveryAddressUnlisted,
+        );
+        let mut live = Session::new(numbers);
+        live.start();
+        for entry in &entries {
+            match entry {
+                Entry::Datagram(datagram) => {
+                    live.record(*datagram, crate::session::Owner::Unlisted);
+                }
+                Entry::Paused { .. } => live.pause(),
+                Entry::Resumed { .. } => live.resume(),
+                Entry::Closed { .. } => live.close(),
+                Entry::Started { .. }
+                | Entry::Note { .. }
+                | Entry::Statistics { .. }
+                | Entry::Ended { .. } => {}
+            }
+        }
+        assert_eq!(replayed, live);
+        assert_eq!(replayed.phase(), Phase::Closed);
+        let states: Vec<(Kind, State)> = replayed
+            .peers()
+            .map(|peer| (peer.kind, peer.state))
+            .collect();
+        assert_eq!(
+            states,
+            [
+                (Kind::Player, State::Quiet),
+                (Kind::Player, State::Quiet),
+                (Kind::Player, State::Active)
+            ]
+        );
+    }
+
+    #[test]
+    fn replays_the_pcs_own_traffic_and_refuses_the_numbers_it_could_not_measure() {
+        let facts = analysis::gather(Cursor::new(THIS_PC), "this-pc.recording", &location::locate)
+            .expect("the recording is analysed");
+        let section = numbers::section(&facts);
+        let why = section
+            .lines()
+            .find_map(|line| line.strip_prefix("- Quiet after: not measured, "))
+            .unwrap_or_default()
+            .to_owned();
+        assert_eq!(
+            Numbers::read(&section),
+            Err(Refusal::NotMeasured {
+                number: Number::QuietAfter,
+                why,
+            })
+        );
+        let entries = recording::entries(Cursor::new(THIS_PC))
+            .collect::<Result<Vec<_>, _>>()
+            .expect("the recording reads");
+        let numbers = Numbers::read(REPORT).expect("the report reads");
+        let session = Session::replay(numbers, entries, &EveryAddressUnlisted);
+        let peers: Vec<_> = session
+            .peers()
+            .map(|peer| {
+                (
+                    peer.address,
+                    peer.kind,
+                    peer.state,
+                    peer.rejoins,
+                    peer.latest.sent.packets,
+                    peer.latest.received.bytes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            peers,
+            [(
+                Ipv4Addr::new(74, 125, 250, 129),
+                Kind::Player,
+                State::Active,
+                0,
+                25,
+                1_500
+            )]
+        );
+        assert_eq!(session.phase(), Phase::Closed);
+    }
+}

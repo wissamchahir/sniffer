@@ -19,12 +19,14 @@ Start with [docs/architecture.md](docs/architecture.md), which links every other
 
 ## Build and test
 
-| Task                      | Command                                                            |
-| ------------------------- | ------------------------------------------------------------------ |
-| Build for x64 Windows     | `cargo build --release --target x86_64-pc-windows-msvc`            |
-| Build for ARM64 Windows   | `cargo build --release --target aarch64-pc-windows-msvc`           |
-| Run the tests             | `cargo test`                                                       |
-| Watch a capture on the PC | `target\x86_64-pc-windows-msvc\release\sniffer.exe watch --for 10` |
+| Task                       | Command                                                                  |
+| -------------------------- | ------------------------------------------------------------------------ |
+| Build for x64 Windows      | `cargo build --release --target x86_64-pc-windows-msvc`                  |
+| Build for ARM64 Windows    | `cargo build --release --target aarch64-pc-windows-msvc`                 |
+| Run the tests              | `cargo test`                                                             |
+| Watch a capture on the PC  | `target\x86_64-pc-windows-msvc\release\sniffer.exe watch --for 10`       |
+| Record a capture on the PC | `target\x86_64-pc-windows-msvc\release\sniffer.exe record FILE --for 10` |
+| Analyse a recording        | `target\x86_64-pc-windows-msvc\release\sniffer.exe analyse FILE`         |
 
 Building needs the MSVC Rust toolchain and the Visual Studio C++ build tools for each target.
 It also needs the [Npcap SDK](https://npcap.com/#download), with `LIBPCAP_LIBDIR` set to its `Lib\x64` or `Lib\ARM64` folder.
@@ -38,6 +40,7 @@ On any other system, Sniffer builds and its tests run, but the app only says tha
 - A `bool` starts with `is_`, `has_`, `can_` or `should_`.
 - No `unwrap`, `expect`, `panic!` or indexing that can panic outside tests, so a hostile packet can't crash Sniffer.
 - Every line runs in a test, and no test only checks something trivial.
+- Every test a report or commit names is in the diff, checked there, since a scripted edit can miss its target without an error.
 - Every check passes before a change is done.
 
 ## Docs

@@ -497,6 +497,10 @@ mod tests {
         );
         let event = |direction, bytes| {
             CaptureEvent::Datagram(Datagram {
+                ports: sniffer_engine::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
                 remote: "74.125.250.129".parse().expect("an address"),
                 local: "192.168.1.17".parse().expect("an address"),
                 direction,
@@ -584,6 +588,8 @@ mod tests {
         let host = crate::command::Host {
             parts: &parts,
             clock: &crate::command::tests::now,
+            typed: &std::sync::Mutex::new(None),
+            create: &crate::recording::create,
         };
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
         let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];

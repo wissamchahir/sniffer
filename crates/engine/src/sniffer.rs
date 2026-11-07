@@ -2,6 +2,7 @@ use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
 use crate::folders::{FolderError, Folders};
 use crate::service::Sink;
 use crate::service::{Changes, Handle, StartError, start};
+use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::storage::{Event, Reply, StorageService, Stored};
 
 pub struct Parts {
@@ -25,6 +26,7 @@ pub struct Sniffer {
     pub capture: Handle<CaptureService>,
     pub storage: Handle<StorageService>,
     flush: Option<Sink<Event>>,
+    pub session: Option<Handle<SessionService>>,
 }
 
 impl Sniffer {
@@ -59,6 +61,7 @@ impl Sniffer {
                     capture,
                     storage,
                     flush,
+                    session: None,
                 }
             })
         })
@@ -73,6 +76,16 @@ impl Sniffer {
             let _ = answer.recv();
         }
         self.storage.stop() && is_capture_stopped
+    }
+
+    pub fn measure(&mut self, numbers: Numbers, owners: Box<dyn Owners>) -> Result<(), StartError> {
+        let capture = self.capture.commands();
+        start(
+            Session::new(numbers),
+            &self.changes.doorbell(),
+            move |publisher, mailbox| SessionService::new(publisher, owners, &capture, &mailbox),
+        )
+        .map(|session| self.session = Some(session))
     }
 }
 

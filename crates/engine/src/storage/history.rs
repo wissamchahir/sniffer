@@ -345,6 +345,10 @@ pub(crate) mod tests {
 
     pub(crate) fn datagram_at(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
         Datagram {
+            ports: crate::datagram::Ports {
+                local: 3074,
+                remote: 3074,
+            },
             remote,
             local: THIS_PC,
             direction,
@@ -440,6 +444,10 @@ pub(crate) mod tests {
         seconds: u64,
     ) -> Feed {
         Feed::Datagram(Datagram {
+            ports: crate::datagram::Ports {
+                local: 3074,
+                remote: 3074,
+            },
             remote,
             local: Ipv4Addr::new(192, 168, 18, 17),
             direction,

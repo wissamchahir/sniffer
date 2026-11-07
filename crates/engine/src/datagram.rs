@@ -36,9 +36,16 @@ pub enum Direction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ports {
+    pub local: u16,
+    pub remote: u16,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Datagram {
     pub remote: Ipv4Addr,
     pub local: Ipv4Addr,
+    pub ports: Ports,
     pub direction: Direction,
     pub bytes: u16,
     pub time: SystemTime,
@@ -72,6 +79,7 @@ impl Datagram {
         {
             return None;
         }
+        let [source_port, destination_port] = ports;
         let (source, destination) = (header.source_addr(), header.destination_addr());
         let (remote, local, direction) =
             match (network.contains(source), network.contains(destination)) {
@@ -82,6 +90,16 @@ impl Datagram {
         special::is_public(remote).then_some(Self {
             remote,
             local,
+            ports: match direction {
+                Direction::Sent => Ports {
+                    local: source_port,
+                    remote: destination_port,
+                },
+                Direction::Received => Ports {
+                    local: destination_port,
+                    remote: source_port,
+                },
+            },
             direction,
             bytes: header.total_len(),
             time,
@@ -107,7 +125,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Datagram, Direction, Link};
+    use super::{Datagram, Direction, Link, Ports};
     use crate::block::AddressBlock;
     use crate::special;
 
@@ -352,10 +370,33 @@ pub(crate) mod tests {
             Some(Datagram {
                 remote: Ipv4Addr::from(PLAYER),
                 local: Ipv4Addr::from(CONSOLE),
+                ports: Ports {
+                    local: 6672,
+                    remote: 6672
+                },
                 direction: Direction::Sent,
                 bytes: 128,
                 time: time(),
             })
+        );
+    }
+
+    #[test]
+    fn keeps_each_port_on_the_side_it_belongs_to() {
+        let sent = read(&udp(CONSOLE, PLAYER, (50_123, 6672), 10)).expect("a datagram");
+        let received = read(&udp(PLAYER, CONSOLE, (61_455, 3074), 10)).expect("a datagram");
+        assert_eq!(
+            (sent.ports, received.ports),
+            (
+                Ports {
+                    local: 50_123,
+                    remote: 6672
+                },
+                Ports {
+                    local: 3074,
+                    remote: 61_455
+                }
+            )
         );
     }
 

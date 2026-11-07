@@ -17,6 +17,11 @@
 How Sniffer reads the console's traffic and decides who is in your session.
 See [capture.md](capture.md).
 
+## Recording
+
+How Sniffer saves a console session to a file to measure it.
+See [recording.md](recording.md).
+
 ## Peer details
 
 See [peer-details.md](peer-details.md).
