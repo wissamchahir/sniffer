@@ -8,6 +8,7 @@
 | Capture         | Npcap, through the `pcap` crate                                      |
 | Packet reading  | `etherparse`                                                         |
 | IP lookups      | `maxminddb`                                                          |
+| Downloads       | Windows' own HTTP stack, through the `windows` crate                 |
 | Console sharing | Windows Mobile Hotspot or Internet Connection Sharing, set up by you |
 
 ## Capture

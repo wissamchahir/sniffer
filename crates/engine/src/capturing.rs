@@ -541,7 +541,7 @@ impl Service for CaptureService {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, SystemTime};
 
     use super::{
         CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Listing, Run,
@@ -554,7 +554,8 @@ mod tests {
     use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
     use crate::datagram::{Datagram, Direction};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::service::{Changes, Sink, View, start};
+    use crate::service::tests::until;
+    use crate::service::{Changes, Doorbell, Sink, View, start};
 
     const WIFI: &str = "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
     const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
@@ -628,12 +629,9 @@ mod tests {
     }
 
     fn running(capturing: &Capturing) -> Option<(RunNumber, String)> {
-        match capturing.state() {
-            CaptureState::Capturing { run, .. } => Some((run.number, run.adapter.name.clone())),
-            CaptureState::Stopped | CaptureState::Paused { .. } | CaptureState::Failed { .. } => {
-                None
-            }
-        }
+        capturing
+            .live_run()
+            .map(|run| (run.number, run.adapter.name.clone()))
     }
 
     fn run_of(capturing: &Capturing) -> RunNumber {
@@ -1096,11 +1094,14 @@ mod tests {
         read_while_listing: Vec<CaptureState>,
     }
 
-    struct Fake(Arc<Mutex<Machine>>);
+    struct Fake {
+        machine: Arc<Mutex<Machine>>,
+        doorbell: Doorbell,
+    }
 
     impl Fake {
         fn machine(&self) -> std::sync::MutexGuard<'_, Machine> {
-            self.0.lock().unwrap_or_else(PoisonError::into_inner)
+            self.machine.lock().unwrap_or_else(PoisonError::into_inner)
         }
     }
 
@@ -1137,6 +1138,7 @@ mod tests {
         fn open(&self, adapter: &CaptureAdapter, events: Sink<CaptureEvent>) -> Result<(), String> {
             let mut machine = self.machine();
             machine.captures.push((adapter.clone(), events));
+            self.doorbell.ring();
             machine.refusal.clone().map_or(Ok(()), Err)
         }
     }
@@ -1151,7 +1153,10 @@ mod tests {
         fn start(machine: Machine) -> Self {
             let machine = Arc::new(Mutex::new(machine));
             let changes = Changes::default();
-            let system = Fake(Arc::clone(&machine));
+            let system = Fake {
+                machine: Arc::clone(&machine),
+                doorbell: changes.doorbell(),
+            };
             let handle = start(
                 Capturing::default(),
                 &changes.doorbell(),
@@ -1173,12 +1178,14 @@ mod tests {
             settle(&self.changes, &self.handle.view(), is_done)
         }
 
+        fn until(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
+            until(&self.changes, PATIENCE, || {
+                self.with(|machine| is_done(machine))
+            })
+        }
+
         fn opened(&self, count: usize) -> bool {
-            let deadline = Instant::now() + PATIENCE;
-            while self.with(|machine| machine.captures.len()) < count && Instant::now() < deadline {
-                let _ = self.changes.wait(Duration::from_millis(20));
-            }
-            self.with(|machine| machine.captures.len()) >= count
+            self.until(|machine| machine.captures.len() >= count)
         }
 
         fn capture(&self, index: usize, event: CaptureEvent) -> bool {
@@ -1202,11 +1209,7 @@ mod tests {
     }
 
     fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
-        let deadline = Instant::now() + PATIENCE;
-        while !view.read(&is_done) && Instant::now() < deadline {
-            let _ = changes.wait(Duration::from_millis(20));
-        }
-        view.read(is_done)
+        until(changes, PATIENCE, || view.read(&is_done))
     }
 
     fn working(adapters: Vec<Adapter>) -> Machine {
@@ -1225,10 +1228,7 @@ mod tests {
         assert!(bench.handle.read(Capturing::is_following_adapters));
         assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
         assert!(bench.handle.send(Command::CheckNpcap));
-        let deadline = Instant::now() + PATIENCE;
-        while bench.with(|machine| machine.listings) < 2 && Instant::now() < deadline {
-            let _ = bench.changes.wait(Duration::from_millis(20));
-        }
+        assert!(bench.until(|machine| machine.listings >= 2));
         assert_eq!(
             bench.with(|machine| (machine.listings, machine.watches.len())),
             (2, 1)
@@ -1332,16 +1332,14 @@ mod tests {
         assert!(bench.opened(1));
         bench.change_addresses(pc(HOME, IDLE, IDLE));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
+        assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+        assert_eq!(heard.recv_timeout(PATIENCE), Ok(Feed::Paused(RunNumber(1))));
         assert!(!bench.capture(0, datagram(Direction::Received)));
         bench.change_addresses(pc(HOME, IDLE, SHARED));
         assert!(bench.opened(2));
         assert!(bench.capture(1, datagram(Direction::Received)));
         assert!(bench.settle(|capturing| capturing.peers().count() == 1));
         let delivered: Vec<Feed> = heard.try_iter().collect();
-        assert!(
-            delivered.contains(&Feed::Paused(RunNumber(1))),
-            "{delivered:?}"
-        );
         assert!(
             delivered.iter().any(|item| matches!(item, Feed::Resumed(Run { number: RunNumber(2), adapter }) if adapter.name == OTHER_HOTSPOT)),
             "{delivered:?}"

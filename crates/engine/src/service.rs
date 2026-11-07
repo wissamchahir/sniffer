@@ -189,16 +189,12 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
             due.checked_duration_since(Instant::now())
                 .filter(|wait| !wait.is_zero())
         });
-        let letter = if let Some(wait) = wait {
-            inbox.letters.recv_timeout(wait).ok()
-        } else {
+        let letter = wait.and_then(|wait| inbox.letters.recv_timeout(wait).ok());
+        if letter.is_none() {
             service.wake(Moment::now());
-            inbox.letters.try_recv().ok()
-        };
-        match (letter, wait) {
-            (Some(Letter::Event(event)), _) => service.event(event, Moment::now()),
-            (None, Some(_)) => service.wake(Moment::now()),
-            (Some(Letter::Ring) | None, _) => {}
+        }
+        if let Some(Letter::Event(event)) = letter.or_else(|| inbox.letters.try_recv().ok()) {
+            service.event(event, Moment::now());
         }
     }
     service.end(Moment::now());
@@ -402,9 +398,10 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
-    use std::sync::mpsc::{self, Sender};
+    use std::iter;
+    use std::sync::mpsc::{self, Receiver, Sender};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -485,20 +482,22 @@ mod tests {
         }
     }
 
+    pub(crate) fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + within;
+        iter::repeat_with(|| {
+            let _ = changes.wait(deadline.saturating_duration_since(Instant::now()));
+            is_done()
+        })
+        .find(|&is_settled| is_settled || Instant::now() >= deadline)
+            == Some(true)
+    }
+
     fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
-        let deadline = Instant::now() + PATIENCE;
-        while !view.read(&is_done) && Instant::now() < deadline {
-            let _ = changes.wait(Duration::from_millis(50));
-        }
-        view.read(is_done)
+        until(changes, PATIENCE, || view.read(&is_done))
     }
 
     fn ends<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
-        let deadline = Instant::now() + within;
-        while view.is_live() && Instant::now() < deadline {
-            let _ = changes.wait(Duration::from_millis(10));
-        }
-        !view.is_live()
+        until(changes, within, || !view.is_live())
     }
 
     struct Plain {
@@ -641,6 +640,7 @@ mod tests {
             if self.units > 0 {
                 thread::sleep(Duration::from_millis(10));
                 self.units -= 1;
+                self.log.update(|log| log.push("unit".to_owned()));
             } else {
                 self.should_wake_now = false;
                 self.log.update(|log| log.push("wake".to_owned()));
@@ -685,9 +685,12 @@ mod tests {
     #[test]
     fn a_command_is_heard_while_due_work_remains() {
         let (changes, handle) = alarmed(0, 200);
+        assert!(settle(&changes, &handle.view(), |log| !log.is_empty()));
         let sent = Instant::now();
         assert!(handle.send("label".to_owned()));
-        assert!(settle(&changes, &handle.view(), |log| *log == ["label"]));
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().any(|word| word == "label")
+        }));
         let waited = sent.elapsed();
         assert!(waited < Duration::from_millis(500), "{waited:?}");
     }
@@ -714,6 +717,108 @@ mod tests {
             position.is_some_and(|position| position < 50),
             "{position:?}"
         );
+    }
+
+    #[test]
+    fn hears_each_waiting_event_while_due_work_remains() {
+        let (changes, handle) = alarmed(3, 200);
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().filter(|word| *word == "event").count() == 3
+        }));
+    }
+
+    struct Gated {
+        started: Sender<u32>,
+        gate: Receiver<()>,
+        heard: Sender<u32>,
+    }
+
+    impl Gated {
+        fn pass(&mut self, number: u32) {
+            let _ = self.started.send(number);
+            let _ = self.gate.recv_timeout(PATIENCE);
+            let _ = self.heard.send(number);
+        }
+    }
+
+    impl Service for Gated {
+        type Command = u32;
+        type Event = u32;
+        type State = ();
+
+        const THREAD: &str = "gated";
+
+        fn command(&mut self, number: u32, _now: Moment) {
+            self.pass(number);
+        }
+
+        fn event(&mut self, number: u32, _now: Moment) {
+            self.pass(number);
+        }
+    }
+
+    #[test]
+    fn takes_every_waiting_command_before_the_next_event() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<Gated>| {
+                let _ = sinks.send(mailbox.sink(|number: u32| number));
+                Gated {
+                    started,
+                    gate,
+                    heard,
+                }
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        for number in 1..=3 {
+            assert!(sink.deliver(number));
+        }
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
+        assert!(handle.send(100));
+        assert!(handle.send(101));
+        for _ in 1..=5 {
+            assert!(opener.send(()).is_ok());
+        }
+        let order: Vec<u32> = (0..5)
+            .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+            .collect();
+        assert_eq!(order, [1, 100, 101, 2, 3]);
+    }
+
+    #[test]
+    fn stops_at_once_however_many_commands_wait() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let handle = start((), &changes.doorbell(), move |_, _| Gated {
+            started,
+            gate,
+            heard,
+        })
+        .expect("it starts");
+        let commands = handle.commands();
+        assert!(commands.send(1));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
+        for number in 2..=50 {
+            assert!(commands.send(number));
+        }
+        let (stopped, stopping) = mpsc::channel();
+        thread::spawn(move || stopped.send(handle.stop()));
+        let deadline = Instant::now() + PATIENCE;
+        while commands.send(0) && Instant::now() < deadline {}
+        assert!(opener.send(()).is_ok());
+        drop(opener);
+        assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
+        assert_eq!(numbers.try_iter().take(2).collect::<Vec<_>>(), [1]);
     }
 
     #[test]

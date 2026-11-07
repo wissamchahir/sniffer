@@ -199,8 +199,10 @@ pub(crate) fn filtered<T: pcap::Activated>(
 
 #[cfg(test)]
 mod tests {
+    use std::env;
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
+    use std::process::{Command, Stdio};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
@@ -246,7 +248,7 @@ mod tests {
                 file.extend_from_slice(&bytes);
             }
             file.truncate(file.len() - cut_bytes);
-            let path = std::env::temp_dir().join(format!(
+            let path = env::temp_dir().join(format!(
                 "sniffer-recording-{}-{}.pcap",
                 std::process::id(),
                 RECORDINGS_WRITTEN.fetch_add(1, Ordering::Relaxed)
@@ -255,6 +257,12 @@ mod tests {
             Self(path)
         }
 
+        #[cfg(windows)]
+        fn open(&self) -> pcap::Capture<pcap::Offline> {
+            super::windows::tests::open_recording(&self.0)
+        }
+
+        #[cfg(not(windows))]
         fn open(&self) -> pcap::Capture<pcap::Offline> {
             pcap::Capture::from_file(&self.0).expect("the recording opens")
         }
@@ -458,6 +466,38 @@ mod tests {
             }),
             CaptureEnd::Stopped
         );
+    }
+
+    #[test]
+    fn removes_a_recording_while_a_child_started_during_its_replay_runs() {
+        let recording = Recording::write(0);
+        let replay = recording.open();
+        let mut child = Command::new(env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "capture::tests::alone::waits_until_its_input_ends",
+                "--ignored",
+                "--test-threads=1",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the test binary starts");
+        drop(replay);
+        drop(recording);
+        drop(child.stdin.take());
+        let output = child.wait_with_output().expect("the child ends");
+        assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    mod alone {
+        use std::io;
+
+        #[test]
+        #[ignore = "runs in a child process, started by the test that removes a recording beside it"]
+        fn waits_until_its_input_ends() {
+            io::copy(&mut io::stdin(), &mut io::sink()).expect("the input ends");
+        }
     }
 
     #[test]

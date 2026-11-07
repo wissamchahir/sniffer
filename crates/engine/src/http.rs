@@ -1,0 +1,1306 @@
+#[cfg(windows)]
+mod windows;
+
+use std::io::{self, Read, Write};
+use std::net::Ipv4Addr;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use crate::special;
+
+#[cfg(windows)]
+pub use windows::WinHttp;
+
+const SCHEME: &str = "https://";
+const OK: u16 = 200;
+const NOT_MODIFIED: u16 = 304;
+const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
+const DAYS_PER_YEAR: i64 = 365;
+const FIRST_YEAR: i64 = 1900;
+const LAST_YEAR: i64 = 9999;
+const UNIX_EPOCH_YEAR: i64 = 1970;
+const TWO_DIGIT_YEAR_REACH: i64 = 50;
+const MONTHS: [(&str, i64); 12] = [
+    ("Jan", 31),
+    ("Feb", 28),
+    ("Mar", 31),
+    ("Apr", 30),
+    ("May", 31),
+    ("Jun", 30),
+    ("Jul", 31),
+    ("Aug", 31),
+    ("Sep", 30),
+    ("Oct", 31),
+    ("Nov", 30),
+    ("Dec", 31),
+];
+const WEEK_FROM_THE_UNIX_EPOCH: [(&str, &str); 7] = [
+    ("Thu", "Thursday"),
+    ("Fri", "Friday"),
+    ("Sat", "Saturday"),
+    ("Sun", "Sunday"),
+    ("Mon", "Monday"),
+    ("Tue", "Tuesday"),
+    ("Wed", "Wednesday"),
+];
+const IPV6_LITERAL_NAME: [&str; 2] = ["net", "ipv6-literal"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HttpsAddress(String);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressError {
+    NotHttps,
+    CarriesAPublicAddress,
+}
+
+impl HttpsAddress {
+    pub fn parse(text: &str) -> Result<Self, AddressError> {
+        if !(has_https_scheme(text) && is_plain_text(text) && has_a_named_host(text)) {
+            return Err(AddressError::NotHttps);
+        }
+        if carries_a_public_address(text) {
+            return Err(AddressError::CarriesAPublicAddress);
+        }
+        Ok(Self(text.to_owned()))
+    }
+
+    #[must_use]
+    pub fn rdap(base: &Self, address: Ipv4Addr) -> Option<Self> {
+        let separator = if base.0.ends_with('/') { "" } else { "/" };
+        (!base.0.contains('?')).then(|| Self(format!("{}{separator}ip/{address}", base.0)))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+fn has_https_scheme(text: &str) -> bool {
+    text.get(..SCHEME.len())
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case(SCHEME))
+}
+
+fn is_plain_text(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
+}
+
+fn has_a_named_host(text: &str) -> bool {
+    let authority = text
+        .get(SCHEME.len()..)
+        .unwrap_or_default()
+        .split(['/', '?'])
+        .next()
+        .unwrap_or_default();
+    match authority.split_once(':') {
+        Some((host, port)) => {
+            is_domain_name(host)
+                && !port.is_empty()
+                && port.bytes().all(|byte| byte.is_ascii_digit())
+        }
+        None => is_domain_name(authority),
+    }
+}
+
+fn is_domain_name(host: &str) -> bool {
+    host.split('.').all(|label| {
+        !label.is_empty()
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    }) && host
+        .rsplit('.')
+        .next()
+        .is_some_and(|last| last.starts_with(|character: char| character.is_ascii_alphabetic()))
+        && !names_an_ipv6_literal(host)
+}
+
+fn names_an_ipv6_literal(host: &str) -> bool {
+    host.rsplit('.')
+        .zip(IPV6_LITERAL_NAME)
+        .filter(|(label, literal)| label.eq_ignore_ascii_case(literal))
+        .count()
+        == IPV6_LITERAL_NAME.len()
+}
+
+fn is_field_value(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
+}
+
+fn carries_a_public_address(text: &str) -> bool {
+    text.split(|character: char| !character.is_ascii_digit() && character != '.')
+        .any(|run| {
+            run.split('.')
+                .collect::<Vec<_>>()
+                .array_windows()
+                .filter_map(dotted_quad)
+                .any(special::is_public)
+        })
+}
+
+fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
+    Some(Ipv4Addr::new(
+        first.parse().ok()?,
+        second.parse().ok()?,
+        third.parse().ok()?,
+        fourth.parse().ok()?,
+    ))
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Validators {
+    pub entity_tag: Option<String>,
+    pub last_modified: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Accept {
+    Anything,
+    RdapJson,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ceiling(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Conditional {
+    Unconditional,
+    IfChanged,
+}
+
+pub struct Request<'request> {
+    pub address: &'request HttpsAddress,
+    pub validators: &'request Validators,
+    pub conditional: Conditional,
+    pub ceiling: Ceiling,
+    pub accept: Accept,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Fetched {
+    Changed { validators: Validators, bytes: u64 },
+    Unchanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RetryAfter {
+    Delay(Duration),
+    At(SystemTime),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FetchError {
+    Unreachable(String),
+    RefusedRedirect,
+    LeftHttps(String),
+    Status {
+        code: u16,
+        retry_after: Option<RetryAfter>,
+    },
+    TooLarge(Ceiling),
+    Interrupted(String),
+    Unsaved(String),
+}
+
+pub trait Exchange: Send {
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String>;
+}
+
+pub struct Outgoing<'request> {
+    pub address: &'request HttpsAddress,
+    pub headers: Vec<Header>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Header {
+    AcceptRdapJson,
+    IfNoneMatch(String),
+    IfModifiedSince(String),
+}
+
+pub struct Incoming<'response> {
+    pub status: u16,
+    pub final_address: String,
+    pub received: SystemTime,
+    pub entity_tag: Option<String>,
+    pub last_modified: Option<String>,
+    pub retry_after: Option<String>,
+    pub content_length: Option<u64>,
+    pub body: Box<dyn Read + 'response>,
+}
+
+pub struct Http {
+    exchange: Box<dyn Exchange>,
+}
+
+impl Http {
+    #[must_use]
+    pub fn new(exchange: Box<dyn Exchange>) -> Self {
+        Self { exchange }
+    }
+
+    pub fn fetch(
+        &mut self,
+        request: &Request<'_>,
+        sink: &mut dyn Write,
+    ) -> Result<Fetched, FetchError> {
+        let condition = condition(request);
+        let has_sent_a_validator = condition.is_some();
+        let outgoing = Outgoing {
+            address: request.address,
+            headers: accept(request.accept)
+                .into_iter()
+                .chain(condition)
+                .collect(),
+        };
+        let Incoming {
+            status,
+            final_address,
+            received,
+            entity_tag,
+            last_modified,
+            retry_after: retry_after_text,
+            content_length,
+            mut body,
+        } = self
+            .exchange
+            .exchange(&outgoing)
+            .map_err(FetchError::Unreachable)?;
+        if !has_https_scheme(&final_address) {
+            return Err(FetchError::LeftHttps(final_address));
+        }
+        match status {
+            NOT_MODIFIED if has_sent_a_validator => Ok(Fetched::Unchanged),
+            OK => Ok(Fetched::Changed {
+                bytes: receive(&mut body, content_length, request.ceiling, sink)?,
+                validators: Validators {
+                    entity_tag,
+                    last_modified,
+                },
+            }),
+            300..=303 | 305..=399 => Err(FetchError::RefusedRedirect),
+            code => {
+                drop(body);
+                Err(FetchError::Status {
+                    code,
+                    retry_after: retry_after_text.and_then(|text| retry_after(&text, received)),
+                })
+            }
+        }
+    }
+}
+
+fn accept(accept: Accept) -> Option<Header> {
+    match accept {
+        Accept::Anything => None,
+        Accept::RdapJson => Some(Header::AcceptRdapJson),
+    }
+}
+
+fn condition(request: &Request<'_>) -> Option<Header> {
+    match request.conditional {
+        Conditional::Unconditional => None,
+        Conditional::IfChanged => request
+            .validators
+            .entity_tag
+            .clone()
+            .filter(|tag| is_field_value(tag))
+            .map(Header::IfNoneMatch)
+            .or_else(|| {
+                request
+                    .validators
+                    .last_modified
+                    .clone()
+                    .filter(|date| is_field_value(date))
+                    .map(Header::IfModifiedSince)
+            }),
+    }
+}
+
+fn receive(
+    body: &mut dyn Read,
+    content_length: Option<u64>,
+    ceiling: Ceiling,
+    sink: &mut dyn Write,
+) -> Result<u64, FetchError> {
+    let mut saving = Saving {
+        sink,
+        has_failed: false,
+    };
+    let bytes = io::copy(&mut body.take(ceiling.0.saturating_add(1)), &mut saving)
+        .map_err(|error| saving.failure(&error))?;
+    if bytes > ceiling.0 {
+        return Err(FetchError::TooLarge(ceiling));
+    }
+    if let Some(promised) = content_length.filter(|promised| *promised != bytes) {
+        return Err(FetchError::Interrupted(format!(
+            "the server promised {promised} bytes and sent {bytes}"
+        )));
+    }
+    saving.flush().map_err(|error| saving.failure(&error))?;
+    Ok(bytes)
+}
+
+struct Saving<'sink> {
+    sink: &'sink mut dyn Write,
+    has_failed: bool,
+}
+
+impl Saving<'_> {
+    fn failure(&self, error: &io::Error) -> FetchError {
+        if self.has_failed {
+            FetchError::Unsaved(error.to_string())
+        } else {
+            FetchError::Interrupted(error.to_string())
+        }
+    }
+}
+
+impl Write for Saving<'_> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.sink.write(bytes);
+        self.has_failed = !matches!(written, Ok(1..));
+        written
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.sink.flush().inspect_err(|_| self.has_failed = true)
+    }
+}
+
+fn retry_after(text: &str, received: SystemTime) -> Option<RetryAfter> {
+    if text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return text
+            .parse()
+            .ok()
+            .map(|seconds| RetryAfter::Delay(Duration::from_secs(seconds)));
+    }
+    http_date(text, received).map(RetryAfter::At)
+}
+
+enum Year {
+    Whole(i64),
+    LastTwoDigits(i64),
+}
+
+fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> {
+    let fields: Vec<&str> = text.split(' ').collect();
+    let (weekday, day, month, year, clock) = match fields.as_slice() {
+        [weekday, day, month, year, clock, "GMT"] => (
+            short_day(weekday.strip_suffix(',')?)?,
+            digits(day, 2)?,
+            month_number(month)?,
+            Year::Whole(digits(year, 4)?),
+            clock,
+        ),
+        [weekday, date, clock, "GMT"] => match date.split('-').collect::<Vec<_>>().as_slice() {
+            [day, month, year] => (
+                long_day(weekday.strip_suffix(',')?)?,
+                digits(day, 2)?,
+                month_number(month)?,
+                Year::LastTwoDigits(digits(year, 2)?),
+                clock,
+            ),
+            _ => return None,
+        },
+        [weekday, month, "", day, clock, year] => (
+            short_day(weekday)?,
+            digits(day, 1)?,
+            month_number(month)?,
+            Year::Whole(digits(year, 4)?),
+            clock,
+        ),
+        [weekday, month, day, clock, year] => (
+            short_day(weekday)?,
+            digits(day, 2)?,
+            month_number(month)?,
+            Year::Whole(digits(year, 4)?),
+            clock,
+        ),
+        _ => return None,
+    };
+    let clock = seconds_of_day(clock)?;
+    let year = match year {
+        Year::Whole(year) => year,
+        Year::LastTwoDigits(last_two_digits) => {
+            let received = match received.duration_since(UNIX_EPOCH) {
+                Ok(after) => i64::try_from(after.as_secs()).ok()?,
+                Err(before) => i64::try_from(before.duration().as_secs())
+                    .ok()?
+                    .checked_neg()?,
+            };
+            (FIRST_YEAR..=LAST_YEAR)
+                .rev()
+                .filter(|year| year % 100 == last_two_digits)
+                .find(|year| {
+                    days_in_month(*year, month).is_some_and(|days| day <= days)
+                        && seconds_since_epoch(year - TWO_DIGIT_YEAR_REACH, month, day, clock)
+                            <= received
+                })?
+        }
+    };
+    if year < FIRST_YEAR || day < 1 || day > days_in_month(year, month)? {
+        return None;
+    }
+    let midnight = seconds_since_epoch(year, month, day, 0);
+    if usize::try_from(midnight.div_euclid(SECONDS_PER_DAY).rem_euclid(7)).ok()? != weekday {
+        return None;
+    }
+    let seconds = midnight + clock;
+    match u64::try_from(seconds) {
+        Ok(after) => UNIX_EPOCH.checked_add(Duration::from_secs(after)),
+        Err(_) => UNIX_EPOCH.checked_sub(Duration::from_secs(seconds.unsigned_abs())),
+    }
+}
+
+fn short_day(text: &str) -> Option<usize> {
+    WEEK_FROM_THE_UNIX_EPOCH
+        .iter()
+        .position(|(short, _)| *short == text)
+}
+
+fn long_day(text: &str) -> Option<usize> {
+    WEEK_FROM_THE_UNIX_EPOCH
+        .iter()
+        .position(|(_, long)| *long == text)
+}
+
+fn month_number(text: &str) -> Option<usize> {
+    MONTHS.iter().position(|(name, _)| *name == text)
+}
+
+fn digits(text: &str, width: usize) -> Option<i64> {
+    if text.len() != width || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn seconds_of_day(clock: &str) -> Option<i64> {
+    match clock.split(':').collect::<Vec<_>>().as_slice() {
+        [hour, minute, second] => {
+            let (hour, minute, second) = (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
+            (hour <= 23 && minute <= 59 && second <= 60)
+                .then_some((hour * 60 + minute) * 60 + second)
+        }
+        _ => None,
+    }
+}
+
+fn is_leap(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn days_in_month(year: i64, month: usize) -> Option<i64> {
+    MONTHS
+        .get(month)
+        .map(|(name, days)| days + i64::from(*name == "Feb" && is_leap(year)))
+}
+
+fn days_before_year(year: i64) -> i64 {
+    let years = year - 1;
+    DAYS_PER_YEAR * years + years / 4 - years / 100 + years / 400
+}
+
+fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
+    let days_before_month: i64 = (0..month)
+        .filter_map(|earlier| days_in_month(year, earlier))
+        .sum();
+    let days =
+        days_before_year(year) - days_before_year(UNIX_EPOCH_YEAR) + days_before_month + day - 1;
+    days * SECONDS_PER_DAY + clock
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read, Write};
+    use std::net::Ipv4Addr;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+    use super::{
+        Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http,
+        HttpsAddress, Incoming, Outgoing, Request, RetryAfter, Validators,
+    };
+
+    const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
+    const RFC_9110_DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+    const RFC_9110_DATE_SECONDS: u64 = 784_111_777;
+    const RECEIVED_SECONDS: u64 = 1_794_009_600;
+
+    type Heard = (String, Vec<Header>);
+
+    #[derive(Clone)]
+    struct Server {
+        answer: Result<u16, String>,
+        final_address: String,
+        entity_tag: Option<String>,
+        last_modified: Option<String>,
+        retry_after: Option<String>,
+        received: SystemTime,
+        content_length: Option<u64>,
+        body: Vec<u8>,
+        is_endless: bool,
+        is_broken: bool,
+        heard: Arc<Mutex<Vec<Heard>>>,
+    }
+
+    impl Server {
+        fn answering(status: u16, body: &[u8]) -> Self {
+            Self {
+                answer: Ok(status),
+                final_address: LIST.to_owned(),
+                entity_tag: None,
+                last_modified: None,
+                retry_after: None,
+                received: UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS),
+                content_length: None,
+                body: body.to_vec(),
+                is_endless: false,
+                is_broken: false,
+                heard: Arc::default(),
+            }
+        }
+
+        fn heard(&self) -> Vec<Heard> {
+            self.heard
+                .lock()
+                .expect("the fake server's log is readable")
+                .clone()
+        }
+    }
+
+    impl Exchange for Server {
+        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+            self.heard
+                .lock()
+                .expect("the fake server's log is writable")
+                .push((outgoing.address.text().to_owned(), outgoing.headers.clone()));
+            let start: Box<dyn Read> = Box::new(io::Cursor::new(self.body.clone()));
+            let body: Box<dyn Read> = if self.is_endless {
+                Box::new(start.chain(io::repeat(b'x')))
+            } else if self.is_broken {
+                Box::new(start.chain(Broken))
+            } else {
+                start
+            };
+            Ok(Incoming {
+                status: self.answer.clone()?,
+                final_address: self.final_address.clone(),
+                received: self.received,
+                entity_tag: self.entity_tag.clone(),
+                last_modified: self.last_modified.clone(),
+                retry_after: self.retry_after.clone(),
+                content_length: self.content_length,
+                body,
+            })
+        }
+    }
+
+    struct Broken;
+
+    impl Read for Broken {
+        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::ConnectionReset))
+        }
+    }
+
+    #[derive(Default)]
+    struct Disk {
+        saved: Vec<u8>,
+        is_full: bool,
+        is_out_of_room: bool,
+        is_unflushable: bool,
+    }
+
+    impl Write for Disk {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            if self.is_full {
+                return Err(io::Error::from(io::ErrorKind::StorageFull));
+            }
+            if self.is_out_of_room {
+                return Ok(0);
+            }
+            self.saved.write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            if self.is_unflushable {
+                return Err(io::Error::from(io::ErrorKind::StorageFull));
+            }
+            Ok(())
+        }
+    }
+
+    fn address(text: &str) -> HttpsAddress {
+        HttpsAddress::parse(text).expect("the test address is HTTPS")
+    }
+
+    fn fetch(
+        server: &Server,
+        validators: &Validators,
+        conditional: Conditional,
+        ceiling: Ceiling,
+        disk: &mut Disk,
+    ) -> Result<Fetched, FetchError> {
+        let list = address(LIST);
+        Http::new(Box::new(server.clone())).fetch(
+            &Request {
+                address: &list,
+                validators,
+                conditional,
+                ceiling,
+                accept: Accept::Anything,
+            },
+            disk,
+        )
+    }
+
+    fn fetch_once(server: &Server) -> Result<Fetched, FetchError> {
+        fetch(
+            server,
+            &Validators::default(),
+            Conditional::Unconditional,
+            Ceiling(u64::MAX),
+            &mut Disk::default(),
+        )
+    }
+
+    fn both_validators() -> Validators {
+        Validators {
+            entity_tag: Some("\"tag\"".to_owned()),
+            last_modified: Some(RFC_9110_DATE.to_owned()),
+        }
+    }
+
+    #[test]
+    fn keeps_an_https_address_as_written() {
+        assert_eq!(address(LIST).text(), LIST);
+        assert_eq!(
+            address("https://data.iana.org:443/rdap/ipv4.json?at=@now").text(),
+            "https://data.iana.org:443/rdap/ipv4.json?at=@now"
+        );
+        assert_eq!(
+            address("HTTPS://data.iana.org/rdap/ipv4.json").text(),
+            "HTTPS://data.iana.org/rdap/ipv4.json"
+        );
+    }
+
+    #[test]
+    fn refuses_an_address_that_is_not_https_with_a_host() {
+        for text in [
+            "http://data.iana.org/rdap/ipv4.json",
+            "ftp://data.iana.org/rdap/ipv4.json",
+            "https:/data.iana.org/rdap/ipv4.json",
+            "data.iana.org/rdap/ipv4.json",
+            "https://",
+            "https:///rdap/ipv4.json",
+            "https://?query",
+            "https://#fragment",
+            "https://:443/rdap/ipv4.json",
+            "https://user@data.iana.org/rdap/ipv4.json",
+            "https://data.iana.org/rdap/ipv4.json#services",
+            "https://data.iana.org/rdap/ipv4.json\r\nCookie: session=1",
+            "https://data.iana.org/rdap/ipv 4.json",
+            "",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse(text),
+                Err(AddressError::NotHttps),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_an_address_that_carries_a_public_ipv4_address() {
+        for text in [
+            "https://rdap.arin.net/registry/ip/8.8.8.8",
+            "https://rdap.arin.net/registry?ip=8.8.8.8&format=json",
+            "https://rdap.arin.net/registry/ip/008.008.008.008",
+            "https://rdap.arin.net/registry/v10.8.8.8.8",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse(text),
+                Err(AddressError::CarriesAPublicAddress),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_host_that_is_not_a_domain_name() {
+        for text in [
+            "https://134744072/",
+            "https://8.8.8.8/",
+            "https://8.8.8.8./",
+            "https://0x08080808/",
+            "https://0x8.0x8.0x8.0x8/",
+            "https://8.8.2056/",
+            "https://8.526344/",
+            "https://010.010.010.010/",
+            "https://0b1000.8.8.8/",
+            "https://192.168.1.1/",
+            "https://[::ffff:808:808]/",
+            "https://[::ffff:8.8.8.8]/",
+            "https://[64:ff9b::808:808]/",
+            "https://0--1.ipv6-literal.net/",
+            "https://2001-4860-4860--8888.IPV6-LITERAL.NET/",
+            "https://ipv6-literal.net/",
+            "https://data..iana.org/rdap/ipv4.json",
+            "https://data.iana.org:/rdap/ipv4.json",
+            "https://data.iana.org:4a3/rdap/ipv4.json",
+            "https://data.iana.org:443:443/rdap/ipv4.json",
+            "https://data.iana.org\\@134744072/",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse(text),
+                Err(AddressError::NotHttps),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_percent_encoding() {
+        for text in [
+            "https://rdap.arin.net/registry/ip/8%2E8%2E8%2E8",
+            "https://%38.%38.%38.%38/",
+            "https://8%2e8%2e8%2e8/",
+            "https://data.iana.org/?ip=8%2e8%2e8%2e8",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse(text),
+                Err(AddressError::NotHttps),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn keeps_the_address_of_every_list_sniffer_downloads() {
+        for text in [
+            "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
+            "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
+            "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
+            "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
+            "https://api.mullvad.net/www/relays/all/",
+            "https://serverlist.piaservers.net/vpninfo/servers/v6",
+            "https://api.ivpn.net/v5/servers.json",
+            "https://assets.windscribe.com/serverlist/desktop/1/1",
+            "https://www.gstatic.com/vpn/geofeed",
+            "https://ip-ranges.amazonaws.com/ip-ranges.json",
+            "https://www.gstatic.com/ipranges/cloud.json",
+            "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
+            "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
+            "https://www.digitalocean.com/geo/google.csv",
+            "https://geoip.linode.com/",
+            "https://geofeed.constant.com/",
+            "https://www.cloudflare.com/ips-v4",
+            "https://api.fastly.com/public-ip-list",
+            "https://github.com/ipverse/as-metadata",
+            "https://github.com/brianhama/bad-asn-list",
+            "https://geoip.starlinkisp.net/feed.csv",
+            "https://data.iana.org/rdap/ipv4.json",
+            "https://stats.labs.apnic.net/aspop/?f=c",
+            "https://github.com/sapics/ip-location-db/releases/tag/latest",
+            "https://db-ip.com/db/download/ip-to-city-lite",
+            "https://standards-oui.ieee.org/oui/oui.csv",
+        ] {
+            assert_eq!(address(text).text(), text);
+        }
+    }
+
+    #[test]
+    fn keeps_an_address_whose_numbers_are_not_a_public_ipv4_address() {
+        for text in [
+            "https://rdap.arin.net/registry/ip/192.168.1.20",
+            "https://rdap.arin.net/registry/ip/10.0.0.1",
+            "https://github.com/sapics/ip-location-db/releases/download/v1.2.3/a.csv",
+            "https://rdap.arin.net/registry/ip/8.8.8.256",
+            "https://rdap.arin.net/registry/ip/8.8..8.8",
+        ] {
+            assert_eq!(address(text).text(), text);
+        }
+    }
+
+    #[test]
+    fn puts_a_peer_address_on_the_rdap_ip_path() {
+        let peer = Ipv4Addr::new(8, 8, 8, 8);
+        assert_eq!(
+            HttpsAddress::rdap(&address("https://rdap.arin.net/registry/"), peer)
+                .map(|lookup| lookup.text().to_owned()),
+            Some("https://rdap.arin.net/registry/ip/8.8.8.8".to_owned())
+        );
+        assert_eq!(
+            HttpsAddress::rdap(&address("https://rdap.db.ripe.net"), peer)
+                .map(|lookup| lookup.text().to_owned()),
+            Some("https://rdap.db.ripe.net/ip/8.8.8.8".to_owned())
+        );
+        assert_eq!(
+            HttpsAddress::rdap(&address("https://rdap.example/registry?format=json"), peer),
+            None
+        );
+    }
+
+    #[test]
+    fn asks_for_rdap_json_only_for_rdap() {
+        let server = Server::answering(200, b"{}");
+        let lookup = HttpsAddress::rdap(
+            &address("https://rdap.arin.net/registry/"),
+            Ipv4Addr::new(8, 8, 8, 8),
+        )
+        .expect("the base has no query");
+        let mut http = Http::new(Box::new(server.clone()));
+        for accept in [Accept::RdapJson, Accept::Anything] {
+            let fetched = http.fetch(
+                &Request {
+                    address: &lookup,
+                    validators: &Validators::default(),
+                    conditional: Conditional::Unconditional,
+                    ceiling: Ceiling(u64::MAX),
+                    accept,
+                },
+                &mut Disk::default(),
+            );
+            assert!(matches!(fetched, Ok(Fetched::Changed { .. })));
+        }
+        let asked = "https://rdap.arin.net/registry/ip/8.8.8.8".to_owned();
+        assert_eq!(
+            server.heard(),
+            [
+                (asked.clone(), vec![Header::AcceptRdapJson]),
+                (asked, vec![])
+            ]
+        );
+    }
+
+    #[test]
+    fn asks_whether_a_list_changed_with_its_entity_tag_first() {
+        let server = Server::answering(200, b"list");
+        let only_date = Validators {
+            entity_tag: None,
+            last_modified: Some(RFC_9110_DATE.to_owned()),
+        };
+        for validators in [&both_validators(), &only_date, &Validators::default()] {
+            fetch(
+                &server,
+                validators,
+                Conditional::IfChanged,
+                Ceiling(u64::MAX),
+                &mut Disk::default(),
+            )
+            .expect("the fake server answers");
+        }
+        fetch(
+            &server,
+            &both_validators(),
+            Conditional::Unconditional,
+            Ceiling(u64::MAX),
+            &mut Disk::default(),
+        )
+        .expect("the fake server answers");
+        let headers: Vec<_> = server
+            .heard()
+            .into_iter()
+            .map(|(_, headers)| headers)
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                vec![Header::IfNoneMatch("\"tag\"".to_owned())],
+                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())],
+                vec![],
+                vec![]
+            ]
+        );
+    }
+
+    #[test]
+    fn skips_a_validator_that_cannot_be_a_header() {
+        let server = Server::answering(200, b"list");
+        for entity_tag in ["", "\"tag\"\r\nCookie: session=1"] {
+            let validators = Validators {
+                entity_tag: Some(entity_tag.to_owned()),
+                last_modified: Some(RFC_9110_DATE.to_owned()),
+            };
+            fetch(
+                &server,
+                &validators,
+                Conditional::IfChanged,
+                Ceiling(u64::MAX),
+                &mut Disk::default(),
+            )
+            .expect("the fake server answers");
+        }
+        let headers: Vec<_> = server
+            .heard()
+            .into_iter()
+            .map(|(_, headers)| headers)
+            .collect();
+        assert_eq!(
+            headers,
+            [
+                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())],
+                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())]
+            ]
+        );
+    }
+
+    #[test]
+    fn saves_a_changed_list_with_its_new_validators() {
+        let mut server = Server::answering(200, b"new list");
+        server.entity_tag = Some("\"new\"".to_owned());
+        server.last_modified = Some(RFC_9110_DATE.to_owned());
+        let mut disk = Disk::default();
+        let fetched = fetch(
+            &server,
+            &both_validators(),
+            Conditional::IfChanged,
+            Ceiling(u64::MAX),
+            &mut disk,
+        );
+        assert_eq!(
+            fetched,
+            Ok(Fetched::Changed {
+                validators: Validators {
+                    entity_tag: Some("\"new\"".to_owned()),
+                    last_modified: Some(RFC_9110_DATE.to_owned()),
+                },
+                bytes: 8,
+            })
+        );
+        assert_eq!(disk.saved, b"new list");
+    }
+
+    #[test]
+    fn reads_not_modified_as_unchanged_only_after_asking_with_a_validator() {
+        let server = Server::answering(304, b"");
+        let mut disk = Disk::default();
+        assert_eq!(
+            fetch(
+                &server,
+                &both_validators(),
+                Conditional::IfChanged,
+                Ceiling(u64::MAX),
+                &mut disk
+            ),
+            Ok(Fetched::Unchanged)
+        );
+        assert_eq!(
+            fetch(
+                &server,
+                &both_validators(),
+                Conditional::Unconditional,
+                Ceiling(u64::MAX),
+                &mut disk
+            ),
+            Err(FetchError::Status {
+                code: 304,
+                retry_after: None
+            })
+        );
+        assert_eq!(disk.saved, b"");
+    }
+
+    #[test]
+    fn accepts_a_list_exactly_at_its_ceiling() {
+        let server = Server::answering(200, b"1234");
+        let fetched = fetch(
+            &server,
+            &Validators::default(),
+            Conditional::Unconditional,
+            Ceiling(4),
+            &mut Disk::default(),
+        );
+        assert_eq!(
+            fetched,
+            Ok(Fetched::Changed {
+                validators: Validators::default(),
+                bytes: 4
+            })
+        );
+    }
+
+    #[test]
+    fn stops_reading_an_endless_list_past_its_ceiling() {
+        let mut server = Server::answering(200, b"");
+        server.is_endless = true;
+        let mut disk = Disk::default();
+        let fetched = fetch(
+            &server,
+            &Validators::default(),
+            Conditional::Unconditional,
+            Ceiling(4),
+            &mut disk,
+        );
+        assert_eq!(fetched, Err(FetchError::TooLarge(Ceiling(4))));
+        assert!(disk.saved.len() <= 5);
+    }
+
+    #[test]
+    fn tells_a_broken_download_from_a_failed_save() {
+        let mut server = Server::answering(200, b"start");
+        server.is_broken = true;
+        assert!(matches!(
+            fetch_once(&server),
+            Err(FetchError::Interrupted(_))
+        ));
+        let server = Server::answering(200, b"list");
+        for disk in [
+            Disk {
+                is_full: true,
+                ..Disk::default()
+            },
+            Disk {
+                is_out_of_room: true,
+                ..Disk::default()
+            },
+            Disk {
+                is_unflushable: true,
+                ..Disk::default()
+            },
+        ] {
+            let mut disk = disk;
+            let fetched = fetch(
+                &server,
+                &Validators::default(),
+                Conditional::Unconditional,
+                Ceiling(u64::MAX),
+                &mut disk,
+            );
+            assert!(matches!(fetched, Err(FetchError::Unsaved(_))));
+        }
+    }
+
+    #[test]
+    fn refuses_a_body_that_does_not_match_its_content_length() {
+        let mut server = Server::answering(200, &[b'x'; 1_000]);
+        let cases = [
+            (
+                100_000,
+                Err(FetchError::Interrupted(
+                    "the server promised 100000 bytes and sent 1000".to_owned(),
+                )),
+            ),
+            (
+                5,
+                Err(FetchError::Interrupted(
+                    "the server promised 5 bytes and sent 1000".to_owned(),
+                )),
+            ),
+            (
+                1_000,
+                Ok(Fetched::Changed {
+                    validators: Validators::default(),
+                    bytes: 1_000,
+                }),
+            ),
+        ];
+        for (content_length, fetched) in cases {
+            server.content_length = Some(content_length);
+            assert_eq!(fetch_once(&server), fetched, "{content_length}");
+        }
+    }
+
+    #[test]
+    fn refuses_an_answer_that_ended_outside_https() {
+        let mut server = Server::answering(200, b"list");
+        for final_address in ["http://data.iana.org/rdap/ipv4.json", ""] {
+            server.final_address = final_address.to_owned();
+            let mut disk = Disk::default();
+            let fetched = fetch(
+                &server,
+                &Validators::default(),
+                Conditional::Unconditional,
+                Ceiling(u64::MAX),
+                &mut disk,
+            );
+            assert_eq!(
+                fetched,
+                Err(FetchError::LeftHttps(final_address.to_owned()))
+            );
+            assert_eq!(disk.saved, b"");
+        }
+    }
+
+    #[test]
+    fn accepts_an_rdap_answer_redirected_to_another_registry() {
+        let mut server = Server::answering(200, b"{}");
+        server.final_address = "https://rdap.db.ripe.net/ip/8.8.8.8".to_owned();
+        assert!(matches!(fetch_once(&server), Ok(Fetched::Changed { .. })));
+    }
+
+    #[test]
+    fn refuses_a_redirect_windows_did_not_follow() {
+        for status in [301, 302, 303, 307, 308] {
+            assert_eq!(
+                fetch_once(&Server::answering(status, b"")),
+                Err(FetchError::RefusedRedirect)
+            );
+        }
+    }
+
+    #[test]
+    fn reports_an_unreachable_server() {
+        let mut server = Server::answering(200, b"");
+        server.answer = Err("no route".to_owned());
+        assert_eq!(
+            fetch_once(&server),
+            Err(FetchError::Unreachable("no route".to_owned()))
+        );
+    }
+
+    fn retry_after(server: &mut Server, header: &str) -> Result<Fetched, FetchError> {
+        server.retry_after = Some(header.to_owned());
+        fetch_once(server)
+    }
+
+    fn unavailable(retry_after: Option<RetryAfter>) -> Result<Fetched, FetchError> {
+        Err(FetchError::Status {
+            code: 503,
+            retry_after,
+        })
+    }
+
+    fn time(seconds: i64) -> SystemTime {
+        let duration = Duration::from_secs(seconds.unsigned_abs());
+        if seconds < 0 {
+            UNIX_EPOCH - duration
+        } else {
+            UNIX_EPOCH + duration
+        }
+    }
+
+    fn at(seconds: i64) -> RetryAfter {
+        RetryAfter::At(time(seconds))
+    }
+
+    #[test]
+    fn reads_retry_after_as_seconds_or_a_date() {
+        let mut server = Server::answering(503, b"");
+        assert_eq!(
+            fetch_once(&server),
+            Err(FetchError::Status {
+                code: 503,
+                retry_after: None
+            })
+        );
+        let rfc_9110_date = Some(at(
+            i64::try_from(RFC_9110_DATE_SECONDS).expect("a small date")
+        ));
+        for (header, read) in [
+            ("120", Some(RetryAfter::Delay(Duration::from_secs(120)))),
+            ("99999999999999999999", None),
+            (RFC_9110_DATE, rfc_9110_date),
+            ("Sunday, 06-Nov-94 08:49:37 GMT", rfc_9110_date),
+            ("Sun Nov  6 08:49:37 1994", rfc_9110_date),
+            ("Sun Nov 06 08:49:37 1994", rfc_9110_date),
+            ("Fri, 31 Dec 1999 23:59:59 GMT", Some(at(946_684_799))),
+            ("Tue, 29 Feb 2000 00:00:00 GMT", Some(at(951_782_400))),
+            ("Wed, 01 Mar 2000 00:00:00 GMT", Some(at(951_868_800))),
+            ("Thu, 29 Feb 2024 00:00:00 GMT", Some(at(1_709_164_800))),
+            ("Mon, 01 Jan 1900 00:00:00 GMT", Some(at(-2_208_988_800))),
+            ("Thu, 01 Mar 1900 00:00:00 GMT", Some(at(-2_203_891_200))),
+            ("Thu, 31 Dec 1998 23:59:60 GMT", Some(at(915_148_800))),
+            ("Fri, 31 Dec 9999 23:59:59 GMT", Some(at(253_402_300_799))),
+        ] {
+            assert_eq!(
+                retry_after(&mut server, header),
+                unavailable(read),
+                "{header}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_no_time_from_retry_after_text_that_is_not_a_date() {
+        let mut server = Server::answering(503, b"");
+        for header in [
+            "+120",
+            "-1",
+            "",
+            "Sun",
+            "soon",
+            "Mon, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 01 Jan 1899 00:00:00 GMT",
+            "Thu, 29 Feb 1900 00:00:00 GMT",
+            "Sun, 29 Feb 2026 00:00:00 GMT",
+            "Sun, 00 Nov 1994 08:49:37 GMT",
+            "Thu, 31 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 1994 24:00:00 GMT",
+            "Sun, 06 Nov 1994 08:60:37 GMT",
+            "Sun, 06 Nov 1994 08:49:61 GMT",
+            "sun, 06 nov 1994 08:49:37 gmt",
+            "Sun, 06 Nov 1994 08:49:37 UTC",
+            "Sun, 6 Nov 1994 08:49:37 GMT",
+            "Sun, 06 Nov 94 08:49:37 GMT",
+            "Sun, 06 Nov 1994 8:49:37 GMT",
+            "Sun, 06 Nov 1994 08:49 GMT",
+            "Sun, 06 Nov 1994 08:49:37:00 GMT",
+            "Sun,  06 Nov 1994 08:49:37 GMT",
+            "Sun 06 Nov 1994 08:49:37 GMT",
+            "Sunday, 06 Nov 1994 08:49:37 GMT",
+            "Sun, 06-Nov-94 08:49:37 GMT",
+            "Sunday, 06-Nov-94-1 08:49:37 GMT",
+            "Sun Nov  16 08:49:37 1994",
+            "Sun Nov 6 08:49:37 1994",
+            "Sun Nov  6 08:49:37 1994 ",
+        ] {
+            assert_eq!(
+                retry_after(&mut server, header),
+                unavailable(None),
+                "{header:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_a_two_digit_year_as_at_most_fifty_years_ahead() {
+        let mut server = Server::answering(503, b"");
+        for (received, header, read) in [
+            (
+                1_794_009_600,
+                "Friday, 06-Nov-76 08:49:37 GMT",
+                Some(at(3_371_878_177)),
+            ),
+            (
+                1_794_009_600,
+                "Sunday, 06-Nov-77 08:49:37 GMT",
+                Some(at(247_654_177)),
+            ),
+            (
+                1_794_009_600,
+                "Wednesday, 06-Nov-30 08:49:37 GMT",
+                Some(at(1_920_185_377)),
+            ),
+            (
+                1_793_954_977,
+                "Friday, 06-Nov-76 08:49:37 GMT",
+                Some(at(3_371_878_177)),
+            ),
+            (1_793_954_976, "Friday, 06-Nov-76 08:49:37 GMT", None),
+            (
+                -315_619_200,
+                "Sunday, 06-Nov-94 08:49:37 GMT",
+                Some(at(784_111_777)),
+            ),
+            (
+                2_840_140_800,
+                "Tuesday, 29-Feb-00 00:00:00 GMT",
+                Some(at(951_782_400)),
+            ),
+        ] {
+            server.received = time(received);
+            assert_eq!(
+                retry_after(&mut server, header),
+                unavailable(read),
+                "{received} {header}"
+            );
+        }
+    }
+}

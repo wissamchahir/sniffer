@@ -35,7 +35,7 @@ impl Sniffer {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::{Parts, Sniffer};
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
@@ -44,6 +44,7 @@ mod tests {
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
+    use crate::service::tests::until;
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 
@@ -86,11 +87,9 @@ mod tests {
     }
 
     fn settle(sniffer: &Sniffer, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while !sniffer.capture.read(&is_done) && Instant::now() < deadline {
-            let _ = sniffer.changes.wait(Duration::from_millis(20));
-        }
-        sniffer.capture.read(is_done)
+        until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.capture.read(&is_done)
+        })
     }
 
     #[test]
