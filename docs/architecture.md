@@ -26,6 +26,16 @@ See [recording.md](recording.md).
 
 See [peer-details.md](peer-details.md).
 
+## Hiding peers
+
+How you hide noise from the peer list by address, block, network, organization or type.
+See [hiding.md](hiding.md).
+
+## IP types
+
+How Sniffer sorts a peer into ISP, Mobile, VPN, Hosting, Satellite, Game server, Local or Unknown.
+See [ip-types.md](ip-types.md).
+
 ## IP data
 
 Every list and lookup Sniffer reads, who owns it, and how it stays current.

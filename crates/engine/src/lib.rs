@@ -15,6 +15,7 @@ pub mod datagram;
 pub mod folders;
 pub mod http;
 pub mod json;
+pub mod lists;
 pub mod location;
 pub mod lookups;
 mod notification;

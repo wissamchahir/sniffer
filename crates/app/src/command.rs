@@ -6,7 +6,7 @@ use std::time::SystemTime;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-use crate::{capture, lookups, recording, storage};
+use crate::{capture, lists, lookups, recording, storage};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
@@ -30,6 +30,7 @@ const GROUPS: &[&[Command<'static>]] = &[
     storage::COMMANDS,
     recording::COMMANDS,
     lookups::COMMANDS,
+    lists::COMMANDS,
 ];
 
 const COMMANDS: &[Command<'static>] = &[Command {

@@ -381,6 +381,7 @@ pub(super) mod tests {
                 "the flood measurement keeps no history".to_owned(),
             )),
             lookups: Box::new(crate::lookups::Unplugged),
+            lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("flood")),
         })
         .expect("the services start");
         assert!(crate::service::tests::until(

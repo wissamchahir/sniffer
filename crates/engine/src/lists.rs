@@ -1,0 +1,1333 @@
+mod catalogue;
+pub mod details;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the refresher parses its downloads through it once it exists"
+    )
+)]
+mod formats;
+pub mod hiding;
+mod index;
+pub mod ip_types;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the refresher reads its JSON lists through it once it exists"
+    )
+)]
+mod json;
+mod ledger;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the refresher runs each download through it once it exists"
+    )
+)]
+mod refresh;
+mod schedule;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::WindowsLists;
+
+use std::io::Write;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
+use std::time::{Duration, Instant, SystemTime};
+
+use self::catalogue::{CATALOGUE, Entry, Kind, Source};
+use self::ledger::Memory;
+use self::refresh::{Failure, Index, Order, Refreshed};
+use self::schedule::Month;
+use crate::cache::{FileName, Shelf};
+use crate::capturing::Feed;
+use crate::connectivity::Reach;
+use crate::folders::Folders;
+use crate::http::{Exchange, FetchError, Http, HttpsAddress};
+use crate::location::{self, Atlas, Layout};
+use crate::service::{Mailbox, Moment, Publisher, Service, Sink};
+use crate::special::{self, Registry};
+
+const CHECK_EVERY: Duration = Duration::from_hours(1);
+const SHELF: &str = "lists";
+const LEDGER: &str = "ledger.tsv";
+
+pub trait ListsSystem: Send + Sync + 'static {
+    fn folders(&self) -> Result<Folders, String>;
+
+    fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
+
+    fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]>;
+
+    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
+}
+
+pub enum Command {
+    Try { key: String, from: HttpsAddress },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trial {
+    pub key: String,
+    pub from: String,
+    pub outcome: Result<usize, String>,
+}
+
+pub struct Event(Happening);
+
+enum Happening {
+    Finished {
+        list: usize,
+        entry: &'static Entry<'static>,
+        result: Result<Refreshed, Failure>,
+    },
+    Reach(Reach),
+    Capture(bool),
+    Tried(Trial),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Age {
+    NotDownloadedYet,
+    BuiltIn,
+    Updated(SystemTime),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListStatus<'list> {
+    pub key: &'list str,
+    pub owner: &'list str,
+    pub records: Option<usize>,
+    pub age: Age,
+    pub is_stale: bool,
+    pub is_fetching: bool,
+    pub error: Option<String>,
+    pub credit: Option<&'list str>,
+}
+
+#[derive(Clone, Default)]
+struct Shelved {
+    index: Option<Arc<Index>>,
+    records: Option<usize>,
+    built: u64,
+    memory: Memory,
+    is_stale: bool,
+    is_fetching: bool,
+}
+
+#[derive(Clone, Default)]
+pub struct Lists {
+    shelved: Vec<Shelved>,
+    is_idle: bool,
+    problem: Option<String>,
+    trial: Option<Trial>,
+    globals: Globals,
+}
+
+impl Lists {
+    #[must_use]
+    pub fn is_idle(&self) -> bool {
+        self.is_idle
+    }
+
+    fn found<'lists, T>(
+        &'lists self,
+        pick: impl Fn(&'lists Index) -> Option<T>,
+    ) -> Option<(T, &'lists Entry<'static>, &'lists Shelved)> {
+        CATALOGUE
+            .iter()
+            .zip(&self.shelved)
+            .find_map(|(entry, shelved)| {
+                shelved
+                    .index
+                    .as_deref()
+                    .and_then(&pick)
+                    .map(|found| (found, entry, shelved))
+            })
+    }
+
+    #[must_use]
+    pub fn is_loaded(&self) -> bool {
+        !self.shelved.is_empty()
+    }
+
+    #[must_use]
+    pub fn trial(&self) -> Option<&Trial> {
+        self.trial.as_ref()
+    }
+
+    #[must_use]
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    #[must_use]
+    pub fn statuses(&self) -> Vec<ListStatus<'static>> {
+        CATALOGUE
+            .iter()
+            .zip(&self.shelved)
+            .map(|(entry, shelved)| ListStatus {
+                key: entry.key,
+                owner: entry.owner,
+                records: shelved.records,
+                age: match (shelved.memory.confirmed, shelved.records) {
+                    (Some(confirmed), Some(_)) => Age::Updated(confirmed),
+                    _ if is_built_in(entry) => Age::BuiltIn,
+                    _ => Age::NotDownloadedYet,
+                },
+                is_stale: shelved.is_stale,
+                is_fetching: shelved.is_fetching,
+                error: shelved.memory.error.clone(),
+                credit: entry.credit,
+            })
+            .collect()
+    }
+}
+
+fn is_built_in(entry: &Entry<'_>) -> bool {
+    matches!(entry.source, Source::BuiltIn)
+        || matches!(entry.kind, Kind::Special | Kind::Countries | Kind::Networks)
+}
+
+fn held_month(memory: &Memory) -> Option<Month> {
+    memory.stamp.as_deref().and_then(Month::parse)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Globals {
+    pub(crate) atlas: &'static Atlas,
+    pub(crate) registry: &'static Registry,
+}
+
+impl Default for Globals {
+    fn default() -> Self {
+        Self {
+            atlas: location::atlas(),
+            registry: special::registry(),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct Place {
+    folders: Folders,
+    owner: FileName,
+    ledger: FileName,
+}
+
+impl Place {
+    fn shelf(&self) -> Shelf {
+        Shelf::open(&self.folders, &self.owner)
+    }
+}
+
+struct Running {
+    list: usize,
+    stop: Arc<AtomicBool>,
+}
+
+pub struct ListsService {
+    lists: Publisher<Lists>,
+    system: Arc<dyn ListsSystem>,
+    mailbox: Mailbox<Self>,
+    globals: Globals,
+    place: Option<Place>,
+    watch: Option<Box<dyn Send>>,
+    running: Option<Running>,
+    reach: Reach,
+    is_capturing: bool,
+    next_check: Instant,
+    check_every: Duration,
+    stack: Option<usize>,
+}
+
+impl ListsService {
+    #[must_use]
+    pub fn new(
+        lists: Publisher<Lists>,
+        system: Arc<dyn ListsSystem>,
+        mailbox: Mailbox<Self>,
+        subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+    ) -> Self {
+        Self::with(
+            lists,
+            system,
+            mailbox,
+            subscribe,
+            Globals::default(),
+            CHECK_EVERY,
+            None,
+        )
+    }
+
+    pub(crate) fn with(
+        lists: Publisher<Lists>,
+        system: Arc<dyn ListsSystem>,
+        mailbox: Mailbox<Self>,
+        subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+        globals: Globals,
+        check_every: Duration,
+        stack: Option<usize>,
+    ) -> Self {
+        let capture = mailbox.sink(|is_capturing| Event(Happening::Capture(is_capturing)));
+        subscribe(Sink::new(move |feed| match feed {
+            Feed::Started(_) | Feed::Resumed(_) => capture.deliver(true),
+            Feed::Paused(_) | Feed::Closed(_) => capture.deliver(false),
+            Feed::Datagram(_) => true,
+        }));
+        Self {
+            lists,
+            system,
+            mailbox,
+            globals,
+            place: None,
+            watch: None,
+            running: None,
+            reach: Reach::Unknown,
+            is_capturing: false,
+            next_check: Instant::now(),
+            check_every,
+            stack,
+        }
+    }
+
+    fn load(&mut self, place: &Place, now: Moment) {
+        let cache = place.shelf();
+        let mut memories = cache
+            .read(&place.ledger)
+            .ok()
+            .flatten()
+            .map(|ledger| ledger::decode(&ledger))
+            .unwrap_or_default();
+        let lists: Vec<(Option<Index>, Memory)> = CATALOGUE
+            .iter()
+            .map(|entry| {
+                let memory = memories
+                    .iter()
+                    .position(|(key, _)| key == entry.key)
+                    .map(|position| memories.swap_remove(position).1)
+                    .unwrap_or_default();
+                match refresh::load(entry, &cache, memory.stamp.as_deref()) {
+                    Some(index) => (Some(index), memory),
+                    None => (
+                        None,
+                        Memory {
+                            retry: memory.retry,
+                            error: memory.error,
+                            ..Memory::default()
+                        },
+                    ),
+                }
+            })
+            .collect();
+        let globals = self.globals;
+        self.lists.update(|published| {
+            published.globals = globals;
+            published.shelved = CATALOGUE
+                .iter()
+                .zip(lists)
+                .map(|(entry, (index, memory))| {
+                    let mut shelved = Shelved {
+                        memory,
+                        ..Shelved::default()
+                    };
+                    if let Some(index) = index {
+                        shelved.records = Some(index.records());
+                        shelved.built = index.built();
+                        shelved.index = install(globals, &entry.kind, index);
+                    }
+                    shelved.is_stale = is_stale(entry, &shelved.memory, now.wall);
+                    shelved
+                })
+                .collect();
+        });
+    }
+
+    fn builder(&self, name: &str) -> thread::Builder {
+        let builder = thread::Builder::new().name(name.to_owned());
+        match self.stack {
+            Some(size) => builder.stack_size(size),
+            None => builder,
+        }
+    }
+
+    fn is_online(&self) -> bool {
+        matches!(self.reach, Reach::Internet | Reach::Unknown)
+    }
+
+    fn pump(&mut self, now: Moment) {
+        if self.running.is_some() {
+            return;
+        }
+        let Some(place) = self.place.clone().filter(|_| self.is_online()) else {
+            self.lists.update(|lists| lists.is_idle = true);
+            return;
+        };
+        let is_capturing = self.is_capturing;
+        let due = self.lists.read(|lists| {
+            CATALOGUE
+                .iter()
+                .zip(&lists.shelved)
+                .enumerate()
+                .find(|(_, (entry, shelved))| {
+                    !(is_capturing && entry.is_large())
+                        && schedule::is_due(
+                            entry.every,
+                            &shelved.memory,
+                            held_month(&shelved.memory),
+                            now.wall,
+                        )
+                })
+                .map(|(list, (entry, _))| (list, entry))
+        });
+        match due {
+            Some((list, entry)) => self.start(list, entry, place, now),
+            None => self.lists.update(|lists| lists.is_idle = true),
+        }
+    }
+
+    fn start(&mut self, list: usize, entry: &'static Entry<'static>, place: Place, now: Moment) {
+        let held = self
+            .lists
+            .read(|lists| lists.shelved.get(list).cloned())
+            .unwrap_or_default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let job_stop = Arc::clone(&stop);
+        let finished = self.mailbox.sink(move |result| {
+            Event(Happening::Finished {
+                list,
+                entry,
+                result,
+            })
+        });
+        let system = Arc::clone(&self.system);
+        let exchange = match self.system.exchange() {
+            Ok(exchange) => exchange,
+            Err(reason) => {
+                return self.accept(
+                    list,
+                    entry,
+                    Err(Failure::Fetch(FetchError::Unreachable(reason))),
+                    now,
+                );
+            }
+        };
+        let spawned = self.builder("lists-download").spawn(move || {
+            let cache = place.shelf();
+            let mut http = Http::new(exchange);
+            let digest = |bytes: &[u8]| system.sha256(bytes);
+            let order = Order {
+                entry,
+                validators: &held.memory.validators,
+                held_records: held.records.unwrap_or(0),
+                held_built: held.built,
+                stop: &job_stop,
+                now: now.wall,
+                held_stamp: held.memory.stamp.as_deref(),
+                digest: &digest,
+            };
+            finished.deliver(refresh::refresh(&order, &mut http, &cache));
+        });
+        match spawned {
+            Ok(_) => {
+                self.running = Some(Running { list, stop });
+                self.lists.update(|lists| {
+                    lists.is_idle = false;
+                    for shelved in lists.shelved.iter_mut().skip(list).take(1) {
+                        shelved.is_fetching = true;
+                    }
+                });
+            }
+            Err(error) => self.accept(
+                list,
+                entry,
+                Err(Failure::Fetch(FetchError::Unreachable(error.to_string()))),
+                now,
+            ),
+        }
+    }
+
+    fn accept(
+        &mut self,
+        list: usize,
+        entry: &Entry<'_>,
+        result: Result<Refreshed, Failure>,
+        now: Moment,
+    ) {
+        self.running = self.running.take().filter(|running| running.list != list);
+        let globals = self.globals;
+        self.lists.update(|lists| {
+            lists.is_idle = false;
+            if let Some(shelved) = lists.shelved.get_mut(list) {
+                record(shelved, entry, result, globals, now.wall);
+            }
+        });
+        self.remember();
+        self.pump(now);
+    }
+
+    fn remember(&mut self) {
+        let ledger = self.lists.read(|lists| {
+            ledger::encode(
+                CATALOGUE
+                    .iter()
+                    .zip(&lists.shelved)
+                    .map(|(entry, shelved)| (entry.key, &shelved.memory)),
+            )
+        });
+        let problems: Vec<String> = self
+            .place
+            .iter()
+            .filter_map(|place| {
+                place
+                    .shelf()
+                    .stage(&place.ledger)
+                    .and_then(|mut staged| {
+                        staged.write_all(&ledger)?;
+                        staged.written()
+                    })
+                    .and_then(crate::cache::Written::commit)
+                    .err()
+            })
+            .map(|error| format!("Sniffer couldn't save what it knows of its lists: {error}"))
+            .collect();
+        self.lists
+            .update(|lists| lists.problem = problems.into_iter().next());
+    }
+
+    fn restale(&mut self, now: Moment) {
+        self.lists.update(|lists| {
+            for (entry, shelved) in CATALOGUE.iter().zip(&mut lists.shelved) {
+                shelved.is_stale = is_stale(entry, &shelved.memory, now.wall);
+            }
+        });
+    }
+}
+
+impl Service for ListsService {
+    type Command = Command;
+    type Event = Event;
+    type State = Lists;
+
+    const THREAD: &str = "lists";
+
+    fn begin(&mut self, now: Moment) {
+        self.next_check = now.instant + self.check_every;
+        self.watch = self
+            .system
+            .watch_reach(self.mailbox.sink(|reach| Event(Happening::Reach(reach))));
+        let names = FileName::new(SHELF).zip(FileName::new(LEDGER));
+        let place = self.system.folders().and_then(|folders| {
+            let (owner, ledger) = names.ok_or("Sniffer's cache files have no names")?;
+            Ok(Place {
+                folders,
+                owner,
+                ledger,
+            })
+        });
+        match place {
+            Ok(place) => {
+                self.load(&place, now);
+                self.place = Some(place);
+                self.pump(now);
+            }
+            Err(reason) => self.lists.update(|lists| {
+                lists.shelved = vec![Shelved::default(); CATALOGUE.len()];
+                lists.problem = Some(format!("Sniffer couldn't find its cache folder: {reason}"));
+                lists.is_idle = true;
+            }),
+        }
+    }
+
+    fn command(&mut self, Command::Try { key, from }: Command, _now: Moment) {
+        let tried = self.mailbox.sink(|trial| Event(Happening::Tried(trial)));
+        let held = self.lists.read(|lists| {
+            CATALOGUE
+                .iter()
+                .zip(&lists.shelved)
+                .find(|(entry, _)| entry.key == key)
+                .map(|(entry, shelved)| (entry, shelved.records.unwrap_or(0)))
+        });
+        let exchange = self.system.exchange();
+        let spawned = self.builder("lists-trial").spawn(move || {
+            let outcome = match (held, exchange) {
+                (None, _) => Err(format!("no list is named {key}")),
+                (Some(_), Err(reason)) => {
+                    Err(sentence(&Failure::Fetch(FetchError::Unreachable(reason))))
+                }
+                (Some((entry, held_records)), Ok(exchange)) => {
+                    refresh::trial(entry, &from, held_records, &mut Http::new(exchange))
+                        .map_err(|failure| sentence(&failure))
+                }
+            };
+            tried.deliver(Trial {
+                key,
+                from: from.text().to_owned(),
+                outcome,
+            });
+        });
+        if let Some(error) = spawned.err() {
+            self.lists.update(|lists| {
+                lists.problem = Some(format!("Sniffer couldn't start the trial: {error}"));
+            });
+        }
+    }
+
+    fn event(&mut self, Event(happening): Event, now: Moment) {
+        match happening {
+            Happening::Finished {
+                list,
+                entry,
+                result,
+            } => self.accept(list, entry, result, now),
+            Happening::Reach(reach) => {
+                let was_offline = !self.is_online();
+                self.reach = reach;
+                if reach.is_online() && was_offline {
+                    self.lists.update(|lists| {
+                        for shelved in &mut lists.shelved {
+                            shelved.memory.retry = None;
+                        }
+                    });
+                }
+                self.pump(now);
+            }
+            Happening::Tried(trial) => self.lists.update(|lists| lists.trial = Some(trial)),
+            Happening::Capture(is_capturing) => {
+                self.is_capturing = is_capturing;
+                if let Some(running) = &self.running
+                    && is_capturing
+                    && CATALOGUE.get(running.list).is_some_and(Entry::is_large)
+                {
+                    running.stop.store(true, Ordering::Release);
+                }
+                self.pump(now);
+            }
+        }
+    }
+
+    fn due(&self) -> Option<Instant> {
+        let is_waiting = self.running.is_none() && self.is_online();
+        let is_capturing = self.is_capturing;
+        let retry = self
+            .lists
+            .read(|lists| next_retry(&lists.shelved, is_waiting, is_capturing, Moment::now()));
+        Some(retry.map_or(self.next_check, |retry| retry.min(self.next_check)))
+    }
+
+    fn wake(&mut self, now: Moment) {
+        if now.instant >= self.next_check {
+            self.next_check = now.instant + self.check_every;
+            self.restale(now);
+        }
+        self.pump(now);
+    }
+
+    fn end(&mut self, _now: Moment) {
+        if let Some(running) = &self.running {
+            running.stop.store(true, Ordering::Release);
+        }
+    }
+}
+
+fn sentence(failure: &Failure) -> String {
+    failure
+        .to_string()
+        .chars()
+        .flat_map(|character| {
+            let shown = character.is_control().then(|| character.escape_default());
+            let plain = shown.is_none().then_some(character);
+            shown.into_iter().flatten().chain(plain)
+        })
+        .collect()
+}
+
+fn record(
+    shelved: &mut Shelved,
+    entry: &Entry<'_>,
+    result: Result<Refreshed, Failure>,
+    globals: Globals,
+    now: SystemTime,
+) {
+    shelved.is_fetching = false;
+    match result {
+        Ok(Refreshed::Unchanged) => confirm(&mut shelved.memory, now),
+        Ok(Refreshed::Changed {
+            index,
+            validators,
+            stamp,
+        }) => {
+            shelved.records = Some(index.records());
+            shelved.built = index.built();
+            shelved.index = install(globals, &entry.kind, index);
+            shelved.memory.validators = validators;
+            shelved.memory.stamp = stamp;
+            confirm(&mut shelved.memory, now);
+        }
+        Err(Failure::Stopped) => {}
+        Err(failure) => {
+            let told = match &failure {
+                Failure::Fetch(FetchError::Status { retry_after, .. }) => *retry_after,
+                _ => None,
+            };
+            shelved.memory.retry = Some(schedule::retry(
+                shelved.memory.retry,
+                told,
+                entry.every,
+                now,
+            ));
+            shelved.memory.error = Some(sentence(&failure));
+        }
+    }
+    shelved.is_stale = is_stale(entry, &shelved.memory, now);
+}
+
+fn next_retry(
+    shelved: &[Shelved],
+    is_waiting: bool,
+    is_capturing: bool,
+    now: Moment,
+) -> Option<Instant> {
+    CATALOGUE
+        .iter()
+        .zip(shelved)
+        .filter(|(entry, _)| is_waiting && !(is_capturing && entry.is_large()))
+        .filter_map(|(_, shelved)| shelved.memory.retry)
+        .filter_map(|retry| retry.not_before.duration_since(now.wall).ok())
+        .map(|wait| now.instant + wait)
+        .min()
+}
+
+fn is_stale(entry: &Entry<'_>, memory: &Memory, now: SystemTime) -> bool {
+    schedule::is_stale(entry.every, memory, held_month(memory), now)
+}
+
+fn confirm(memory: &mut Memory, now: SystemTime) {
+    memory.confirmed = Some(now);
+    memory.retry = None;
+    memory.error = None;
+}
+
+fn install(globals: Globals, kind: &Kind<'_>, index: Index) -> Option<Arc<Index>> {
+    match (kind, index) {
+        (_, Index::Special(blocks)) => {
+            globals.registry.install(blocks);
+            None
+        }
+        (Kind::Countries, Index::Database(database)) => {
+            globals
+                .atlas
+                .install(Layout::Countries, Arc::clone(&database));
+            Some(Arc::new(Index::Database(database)))
+        }
+        (_, Index::Database(database)) => {
+            globals
+                .atlas
+                .install(Layout::Networks, Arc::clone(&database));
+            Some(Arc::new(Index::Database(database)))
+        }
+        (_, index) => Some(Arc::new(index)),
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use std::fmt::Write;
+    use std::io::{self, Read};
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+    use std::thread;
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::{env, fs};
+
+    use super::{
+        Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
+        ListsSystem, Shelved, next_retry,
+    };
+    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
+    use crate::block::AddressBlock;
+    use crate::capture::CaptureEvent;
+    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed};
+    use crate::connectivity::Reach;
+    use crate::datagram::{Datagram, Direction};
+    use crate::folders::Folders;
+    use crate::http::{Exchange, Header, HttpsAddress, Incoming, Outgoing};
+    use crate::lists::schedule::Retry;
+    use crate::location::Atlas;
+    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::service::Moment;
+    use crate::service::tests::until;
+    use crate::service::{Changes, Handle, Sink, start};
+    use crate::special::Registry;
+
+    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
+    const PATIENCE: Duration = Duration::from_secs(10);
+    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+
+    const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
+    const COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
+    const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
+    const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
+    const TAG: &str = "\"seven\"";
+
+    type Asked = Arc<Mutex<Vec<(String, Vec<Header>)>>>;
+
+    #[derive(Clone)]
+    pub(crate) struct Pc {
+        root: PathBuf,
+        trickles: String,
+        asked: Asked,
+        reach: Arc<Mutex<Option<Sink<Reach>>>>,
+        pub(crate) can_exchange: bool,
+        has_folders: bool,
+    }
+
+    impl Pc {
+        pub(crate) fn offline(test: &str) -> Self {
+            Self {
+                can_exchange: false,
+                ..Self::new(test)
+            }
+        }
+
+        pub(crate) fn new(test: &str) -> Self {
+            let root = env::temp_dir().join(format!(
+                "sniffer-lists-service-{test}-{}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&root);
+            Self {
+                root,
+                trickles: "nothing trickles".to_owned(),
+                asked: Arc::default(),
+                reach: Arc::default(),
+                can_exchange: true,
+                has_folders: true,
+            }
+        }
+
+        fn asked(&self) -> Vec<(String, Vec<Header>)> {
+            self.asked.lock().expect("the log is readable").clone()
+        }
+
+        fn ring(&self, reach: Reach) -> bool {
+            self.reach
+                .lock()
+                .expect("the watch is readable")
+                .as_ref()
+                .is_some_and(|sink| sink.deliver(reach))
+        }
+
+        fn shelf(&self) -> PathBuf {
+            self.root
+                .join("Local")
+                .join("Sniffer")
+                .join("Cache")
+                .join("lists")
+        }
+    }
+
+    fn digest(bytes: &[u8]) -> [u8; 32] {
+        let mut digest = [0; 32];
+        for (index, byte) in bytes.iter().enumerate() {
+            digest[index % 32] ^= *byte;
+        }
+        digest
+    }
+
+    fn published(bytes: &[u8]) -> Vec<u8> {
+        let hex = digest(bytes).iter().fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+        format!("{hex}  file.mmdb\n").into_bytes()
+    }
+
+    impl ListsSystem for Pc {
+        fn folders(&self) -> Result<Folders, String> {
+            if self.has_folders {
+                Ok(Folders::under(
+                    &self.root.join("Roaming"),
+                    &self.root.join("Local"),
+                ))
+            } else {
+                Err("Windows knows no local application data folder".to_owned())
+            }
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            if self.can_exchange {
+                Ok(Box::new(Server(self.clone())))
+            } else {
+                Err("WinHTTP didn't open".to_owned())
+            }
+        }
+
+        fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
+            Some(digest(bytes))
+        }
+
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            *self.reach.lock().expect("the watch is writable") = Some(changes);
+            Some(Box::new(()))
+        }
+    }
+
+    struct Server(Pc);
+
+    struct Trickle;
+
+    impl Read for Trickle {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            thread::sleep(Duration::from_millis(1));
+            Ok(bytes.get_mut(..1).map_or(0, |first| {
+                first.fill(b'[');
+                1
+            }))
+        }
+    }
+
+    impl Exchange for Server {
+        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+            let address = outgoing.address.text().to_owned();
+            self.0
+                .asked
+                .lock()
+                .expect("the log is writable")
+                .push((address.clone(), outgoing.headers.clone()));
+            let is_asking = outgoing
+                .headers
+                .contains(&Header::IfNoneMatch(TAG.to_owned()));
+            let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
+                trickling if trickling.contains(self.0.trickles.as_str()) => {
+                    (200, Box::new(Trickle))
+                }
+                _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
+                _ if address.contains("example.com/one") => {
+                    (200, Box::new(b"10.0.0.0/8\n".as_slice()))
+                }
+                _ if address.contains("example.com/hostile") => (
+                    200,
+                    Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
+                ),
+                _ if address.contains("example.com/none") => {
+                    (200, Box::new(b"# nothing\n".as_slice()))
+                }
+                _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
+                _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
+                _ if address.contains("user-country-ipv4.mmdb.sha256") => {
+                    (200, Box::new(io::Cursor::new(published(COUNTRIES))))
+                }
+                _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
+                _ if address.contains("origin-asn-ipv4.mmdb.sha256") => {
+                    (200, Box::new(io::Cursor::new(published(NETWORKS))))
+                }
+                _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
+                _ => (404, Box::new(io::empty())),
+            };
+            Ok(Incoming {
+                status,
+                final_address: address,
+                received: SystemTime::now(),
+                entity_tag: None,
+                last_modified: None,
+                retry_after: None,
+                content_length: None,
+                body,
+            })
+        }
+    }
+
+    struct Refresher {
+        changes: Changes,
+        handle: Handle<ListsService>,
+    }
+
+    impl Refresher {
+        fn start(
+            pc: &Pc,
+            subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+            stack: Option<usize>,
+        ) -> Self {
+            let changes = Changes::default();
+            let globals = Globals {
+                atlas: Box::leak(Box::new(Atlas::built_in())),
+                registry: Box::leak(Box::new(Registry::built_in())),
+            };
+            let system: Arc<dyn ListsSystem> = Arc::new(pc.clone());
+            let handle = start(
+                Lists::default(),
+                &changes.doorbell(),
+                move |publisher, mailbox| {
+                    ListsService::with(
+                        publisher,
+                        system,
+                        mailbox,
+                        subscribe,
+                        globals,
+                        Duration::from_millis(20),
+                        stack,
+                    )
+                },
+            )
+            .expect("the refresher starts");
+            Self { changes, handle }
+        }
+
+        fn settle(&self, is_done: impl Fn(&Lists) -> bool) -> bool {
+            until(&self.changes, PATIENCE, || self.handle.read(&is_done))
+        }
+
+        fn status(&self, key: &str) -> ListStatus<'static> {
+            self.handle.read(|lists| {
+                lists
+                    .statuses()
+                    .into_iter()
+                    .find(|status| status.key == key)
+                    .expect("a list")
+            })
+        }
+    }
+
+    fn unsubscribed() -> Box<dyn FnOnce(Sink<Feed>) + Send> {
+        Box::new(|_| {})
+    }
+
+    #[test]
+    fn fetches_what_is_due_at_launch_and_nothing_at_the_next_launch() {
+        let pc = Pc::new("launch");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let cloudflare = refresher.status("cloudflare");
+        assert_eq!((cloudflare.records, cloudflare.error), (Some(4), None));
+        assert!(matches!(cloudflare.age, Age::Updated(_)));
+        let nordvpn = refresher.status("nordvpn");
+        assert_eq!(nordvpn.age, Age::NotDownloadedYet);
+        assert_eq!(nordvpn.error.as_deref(), Some("the server answered 404"));
+        let warp = refresher.status("cloudflare-warp");
+        assert_eq!(
+            (warp.age, warp.records, warp.error),
+            (Age::BuiltIn, Some(1), None)
+        );
+        assert_eq!(refresher.status("iana").records, Some(1));
+        assert_eq!(refresher.status("origin-asn").records, Some(24));
+        assert_eq!(refresher.status("user-country").records, Some(24));
+        let asked = pc.asked().len();
+        assert!(refresher.handle.stop());
+        let again = Refresher::start(&pc, unsubscribed(), None);
+        assert!(again.settle(Lists::is_idle));
+        assert_eq!(again.status("cloudflare").records, Some(4));
+        assert!(again.settle(|lists| lists.problem().is_none()));
+        assert!(pc.ring(Reach::Internet));
+        thread::sleep(Duration::from_millis(60));
+        assert_eq!(pc.asked().len(), asked);
+        assert!(again.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn retries_what_failed_once_the_network_comes_back() {
+        let pc = Pc::new("network");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let asked = pc.asked().len();
+        assert!(pc.ring(Reach::Offline));
+        assert!(pc.ring(Reach::Internet));
+        assert!(
+            refresher.settle(Lists::is_idle)
+                && until(&refresher.changes, PATIENCE, || pc.asked().len() > asked)
+        );
+        assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn says_what_keeps_it_from_refreshing() {
+        let mut pc = Pc::new("problems");
+        pc.has_folders = false;
+        let homeless = Refresher::start(&pc, unsubscribed(), None);
+        assert!(homeless.settle(|lists| {
+            lists
+                .problem()
+                .is_some_and(|problem| problem.contains("cache folder"))
+                && lists.statuses().len() == CATALOGUE.len()
+        }));
+        assert!(homeless.handle.stop());
+        pc.has_folders = true;
+        pc.can_exchange = false;
+        let offline = Refresher::start(&pc, unsubscribed(), None);
+        assert!(offline.settle(|lists| {
+            lists.is_idle()
+                && lists.statuses().iter().any(|status| {
+                    status.error.as_deref()
+                        == Some("the server can't be reached: WinHTTP didn't open")
+                })
+        }));
+        assert!(offline.handle.stop());
+        pc.can_exchange = true;
+        let _ = fs::remove_dir_all(&pc.root);
+        let stackless = Refresher::start(
+            &Pc {
+                root: pc.root.join("stackless"),
+                ..pc.clone()
+            },
+            unsubscribed(),
+            Some(1 << 50),
+        );
+        assert!(stackless.settle(|lists| {
+            lists.is_idle()
+                && lists.statuses().iter().any(|status| {
+                    status
+                        .error
+                        .as_deref()
+                        .is_some_and(|error| error.starts_with("the server can't be reached"))
+                })
+        }));
+        assert!(stackless.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    struct OnePc;
+
+    impl CaptureSystem for OnePc {
+        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            Ok(Npcap {
+                version: NpcapVersion::MINIMUM,
+                access: CaptureAccess::StandardUser,
+            })
+        }
+
+        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+            Ok(vec![Adapter {
+                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+                addresses: vec![InterfaceAddress {
+                    address: THIS_PC,
+                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
+                }],
+            }])
+        }
+
+        fn internet_address(&self) -> Option<IpAddr> {
+            Some(IpAddr::V4(THIS_PC))
+        }
+
+        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
+            None
+        }
+
+        fn open(
+            &self,
+            _adapter: &CaptureAdapter,
+            events: Sink<CaptureEvent>,
+        ) -> Result<(), String> {
+            events.deliver(CaptureEvent::Datagram(Datagram {
+                ports: crate::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
+                remote: Ipv4Addr::new(185, 56, 65, 22),
+                local: THIS_PC,
+                direction: Direction::Received,
+                bytes: 120,
+                time: SystemTime::now(),
+            }));
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
+        let changes = Changes::default();
+        let capture = start(
+            Capturing::default(),
+            &changes.doorbell(),
+            |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc), mailbox),
+        )
+        .expect("the capture starts");
+        assert!(capture.send(Command::Start));
+        assert!(until(&changes, PATIENCE, || capture.read(
+            |capturing| matches!(
+                capturing.state(),
+                crate::capturing::CaptureState::Capturing { .. }
+            )
+        )));
+        let mut pc = Pc::new("capture");
+        pc.trickles = "ipverse".to_owned();
+        let commands = capture.commands();
+        let refresher = Refresher::start(
+            &pc,
+            Box::new(move |sink| {
+                commands.send(Command::Subscribe(sink));
+            }),
+            None,
+        );
+        assert!(refresher.settle(Lists::is_idle));
+        let waiting = refresher.status("ipverse");
+        assert_eq!((waiting.is_fetching, waiting.error), (false, None));
+        assert!(capture.send(Command::Stop));
+        assert!(until(&refresher.changes, PATIENCE, || pc
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains("ipverse"))));
+        assert!(capture.send(Command::Start));
+        assert!(refresher.settle(|lists| lists.is_idle()
+            && lists.statuses().iter().any(|status| status.key == "ipverse"
+                && !status.is_fetching
+                && status.error.is_none())));
+        assert!(capture.send(Command::Stop));
+        assert!(refresher.settle(|lists| {
+            lists
+                .statuses()
+                .iter()
+                .any(|status| status.key == "ipverse" && status.is_fetching)
+        }));
+        assert!(refresher.handle.stop());
+        assert!(capture.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn asks_whether_a_list_due_again_changed_and_keeps_it_when_it_did_not() {
+        let pc = Pc::new("unchanged");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        fs::write(pc.shelf().join("mullvad"), MULLVAD).expect("the list is kept");
+        fs::write(
+            pc.shelf().join("ledger.tsv"),
+            format!("mullvad\t1700000000\t{TAG}\t\t\t\t\t\n"),
+        )
+        .expect("the ledger is kept");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let mullvad = refresher.status("mullvad");
+        assert_eq!((mullvad.records, mullvad.error), (Some(1), None));
+        assert!(
+            matches!(mullvad.age, Age::Updated(updated) if updated > UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+        );
+        assert!(pc.asked().iter().any(|(address, headers)| {
+            address.contains("mullvad") && headers.contains(&Header::IfNoneMatch(TAG.to_owned()))
+        }));
+        assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn wakes_for_a_retry_only_when_it_could_start() {
+        let now = Moment::now();
+        let mut shelved = vec![Shelved::default(); CATALOGUE.len()];
+        let position = |key| {
+            CATALOGUE
+                .iter()
+                .position(|entry| entry.key == key)
+                .expect("a list")
+        };
+        let soon = |seconds| Retry {
+            not_before: now.wall + Duration::from_secs(seconds),
+            streak: 1,
+        };
+        shelved[position("ipverse")].memory.retry = Some(soon(60));
+        shelved[position("nordvpn")].memory.retry = Some(soon(120));
+        shelved[position("mullvad")].memory.retry = Some(Retry {
+            not_before: now.wall - Duration::from_secs(1),
+            streak: 1,
+        });
+        assert_eq!(
+            next_retry(&shelved, true, false, now),
+            Some(now.instant + Duration::from_secs(60))
+        );
+        assert_eq!(
+            next_retry(&shelved, true, true, now),
+            Some(now.instant + Duration::from_secs(120))
+        );
+        assert_eq!(next_retry(&shelved, false, false, now), None);
+    }
+
+    fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usize, String> {
+        assert!(refresher.handle.send(ListsCommand::Try {
+            key: key.to_owned(),
+            from: HttpsAddress::parse(from).expect("an HTTPS address"),
+        }));
+        assert!(refresher.settle(|lists| {
+            lists
+                .trial()
+                .is_some_and(|trial| trial.key == key && trial.from == from)
+        }));
+        refresher
+            .handle
+            .read(|lists| lists.trial().map(|trial| trial.outcome.clone()))
+            .expect("a trial")
+    }
+
+    #[test]
+    fn tries_a_list_from_another_address_without_keeping_it() {
+        let pc = Pc::new("trial");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        assert_eq!(
+            tried(
+                &refresher,
+                "cloudflare",
+                "https://www.cloudflare.com/ips-v4"
+            ),
+            Ok(4)
+        );
+        assert_eq!(
+            tried(&refresher, "cloudflare", "https://example.com/none"),
+            Err("the download holds no records".to_owned())
+        );
+        assert_eq!(
+            tried(&refresher, "cloudflare", "https://example.com/one"),
+            Err("the download holds 1 records, fewer than half of the 4 in use".to_owned())
+        );
+        assert!(
+            tried(&refresher, "origin-asn", "https://example.com/one")
+                .is_err_and(|reason| reason.contains("checked against its own files"))
+        );
+        assert!(
+            tried(&refresher, "azure", "https://example.com/none")
+                .is_err_and(|reason| reason.contains("not JSON"))
+        );
+        assert_eq!(
+            tried(&refresher, "nordvpn", "https://example.com/hostile"),
+            Err(
+                "the download isn't the list: 1.2.3.4\\nfake\\u{1b}[31m is no IPv4 address or block"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            tried(&refresher, "nothing", "https://example.com/one"),
+            Err("no list is named nothing".to_owned())
+        );
+        assert_eq!(refresher.status("cloudflare").records, Some(4));
+        assert!(refresher.handle.stop());
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let unreachable = Refresher::start(&offline, unsubscribed(), None);
+        assert!(unreachable.settle(Lists::is_idle));
+        assert_eq!(
+            tried(&unreachable, "cloudflare", "https://example.com/one"),
+            Err("the server can't be reached: WinHTTP didn't open".to_owned())
+        );
+        assert!(unreachable.handle.stop());
+        let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
+        assert!(stackless.settle(Lists::is_idle));
+        assert!(stackless.handle.send(ListsCommand::Try {
+            key: "cloudflare".to_owned(),
+            from: HttpsAddress::parse("https://example.com/one").expect("an HTTPS address"),
+        }));
+        assert!(stackless.settle(|lists| {
+            lists
+                .problem()
+                .is_some_and(|problem| problem.starts_with("Sniffer couldn't start the trial"))
+        }));
+        assert!(stackless.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+}

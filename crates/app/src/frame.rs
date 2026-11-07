@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::iter;
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
@@ -30,6 +31,7 @@ pub(crate) struct Frame {
     pub(crate) unanswered: u64,
     pub(crate) left_out: u64,
     pub(crate) sessions: Option<Sessions>,
+    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 4]>>,
 }
 
 impl Frame {
@@ -49,6 +51,7 @@ impl Frame {
             unanswered: capturing.unanswered(),
             left_out: capturing.left_out(),
             sessions: None,
+            joined: None,
         }
     }
 
@@ -62,6 +65,15 @@ impl Frame {
     }
 
     pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
+        self.render_shown(now, locate, |_| true)
+    }
+
+    pub(crate) fn render_shown(
+        &self,
+        now: SystemTime,
+        locate: impl Fn(Ipv4Addr) -> Location,
+        is_shown: impl Fn(Ipv4Addr) -> bool,
+    ) -> String {
         let npcap = match self.npcap {
             None => return "Sniffer is checking Npcap.\n".to_owned(),
             Some(Err(problem)) => return format!("{}\n", trouble(problem)),
@@ -125,11 +137,20 @@ impl Frame {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        let rows = self.peers.iter().map(|peer| {
+        let shown: Vec<&Peer> = self
+            .peers
+            .iter()
+            .filter(|peer| is_shown(peer.address))
+            .collect();
+        let rows = shown.iter().map(|peer| {
             let mut cells = row(peer, now, &locate);
+            if let Some(joined) = &self.joined {
+                cells.extend(joined.get(&peer.address).cloned().unwrap_or_default());
+            }
             cells.push(session::column(self.sessions.as_ref(), peer.address));
             cells
         });
+        let joined = ["Type", "Organization", "Label", "Hidden"];
         let header = [
             "Country",
             "Address",
@@ -137,12 +158,14 @@ impl Frame {
             "Sent",
             "Received",
             "Last packet",
-            "Session",
-        ];
-        if !self.peers.is_empty() {
-            lines.extend(table(
-                iter::once(header.map(str::to_owned).to_vec()).chain(rows),
-            ));
+        ]
+        .into_iter()
+        .chain(self.joined.iter().flat_map(|_| joined))
+        .chain(["Session"])
+        .map(str::to_owned)
+        .collect();
+        if !shown.is_empty() {
+            lines.extend(table(iter::once(header).chain(rows)));
         }
         format!("{}\n", lines.join("\n"))
     }
@@ -414,6 +437,7 @@ mod tests {
             unanswered: 0,
             left_out: 0,
             sessions: None,
+            joined: None,
         }
     }
 

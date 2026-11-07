@@ -1,8 +1,60 @@
 # IP data
 
 Every list and lookup Sniffer reads, grouped by what it gives.
+How each list gets onto the PC and stays current is in [Updates](#updates).
 
 ## For IP types
+
+### Local
+
+| Owner | Source                                                                                                                        | Refreshed                   |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| IANA  | [IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv) | Built in, and every 30 days |
+
+### Game server
+
+| Owner                                         | Source                                                                                    | Refreshed |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------- | --------- |
+| Valve                                         | [Steam relay list](https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730)    | Daily     |
+| Rockstar, Sony, Valve, Blizzard, Riot, Bungie | Their networks, listed in [ip-types.md](ip-types.md), through ip-location-db `origin-asn` | Daily     |
+
+Sniffer matches these companies by network number, so new address blocks count without a change to Sniffer.
+
+### VPN
+
+| Owner                   | Source                                                                                                              | Refreshed     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------- |
+| NordVPN                 | [Server list](https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station])  | Daily         |
+| Mullvad                 | [Server list](https://api.mullvad.net/www/relays/all/)                                                              | Daily         |
+| Private Internet Access | [Server list](https://serverlist.piaservers.net/vpninfo/servers/v6)                                                 | Daily         |
+| IVPN                    | [Server list](https://api.ivpn.net/v5/servers.json)                                                                 | Daily         |
+| Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                 | Daily         |
+| Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                           | Daily         |
+| Cloudflare              | [WARP range](https://community.cloudflare.com/t/faq-changes-to-cloudflare-infrastructure-ips/259140), 104.28.0.0/14 | Built in      |
+
+### Hosting
+
+| Owner        | Source                                                                               | Refreshed      |
+| ------------ | ------------------------------------------------------------------------------------ | -------------- |
+| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                       | Daily          |
+| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                          | Daily          |
+| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)       | Every 7 days   |
+| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)       | Every 7 days   |
+| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                          | Daily          |
+| Linode       | [Address list](https://geoip.linode.com/)                                            | Daily          |
+| Vultr        | [Address list](https://geofeed.constant.com/)                                        | Daily          |
+| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4)                                    | Every 30 days  |
+| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                | Every 30 days  |
+
+Sniffer also matches networks registered to hosting companies, through these lists.
+
+| Owner     | Source                                                          | Refreshed    |
+| --------- | --------------------------------------------------------------- | ------------ |
+| ipverse   | [AS categories](https://github.com/ipverse/as-metadata)         | Every 7 days |
+| brianhama | [Hosting networks](https://github.com/brianhama/bad-asn-list)   | Every 7 days |
+
+The ipverse file is about 70 MB, so it is fetched only outside a capture, and Sniffer keeps only its hosting and ISP networks.
+The Azure link is a download page, and Sniffer takes the dated file named in it, which changes every week.
 
 ### Mobile
 
@@ -11,7 +63,46 @@ Every list and lookup Sniffer reads, grouped by what it gives.
 | Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer |
 | Each network                 | Reverse DNS                                  | Once per peer |
 
+### Satellite
+
+| Owner    | Source                                                   | Refreshed |
+| -------- | -------------------------------------------------------- | --------- |
+| Starlink | [Address feed](https://geoip.starlinkisp.net/feed.csv)   | Daily     |
+
+Sniffer also matches the satellite networks listed in [ip-types.md](ip-types.md), through ip-location-db `origin-asn`.
+
+### ISP
+
+| Owner   | Source                                                                                   | Refreshed    |
+| ------- | ---------------------------------------------------------------------------------------- | ------------ |
+| APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                             | Every 7 days |
+| ipverse | [AS categories](https://github.com/ipverse/as-metadata), for networks APNIC doesn't list | Every 7 days |
+
 ## For peer details
+
+### Country, ISP and AS number
+
+| Owner          | Source                                                                                                    | Refreshed           |
+| -------------- | --------------------------------------------------------------------------------------------------------- | ------------------- |
+| ip-location-db | [`user-country-ipv4` and `origin-asn-ipv4`](https://github.com/sapics/ip-location-db/releases/tag/latest) | Built in, and daily |
+
+### Region and city
+
+| Owner | Source                                                             | Refreshed |
+| ----- | ------------------------------------------------------------------ | --------- |
+| DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite)         | Monthly   |
+
+### Continent
+
+| Owner          | Source                                                       | Refreshed |
+| -------------- | ------------------------------------------------------------ | --------- |
+| United Nations | [M49 table](https://unstats.un.org/unsd/methodology/m49/)    | Built in  |
+
+### Device maker
+
+| Owner | Source                                                      | Refreshed     |
+| ----- | ----------------------------------------------------------- | ------------- |
+| IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv)  | Every 30 days |
 
 ### Organization, address block and abuse contact
 
@@ -27,6 +118,51 @@ Every list and lookup Sniffer reads, grouped by what it gives.
 
 ## Updates
 
+### Built in or downloaded
+
+| Data                                                  | How it arrives                                   |
+| ----------------------------------------------------- | ------------------------------------------------ |
+| IANA special ranges, UN M49, Cloudflare WARP range    | Built into the .exe                              |
+| DB-IP City Lite                                       | Downloaded on first run, about 60 MB             |
+| Every other list                                      | Downloaded on first run, then refreshed          |
+
+So country, AS number, continent and Local work on a first run offline.
+
+### Refreshing
+
+- One background task checks at launch and every hour, and fetches only the lists that are due.
+- Nothing is fetched at every launch.
+- A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
+- While a capture runs, Sniffer fetches nothing over 5 MB, so a download never competes with the game.
+- When the network comes back, Sniffer runs every refresh that came due while it was offline.
+- ip-location-db comes only from its GitHub release, never from jsDelivr, whose copies stopped updating on 2026-06-17.
+- DB-IP City Lite comes from DB-IP itself, and Sniffer keeps last month's file until the new one is published.
+
 ### When a list fails
 
+- A failed or bad download changes nothing, and Sniffer keeps using the last good copy.
+- Each list shows its age, like "Updated 3 hours ago".
+- Sniffer retries after 1 minute, doubling up to 6 hours.
+- A list never downloaded yet shows "Not downloaded yet".
+- A list counts as stale after three missed refreshes, and its matches show a stale mark.
 - RDAP and reverse DNS for a peer show "Not looked up, offline" and run when the network returns.
+
+### Checks before a list is used
+
+- HTTPS only, and a redirect to plain HTTP is refused.
+- Each list has a size ceiling, and the download stops when it is reached.
+- A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
+- ip-location-db files must match the SHA-256 published beside them.
+- A list is written to a temporary file in the same folder, then renamed over the old one.
+- A GeoIP file gets a dated name, and Sniffer opens the new one before deleting the old one.
+
+## Licenses
+
+| Owner          | License                             | Sniffer must            |
+| -------------- | ----------------------------------- | ----------------------- |
+| DB-IP          | CC BY 4.0                           | Credit DB-IP            |
+| APNIC          | "Re-use with attribution permitted" | Credit APNIC            |
+| ip-location-db | PDDL, public domain                 | Nothing                 |
+| ipverse        | CC0, public domain                  | Nothing                 |
+| brianhama      | MIT                                 | Keep its license notice |
+| Everyone else  | None stated                         | Nothing                 |

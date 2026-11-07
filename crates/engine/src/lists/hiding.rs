@@ -1,0 +1,459 @@
+use std::net::Ipv4Addr;
+
+use super::Lists;
+use super::ip_types::{self, Answer, Classification, IpType, Lookups};
+use crate::block::AddressBlock;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Address(Ipv4Addr),
+    Block(AddressBlock),
+    Network(u32),
+    Organization(String),
+    Type(IpType),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RuleId(pub u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub id: RuleId,
+    pub target: Target,
+    pub note: Option<String>,
+    pub is_on: bool,
+}
+
+pub trait RuleStore: Send {
+    fn rules(&self) -> Result<Vec<Rule>, String>;
+
+    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String>;
+
+    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String>;
+
+    fn remove(&mut self, id: RuleId) -> Result<(), String>;
+}
+
+#[derive(Default)]
+pub struct MemoryRules {
+    rules: Vec<Rule>,
+    next: u64,
+}
+
+impl RuleStore for MemoryRules {
+    fn rules(&self) -> Result<Vec<Rule>, String> {
+        Ok(self.rules.clone())
+    }
+
+    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
+        self.next += 1;
+        let rule = Rule {
+            id: RuleId(self.next),
+            target,
+            note,
+            is_on: true,
+        };
+        self.rules.push(rule.clone());
+        Ok(rule)
+    }
+
+    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        let rule = self
+            .rules
+            .iter_mut()
+            .find(|rule| rule.id == id)
+            .ok_or_else(|| format!("no rule has the ID {}", id.0))?;
+        rule.is_on = is_on;
+        Ok(())
+    }
+
+    fn remove(&mut self, id: RuleId) -> Result<(), String> {
+        let before = self.rules.len();
+        self.rules.retain(|rule| rule.id != id);
+        if self.rules.len() == before {
+            Err(format!("no rule has the ID {}", id.0))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Approved {
+    target: Target,
+    note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Warned {
+    pub networks: Vec<(String, u32)>,
+    approved: Approved,
+}
+
+impl Warned {
+    #[must_use]
+    pub fn confirm(self) -> Approved {
+        self.approved
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Proposal {
+    Clear(Approved),
+    Warn(Warned),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Observed {
+    pub address: Ipv4Addr,
+    pub network: Option<u32>,
+    pub organization: Option<String>,
+    pub classification: Classification<'static>,
+}
+
+impl Lists {
+    #[must_use]
+    pub fn observe(&self, address: Ipv4Addr, lookups: &dyn Lookups) -> Observed {
+        let network = self.network(address);
+        Observed {
+            address,
+            network,
+            organization: match lookups.registered(address) {
+                Answer::Found(registered) => registered.organization.clone(),
+                _ => None,
+            },
+            classification: self.classify_on(address, network, lookups),
+        }
+    }
+}
+
+pub struct Sorted<'book> {
+    pub shown: Vec<Observed>,
+    pub hidden: Vec<(Observed, &'book Rule)>,
+}
+
+pub struct RuleBook {
+    store: Box<dyn RuleStore>,
+    rules: Vec<Rule>,
+}
+
+impl RuleBook {
+    pub fn open(store: Box<dyn RuleStore>) -> Result<Self, String> {
+        let rules = store.rules()?;
+        Ok(Self { store, rules })
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> &[Rule] {
+        &self.rules
+    }
+
+    #[must_use]
+    pub fn propose(target: Target, note: Option<String>) -> Proposal {
+        let approved = Approved { target, note };
+        let networks: Vec<(String, u32)> = ip_types::game_networks()
+            .filter(|(_, network)| match &approved.target {
+                Target::Network(hidden) => hidden == network,
+                Target::Type(ip_type) => *ip_type == IpType::GameServer,
+                _ => false,
+            })
+            .collect();
+        if networks.is_empty() {
+            Proposal::Clear(approved)
+        } else {
+            Proposal::Warn(Warned { networks, approved })
+        }
+    }
+
+    pub fn add(&mut self, approved: Approved) -> Result<RuleId, String> {
+        let rule = self.store.add(approved.target, approved.note)?;
+        let id = rule.id;
+        self.rules.push(rule);
+        Ok(id)
+    }
+
+    pub fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        self.store.switch(id, is_on)?;
+        for rule in self.rules.iter_mut().filter(|rule| rule.id == id) {
+            rule.is_on = is_on;
+        }
+        Ok(())
+    }
+
+    pub fn remove(&mut self, id: RuleId) -> Result<(), String> {
+        self.store.remove(id)?;
+        self.rules.retain(|rule| rule.id != id);
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> Sorted<'_> {
+        let mut sorted = Sorted {
+            shown: Vec::new(),
+            hidden: Vec::new(),
+        };
+        for peer in peers {
+            match self
+                .rules
+                .iter()
+                .find(|rule| rule.is_on && matches(&rule.target, &peer))
+            {
+                Some(rule) => sorted.hidden.push((peer, rule)),
+                None => sorted.shown.push(peer),
+            }
+        }
+        sorted
+    }
+}
+
+fn matches(target: &Target, peer: &Observed) -> bool {
+    match target {
+        Target::Address(address) => *address == peer.address,
+        Target::Block(block) => block.contains(peer.address),
+        Target::Network(network) => peer.network == Some(*network),
+        Target::Organization(organization) => peer.organization.as_ref() == Some(organization),
+        Target::Type(ip_type) => matches!(
+            peer.classification,
+            Classification::Known(typing) if typing.ip_type == *ip_type
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::{
+        Approved, MemoryRules, Observed, Proposal, Rule, RuleBook, RuleId, RuleStore, Target,
+    };
+    use crate::block::AddressBlock;
+    use crate::lists::Lists;
+    use crate::lists::ip_types::{
+        Answer, Classification, IpType, Lookups, Matched, Registered, Typing,
+    };
+
+    struct Registry(Answer<Registered>);
+
+    impl Lookups for Registry {
+        fn host_name(&self, _address: Ipv4Addr) -> Answer<&str> {
+            Answer::Nothing
+        }
+
+        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+            match &self.0 {
+                Answer::Found(registered) => Answer::Found(registered),
+                _ => Answer::Waiting,
+            }
+        }
+    }
+
+    fn peer(address: [u8; 4], network: Option<u32>, ip_type: IpType, is_known: bool) -> Observed {
+        let typing = Typing {
+            ip_type,
+            matched: Matched::Nothing,
+            is_stale: false,
+        };
+        Observed {
+            address: Ipv4Addr::from(address),
+            network,
+            organization: None,
+            classification: if is_known {
+                Classification::Known(typing)
+            } else {
+                Classification::Provisional(typing)
+            },
+        }
+    }
+
+    fn approved(target: Target) -> Approved {
+        match RuleBook::propose(target, Some("noise".to_owned())) {
+            Proposal::Clear(approved) => approved,
+            Proposal::Warn(warned) => warned.confirm(),
+        }
+    }
+
+    fn book(targets: Vec<Target>) -> RuleBook {
+        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("memory opens");
+        for target in targets {
+            book.add(approved(target)).expect("memory keeps it");
+        }
+        book
+    }
+
+    fn hidden_by(book: &RuleBook, peers: Vec<Observed>) -> Vec<(Ipv4Addr, Option<RuleId>)> {
+        let sorted = book.sort(peers);
+        sorted
+            .shown
+            .iter()
+            .map(|peer| (peer.address, None))
+            .chain(
+                sorted
+                    .hidden
+                    .iter()
+                    .map(|(peer, rule)| (peer.address, Some(rule.id))),
+            )
+            .collect()
+    }
+
+    #[test]
+    fn hides_each_peer_by_the_first_rule_that_matches_and_names_it() {
+        let block = AddressBlock::new(Ipv4Addr::new(203, 0, 113, 0), 24).expect("a block");
+        let book = book(vec![
+            Target::Address(Ipv4Addr::new(1, 1, 1, 1)),
+            Target::Block(block),
+            Target::Network(16_509),
+            Target::Organization("Example Hosting".to_owned()),
+            Target::Type(IpType::Hosting),
+            Target::Address(Ipv4Addr::new(203, 0, 113, 9)),
+            Target::Network(46_555),
+        ]);
+        let mut organized = peer([9, 9, 9, 9], None, IpType::Unknown, true);
+        organized.organization = Some("Example Hosting".to_owned());
+        let peers = vec![
+            peer([1, 1, 1, 1], None, IpType::Isp, true),
+            peer([203, 0, 113, 9], None, IpType::Isp, true),
+            peer([3, 5, 140, 1], Some(16_509), IpType::Isp, true),
+            organized,
+            peer([8, 8, 8, 8], None, IpType::Hosting, true),
+            peer([8, 8, 4, 4], None, IpType::Hosting, false),
+            peer([2, 58, 100, 1], Some(3_320), IpType::Isp, true),
+        ];
+        assert_eq!(
+            hidden_by(&book, peers),
+            vec![
+                (Ipv4Addr::new(8, 8, 4, 4), None),
+                (Ipv4Addr::new(2, 58, 100, 1), None),
+                (Ipv4Addr::new(1, 1, 1, 1), Some(RuleId(1))),
+                (Ipv4Addr::new(203, 0, 113, 9), Some(RuleId(2))),
+                (Ipv4Addr::new(3, 5, 140, 1), Some(RuleId(3))),
+                (Ipv4Addr::new(9, 9, 9, 9), Some(RuleId(4))),
+                (Ipv4Addr::new(8, 8, 8, 8), Some(RuleId(5))),
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_a_rule_that_is_off_without_using_it() {
+        let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1))]);
+        let peers = || vec![peer([1, 1, 1, 1], None, IpType::Isp, true)];
+        book.switch(RuleId(1), false).expect("the rule exists");
+        assert_eq!(
+            hidden_by(&book, peers()),
+            vec![(Ipv4Addr::new(1, 1, 1, 1), None)]
+        );
+        assert!(book.rules().iter().all(|rule| !rule.is_on));
+        book.switch(RuleId(1), true).expect("the rule exists");
+        assert_eq!(
+            hidden_by(&book, peers()),
+            vec![(Ipv4Addr::new(1, 1, 1, 1), Some(RuleId(1)))]
+        );
+        book.remove(RuleId(1)).expect("the rule exists");
+        assert_eq!(book.rules(), []);
+        assert_eq!(
+            book.switch(RuleId(1), true),
+            Err("no rule has the ID 1".to_owned())
+        );
+        assert_eq!(
+            book.remove(RuleId(1)),
+            Err("no rule has the ID 1".to_owned())
+        );
+    }
+
+    struct Forgetful(MemoryRules);
+
+    impl RuleStore for Forgetful {
+        fn rules(&self) -> Result<Vec<Rule>, String> {
+            Err("the disk can't be read".to_owned())
+        }
+
+        fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
+            self.0.add(target, note)
+        }
+
+        fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+            self.0.switch(id, is_on)
+        }
+
+        fn remove(&mut self, id: RuleId) -> Result<(), String> {
+            self.0.remove(id)
+        }
+    }
+
+    #[test]
+    fn follows_each_write_without_reading_the_store_back() {
+        assert_eq!(
+            RuleBook::open(Box::new(Forgetful(MemoryRules::default()))).err(),
+            Some("the disk can't be read".to_owned())
+        );
+        let mut book = RuleBook {
+            store: Box::new(Forgetful(MemoryRules::default())),
+            rules: Vec::new(),
+        };
+        let relay = || vec![peer([185, 56, 64, 1], None, IpType::Isp, true)];
+        let id = book
+            .add(approved(Target::Address(Ipv4Addr::new(185, 56, 64, 1))))
+            .expect("the store writes");
+        book.switch(id, false).expect("the store writes");
+        assert_eq!(
+            hidden_by(&book, relay()).first().map(|(_, rule)| *rule),
+            Some(None)
+        );
+        book.remove(id).expect("the store writes");
+        assert_eq!(book.rules(), []);
+    }
+
+    #[test]
+    fn warns_before_a_rule_hides_a_game_company_network() {
+        let warning = |target| match RuleBook::propose(target, None) {
+            Proposal::Warn(warned) => Some(warned),
+            Proposal::Clear(_) => None,
+        };
+        assert_eq!(warning(Target::Network(16_509)), None);
+        let warned = warning(Target::Network(46_555)).expect("a game network warns");
+        assert_eq!(warned.networks, [("Rockstar".to_owned(), 46_555)]);
+        let every = warning(Target::Type(IpType::GameServer)).expect("game servers warn");
+        assert_eq!(every.networks.len(), 8);
+        assert!(every.networks.contains(&("Bungie".to_owned(), 394_073)));
+        assert_eq!(warning(Target::Type(IpType::Hosting)), None);
+        let mut book = book(Vec::new());
+        assert_eq!(book.add(warned.confirm()), Ok(RuleId(1)));
+        assert_eq!(
+            book.rules(),
+            [Rule {
+                id: RuleId(1),
+                target: Target::Network(46_555),
+                note: None,
+                is_on: true,
+            }]
+        );
+    }
+
+    #[test]
+    fn observes_the_network_organization_and_type_of_a_peer() {
+        let lists = Lists::default();
+        let registered = Registered {
+            organization: Some("Example Hosting".to_owned()),
+            ..Registered::default()
+        };
+        let observed = lists.observe(
+            Ipv4Addr::new(10, 0, 0, 1),
+            &Registry(Answer::Found(registered)),
+        );
+        assert_eq!(observed.organization.as_deref(), Some("Example Hosting"));
+        assert_eq!(observed.classification.typing().ip_type, IpType::Local);
+        let waiting = lists.observe(Ipv4Addr::new(7, 7, 7, 7), &Registry(Answer::Waiting));
+        assert_eq!(waiting.organization, None);
+        assert!(matches!(
+            waiting.classification,
+            Classification::Provisional(_)
+        ));
+        let mut store = MemoryRules::default();
+        assert_eq!(
+            store
+                .add(Target::Type(IpType::Local), None)
+                .map(|rule| rule.id),
+            Ok(RuleId(1))
+        );
+        assert_eq!(store.rules().map(|rules| rules.len()), Ok(1));
+    }
+}

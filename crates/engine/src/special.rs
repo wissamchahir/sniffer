@@ -1,12 +1,11 @@
 use std::net::Ipv4Addr;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use crate::block::AddressBlock;
 
 const BUILT_IN_REGISTRY: &str = include_str!("special/iana-ipv4-special-registry-1.csv");
 
-static REGISTRY: LazyLock<Vec<SpecialBlock>> =
-    LazyLock::new(|| parse_registry(BUILT_IN_REGISTRY).unwrap_or_default());
+static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::built_in);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
@@ -16,12 +15,47 @@ struct SpecialBlock {
 
 #[must_use]
 pub fn is_public(address: Ipv4Addr) -> bool {
-    !AddressBlock::MULTICAST.contains(address)
-        && REGISTRY
-            .iter()
-            .filter(|special| special.block.contains(address))
-            .max_by_key(|special| special.block.prefix_length())
-            .is_none_or(|special| special.is_globally_reachable)
+    REGISTRY.is_public(address)
+}
+
+pub(crate) fn registry() -> &'static Registry {
+    &REGISTRY
+}
+
+pub(crate) struct SpecialBlocks(Vec<SpecialBlock>);
+
+impl SpecialBlocks {
+    pub(crate) fn parse(registry: &str) -> Option<Self> {
+        parse_registry(registry).map(Self)
+    }
+
+    pub(crate) fn records(&self) -> usize {
+        self.0.len()
+    }
+}
+
+pub(crate) struct Registry(RwLock<Arc<Vec<SpecialBlock>>>);
+
+impl Registry {
+    pub(crate) fn built_in() -> Self {
+        Self(RwLock::new(Arc::new(
+            parse_registry(BUILT_IN_REGISTRY).unwrap_or_default(),
+        )))
+    }
+
+    pub(crate) fn install(&self, blocks: SpecialBlocks) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(blocks.0);
+    }
+
+    pub(crate) fn is_public(&self, address: Ipv4Addr) -> bool {
+        let specials = Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner));
+        !AddressBlock::MULTICAST.contains(address)
+            && specials
+                .iter()
+                .filter(|special| special.block.contains(address))
+                .max_by_key(|special| special.block.prefix_length())
+                .is_none_or(|special| special.is_globally_reachable)
+    }
 }
 
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
@@ -71,8 +105,27 @@ fn fields(line: &str) -> Vec<String> {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{BUILT_IN_REGISTRY, SpecialBlock, fields, is_public, parse_registry};
+    use super::{
+        BUILT_IN_REGISTRY, Registry, SpecialBlock, SpecialBlocks, fields, is_public, parse_registry,
+    };
     use crate::block::AddressBlock;
+
+    #[test]
+    fn answers_from_a_refreshed_registry_once_it_is_installed() {
+        let registry = Registry::built_in();
+        let google = Ipv4Addr::new(8, 8, 8, 8);
+        assert!(registry.is_public(google));
+        let refreshed = SpecialBlocks::parse(
+            "Address Block,Globally Reachable\n8.8.8.0/24,False\n10.0.0.0/8,False\n",
+        )
+        .expect("a registry");
+        assert_eq!(refreshed.records(), 2);
+        registry.install(refreshed);
+        assert!(!registry.is_public(google));
+        assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
+        assert!(is_public(google));
+        assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n").is_none());
+    }
 
     #[test]
     fn keeps_every_block_of_the_built_in_registry() {

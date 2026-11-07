@@ -1,7 +1,8 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
 use maxminddb::{Reader, geoip2};
 
@@ -10,8 +11,7 @@ const BUILT_IN_COUNTRIES: &[u8] =
 const BUILT_IN_NETWORKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));
 const BUILT_IN_REGIONS: &str = include_str!("location/m49.csv");
 
-static LOCATOR: LazyLock<Option<Locator>> =
-    LazyLock::new(|| Locator::open(BUILT_IN_COUNTRIES, BUILT_IN_NETWORKS));
+static ATLAS: LazyLock<Atlas> = LazyLock::new(Atlas::built_in);
 static CONTINENTS: LazyLock<HashMap<String, Continent>> =
     LazyLock::new(|| continents(BUILT_IN_REGIONS));
 
@@ -69,61 +69,136 @@ pub struct Location {
 
 #[must_use]
 pub fn locate(address: Ipv4Addr) -> Location {
-    LOCATOR
-        .as_ref()
-        .map_or_else(Location::default, |locator| locator.locate(address))
+    ATLAS.locate(address)
 }
 
-struct Locator {
-    countries: Reader<&'static [u8]>,
-    networks: Reader<&'static [u8]>,
+pub(crate) fn atlas() -> &'static Atlas {
+    &ATLAS
 }
 
-impl Locator {
-    fn open(countries: &'static [u8], networks: &'static [u8]) -> Option<Self> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Layout {
+    Countries,
+    Networks,
+}
+
+pub(crate) struct Database {
+    reader: Reader<Cow<'static, [u8]>>,
+}
+
+impl Database {
+    fn built_in(layout: Layout) -> Option<Self> {
+        let bytes = match layout {
+            Layout::Countries => BUILT_IN_COUNTRIES,
+            Layout::Networks => BUILT_IN_NETWORKS,
+        };
         Some(Self {
-            countries: Reader::from_source(countries).ok()?,
-            networks: Reader::from_source(networks).ok()?,
+            reader: Reader::from_source(Cow::Borrowed(bytes)).ok()?,
         })
     }
 
-    fn locate(&self, address: Ipv4Addr) -> Location {
-        let address = IpAddr::V4(address);
-        Location {
-            country: self.country(address),
-            network: self.network(address),
+    pub(crate) fn open(download: Vec<u8>, layout: Layout) -> Result<Self, String> {
+        let reader = Reader::from_source(Cow::Owned(download))
+            .map_err(|error| format!("the file isn't a GeoIP database: {error}"))?;
+        let expected = Self::built_in(layout)
+            .map(|database| {
+                let metadata = database.reader.metadata();
+                (metadata.database_type.clone(), metadata.ip_version)
+            })
+            .unwrap_or_default();
+        let metadata = reader.metadata();
+        let found = (metadata.database_type.clone(), metadata.ip_version);
+        if found != expected {
+            return Err(format!(
+                "the database is {} for IPv{}, not {} for IPv{}",
+                found.0, found.1, expected.0, expected.1
+            ));
+        }
+        Ok(Self { reader })
+    }
+
+    pub(crate) fn built(&self) -> u64 {
+        self.reader.metadata().build_epoch
+    }
+
+    pub(crate) fn nodes(&self) -> u32 {
+        self.reader.metadata().node_count
+    }
+}
+
+pub(crate) struct Atlas {
+    countries: RwLock<Option<Arc<Database>>>,
+    networks: RwLock<Option<Arc<Database>>>,
+}
+
+impl Atlas {
+    pub(crate) fn built_in() -> Self {
+        Self {
+            countries: RwLock::new(Database::built_in(Layout::Countries).map(Arc::new)),
+            networks: RwLock::new(Database::built_in(Layout::Networks).map(Arc::new)),
         }
     }
 
-    fn country(&self, address: IpAddr) -> Option<Country> {
-        let record = self
-            .countries
-            .lookup(address)
-            .ok()?
-            .decode::<geoip2::Country<'_>>()
-            .ok()??;
-        let code = record.country.iso_code?;
-        Some(Country {
-            code: code.to_owned(),
-            continent: CONTINENTS.get(code).copied(),
-        })
+    fn slot(&self, layout: Layout) -> &RwLock<Option<Arc<Database>>> {
+        match layout {
+            Layout::Countries => &self.countries,
+            Layout::Networks => &self.networks,
+        }
     }
 
-    fn network(&self, address: IpAddr) -> Option<Network> {
-        let record = self
-            .networks
-            .lookup(address)
-            .ok()?
-            .decode::<geoip2::Asn<'_>>()
-            .ok()??;
-        Some(Network {
-            number: record.autonomous_system_number?,
-            name: record
-                .autonomous_system_organization
-                .unwrap_or_default()
-                .to_owned(),
-        })
+    pub(crate) fn install(&self, layout: Layout, database: Arc<Database>) {
+        *self
+            .slot(layout)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Some(database);
     }
+
+    pub(crate) fn database(&self, layout: Layout) -> Option<Arc<Database>> {
+        self.slot(layout)
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub(crate) fn locate(&self, address: Ipv4Addr) -> Location {
+        let address = IpAddr::V4(address);
+        Location {
+            country: self
+                .database(Layout::Countries)
+                .and_then(|database| country(&database.reader, address)),
+            network: self
+                .database(Layout::Networks)
+                .and_then(|database| network(&database.reader, address)),
+        }
+    }
+}
+
+fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Country> {
+    let record = reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::Country<'_>>()
+        .ok()??;
+    let code = record.country.iso_code?;
+    Some(Country {
+        code: code.to_owned(),
+        continent: CONTINENTS.get(code).copied(),
+    })
+}
+
+fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Network> {
+    let record = reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::Asn<'_>>()
+        .ok()??;
+    Some(Network {
+        number: record.autonomous_system_number?,
+        name: record
+            .autonomous_system_organization
+            .unwrap_or_default()
+            .to_owned(),
+    })
 }
 
 fn continents(table: &str) -> HashMap<String, Continent> {
@@ -146,11 +221,15 @@ fn continents(table: &str) -> HashMap<String, Continent> {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::sync::Arc;
 
     use super::{
-        BUILT_IN_COUNTRIES, BUILT_IN_REGIONS, Continent, Country, Location, Locator, Network,
-        continents, locate,
+        Atlas, BUILT_IN_NETWORKS, BUILT_IN_REGIONS, Continent, Country, Database, Layout, Location,
+        Network, continents, locate,
     };
+
+    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
+    const FIXTURE_NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
 
     fn located(address: [u8; 4]) -> (Option<String>, Option<Continent>, Option<u32>) {
         let location = locate(Ipv4Addr::from(address));
@@ -213,9 +292,60 @@ mod tests {
     }
 
     #[test]
-    fn refuses_data_that_is_not_a_database() {
-        assert!(Locator::open(b"not a database", BUILT_IN_COUNTRIES).is_none());
-        assert!(Locator::open(BUILT_IN_COUNTRIES, b"not a database").is_none());
+    fn answers_from_a_refreshed_database_once_it_is_installed() {
+        let atlas = Atlas::built_in();
+        let address = Ipv4Addr::new(1, 2, 3, 4);
+        let before = atlas.locate(address);
+        let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
+            .expect("the fixture is an ASN database");
+        atlas.install(Layout::Networks, Arc::new(networks));
+        let after = atlas.locate(address);
+        assert_eq!(
+            after.network,
+            Some(Network {
+                number: 64_500,
+                name: "Fixture Networks".to_owned(),
+            })
+        );
+        assert_eq!(after.country, before.country);
+        let countries = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
+            .expect("the fixture is a country database");
+        atlas.install(Layout::Countries, Arc::new(countries));
+        assert_eq!(
+            atlas.locate(address).country.map(|country| country.code),
+            Some("FI".to_owned())
+        );
+        assert_eq!(atlas.locate(Ipv4Addr::new(1, 2, 4, 4)), Location::default());
+        assert_eq!(locate(address), before);
+    }
+
+    #[test]
+    fn refuses_a_download_that_is_not_the_same_kind_of_database() {
+        for (download, layout) in [
+            (FIXTURE_NETWORKS, Layout::Countries),
+            (FIXTURE_COUNTRIES, Layout::Networks),
+            (b"not a database".as_slice(), Layout::Countries),
+        ] {
+            assert!(Database::open(download.to_vec(), layout).is_err());
+        }
+        let mut for_ipv6 = FIXTURE_COUNTRIES.to_vec();
+        let version = for_ipv6
+            .windows(12)
+            .position(|bytes| bytes == b"ip_version\xa1\x04")
+            .expect("the fixture names its IP version")
+            + 11;
+        for_ipv6[version] = 6;
+        assert_eq!(
+            Database::open(for_ipv6, Layout::Countries).err(),
+            Some(
+                "the database is Country (compat=GeoLite2-Country) for IPv6, not Country (compat=GeoLite2-Country) for IPv4"
+                    .to_owned()
+            )
+        );
+        let refreshed = Database::open(BUILT_IN_NETWORKS.to_vec(), Layout::Networks)
+            .expect("the built-in copy is an ASN database");
+        assert_eq!(refreshed.built(), 1_793_930_746);
+        assert_eq!(refreshed.nodes(), 666_610);
     }
 
     #[test]

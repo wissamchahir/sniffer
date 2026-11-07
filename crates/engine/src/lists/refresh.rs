@@ -1,0 +1,1333 @@
+use std::fmt;
+use std::io::{self, Write};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::SystemTime;
+
+use flate2::write::GzDecoder;
+
+use maxminddb::Reader;
+
+use super::catalogue::{Download, Entry, Expected, Kind, Link, Source};
+use super::formats::{self, ParseError};
+use super::index::{Blocks, Categories, Makers, Networks, Shares};
+use super::schedule::{Month, date_name};
+use crate::cache::{FileName, Shelf, Written};
+use crate::http::{
+    Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
+};
+use crate::location::{Database, Layout};
+use crate::special::SpecialBlocks;
+
+const GROWTH: u64 = 4;
+const CITIES: &str = "DBIP-City-Lite";
+const DATABASE: &str = ".mmdb";
+const NOT_FOUND: u16 = 404;
+
+pub(crate) enum Index {
+    Blocks(Blocks),
+    Categories(Categories),
+    Networks(Networks),
+    Shares(Shares),
+    Makers(Makers),
+    Special(SpecialBlocks),
+    Database(Arc<Database>),
+    Cities(Arc<Reader<Vec<u8>>>),
+}
+
+impl Index {
+    pub(crate) fn records(&self) -> usize {
+        match self {
+            Self::Blocks(blocks) => blocks.records(),
+            Self::Categories(categories) => categories.records(),
+            Self::Networks(networks) => networks.records(),
+            Self::Shares(shares) => shares.records(),
+            Self::Makers(makers) => makers.records(),
+            Self::Special(blocks) => blocks.records(),
+            Self::Database(database) => usize::try_from(database.nodes()).unwrap_or(usize::MAX),
+            Self::Cities(reader) => {
+                usize::try_from(reader.metadata().node_count).unwrap_or(usize::MAX)
+            }
+        }
+    }
+
+    pub(crate) fn built(&self) -> u64 {
+        match self {
+            Self::Database(database) => database.built(),
+            Self::Cities(reader) => reader.metadata().build_epoch,
+            _ => 0,
+        }
+    }
+}
+
+pub(crate) struct Order<'order> {
+    pub(crate) entry: &'order Entry<'order>,
+    pub(crate) validators: &'order Validators,
+    pub(crate) held_records: usize,
+    pub(crate) held_built: u64,
+    pub(crate) stop: &'order AtomicBool,
+    pub(crate) now: SystemTime,
+    pub(crate) held_stamp: Option<&'order str>,
+    pub(crate) digest: &'order dyn Fn(&[u8]) -> Option<[u8; 32]>,
+}
+
+pub(crate) enum Refreshed {
+    Unchanged,
+    Changed {
+        index: Index,
+        validators: Validators,
+        stamp: Option<String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Failure {
+    Address(String),
+    Fetch(FetchError),
+    Unparsed(ParseError),
+    Empty,
+    TooFew { records: usize, held: usize },
+    Older { built: u64, held: u64 },
+    Checksum,
+    NoTrial(String),
+    NotPublished(String),
+    Unpacked(String),
+    Unsaved(String),
+    Stopped,
+}
+
+impl fmt::Display for Failure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Address(address) => write!(formatter, "{address} is no HTTPS address"),
+            Self::Fetch(FetchError::Unreachable(reason)) => {
+                write!(formatter, "the server can't be reached: {reason}")
+            }
+            Self::Fetch(FetchError::Status { code, .. }) => {
+                write!(formatter, "the server answered {code}")
+            }
+            Self::Fetch(FetchError::TooLarge(ceiling)) => {
+                write!(
+                    formatter,
+                    "the download passed its ceiling of {} bytes",
+                    ceiling.0
+                )
+            }
+            Self::Fetch(FetchError::RefusedRedirect | FetchError::LeftHttps(_)) => {
+                formatter.write_str("the server sent Sniffer away from HTTPS")
+            }
+            Self::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
+            | Self::Unsaved(reason) => write!(formatter, "the download didn't finish: {reason}"),
+            Self::Unparsed(ParseError(reason)) => {
+                write!(formatter, "the download isn't the list: {reason}")
+            }
+            Self::Empty => formatter.write_str("the download holds no records"),
+            Self::TooFew { records, held } => write!(
+                formatter,
+                "the download holds {records} records, fewer than half of the {held} in use"
+            ),
+            Self::Older { .. } => formatter.write_str("the download is older than the copy in use"),
+            Self::Checksum => {
+                formatter.write_str("the download doesn't match its published SHA-256")
+            }
+            Self::NotPublished(month) => {
+                write!(formatter, "the file for {month} isn't published yet")
+            }
+            Self::NoTrial(key) => write!(
+                formatter,
+                "{key} takes no other address, since it is built in or checked against its own files"
+            ),
+            Self::Unpacked(reason) => write!(formatter, "the download doesn't unpack: {reason}"),
+            Self::Stopped => formatter.write_str("a capture started, so the download waits"),
+        }
+    }
+}
+
+pub(crate) fn parse(kind: &Kind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
+    match kind {
+        Kind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
+        Kind::Categories => formats::categories(&download).map(Index::Categories),
+        Kind::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
+        Kind::Shares => formats::shares(&download).map(Index::Shares),
+        Kind::Makers => formats::makers(&download).map(Index::Makers),
+        Kind::Special => SpecialBlocks::parse(formats::text(&download)?)
+            .map(Index::Special)
+            .ok_or_else(|| ParseError("the registry has no Address Block and Globally Reachable columns, or a row without them".to_owned())),
+        Kind::Countries => database(download, Layout::Countries),
+        Kind::Networks => database(download, Layout::Networks),
+        Kind::Cities => {
+            let reader = Reader::from_source(download)
+                .map_err(|error| ParseError(format!("the file isn't a GeoIP database: {error}")))?;
+            let found = &reader.metadata().database_type;
+            if found != CITIES {
+                return Err(ParseError(format!("the database is {found}, not {CITIES}")));
+            }
+            Ok(Index::Cities(Arc::new(reader)))
+        }
+    }
+}
+
+fn database(download: Vec<u8>, layout: Layout) -> Result<Index, ParseError> {
+    Database::open(download, layout)
+        .map(|database| Index::Database(Arc::new(database)))
+        .map_err(ParseError)
+}
+
+pub(crate) fn load(entry: &Entry<'_>, shelf: &Shelf, stamp: Option<&str>) -> Option<Index> {
+    if matches!(entry.source, Source::BuiltIn) {
+        return parse(&entry.kind, Vec::new()).ok();
+    }
+    let name = stored_name(entry, stamp)?;
+    parse(&entry.kind, shelf.read(&name).ok()??)
+        .ok()
+        .filter(|index| index.records() > 0)
+}
+
+fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
+    match (&entry.source, stamp) {
+        (Source::Checksummed { .. } | Source::Monthly { .. }, Some(stamp)) => {
+            FileName::new(&format!("{}-{stamp}{DATABASE}", entry.key))
+        }
+        (Source::Checksummed { .. } | Source::Monthly { .. }, None) => None,
+        _ => FileName::new(entry.key),
+    }
+}
+
+pub(crate) fn trial(
+    entry: &Entry<'_>,
+    address: &HttpsAddress,
+    held_records: usize,
+    http: &mut Http,
+) -> Result<usize, Failure> {
+    let expected = match entry.source {
+        Source::Feed(download) => download.expected,
+        Source::Page { file, .. } => file,
+        Source::BuiltIn | Source::Checksummed { .. } | Source::Monthly { .. } => {
+            return Err(Failure::NoTrial(entry.key.to_owned()));
+        }
+    };
+    let mut download = Vec::new();
+    http.fetch(
+        &Request {
+            address,
+            validators: &Validators::default(),
+            conditional: Conditional::Unconditional,
+            ceiling: Ceiling(expected.measured.saturating_mul(GROWTH)),
+            accept: Accept::Anything,
+        },
+        &mut download,
+    )
+    .map_err(Failure::Fetch)?;
+    let records = parse(&entry.kind, download)
+        .map_err(Failure::Unparsed)?
+        .records();
+    if records == 0 {
+        return Err(Failure::Empty);
+    }
+    if records.saturating_mul(2) < held_records {
+        return Err(Failure::TooFew {
+            records,
+            held: held_records,
+        });
+    }
+    Ok(records)
+}
+
+pub(crate) fn refresh(
+    order: &Order<'_>,
+    http: &mut Http,
+    shelf: &Shelf,
+) -> Result<Refreshed, Failure> {
+    if order.stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    let key = order.entry.key;
+    match order.entry.source {
+        Source::BuiltIn => Err(Failure::Address(format!("{key} is built in"))),
+        Source::Feed(download) => {
+            let address = address(download.address)?;
+            whole(
+                order,
+                http,
+                shelf,
+                &address,
+                download.expected,
+                &named(key)?,
+            )
+        }
+        Source::Page { page, link, file } => from_page(order, http, shelf, page, link, file),
+        Source::Checksummed { file, checksum } => checksummed(order, http, shelf, file, checksum),
+        Source::Monthly {
+            prefix,
+            suffix,
+            packed,
+            unpacked,
+        } => monthly(order, http, shelf, (prefix, suffix), packed, unpacked),
+    }
+}
+
+fn from_page(
+    order: &Order<'_>,
+    http: &mut Http,
+    shelf: &Shelf,
+    page: Download<'_>,
+    link: Link<'_>,
+    file: Expected,
+) -> Result<Refreshed, Failure> {
+    let key = order.entry.key;
+    let mut bytes = Vec::new();
+    let page_address = address(page.address)?;
+    fetch(
+        order,
+        http,
+        &page_address,
+        page.expected,
+        &Validators::default(),
+        &mut bytes,
+    )?;
+    let text = formats::text(&bytes).map_err(Failure::Unparsed)?;
+    let found = formats::link(text, link.starts, link.ends).map_err(Failure::Unparsed)?;
+    whole(order, http, shelf, &address(found)?, file, &named(key)?)
+}
+
+fn checksummed(
+    order: &Order<'_>,
+    http: &mut Http,
+    shelf: &Shelf,
+    file: Download<'_>,
+    checksum: Download<'_>,
+) -> Result<Refreshed, Failure> {
+    let key = order.entry.key;
+    let mut bytes = Vec::new();
+    let Some(validators) = fetch(
+        order,
+        http,
+        &address(checksum.address)?,
+        checksum.expected,
+        order.validators,
+        &mut bytes,
+    )?
+    else {
+        return Ok(Refreshed::Unchanged);
+    };
+    let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
+    let stamp = date_name(order.now);
+    let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+    let mut staged = shelf.stage(&name).map_err(|error| unsaved(&error))?;
+    fetch(
+        order,
+        http,
+        &address(file.address)?,
+        file.expected,
+        &Validators::default(),
+        &mut staged,
+    )?;
+    let mut written = staged.written().map_err(|error| unsaved(&error))?;
+    let download = written.read().map_err(|error| unsaved(&error))?;
+    if (order.digest)(&download) != Some(published) {
+        return Err(Failure::Checksum);
+    }
+    let index = keep(order, shelf, &name, written)?;
+    replace_held(order, shelf, &stamp);
+    Ok(Refreshed::Changed {
+        index,
+        validators,
+        stamp: Some(stamp),
+    })
+}
+
+fn monthly(
+    order: &Order<'_>,
+    http: &mut Http,
+    shelf: &Shelf,
+    (prefix, suffix): (&str, &str),
+    packed: Expected,
+    unpacked: u64,
+) -> Result<Refreshed, Failure> {
+    let key = order.entry.key;
+    let this = Month::of(order.now);
+    let months = if order.held_stamp.and_then(Month::parse).is_some() {
+        vec![this]
+    } else {
+        vec![this, this.previous()]
+    };
+    for month in months {
+        let stamp = month.name();
+        let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+        let staged = shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        let mut decoder = GzDecoder::new(Capped {
+            inner: staged,
+            left: unpacked.saturating_mul(GROWTH),
+        });
+        let fetched = fetch(
+            order,
+            http,
+            &address(&format!("{prefix}{}{suffix}", month.name()))?,
+            packed,
+            &Validators::default(),
+            &mut decoder,
+        );
+        match fetched {
+            Err(Failure::Fetch(FetchError::Status {
+                code: NOT_FOUND, ..
+            })) => continue,
+            Err(failure) => return Err(failure),
+            Ok(_) => {}
+        }
+        let Capped { inner: staged, .. } = decoder
+            .finish()
+            .map_err(|error| Failure::Unpacked(error.to_string()))?;
+        let index = keep(
+            order,
+            shelf,
+            &name,
+            staged.written().map_err(|error| unsaved(&error))?,
+        )?;
+        replace_held(order, shelf, &stamp);
+        return Ok(Refreshed::Changed {
+            index,
+            validators: Validators::default(),
+            stamp: Some(stamp),
+        });
+    }
+    Err(Failure::NotPublished(this.name()))
+}
+
+fn address(text: &str) -> Result<HttpsAddress, Failure> {
+    HttpsAddress::parse(text).map_err(|_| Failure::Address(text.to_owned()))
+}
+
+fn named(text: &str) -> Result<FileName, Failure> {
+    FileName::new(text).ok_or_else(|| Failure::Unsaved(format!("{text} is no file name")))
+}
+
+fn unsaved(error: &io::Error) -> Failure {
+    Failure::Unsaved(error.to_string())
+}
+
+fn replace_held(order: &Order<'_>, shelf: &Shelf, stamp: &str) {
+    if let Some(old) = order
+        .held_stamp
+        .filter(|held| *held != stamp)
+        .and_then(|held| stored_name(order.entry, Some(held)))
+    {
+        let _ = shelf.remove(&old);
+    }
+}
+
+fn whole(
+    order: &Order<'_>,
+    http: &mut Http,
+    shelf: &Shelf,
+    address: &HttpsAddress,
+    expected: Expected,
+    name: &FileName,
+) -> Result<Refreshed, Failure> {
+    let mut staged = shelf.stage(name).map_err(|error| unsaved(&error))?;
+    let Some(validators) = fetch(
+        order,
+        http,
+        address,
+        expected,
+        order.validators,
+        &mut staged,
+    )?
+    else {
+        return Ok(Refreshed::Unchanged);
+    };
+    keep(
+        order,
+        shelf,
+        name,
+        staged.written().map_err(|error| unsaved(&error))?,
+    )
+    .map(|index| Refreshed::Changed {
+        index,
+        validators,
+        stamp: None,
+    })
+}
+
+fn fetch(
+    order: &Order<'_>,
+    http: &mut Http,
+    address: &HttpsAddress,
+    expected: Expected,
+    validators: &Validators,
+    sink: &mut dyn Write,
+) -> Result<Option<Validators>, Failure> {
+    let fetched = http.fetch(
+        &Request {
+            address,
+            validators,
+            conditional: expected.conditional,
+            ceiling: Ceiling(expected.measured.saturating_mul(GROWTH)),
+            accept: Accept::Anything,
+        },
+        &mut Stoppable {
+            inner: sink,
+            stop: order.stop,
+        },
+    );
+    match fetched {
+        _ if order.stop.load(Ordering::Acquire) => Err(Failure::Stopped),
+        Ok(Fetched::Unchanged) => Ok(None),
+        Ok(Fetched::Changed { validators, .. }) => Ok(Some(validators)),
+        Err(error) => Err(Failure::Fetch(error)),
+    }
+}
+
+fn keep(
+    order: &Order<'_>,
+    shelf: &Shelf,
+    name: &FileName,
+    mut written: Written,
+) -> Result<Index, Failure> {
+    let index = parse(
+        &order.entry.kind,
+        written.read().map_err(|error| unsaved(&error))?,
+    )
+    .map_err(Failure::Unparsed)?;
+    let records = index.records();
+    if records == 0 {
+        return Err(Failure::Empty);
+    }
+    if records.saturating_mul(2) < order.held_records {
+        return Err(Failure::TooFew {
+            records,
+            held: order.held_records,
+        });
+    }
+    if index.built() < order.held_built {
+        return Err(Failure::Older {
+            built: index.built(),
+            held: order.held_built,
+        });
+    }
+    if order.stop.load(Ordering::Acquire) {
+        return Err(Failure::Stopped);
+    }
+    if let Index::Categories(categories) = &index {
+        let mut kept = shelf.stage(name).map_err(|error| unsaved(&error))?;
+        kept.write_all(&formats::kept_categories(categories))
+            .map_err(|error| unsaved(&error))?;
+        kept.written()
+            .map_err(|error| unsaved(&error))?
+            .commit()
+            .map_err(|error| unsaved(&error))?;
+    } else {
+        written.commit().map_err(|error| unsaved(&error))?;
+    }
+    Ok(index)
+}
+
+struct Capped<W: Write> {
+    inner: W,
+    left: u64,
+}
+
+impl<W: Write> Write for Capped<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+        if length > self.left {
+            return Err(io::Error::other("the unpacked file passed its ceiling"));
+        }
+        let written = self.inner.write(bytes)?;
+        self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
+        Ok(written)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+struct Stoppable<'stop, W: Write + ?Sized> {
+    inner: &'stop mut W,
+    stop: &'stop AtomicBool,
+}
+
+impl<W: Write + ?Sized> Write for Stoppable<'_, W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if self.stop.load(Ordering::Acquire) {
+            return Err(io::Error::other("a capture started"));
+        }
+        self.inner.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.flush()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{self, Read};
+    use std::path::PathBuf;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::{env, fs};
+
+    use std::fmt::Write;
+
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+
+    use super::{Capped, Failure, Index, Order, Refreshed, keep, load, parse, refresh};
+    use crate::cache::{FileName, Shelf};
+    use crate::folders::Folders;
+    use crate::http::{
+        Ceiling, Exchange, FetchError, Header, Http, Incoming, Outgoing, Validators,
+    };
+    use crate::lists::catalogue::{CATALOGUE, Entry, Kind};
+    use crate::lists::formats::ParseError;
+
+    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
+    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
+    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
+    const FIXTURE_CITIES: &[u8] = include_bytes!("test-cities.mmdb");
+    const NOW: u64 = 1_794_052_800;
+
+    #[derive(Clone)]
+    struct Answer {
+        status: u16,
+        entity_tag: Option<String>,
+        body: Vec<u8>,
+    }
+
+    struct Feed {
+        answers: Vec<(String, Answer)>,
+        heard: Arc<Mutex<Vec<Vec<Header>>>>,
+    }
+
+    impl Exchange for Feed {
+        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+            self.heard
+                .lock()
+                .expect("the log is writable")
+                .push(outgoing.headers.clone());
+            let answer = self
+                .answers
+                .iter()
+                .find(|(fragment, _)| outgoing.address.text().contains(fragment.as_str()))
+                .map(|(_, answer)| answer.clone())
+                .ok_or("no answer for that address")?;
+            let body: Box<dyn Read> = Box::new(io::Cursor::new(answer.body));
+            Ok(Incoming {
+                status: answer.status,
+                final_address: outgoing.address.text().to_owned(),
+                received: SystemTime::now(),
+                entity_tag: answer.entity_tag,
+                last_modified: None,
+                retry_after: None,
+                content_length: None,
+                body,
+            })
+        }
+    }
+
+    struct Stopping(Arc<AtomicBool>);
+
+    impl Read for Stopping {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.0.store(true, std::sync::atomic::Ordering::Release);
+            let mut list = CLOUDFLARE;
+            list.read(bytes)
+        }
+    }
+
+    struct Midway(Arc<AtomicBool>);
+
+    impl Exchange for Midway {
+        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+            Ok(Incoming {
+                status: 200,
+                final_address: outgoing.address.text().to_owned(),
+                received: SystemTime::now(),
+                entity_tag: None,
+                last_modified: None,
+                retry_after: None,
+                content_length: None,
+                body: Box::new(Stopping(Arc::clone(&self.0))),
+            })
+        }
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Self {
+            let folder =
+                env::temp_dir().join(format!("sniffer-lists-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            Self(folder)
+        }
+
+        fn shelf(&self) -> Shelf {
+            Shelf::open(
+                &Folders::under(&self.0.join("Roaming"), &self.0.join("Local")),
+                &FileName::new("lists").expect("a file name"),
+            )
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn entry(key: &str) -> &'static Entry<'static> {
+        CATALOGUE
+            .iter()
+            .find(|entry| entry.key == key)
+            .expect("a catalogue entry")
+    }
+
+    fn answer(status: u16, body: &[u8]) -> Answer {
+        Answer {
+            status,
+            entity_tag: Some("\"seven\"".to_owned()),
+            body: body.to_vec(),
+        }
+    }
+
+    fn serving(answers: Vec<(&str, Answer)>) -> (Http, Arc<Mutex<Vec<Vec<Header>>>>) {
+        let heard = Arc::default();
+        let feed = Feed {
+            answers: answers
+                .into_iter()
+                .map(|(fragment, answer)| (fragment.to_owned(), answer))
+                .collect(),
+            heard: Arc::clone(&heard),
+        };
+        (Http::new(Box::new(feed)), heard)
+    }
+
+    fn answering(status: u16, body: &[u8]) -> (Http, Arc<Mutex<Vec<Vec<Header>>>>) {
+        serving(vec![("", answer(status, body))])
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "an order takes the system's digest, which can fail"
+    )]
+    fn digest(bytes: &[u8]) -> Option<[u8; 32]> {
+        let mut digest = [0; 32];
+        for (index, byte) in bytes.iter().enumerate() {
+            digest[index % 32] ^=
+                byte.wrapping_add(u8::try_from(index % 251).expect("a small index"));
+        }
+        Some(digest)
+    }
+
+    fn published(bytes: &[u8]) -> Vec<u8> {
+        let hex = digest(bytes)
+            .expect("a digest")
+            .iter()
+            .fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
+        format!("{hex}  file.mmdb\n").into_bytes()
+    }
+
+    fn order<'order>(
+        entry: &'order Entry<'order>,
+        held_records: usize,
+        stop: &'order AtomicBool,
+        validators: &'order Validators,
+    ) -> Order<'order> {
+        Order {
+            entry,
+            validators,
+            held_records,
+            held_built: 0,
+            stop,
+            now: UNIX_EPOCH + Duration::from_secs(NOW),
+            held_stamp: None,
+            digest: &digest,
+        }
+    }
+
+    fn kept(refreshed: Result<Refreshed, Failure>) -> Option<(Option<String>, Validators)> {
+        match refreshed {
+            Ok(Refreshed::Changed {
+                stamp, validators, ..
+            }) => Some((stamp, validators)),
+            Ok(Refreshed::Unchanged) | Err(_) => None,
+        }
+    }
+
+    fn changed(refreshed: Result<Refreshed, Failure>) -> Option<(Index, Validators)> {
+        match refreshed {
+            Ok(Refreshed::Changed {
+                index, validators, ..
+            }) => Some((index, validators)),
+            Ok(Refreshed::Unchanged) | Err(_) => None,
+        }
+    }
+
+    fn stored(shelf: &Shelf, key: &str) -> Option<Vec<u8>> {
+        shelf
+            .read(&FileName::new(key).expect("a file name"))
+            .expect("the shelf reads")
+    }
+
+    #[test]
+    fn keeps_a_good_download_and_reads_it_back_at_launch() {
+        let scratch = Scratch::new("good");
+        let shelf = scratch.shelf();
+        let (mut http, _) = answering(200, CLOUDFLARE);
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let refreshed = refresh(
+            &order(entry("cloudflare"), 0, &stop, &validators),
+            &mut http,
+            &shelf,
+        );
+        let (index, validators) = changed(refreshed).expect("the list is kept");
+        assert_eq!(index.records(), 4);
+        assert_eq!(validators.entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
+        assert_eq!(
+            load(entry("cloudflare"), &shelf, None).map(|index| index.records()),
+            Some(4)
+        );
+        assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
+        let scratch = Scratch::new("unchanged");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators {
+            entity_tag: Some("\"seven\"".to_owned()),
+            last_modified: None,
+        };
+        let (mut http, heard) = answering(304, b"");
+        assert!(matches!(
+            refresh(
+                &order(entry("mullvad"), 566, &stop, &validators),
+                &mut http,
+                &shelf
+            ),
+            Ok(Refreshed::Unchanged)
+        ));
+        assert_eq!(
+            heard.lock().expect("the log is readable").as_slice(),
+            [vec![Header::IfNoneMatch("\"seven\"".to_owned())]]
+        );
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
+        assert!(changed(Ok(Refreshed::Unchanged)).is_none());
+    }
+
+    #[test]
+    fn leaves_the_last_good_copy_when_a_download_is_refused() {
+        let scratch = Scratch::new("refused");
+        let shelf = scratch.shelf();
+        let validators = Validators::default();
+        let calm = AtomicBool::new(false);
+        let (mut http, _) = answering(200, CLOUDFLARE);
+        assert!(
+            refresh(
+                &order(entry("cloudflare"), 0, &calm, &validators),
+                &mut http,
+                &shelf
+            )
+            .is_ok()
+        );
+        let stopped = AtomicBool::new(true);
+        for (status, body, held, stop, failure) in [
+            (
+                200,
+                b"<html>".as_slice(),
+                4,
+                &calm,
+                Failure::Unparsed(ParseError("line 1 holds no address block".to_owned())),
+            ),
+            (200, b"# nothing\n".as_slice(), 0, &calm, Failure::Empty),
+            (
+                200,
+                b"10.0.0.0/8\n".as_slice(),
+                4,
+                &calm,
+                Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                },
+            ),
+            (
+                503,
+                b"".as_slice(),
+                4,
+                &calm,
+                Failure::Fetch(FetchError::Status {
+                    code: 503,
+                    retry_after: None,
+                }),
+            ),
+            (200, CLOUDFLARE, 4, &stopped, Failure::Stopped),
+        ] {
+            let (mut http, _) = answering(status, body);
+            assert_eq!(
+                refresh(
+                    &order(entry("cloudflare"), held, stop, &validators),
+                    &mut http,
+                    &shelf
+                )
+                .err(),
+                Some(failure)
+            );
+            assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
+            assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+        }
+        assert!(matches!(
+            refresh(
+                &order(entry("cloudflare-warp"), 0, &calm, &validators),
+                &mut http,
+                &shelf
+            ),
+            Err(Failure::Address(_))
+        ));
+    }
+
+    #[test]
+    fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
+        let scratch = Scratch::new("stopped");
+        let shelf = scratch.shelf();
+        let stopped = AtomicBool::new(true);
+        let validators = Validators::default();
+        let (mut http, heard) = answering(200, CLOUDFLARE);
+        assert_eq!(
+            refresh(
+                &order(entry("cloudflare"), 0, &stopped, &validators),
+                &mut http,
+                &shelf
+            )
+            .err(),
+            Some(Failure::Stopped)
+        );
+        assert!(heard.lock().expect("the log is readable").is_empty());
+        let mut staged = shelf
+            .stage(&FileName::new("cloudflare").expect("a file name"))
+            .expect("the shelf stages");
+        io::Write::write_all(&mut staged, CLOUDFLARE).expect("the stage writes");
+        let written = staged.written().expect("the stage completes");
+        assert_eq!(
+            keep(
+                &order(entry("cloudflare"), 0, &stopped, &validators),
+                &shelf,
+                &FileName::new("cloudflare").expect("a file name"),
+                written
+            )
+            .err(),
+            Some(Failure::Stopped)
+        );
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
+        let midway = Arc::new(AtomicBool::new(false));
+        let mut http = Http::new(Box::new(Midway(Arc::clone(&midway))));
+        assert_eq!(
+            refresh(
+                &order(entry("cloudflare"), 0, &midway, &validators),
+                &mut http,
+                &shelf
+            )
+            .err(),
+            Some(Failure::Stopped)
+        );
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
+    }
+
+    #[test]
+    fn keeps_ipverse_trimmed_to_its_hosting_and_isp_networks() {
+        let scratch = Scratch::new("ipverse");
+        let shelf = scratch.shelf();
+        let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}}]"#;
+        let (mut http, _) = answering(200, networks);
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        assert!(
+            refresh(
+                &order(entry("ipverse"), 0, &stop, &validators),
+                &mut http,
+                &shelf
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            stored(&shelf, "ipverse").as_deref(),
+            Some(br#"[{"asn":1,"metadata":{"category":"isp"}}]"#.as_slice())
+        );
+        assert_eq!(
+            load(entry("ipverse"), &shelf, None).map(|index| index.records()),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn opens_each_kind_of_database_and_refuses_another_kind() {
+        let kinds = [
+            (Kind::Countries, FIXTURE_COUNTRIES),
+            (Kind::Networks, FIXTURE_NETWORKS),
+            (Kind::Cities, FIXTURE_CITIES),
+        ];
+        for (kind, fixture) in &kinds {
+            let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
+            assert_eq!(index.records(), 24);
+            for (other, wrong) in &kinds {
+                if !std::ptr::eq(fixture, wrong) {
+                    assert!(parse(other, fixture.to_vec()).is_err());
+                }
+            }
+        }
+        assert!(parse(&Kind::Cities, b"not a database".to_vec()).is_err());
+        let registry = parse(
+            &Kind::Special,
+            b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec(),
+        );
+        assert_eq!(registry.map(|index| index.records()), Ok(1));
+        assert!(parse(&Kind::Special, b"Prefix\n10.0.0.0/8\n".to_vec()).is_err());
+        for (kind, list) in [
+            (Kind::HostingNetworks, b"ASN,Entity\n1442,x\n".as_slice()),
+            (Kind::Shares, b"AS,% of Country\nAS1,0.50\n".as_slice()),
+            (
+                Kind::Makers,
+                b"Registry,Assignment,Organization Name\nMA-L,286FB9,Nokia\n".as_slice(),
+            ),
+        ] {
+            assert_eq!(
+                parse(&kind, list.to_vec()).map(|index| index.records()),
+                Ok(1)
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_database_older_than_the_one_in_use() {
+        let scratch = Scratch::new("older");
+        let shelf = scratch.shelf();
+        let index = parse(&Kind::Networks, FIXTURE_NETWORKS.to_vec()).expect("the fixture opens");
+        assert_eq!(index.built(), 1_794_052_800);
+        let cities = parse(&Kind::Cities, FIXTURE_CITIES.to_vec()).expect("the fixture opens");
+        assert_eq!(cities.built(), 1_793_491_200);
+        let iana = entry("iana");
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let (mut http, _) = answering(200, b"Address Block,Globally Reachable\n10.0.0.0/8,False\n");
+        let mut later = order(iana, 0, &stop, &validators);
+        later.held_built = 1;
+        assert_eq!(
+            refresh(&later, &mut http, &shelf).err(),
+            Some(Failure::Older { built: 0, held: 1 })
+        );
+        assert_eq!(load(iana, &shelf, None).map(|index| index.records()), None);
+    }
+
+    #[test]
+    fn takes_the_one_file_azures_page_names() {
+        let scratch = Scratch::new("azure");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let link = "https://download.microsoft.com/download/7/1/d/71d86715-5596-4529-9b13-da13a5de5b63/ServiceTags_Public_20261102.json";
+        let page = format!(
+            r#"{{"name":"ServiceTags_Public_20261102.json","url":"{link}","size":"4570790"}}<a href="{link}" download="" class="dlcd">"#
+        );
+        let tags = br#"{"values":[{"properties":{"addressPrefixes":["4.145.74.52/30"]}}]}"#;
+        let (mut http, _) = serving(vec![
+            ("details.aspx", answer(200, page.as_bytes())),
+            ("ServiceTags", answer(200, tags)),
+        ]);
+        let refreshed = refresh(
+            &order(entry("azure"), 0, &stop, &validators),
+            &mut http,
+            &shelf,
+        );
+        assert_eq!(
+            changed(refreshed).map(|(index, _)| index.records()),
+            Some(1)
+        );
+        assert_eq!(stored(&shelf, "azure").as_deref(), Some(tags.as_slice()));
+        for page in [
+            "<html>no file</html>".to_owned(),
+            format!(
+                "<a href=\"{link}\"></a><a href=\"https://download.microsoft.com/other.json\"></a>"
+            ),
+        ] {
+            let (mut http, _) = serving(vec![
+                ("details.aspx", answer(200, page.as_bytes())),
+                ("ServiceTags", answer(200, tags)),
+            ]);
+            assert!(matches!(
+                refresh(
+                    &order(entry("azure"), 0, &stop, &validators),
+                    &mut http,
+                    &shelf
+                ),
+                Err(Failure::Unparsed(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
+        let scratch = Scratch::new("checksum");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let origin = entry("origin-asn");
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        let mut held = order(origin, 0, &stop, &validators);
+        held.held_stamp = Some("20261101");
+        assert!(refresh(&held, &mut http, &shelf).is_ok());
+        let mut newer = order(origin, 0, &stop, &validators);
+        newer.held_stamp = Some("20261106");
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        let refreshed = refresh(&newer, &mut http, &shelf);
+        let (stamp, kept) = kept(refreshed).expect("the database is kept");
+        assert_eq!(stamp.as_deref(), Some("20261107"));
+        assert_eq!(kept.entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(
+            load(origin, &shelf, Some("20261107")).map(|index| index.records()),
+            Some(24)
+        );
+        assert_eq!(
+            load(origin, &shelf, None).map(|index| index.records()),
+            None
+        );
+        assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(b"another file"))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        assert_eq!(
+            refresh(&newer, &mut http, &shelf).err(),
+            Some(Failure::Checksum)
+        );
+        let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
+        let mut conditional = order(origin, 24, &stop, &kept);
+        conditional.held_stamp = Some("20261107");
+        assert!(matches!(
+            refresh(&conditional, &mut http, &shelf),
+            Ok(Refreshed::Unchanged)
+        ));
+        assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn keeps_last_months_city_file_until_this_months_is_published() {
+        let scratch = Scratch::new("monthly");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let cities = entry("dbip-city-lite");
+        let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+        io::Write::write_all(&mut packed, FIXTURE_CITIES).expect("the fixture packs");
+        let packed = packed.finish().expect("the fixture packs");
+        let (mut http, _) = serving(vec![
+            ("2026-11", answer(404, b"")),
+            ("2026-10", answer(200, &packed)),
+        ]);
+        let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
+        let (stamp, _) = kept(refreshed).expect("last month's file is kept");
+        assert_eq!(stamp.as_deref(), Some("2026-10"));
+        assert_eq!(
+            load(cities, &shelf, Some("2026-10")).map(|index| index.records()),
+            Some(24)
+        );
+        let mut held = order(cities, 24, &stop, &validators);
+        held.held_stamp = Some("2026-10");
+        let (mut http, _) = serving(vec![
+            ("2026-11", answer(404, b"")),
+            ("2026-10", answer(200, &packed)),
+        ]);
+        assert_eq!(
+            refresh(&held, &mut http, &shelf).err(),
+            Some(Failure::NotPublished("2026-11".to_owned()))
+        );
+        let cut = packed.get(..packed.len() - 9).expect("a long file");
+        let (mut http, _) = serving(vec![("2026-11", answer(200, cut))]);
+        assert!(matches!(
+            refresh(&held, &mut http, &shelf),
+            Err(Failure::Unpacked(_))
+        ));
+        let mut countries = GzEncoder::new(Vec::new(), Compression::default());
+        io::Write::write_all(&mut countries, FIXTURE_COUNTRIES).expect("the fixture packs");
+        let countries = countries.finish().expect("the fixture packs");
+        let (mut http, _) = serving(vec![("2026-11", answer(200, &countries))]);
+        assert!(matches!(
+            refresh(&held, &mut http, &shelf),
+            Err(Failure::Unparsed(_))
+        ));
+        assert!(kept(Ok(Refreshed::Unchanged)).is_none());
+        assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn stops_an_unpacked_file_at_its_ceiling() {
+        let mut capped = Capped {
+            inner: Vec::new(),
+            left: 4,
+        };
+        assert_eq!(io::Write::write(&mut capped, b"1234").ok(), Some(4));
+        assert!(io::Write::write(&mut capped, b"5").is_err());
+        assert!(io::Write::flush(&mut capped).is_ok());
+        assert_eq!(capped.inner, b"1234");
+    }
+
+    #[test]
+    fn says_in_plain_words_why_a_refresh_failed() {
+        let failures = [
+            (
+                Failure::Address("ftp://x".to_owned()),
+                "ftp://x is no HTTPS address",
+            ),
+            (
+                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
+                "the server can't be reached: 0x80072EE7",
+            ),
+            (
+                Failure::Fetch(FetchError::Status {
+                    code: 503,
+                    retry_after: None,
+                }),
+                "the server answered 503",
+            ),
+            (
+                Failure::Fetch(FetchError::TooLarge(Ceiling(920))),
+                "the download passed its ceiling of 920 bytes",
+            ),
+            (
+                Failure::Fetch(FetchError::RefusedRedirect),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
+                "the download didn't finish: cut",
+            ),
+            (
+                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
+                "the download didn't finish: full",
+            ),
+            (
+                Failure::Unsaved("disk".to_owned()),
+                "the download didn't finish: disk",
+            ),
+            (
+                Failure::Unparsed(ParseError("line 2 holds no address block".to_owned())),
+                "the download isn't the list: line 2 holds no address block",
+            ),
+            (Failure::Empty, "the download holds no records"),
+            (
+                Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                },
+                "the download holds 1 records, fewer than half of the 4 in use",
+            ),
+            (
+                Failure::Older { built: 1, held: 2 },
+                "the download is older than the copy in use",
+            ),
+            (
+                Failure::Checksum,
+                "the download doesn't match its published SHA-256",
+            ),
+            (
+                Failure::NotPublished("2026-11".to_owned()),
+                "the file for 2026-11 isn't published yet",
+            ),
+            (
+                Failure::NoTrial("origin-asn".to_owned()),
+                "origin-asn takes no other address, since it is built in or checked against its own files",
+            ),
+            (
+                Failure::Unpacked("corrupt".to_owned()),
+                "the download doesn't unpack: corrupt",
+            ),
+            (Failure::Stopped, "a capture started, so the download waits"),
+        ];
+        for (failure, words) in failures {
+            assert_eq!(failure.to_string(), words);
+        }
+    }
+
+    #[test]
+    fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
+        let scratch = Scratch::new("steps");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let link = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
+        let page = format!("<a href=\"{link}\">");
+        let busy = || {
+            Failure::Fetch(FetchError::Status {
+                code: 503,
+                retry_after: None,
+            })
+        };
+        for (key, answers) in [
+            ("azure", vec![("details.aspx", answer(503, b""))]),
+            (
+                "azure",
+                vec![
+                    ("details.aspx", answer(200, page.as_bytes())),
+                    ("ServiceTags", answer(503, b"")),
+                ],
+            ),
+            ("origin-asn", vec![("sha256", answer(503, b""))]),
+            (
+                "origin-asn",
+                vec![
+                    ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+                    ("latest/origin-asn", answer(503, b"")),
+                ],
+            ),
+            ("dbip-city-lite", vec![("2026-11", answer(503, b""))]),
+        ] {
+            let (mut http, _) = serving(answers);
+            assert_eq!(
+                refresh(&order(entry(key), 0, &stop, &validators), &mut http, &shelf).err(),
+                Some(busy()),
+                "{key}"
+            );
+        }
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_when_the_shelf_cannot_be_written() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("unwritable");
+        let local = scratch.0.join("Local");
+        fs::create_dir_all(&local).expect("the folder is made");
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).expect("the folder locks");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let (mut http, _) = answering(200, CLOUDFLARE);
+        let failure = refresh(
+            &order(entry("cloudflare"), 0, &stop, &validators),
+            &mut http,
+            &shelf,
+        )
+        .err();
+        fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).expect("the folder unlocks");
+        assert!(matches!(failure, Some(Failure::Unsaved(_))), "{failure:?}");
+    }
+}

@@ -220,7 +220,7 @@ fn history(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     text.escape_debug().to_string()
 }
 
@@ -327,6 +327,7 @@ mod tests {
         fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
             let folder = self.0.clone();
             run_with(arguments, move || Parts {
+                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
                 folders: Ok(Folders::under(
@@ -536,10 +537,96 @@ mod tests {
     }
 
     #[test]
+    fn watch_shows_each_peers_label_and_the_kept_rule_that_hides_it() {
+        let scratch = Scratch::new("joined");
+        let google = "74.125.250.129";
+        assert_eq!(
+            scratch
+                .run(&["label", "--peer", google, "--text", "Google"])
+                .code,
+            0
+        );
+        let hiding = scratch.run(&["types", "--for", "1", "--hide-address", "198.51.100.7"]);
+        assert_eq!(hiding.code, 0, "{}", hiding.errors);
+        let event = |remote: &str| {
+            CaptureEvent::Datagram(Datagram {
+                ports: sniffer_engine::datagram::Ports {
+                    local: 3074,
+                    remote: 3074,
+                },
+                remote: remote.parse().expect("an address"),
+                local: "192.168.1.17".parse().expect("an address"),
+                direction: Direction::Sent,
+                bytes: 48,
+                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            })
+        };
+        let watched = scratch.run_on(
+            &["watch", "--for", "1"],
+            vec![event(google), event("198.51.100.7")],
+        );
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        for line in [
+            "  Type                   Organization  Label   Hidden                        Session\n",
+            "  Unknown (provisional)  Unknown       Google  No                            Unmeasured\n",
+            "  Local, IANA            Unknown               Rule 1, address 198.51.100.7  Unmeasured\n",
+        ] {
+            assert!(watched.output.contains(line), "{}", watched.output);
+        }
+    }
+
+    #[test]
+    fn unhide_removes_the_kept_rule_it_names() {
+        let scratch = Scratch::new("unhide");
+        for address in ["198.51.100.1", "198.51.100.2"] {
+            let hiding = scratch.run(&["types", "--for", "1", "--hide-address", address]);
+            assert_eq!(hiding.code, 0, "{}", hiding.errors);
+        }
+        for address in ["198.51.100.1", "198.51.100.2"] {
+            assert_eq!(
+                said(&scratch.run(&["unhide", "address", address])),
+                (
+                    0,
+                    format!("The rule for address {address} hides no peer from now on.\n").as_str(),
+                    ""
+                )
+            );
+        }
+        assert_eq!(
+            said(&scratch.run(&["unhide", "address", "198.51.100.2"])),
+            (1, "", "No kept hide rule hides address 198.51.100.2.\n")
+        );
+        for (hiding, named) in [
+            (
+                &[
+                    "--hide-type",
+                    "game-server",
+                    "--confirm",
+                    "type:game-server",
+                ][..],
+                "Game server",
+            ),
+            (&["--hide-type", "hosting"], "hosting"),
+        ] {
+            let hidden = scratch.run(&[&["types", "--for", "1"][..], hiding].concat());
+            assert_eq!(hidden.code, 0, "{}", hidden.errors);
+            assert_eq!(scratch.run(&["unhide", "type", named]).code, 0);
+        }
+        for wrong in [
+            &["unhide", "colour", "red"][..],
+            &["unhide", "address", "nowhere"],
+            &["unhide", "address"],
+        ] {
+            assert_eq!(scratch.run(wrong).code, 2);
+        }
+    }
+
+    #[test]
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new("held");
         let folder = scratch.0.clone();
         let holder = sniffer_engine::sniffer::Sniffer::assemble(Parts {
+            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
             folders: Ok(Folders::under(
@@ -558,6 +645,10 @@ mod tests {
             (1, "", held)
         );
         assert_eq!(said(&scratch.run(&["history"])), (1, "", held));
+        assert_eq!(
+            said(&scratch.run(&["unhide", "address", "203.0.113.7"])),
+            (1, "", held)
+        );
         let watched = scratch.run(&["watch", "--for", "1"]);
         assert!(
             watched.output.contains(&format!("Storage: {held}")),

@@ -7,10 +7,13 @@ use std::net::Ipv4Addr;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime};
 
+use crate::block::AddressBlock;
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
 use crate::folders::{FolderError, Folders};
-use crate::service::{Handle, Moment, Publisher, Service, Sink};
+use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
+use crate::lists::ip_types::IpType;
+use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink};
 use files::{File, Unopened};
 use history::Recorder;
 
@@ -125,6 +128,145 @@ pub enum Command {
 pub enum Event {
     Feed(Feed),
     Flush(Reply<()>),
+}
+
+const TYPE_NAMES: [(IpType, &str); 8] = [
+    (IpType::Local, "Local"),
+    (IpType::GameServer, "Game server"),
+    (IpType::Vpn, "VPN"),
+    (IpType::Satellite, "Satellite"),
+    (IpType::Hosting, "Hosting"),
+    (IpType::Mobile, "Mobile"),
+    (IpType::Isp, "ISP"),
+    (IpType::Unknown, "Unknown"),
+];
+
+pub struct StoredRules {
+    commands: Commands<StorageService>,
+    rules: Vec<Rule>,
+    next: u64,
+}
+
+impl StoredRules {
+    #[must_use]
+    pub fn open(storage: &Handle<StorageService>) -> Self {
+        let rules: Vec<Rule> = storage.read(|stored| {
+            stored
+                .notebook
+                .rules()
+                .iter()
+                .filter_map(|rule| Some((target(rule)?, rule)))
+                .zip(1..)
+                .map(|((target, rule), id)| Rule {
+                    id: RuleId(id),
+                    target,
+                    note: rule.note.clone(),
+                    is_on: rule.is_on,
+                })
+                .collect()
+        });
+        Self {
+            commands: storage.commands(),
+            next: rules.iter().map(|rule| rule.id.0).max().unwrap_or(0),
+            rules,
+        }
+    }
+
+    fn save(&self, edit: Edit) -> Result<(), String> {
+        let (reply, answer) = Reply::channel();
+        self.commands.send(Command::Edit(edit, reply));
+        answer
+            .recv()
+            .unwrap_or(Err(Problem::Stopped))
+            .map_err(|problem| problem.to_string())
+    }
+
+    fn found(&self, id: RuleId) -> Result<&Rule, String> {
+        self.rules
+            .iter()
+            .find(|rule| rule.id == id)
+            .ok_or_else(|| format!("no rule has the ID {}", id.0))
+    }
+}
+
+impl RuleStore for StoredRules {
+    fn rules(&self) -> Result<Vec<Rule>, String> {
+        Ok(self.rules.clone())
+    }
+
+    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
+        self.save(Edit::AddRule(hide_rule(&target, note.clone(), true)))?;
+        self.next += 1;
+        let rule = Rule {
+            id: RuleId(self.next),
+            target,
+            note,
+            is_on: true,
+        };
+        self.rules.push(rule.clone());
+        Ok(rule)
+    }
+
+    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        let rule = self.found(id)?;
+        self.save(Edit::ChangeRule(hide_rule(
+            &rule.target,
+            rule.note.clone(),
+            is_on,
+        )))?;
+        self.rules
+            .iter_mut()
+            .filter(|rule| rule.id == id)
+            .for_each(|rule| rule.is_on = is_on);
+        Ok(())
+    }
+
+    fn remove(&mut self, id: RuleId) -> Result<(), String> {
+        let HideRule { kind, pattern, .. } = hide_rule(&self.found(id)?.target, None, false);
+        self.save(Edit::DeleteRule { kind, pattern })?;
+        self.rules.retain(|rule| rule.id != id);
+        Ok(())
+    }
+}
+
+fn hide_rule(target: &Target, note: Option<String>, is_on: bool) -> HideRule {
+    let (kind, pattern) = match target {
+        Target::Address(address) => (RuleKind::Address, address.to_string()),
+        Target::Block(block) => (RuleKind::Block, block.to_string()),
+        Target::Network(network) => (RuleKind::Network, format!("AS{network}")),
+        Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
+        Target::Type(ip_type) => (
+            RuleKind::Type,
+            TYPE_NAMES
+                .iter()
+                .find(|(typed, _)| typed == ip_type)
+                .map_or("Unknown", |(_, name)| name)
+                .to_owned(),
+        ),
+    };
+    HideRule {
+        kind,
+        pattern,
+        note,
+        is_on,
+    }
+}
+
+fn target(rule: &HideRule) -> Option<Target> {
+    let pattern = rule.pattern.as_str();
+    match rule.kind {
+        RuleKind::Address => pattern.parse().ok().map(Target::Address),
+        RuleKind::Block => AddressBlock::try_from(pattern).ok().map(Target::Block),
+        RuleKind::Network => pattern
+            .strip_prefix("AS")
+            .and_then(|number| number.parse().ok())
+            .map(Target::Network),
+        RuleKind::Organization => Some(Target::Organization(pattern.to_owned())),
+        RuleKind::Type => TYPE_NAMES
+            .iter()
+            .find(|(_, name)| *name == pattern)
+            .map(|(ip_type, _)| Target::Type(*ip_type)),
+    }
 }
 
 pub fn ask<T: Send + 'static>(
@@ -287,11 +429,14 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{Command, Edit, Problem, Query, Refusal, Reply, Stored, ask};
+    use super::{Command, Edit, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
+    use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Command as CaptureCommand};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
+    use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
+    use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
     use crate::storage::history::tests::{OnePc, datagram_at};
@@ -307,6 +452,7 @@ mod tests {
 
     fn sniffer(folders: Result<Folders, FolderError>, pc: OnePc) -> Sniffer {
         Sniffer::assemble(Parts {
+            lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("storage")),
             lookups: Box::new(crate::lookups::Unplugged),
             capture: Box::new(pc),
             folders,
@@ -323,6 +469,90 @@ mod tests {
             peer: FRIEND,
             text: Some(text.to_owned()),
         }
+    }
+
+    #[test]
+    fn hide_rules_saved_in_the_notebook_hide_the_same_peers_after_a_restart() {
+        let scratch = Scratch::new("service-rules");
+        let first = sniffer(Ok(folders(&scratch)), OnePc::quiet());
+        let mut book = RuleBook::open(Box::new(StoredRules::open(&first.storage))).expect("a book");
+        let targets = [
+            Target::Address(FRIEND),
+            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+            Target::Network(13_335),
+            Target::Organization("Example Mobile".to_owned()),
+            Target::Type(IpType::GameServer),
+        ];
+        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned())) {
+            Proposal::Clear(approved) => approved,
+            Proposal::Warn(warned) => warned.confirm(),
+        };
+        let ids = targets
+            .clone()
+            .map(|target| book.add(approve(target)).expect("a saved rule"));
+        assert_eq!(
+            book.add(approve(Target::Network(13_335))),
+            Err("That hide rule already exists.".to_owned())
+        );
+        assert_eq!(
+            book.switch(RuleId(99), false),
+            Err("no rule has the ID 99".to_owned())
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        book.switch(ids[1], false).expect("a switched rule");
+        book.remove(ids[0]).expect("a removed rule");
+        let kept = |book: &RuleBook| {
+            book.rules()
+                .iter()
+                .map(|rule| (rule.target.clone(), rule.note.clone(), rule.is_on))
+                .collect::<Vec<_>>()
+        };
+        let before = kept(&book);
+        assert!(first.stop());
+        let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
+        let book = RuleBook::open(Box::new(StoredRules::open(&second.storage))).expect("a book");
+        let note = Some("Kept".to_owned());
+        assert_eq!(kept(&book), before);
+        assert_eq!(
+            before,
+            [
+                (targets[1].clone(), note.clone(), false),
+                (targets[2].clone(), note.clone(), true),
+                (targets[3].clone(), note.clone(), true),
+                (targets[4].clone(), note, true),
+            ]
+        );
+        let peer = |address, organization: Option<&str>| Observed {
+            address,
+            network: None,
+            organization: organization.map(str::to_owned),
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Mobile,
+                matched: Matched::HostName,
+                is_stale: false,
+            }),
+        };
+        let sorted = book.sort([
+            peer(FRIEND, None),
+            peer(Ipv4Addr::new(81, 2, 69, 160), Some("Example Mobile")),
+        ]);
+        assert_eq!(
+            sorted
+                .shown
+                .iter()
+                .map(|peer| peer.address)
+                .collect::<Vec<_>>(),
+            [FRIEND]
+        );
+        assert_eq!(
+            sorted
+                .hidden
+                .iter()
+                .map(|(peer, rule)| (peer.address, rule.target.clone()))
+                .collect::<Vec<_>>(),
+            [(Ipv4Addr::new(81, 2, 69, 160), targets[3].clone())]
+        );
+        assert!(second.stop());
     }
 
     #[test]
