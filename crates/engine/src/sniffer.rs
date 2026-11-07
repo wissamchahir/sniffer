@@ -1,8 +1,12 @@
-use crate::capturing::{CaptureService, CaptureSystem, Capturing};
+use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
+use crate::folders::{FolderError, Folders};
+use crate::service::Sink;
 use crate::service::{Changes, Handle, StartError, start};
+use crate::storage::{Event, Reply, StorageService, Stored};
 
 pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
+    pub folders: Result<Folders, FolderError>,
 }
 
 #[cfg(windows)]
@@ -11,6 +15,7 @@ impl Parts {
     pub fn windows() -> Self {
         Self {
             capture: Box::new(crate::capturing::WindowsCapture),
+            folders: Folders::locate(),
         }
     }
 }
@@ -18,17 +23,56 @@ impl Parts {
 pub struct Sniffer {
     pub changes: Changes,
     pub capture: Handle<CaptureService>,
+    pub storage: Handle<StorageService>,
+    flush: Option<Sink<Event>>,
 }
 
 impl Sniffer {
     pub fn assemble(parts: Parts) -> Result<Self, StartError> {
+        let Parts { capture, folders } = parts;
         let changes = Changes::default();
-        start(
+        let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            move |publisher, mailbox| CaptureService::new(publisher, parts.capture, mailbox),
-        )
-        .map(|capture| Self { changes, capture })
+            move |publisher, mailbox| CaptureService::new(publisher, capture, mailbox),
+        );
+        capture.and_then(|capture| {
+            let feed = capture.commands();
+            let mut flush = None;
+            let slot = &mut flush;
+            start(
+                Stored::default(),
+                &changes.doorbell(),
+                move |publisher, mailbox| {
+                    let service = StorageService::new(publisher, folders);
+                    feed.send(Command::Subscribe(mailbox.sink(Event::Feed)));
+                    *slot = Some(mailbox.sink(|event| event));
+                    service
+                },
+            )
+            .map(|storage| {
+                capture.send(Command::Choose(
+                    storage.read(|stored| stored.notebook.choice().clone()),
+                ));
+                Self {
+                    changes,
+                    capture,
+                    storage,
+                    flush,
+                }
+            })
+        })
+    }
+
+    #[must_use]
+    pub fn stop(self) -> bool {
+        let is_capture_stopped = self.capture.stop();
+        if let Some(flush) = &self.flush {
+            let (reply, answer) = Reply::channel();
+            flush.deliver(Event::Flush(reply));
+            let _ = answer.recv();
+        }
+        self.storage.stop() && is_capture_stopped
     }
 }
 
@@ -42,6 +86,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
+    use crate::folders::FolderError;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
     use crate::service::tests::until;
@@ -96,6 +141,7 @@ mod tests {
     fn starts_the_capture_service_on_the_shared_doorbell() {
         let sniffer = Sniffer::assemble(Parts {
             capture: Box::new(OnePc),
+            folders: Err(FolderError("no folders in this test".to_owned())),
         })
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));

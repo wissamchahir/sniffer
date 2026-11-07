@@ -377,6 +377,9 @@ pub(super) mod tests {
                 shape,
                 delivered: std::sync::Arc::clone(&delivered),
             }),
+            folders: Err(crate::folders::FolderError(
+                "the flood measurement keeps no history".to_owned(),
+            )),
         })
         .expect("the services start");
         assert!(crate::service::tests::until(
