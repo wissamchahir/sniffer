@@ -7,7 +7,6 @@ What Sniffer needs to run.
 | Windows  | Windows 11                                                                             |
 | Hardware | x64 or ARM64                                                                           |
 | Capture  | [Npcap](https://npcap.com/#download) 1.86 or newer, installed by you                   |
-| Graphics | DirectX 12 or Vulkan, with a software fallback for virtual machines and remote desktop |
 
 Sniffer doesn't support Windows 10.
 
@@ -18,7 +17,6 @@ Npcap 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed.
 
 | Npcap                            | Sniffer                                                           |
 | -------------------------------- | ----------------------------------------------------------------- |
-| Missing                          | Opens one screen with the npcap.com link and a Check again button |
 | Older than 1.86                  | Asks you to update                                                |
 | Installed, but broken            | Points to Npcap's repair or a reinstall                           |
 | Installed with admin-only access | Says each capture start asks for administrator approval           |

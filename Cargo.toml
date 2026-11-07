@@ -8,11 +8,3 @@ edition = "2024"
 rust-version = "1.99"
 license = "GPL-3.0-only"
 publish = false
-
-[workspace.dependencies]
-iced = { version = "0.14.0", default-features = false, features = [
-  "crisp",
-  "thread-pool",
-  "tiny-skia",
-  "wgpu",
-] }

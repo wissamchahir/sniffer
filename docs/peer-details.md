@@ -1,7 +1,5 @@
 # Peer details
 
-What Sniffer shows when you click a peer.
-
 ## Location
 
 | Detail    | Source                        |
