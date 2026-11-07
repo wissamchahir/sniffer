@@ -5,10 +5,12 @@
 
 pub mod adapter;
 pub mod block;
+pub mod cache;
 pub mod capture;
 pub mod capturing;
 pub mod connectivity;
 pub mod datagram;
+pub mod folders;
 pub mod location;
 mod notification;
 pub mod npcap;

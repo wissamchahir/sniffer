@@ -3,23 +3,26 @@ use std::path::PathBuf;
 use std::ptr;
 
 use windows::Win32::Foundation::{FreeLibrary, HMODULE};
-use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
 };
 use windows::Win32::System::Registry::{
     HKEY, HKEY_LOCAL_MACHINE, KEY_READ, RRF_RT_REG_DWORD, RegCloseKey, RegGetValueW, RegOpenKeyExW,
 };
-use windows::Win32::UI::Shell::{FOLDERID_System, KF_FLAG_DEFAULT, SHGetKnownFolderPath};
-use windows::core::{HSTRING, s, w};
+use windows::Win32::UI::Shell::FOLDERID_System;
+use windows::core::{HSTRING, PCWSTR, s, w};
 
 use super::{Npcap, NpcapInstall, NpcapProblem};
+use crate::folders::known_folder;
+
+const NPCAP_SERVICE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap");
+const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
 
 pub fn detect() -> Result<Npcap, NpcapProblem> {
     let library = Library::load();
     let npcap = NpcapInstall {
-        is_service_registered: is_service_registered(),
-        is_admin_only: is_admin_only(),
+        is_service_registered: has_registry_key(NPCAP_SERVICE),
+        is_admin_only: registry_number(NPCAP_PARAMETERS, w!("AdminOnly")) == Some(1),
         library_version: library.as_ref().and_then(Library::version),
     }
     .check();
@@ -29,39 +32,32 @@ pub fn detect() -> Result<Npcap, NpcapProblem> {
     npcap
 }
 
-fn is_service_registered() -> bool {
-    let mut key = HKEY::default();
-    let opened = unsafe {
-        RegOpenKeyExW(
-            HKEY_LOCAL_MACHINE,
-            w!("SYSTEM\\CurrentControlSet\\Services\\npcap"),
-            None,
-            KEY_READ,
-            &raw mut key,
-        )
-    };
-    if opened.is_err() {
+fn has_registry_key(key: PCWSTR) -> bool {
+    let mut opened = HKEY::default();
+    if unsafe { RegOpenKeyExW(HKEY_LOCAL_MACHINE, key, None, KEY_READ, &raw mut opened) }.is_err() {
         return false;
     }
-    let _ = unsafe { RegCloseKey(key) };
+    let _ = unsafe { RegCloseKey(opened) };
     true
 }
 
-fn is_admin_only() -> bool {
-    let mut setting = 0_u32;
-    let mut size = u32::try_from(size_of::<u32>()).unwrap_or_default();
-    let read = unsafe {
+fn registry_number(key: PCWSTR, entry: PCWSTR) -> Option<u32> {
+    let mut number = 0_u32;
+    let mut size = u32::try_from(size_of::<u32>()).ok()?;
+    unsafe {
         RegGetValueW(
             HKEY_LOCAL_MACHINE,
-            w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters"),
-            w!("AdminOnly"),
+            key,
+            entry,
             RRF_RT_REG_DWORD,
             None,
-            Some(ptr::from_mut(&mut setting).cast()),
+            Some(ptr::from_mut(&mut number).cast()),
             Some(&raw mut size),
         )
-    };
-    read.is_ok() && setting == 1
+    }
+    .ok()
+    .ok()?;
+    Some(number)
 }
 
 struct Library(HMODULE);
@@ -111,17 +107,24 @@ impl Drop for Library {
 }
 
 fn npcap_folder() -> Option<PathBuf> {
-    let system = unsafe { SHGetKnownFolderPath(&FOLDERID_System, KF_FLAG_DEFAULT, None) }.ok()?;
-    let folder = unsafe { system.to_string() };
-    unsafe { CoTaskMemFree(Some(system.as_ptr().cast_const().cast())) };
-    Some(PathBuf::from(folder.ok()?).join("Npcap"))
+    known_folder(&FOLDERID_System)
+        .ok()
+        .map(|system| system.join("Npcap"))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    use super::{detect, is_admin_only, is_service_registered};
+    use windows::Win32::Foundation::MAX_PATH;
+    use windows::Win32::System::LibraryLoader::{GetModuleFileNameW, GetModuleHandleW};
+    use windows::core::{HSTRING, PCWSTR, w};
+
+    use super::{Library, detect, has_registry_key, npcap_folder, registry_number};
+    use crate::folders::folder_dot_net_reports;
+    use crate::npcap::CaptureAccess;
 
     fn registry_query(arguments: &[&str]) -> Option<String> {
         let output = Command::new("reg")
@@ -136,20 +139,51 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_service_registration_like_the_registry_tool() {
-        let registered = registry_query(&["HKLM\\SYSTEM\\CurrentControlSet\\Services\\npcap"]);
-        assert_eq!(is_service_registered(), registered.is_some());
+    fn finds_a_registry_key_every_windows_has_and_not_one_none_has() {
+        assert!(has_registry_key(w!(
+            "SYSTEM\\CurrentControlSet\\Services\\Tcpip"
+        )));
+        assert!(!has_registry_key(w!(
+            "SYSTEM\\CurrentControlSet\\Services\\Sniffer"
+        )));
     }
 
     #[test]
-    fn reads_the_admin_only_setting_like_the_registry_tool() {
+    fn reads_the_registry_numbers_every_windows_11_has() {
+        let version = w!("SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion");
+        assert_eq!(
+            registry_number(version, w!("CurrentMajorVersionNumber")),
+            Some(10)
+        );
+        assert_eq!(
+            registry_number(version, w!("CurrentMinorVersionNumber")),
+            Some(0)
+        );
+        assert_eq!(registry_number(version, w!("CurrentBuild")), None);
+        assert_eq!(registry_number(version, w!("SnifferVersion")), None);
+    }
+
+    #[test]
+    fn detects_the_capture_access_the_admin_only_setting_gives() {
         let setting = registry_query(&[
             "HKLM\\SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters",
             "/v",
             "AdminOnly",
         ]);
-        let expected = setting.is_some_and(|text| text.trim_end().ends_with("0x1"));
-        assert_eq!(is_admin_only(), expected);
+        let expected = if setting.is_some_and(|text| text.trim_end().ends_with("0x1")) {
+            CaptureAccess::Administrators
+        } else {
+            CaptureAccess::StandardUser
+        };
+        assert_eq!(detect().map(|npcap| npcap.access), Ok(expected));
+    }
+
+    #[test]
+    fn looks_for_npcap_in_its_folder_under_the_system_folder() {
+        assert_eq!(
+            npcap_folder(),
+            Some(folder_dot_net_reports("System").join("Npcap"))
+        );
     }
 
     #[test]
@@ -162,5 +196,90 @@ mod tests {
         .and_then(|text| text.split_whitespace().last().map(str::to_owned));
         let detected = detect().ok().map(|npcap| npcap.version.to_string());
         assert_eq!(detected, registered);
+    }
+
+    fn run_alone(test: &str) {
+        let output = Command::new(env::current_exe().expect("the test binary"))
+            .args(["--exact", test, "--ignored", "--test-threads=1"])
+            .output()
+            .expect("the test binary runs");
+        let report = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && report.contains("1 passed"),
+            "{report}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn wpcap() -> PathBuf {
+        npcap_folder().expect("Npcap's folder").join("wpcap.dll")
+    }
+
+    fn loaded_module(name: PCWSTR) -> Option<PathBuf> {
+        let module = unsafe { GetModuleHandleW(name) }.ok()?;
+        let mut path = [0_u16; MAX_PATH as usize];
+        let length = unsafe { GetModuleFileNameW(Some(module), &mut path) } as usize;
+        assert!(length < path.len(), "a module path shorter than MAX_PATH");
+        Some(PathBuf::from(String::from_utf16_lossy(&path[..length])))
+    }
+
+    fn is_loaded(path: &Path) -> bool {
+        loaded_module(PCWSTR(HSTRING::from(path).as_ptr())).is_some()
+    }
+
+    #[test]
+    fn binds_npcap_packet_library_from_npcap_folder() {
+        run_alone("npcap::windows::tests::alone::binds_npcap_packet_library_from_npcap_folder");
+    }
+
+    #[test]
+    fn keeps_npcap_loaded_after_a_successful_detection() {
+        run_alone("npcap::windows::tests::alone::keeps_npcap_loaded_after_a_successful_detection");
+    }
+
+    #[test]
+    fn unloads_a_library_it_drops() {
+        run_alone("npcap::windows::tests::alone::unloads_a_library_it_drops");
+    }
+
+    mod alone {
+        use windows::core::w;
+
+        use super::{Library, detect, is_loaded, loaded_module, npcap_folder, wpcap};
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn binds_npcap_packet_library_from_npcap_folder() {
+            assert_eq!(loaded_module(w!("Packet.dll")), None);
+            let library = Library::load().expect("Npcap's library loads");
+            let packet = loaded_module(w!("Packet.dll")).expect("Packet.dll loaded with it");
+            let expected = npcap_folder().expect("Npcap's folder").join("Packet.dll");
+            assert!(
+                packet
+                    .as_os_str()
+                    .eq_ignore_ascii_case(expected.as_os_str()),
+                "{} instead of {}",
+                packet.display(),
+                expected.display()
+            );
+            drop(library);
+        }
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn keeps_npcap_loaded_after_a_successful_detection() {
+            assert!(!is_loaded(&wpcap()));
+            assert!(detect().is_ok());
+            assert!(is_loaded(&wpcap()));
+        }
+
+        #[test]
+        #[ignore = "runs alone in a fresh process, started by the test of the same name"]
+        fn unloads_a_library_it_drops() {
+            let library = Library::load().expect("Npcap's library loads");
+            assert!(is_loaded(&wpcap()));
+            drop(library);
+            assert!(!is_loaded(&wpcap()));
+        }
     }
 }
