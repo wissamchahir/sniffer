@@ -1,5 +1,6 @@
 use super::{
-    CaptureEnd, CaptureEvent, Frames, Next, STATISTICS_INTERVAL, Statistics, filtered, run,
+    CaptureEnd, CaptureEvent, Frames, Next, Reporter, STATISTICS_INTERVAL, Statistics, filtered,
+    run,
 };
 use crate::block::AddressBlock;
 
@@ -8,6 +9,10 @@ const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
 struct Live(pcap::Capture<pcap::Active>);
 
 impl Frames for Live {
+    fn link_type(&self) -> pcap::Linktype {
+        self.0.link_type()
+    }
+
     fn next_frame(&mut self) -> Next<'_> {
         self.0.next_frame()
     }
@@ -34,22 +39,44 @@ fn open(adapter: &str, network: AddressBlock) -> Result<Live, String> {
 pub fn start(
     adapter: String,
     network: AddressBlock,
-    mut send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
-) {
-    std::thread::spawn(move || {
-        let end = open(&adapter, network).map_or_else(CaptureEnd::Failed, |mut live| {
-            run(&mut live, network, STATISTICS_INTERVAL, &mut send)
-        });
-        send(CaptureEvent::Ended(end));
-    });
+    send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
+) -> Result<(), String> {
+    start_on(
+        std::thread::Builder::new().name("capture".to_owned()),
+        adapter,
+        network,
+        send,
+    )
+}
+
+fn start_on(
+    thread: std::thread::Builder,
+    adapter: String,
+    network: AddressBlock,
+    send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
+) -> Result<(), String> {
+    thread
+        .spawn(move || {
+            let mut reporter = Reporter::new(send);
+            let end = open(&adapter, network).map_or_else(CaptureEnd::Failed, |mut live| {
+                run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
+                    reporter.send(event)
+                })
+            });
+            reporter.finish(end);
+        })
+        .map(drop)
+        .map_err(|error| format!("Sniffer couldn't start the capture: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::net::{Ipv4Addr, UdpSocket};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
-    use super::{READ_TIMEOUT_MILLISECONDS, start};
+    use super::{READ_TIMEOUT_MILLISECONDS, start, start_on};
+    use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, STATISTICS_INTERVAL};
 
@@ -60,7 +87,8 @@ mod tests {
             "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
             AddressBlock::try_from("192.168.137.0/24").expect("a block"),
             move |event| sender.send(event).is_ok(),
-        );
+        )
+        .expect("the capture thread starts");
         let event = receiver
             .recv_timeout(Duration::from_secs(5))
             .expect("an event");
@@ -70,19 +98,69 @@ mod tests {
         );
     }
 
+    const DOCUMENTATION_ADDRESS: [u8; 4] = [192, 0, 2, 1];
+    const DISCARD_PORT: u16 = 9;
+
     #[test]
-    fn reports_kernel_statistics_every_interval_while_capturing() {
+    fn reports_the_kernel_count_of_captured_packets() {
+        let adapters = list().expect("the system lists its adapters");
+        let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
+        let (sender, receiver) = mpsc::channel();
+        start(adapter.name, adapter.network, move |event| {
+            sender.send(event).is_ok()
+        })
+        .expect("the capture thread starts");
+        let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
+        let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
+        let counted = std::iter::from_fn(|| {
+            let _ = probe.send_to(
+                &[0; 8],
+                (Ipv4Addr::from(DOCUMENTATION_ADDRESS), DISCARD_PORT),
+            );
+            receiver
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+                .ok()
+        })
+        .find_map(|event| match event {
+            CaptureEvent::Statistics(statistics) if statistics.received > 0 => Some(statistics),
+            _ => None,
+        });
+        assert!(counted.is_some(), "{counted:?}");
+    }
+
+    #[test]
+    fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link() {
         let (sender, receiver) = mpsc::channel();
         start(
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
             move |event| sender.send(event).is_ok(),
+        )
+        .expect("the capture thread starts");
+        assert_eq!(
+            receiver.recv_timeout(Duration::from_secs(5)).ok(),
+            Some(CaptureEvent::Ended(CaptureEnd::Failed(
+                "Sniffer can't read this adapter's packets, whose link type is 0".to_owned()
+            )))
         );
-        let event = receiver
-            .recv_timeout(STATISTICS_INTERVAL * 3)
-            .expect("an event");
-        assert!(matches!(event, CaptureEvent::Statistics(_)), "{event:?}");
-        drop(receiver);
+    }
+
+    const UNRESERVABLE_STACK_BYTES: usize = 1 << 50;
+
+    #[test]
+    fn reports_a_capture_thread_that_windows_cannot_create() {
+        let started = start_on(
+            std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
+            "\\Device\\NPF_Loopback".to_owned(),
+            AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            |_| true,
+        );
+        assert!(
+            started
+                .as_ref()
+                .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the capture: ")),
+            "{started:?}"
+        );
     }
 
     #[test]

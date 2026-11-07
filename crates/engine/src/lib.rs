@@ -6,8 +6,11 @@
 pub mod adapter;
 pub mod block;
 pub mod capture;
+pub mod capturing;
 pub mod datagram;
 pub mod location;
 pub mod npcap;
 pub mod peers;
+pub mod service;
+pub mod sniffer;
 pub mod special;

@@ -65,8 +65,9 @@ impl AddressWatch {
 
 impl Drop for AddressWatch {
     fn drop(&mut self) {
-        let _ = unsafe { CancelMibChangeNotify2(self.handle) };
-        drop(unsafe { Box::from_raw(self.callback) });
+        if unsafe { CancelMibChangeNotify2(self.handle) }.is_ok() {
+            drop(unsafe { Box::from_raw(self.callback) });
+        }
     }
 }
 
@@ -82,7 +83,7 @@ unsafe extern "system" fn address_changed(
 #[cfg(test)]
 mod tests {
     use std::process::Command;
-    use std::sync::mpsc;
+    use std::sync::mpsc::{self, RecvTimeoutError};
     use std::time::Duration;
 
     use super::{AddressWatch, internet_address};
@@ -111,5 +112,23 @@ mod tests {
         .expect("Windows accepts the address watch");
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
         drop(watch);
+    }
+
+    #[test]
+    fn releases_its_callback_once_stopped() {
+        let (sender, receiver) = mpsc::channel();
+        let sender = std::sync::Mutex::new(sender);
+        let watch = AddressWatch::start(move || {
+            let _ = sender.lock().map(|sender| sender.send(()));
+        })
+        .expect("Windows accepts the address watch");
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
+        drop(watch);
+        let end = loop {
+            if let Some(error) = receiver.recv_timeout(Duration::from_secs(5)).err() {
+                break error;
+            }
+        };
+        assert_eq!(end, RecvTimeoutError::Disconnected);
     }
 }
