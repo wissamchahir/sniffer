@@ -1,0 +1,881 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, PoisonError, RwLock};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Moment {
+    pub instant: Instant,
+    pub wall: SystemTime,
+}
+
+impl Moment {
+    #[must_use]
+    pub fn now() -> Self {
+        Self {
+            instant: Instant::now(),
+            wall: SystemTime::now(),
+        }
+    }
+}
+
+pub trait Service: Send + Sized + 'static {
+    type Command: Send + 'static;
+    type Event: Send + 'static;
+    type State: Clone + Send + Sync + 'static;
+
+    const THREAD: &str;
+
+    fn begin(&mut self, _now: Moment) {}
+
+    fn command(&mut self, command: Self::Command, now: Moment);
+
+    fn event(&mut self, event: Self::Event, now: Moment);
+
+    fn due(&self) -> Option<Instant> {
+        None
+    }
+
+    fn wake(&mut self, _now: Moment) {}
+
+    fn end(&mut self, _now: Moment) {}
+}
+
+enum Letter<S: Service> {
+    Event(S::Event),
+    Ring,
+}
+
+struct Inbox<S: Service> {
+    letters: Receiver<Letter<S>>,
+    commands: Receiver<S::Command>,
+    sender: Sender<Letter<S>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct StartError {
+    pub thread: String,
+    pub reason: String,
+}
+
+struct Lifecycle {
+    is_running: AtomicBool,
+    is_stopping: AtomicBool,
+}
+
+impl Lifecycle {
+    fn accepts_letters(&self) -> bool {
+        self.is_running.load(Ordering::Acquire) && !self.is_stopping.load(Ordering::Acquire)
+    }
+
+    fn is_stopping(&self) -> bool {
+        self.is_stopping.load(Ordering::Acquire)
+    }
+}
+
+struct Posts<S: Service> {
+    letters: Sender<Letter<S>>,
+    commands: Sender<S::Command>,
+    lifecycle: Arc<Lifecycle>,
+}
+
+impl<S: Service> Posts<S> {
+    fn command(&self, command: S::Command) -> bool {
+        self.lifecycle.accepts_letters()
+            && self.commands.send(command).is_ok()
+            && self.letters.send(Letter::Ring).is_ok()
+    }
+
+    fn stop(&self) {
+        self.lifecycle.is_stopping.store(true, Ordering::Release);
+        let _ = self.letters.send(Letter::Ring);
+    }
+}
+
+impl<S: Service> Clone for Posts<S> {
+    fn clone(&self) -> Self {
+        Self {
+            letters: self.letters.clone(),
+            commands: self.commands.clone(),
+            lifecycle: Arc::clone(&self.lifecycle),
+        }
+    }
+}
+
+struct Running {
+    lifecycle: Arc<Lifecycle>,
+    doorbell: Doorbell,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.lifecycle.is_running.store(false, Ordering::Release);
+        self.doorbell.ring();
+    }
+}
+
+pub fn start<S: Service>(
+    initial: S::State,
+    doorbell: &Doorbell,
+    build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
+) -> Result<Handle<S>, StartError> {
+    start_on(
+        thread::Builder::new().name(S::THREAD.to_owned()),
+        initial,
+        doorbell,
+        build,
+    )
+}
+
+fn start_on<S: Service>(
+    thread: thread::Builder,
+    initial: S::State,
+    doorbell: &Doorbell,
+    build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
+) -> Result<Handle<S>, StartError> {
+    let lifecycle = Arc::new(Lifecycle {
+        is_running: AtomicBool::new(true),
+        is_stopping: AtomicBool::new(false),
+    });
+    let (letters, letters_inbox) = mpsc::channel();
+    let (commands, commands_inbox) = mpsc::channel();
+    let inbox = Inbox {
+        letters: letters_inbox,
+        commands: commands_inbox,
+        sender: letters,
+    };
+    let shared = Arc::new(RwLock::new(Arc::new(initial)));
+    let service = build(
+        Publisher {
+            shared: Arc::clone(&shared),
+            doorbell: doorbell.clone(),
+        },
+        Mailbox {
+            letters: inbox.sender.clone(),
+            lifecycle: Arc::clone(&lifecycle),
+        },
+    );
+    let posts = Posts {
+        letters: inbox.sender.clone(),
+        commands,
+        lifecycle: Arc::clone(&lifecycle),
+    };
+    let running = Running {
+        lifecycle: Arc::clone(&lifecycle),
+        doorbell: doorbell.clone(),
+    };
+    thread
+        .spawn(move || drive(service, &inbox, &running.lifecycle))
+        .map(|thread| Handle {
+            posts,
+            view: View { shared, lifecycle },
+            thread: Some(thread),
+        })
+        .map_err(|error| StartError {
+            thread: S::THREAD.to_owned(),
+            reason: error.to_string(),
+        })
+}
+
+fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
+    service.begin(Moment::now());
+    while !lifecycle.is_stopping() {
+        if let Ok(command) = inbox.commands.try_recv() {
+            service.command(command, Moment::now());
+            continue;
+        }
+        let wait = service.due().map_or(Some(Duration::MAX), |due| {
+            due.checked_duration_since(Instant::now())
+                .filter(|wait| !wait.is_zero())
+        });
+        let letter = if let Some(wait) = wait {
+            inbox.letters.recv_timeout(wait).ok()
+        } else {
+            service.wake(Moment::now());
+            inbox.letters.try_recv().ok()
+        };
+        match (letter, wait) {
+            (Some(Letter::Event(event)), _) => service.event(event, Moment::now()),
+            (None, Some(_)) => service.wake(Moment::now()),
+            (Some(Letter::Ring) | None, _) => {}
+        }
+    }
+    service.end(Moment::now());
+}
+
+pub struct Handle<S: Service> {
+    posts: Posts<S>,
+    view: View<S::State>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl<S: Service> Handle<S> {
+    pub fn send(&self, command: S::Command) -> bool {
+        self.posts.command(command)
+    }
+
+    pub fn read<R>(&self, reader: impl FnOnce(&S::State) -> R) -> R {
+        self.view.read(reader)
+    }
+
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        self.view.is_live()
+    }
+
+    #[must_use]
+    pub fn commands(&self) -> Commands<S> {
+        Commands(self.posts.clone())
+    }
+
+    #[must_use]
+    pub fn view(&self) -> View<S::State> {
+        self.view.clone()
+    }
+
+    #[must_use]
+    pub fn stop(mut self) -> bool {
+        self.posts.stop();
+        self.thread
+            .take()
+            .is_some_and(|thread| thread.join().is_ok())
+    }
+}
+
+impl<S: Service> Drop for Handle<S> {
+    fn drop(&mut self) {
+        self.posts.stop();
+    }
+}
+
+pub struct Commands<S: Service>(Posts<S>);
+
+impl<S: Service> Clone for Commands<S> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<S: Service> Commands<S> {
+    pub fn send(&self, command: S::Command) -> bool {
+        self.0.command(command)
+    }
+}
+
+pub struct Mailbox<S: Service> {
+    letters: Sender<Letter<S>>,
+    lifecycle: Arc<Lifecycle>,
+}
+
+impl<S: Service> Mailbox<S> {
+    #[must_use]
+    pub fn sink<T: 'static>(
+        &self,
+        wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
+    ) -> Sink<T> {
+        let letters = self.letters.clone();
+        let lifecycle = Arc::clone(&self.lifecycle);
+        Sink::new(move |item| {
+            lifecycle.accepts_letters() && letters.send(Letter::Event(wrap(item))).is_ok()
+        })
+    }
+}
+
+pub struct Sink<T>(Box<dyn Fn(T) -> bool + Send + Sync>);
+
+impl<T: 'static> Sink<T> {
+    pub fn new(deliver: impl Fn(T) -> bool + Send + Sync + 'static) -> Self {
+        Self(Box::new(deliver))
+    }
+
+    pub fn deliver(&self, item: T) -> bool {
+        (self.0)(item)
+    }
+
+    #[must_use]
+    pub fn cancellable(self) -> (Self, Cancel) {
+        let is_cancelled = Arc::new(AtomicBool::new(false));
+        let cancel = Cancel(Arc::clone(&is_cancelled));
+        let sink =
+            Self::new(move |item| !is_cancelled.load(Ordering::Acquire) && self.deliver(item));
+        (sink, cancel)
+    }
+}
+
+pub struct Cancel(Arc<AtomicBool>);
+
+impl Drop for Cancel {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+pub struct Changes {
+    wakes: Receiver<()>,
+    doorbell: SyncSender<()>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wake {
+    Changed,
+    Quiet,
+}
+
+impl Default for Changes {
+    fn default() -> Self {
+        let (doorbell, wakes) = mpsc::sync_channel(1);
+        Self { wakes, doorbell }
+    }
+}
+
+impl Changes {
+    #[must_use]
+    pub fn doorbell(&self) -> Doorbell {
+        Doorbell(self.doorbell.clone())
+    }
+
+    #[must_use]
+    pub fn wait(&self, longest: Duration) -> Wake {
+        match self.wakes.recv_timeout(longest) {
+            Ok(()) => Wake::Changed,
+            Err(_) => Wake::Quiet,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Doorbell(SyncSender<()>);
+
+impl Doorbell {
+    pub fn ring(&self) {
+        let _ = self.0.try_send(());
+    }
+}
+
+pub struct Publisher<T> {
+    shared: Arc<RwLock<Arc<T>>>,
+    doorbell: Doorbell,
+}
+
+impl<T: Clone> Publisher<T> {
+    pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
+        let result = change(Arc::make_mut(
+            &mut self.shared.write().unwrap_or_else(PoisonError::into_inner),
+        ));
+        self.doorbell.ring();
+        result
+    }
+
+    pub fn read<R>(&self, reader: impl FnOnce(&T) -> R) -> R {
+        reader(&latest(&self.shared))
+    }
+}
+
+pub struct View<T> {
+    shared: Arc<RwLock<Arc<T>>>,
+    lifecycle: Arc<Lifecycle>,
+}
+
+impl<T> Clone for View<T> {
+    fn clone(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            lifecycle: Arc::clone(&self.lifecycle),
+        }
+    }
+}
+
+impl<T> View<T> {
+    pub fn read<R>(&self, reader: impl FnOnce(&T) -> R) -> R {
+        reader(&latest(&self.shared))
+    }
+
+    #[must_use]
+    pub fn is_live(&self) -> bool {
+        self.lifecycle.is_running.load(Ordering::Acquire)
+    }
+}
+
+fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
+    Arc::clone(&shared.read().unwrap_or_else(PoisonError::into_inner))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::sync::mpsc::{self, Sender};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::{
+        Changes, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake, start, start_on,
+    };
+
+    const PATIENCE: Duration = Duration::from_secs(5);
+
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    struct Tally {
+        added: u64,
+        heard: Vec<String>,
+        wakes: u32,
+        handled: Vec<String>,
+    }
+
+    enum Order {
+        Add(u64),
+        Relay(String),
+        WakeIn(Duration),
+        Fail,
+    }
+
+    struct Counter {
+        tally: Publisher<Tally>,
+        mailbox: Mailbox<Self>,
+        alarm: Option<Instant>,
+    }
+
+    impl Service for Counter {
+        type Command = Order;
+        type Event = String;
+        type State = Tally;
+
+        const THREAD: &str = "counter";
+
+        fn command(&mut self, order: Order, now: Moment) {
+            match order {
+                Order::Add(amount) => {
+                    let total = self.tally.read(|tally| tally.added) + amount;
+                    self.tally.update(|tally| {
+                        tally.added = total;
+                        tally.handled.push("add".to_owned());
+                    });
+                }
+                Order::Relay(word) => {
+                    let sink = self.mailbox.sink(|word| word);
+                    thread::spawn(move || sink.deliver(word));
+                }
+                Order::WakeIn(delay) => self.alarm = Some(now.instant + delay),
+                Order::Fail => panic!("the counter gives up"),
+            }
+        }
+
+        fn event(&mut self, word: String, _now: Moment) {
+            self.tally.update(|tally| tally.heard.push(word));
+        }
+
+        fn due(&self) -> Option<Instant> {
+            self.alarm
+        }
+
+        fn wake(&mut self, _now: Moment) {
+            self.alarm = None;
+            self.tally.update(|tally| {
+                tally.wakes += 1;
+                tally.handled.push("wake".to_owned());
+            });
+        }
+    }
+
+    fn counter(tally: Publisher<Tally>, mailbox: Mailbox<Counter>) -> Counter {
+        Counter {
+            tally,
+            mailbox,
+            alarm: None,
+        }
+    }
+
+    fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
+        let deadline = Instant::now() + PATIENCE;
+        while !view.read(&is_done) && Instant::now() < deadline {
+            let _ = changes.wait(Duration::from_millis(50));
+        }
+        view.read(is_done)
+    }
+
+    fn ends<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
+        let deadline = Instant::now() + within;
+        while view.is_live() && Instant::now() < deadline {
+            let _ = changes.wait(Duration::from_millis(10));
+        }
+        !view.is_live()
+    }
+
+    struct Plain {
+        log: Publisher<Vec<String>>,
+        mailbox: Mailbox<Self>,
+    }
+
+    impl Service for Plain {
+        type Command = String;
+        type Event = String;
+        type State = Vec<String>;
+
+        const THREAD: &str = "plain";
+
+        fn command(&mut self, word: String, _now: Moment) {
+            let _ = self
+                .mailbox
+                .sink(|word: String| word + " again")
+                .deliver(word);
+        }
+
+        fn event(&mut self, word: String, _now: Moment) {
+            self.log.update(|log| log.push(word));
+        }
+    }
+
+    struct Once {
+        log: Publisher<Vec<String>>,
+        mailbox: Mailbox<Self>,
+        is_due: Cell<bool>,
+    }
+
+    impl Service for Once {
+        type Command = String;
+        type Event = String;
+        type State = Vec<String>;
+
+        const THREAD: &str = "once";
+
+        fn command(&mut self, word: String, _now: Moment) {
+            let _ = self
+                .mailbox
+                .sink(|word: String| word + " again")
+                .deliver(word);
+        }
+
+        fn event(&mut self, word: String, _now: Moment) {
+            self.log.update(|log| log.push(word));
+        }
+
+        fn due(&self) -> Option<Instant> {
+            self.is_due
+                .replace(false)
+                .then(|| Instant::now().checked_sub(Duration::from_millis(1)))
+                .flatten()
+        }
+    }
+
+    struct Slow {
+        handled: Sender<u32>,
+    }
+
+    impl Service for Slow {
+        type Command = ();
+        type Event = u32;
+        type State = ();
+
+        const THREAD: &str = "slow";
+
+        fn command(&mut self, (): (), _now: Moment) {
+            let _ = self.handled.send(0);
+        }
+
+        fn event(&mut self, number: u32, _now: Moment) {
+            thread::sleep(Duration::from_millis(2));
+            let _ = self.handled.send(number);
+        }
+
+        fn end(&mut self, _now: Moment) {
+            let _ = self.handled.send(u32::MAX);
+        }
+    }
+
+    #[test]
+    fn runs_each_command_on_its_own_thread_and_publishes_the_result() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::Add(2)));
+        assert!(handle.commands().send(Order::Add(3)));
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 5));
+        assert_eq!(handle.read(|tally| tally.added), 5);
+        assert!(handle.is_running());
+    }
+
+    #[test]
+    fn hears_what_another_thread_delivers_to_its_sink() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::Relay("ping".to_owned())));
+        assert!(settle(&changes, &handle.view(), |tally| tally.heard == ["ping"]));
+    }
+
+    #[test]
+    fn wakes_when_its_own_time_comes() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::WakeIn(Duration::from_millis(20))));
+        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 1));
+        assert!(handle.send(Order::WakeIn(Duration::ZERO)));
+        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 2));
+    }
+
+    struct Alarmed {
+        log: Publisher<Vec<String>>,
+        should_wake_now: bool,
+        units: u32,
+    }
+
+    impl Service for Alarmed {
+        type Command = String;
+        type Event = String;
+        type State = Vec<String>;
+
+        const THREAD: &str = "alarmed";
+
+        fn command(&mut self, word: String, _now: Moment) {
+            self.log.update(|log| log.push(word));
+        }
+
+        fn event(&mut self, word: String, _now: Moment) {
+            self.should_wake_now = true;
+            self.log.update(|log| log.push(word));
+        }
+
+        fn due(&self) -> Option<Instant> {
+            (self.should_wake_now || self.units > 0).then(Instant::now)
+        }
+
+        fn wake(&mut self, _now: Moment) {
+            if self.units > 0 {
+                thread::sleep(Duration::from_millis(10));
+                self.units -= 1;
+            } else {
+                self.should_wake_now = false;
+                self.log.update(|log| log.push("wake".to_owned()));
+            }
+        }
+    }
+
+    fn alarmed(events: u32, units: u32) -> (Changes, super::Handle<Alarmed>) {
+        let changes = Changes::default();
+        let handle = start(
+            Vec::new(),
+            &changes.doorbell(),
+            move |log, mailbox: Mailbox<Alarmed>| {
+                let sink = mailbox.sink(|word: String| word);
+                for _ in 0..events {
+                    let _ = sink.deliver("event".to_owned());
+                }
+                Alarmed {
+                    log,
+                    should_wake_now: events > 0,
+                    units,
+                }
+            },
+        )
+        .expect("it starts");
+        (changes, handle)
+    }
+
+    #[test]
+    fn a_timer_due_this_instant_goes_before_the_events_that_wait() {
+        let (changes, handle) = alarmed(200, 0);
+        assert!(settle(&changes, &handle.view(), |log| log.len() > 400));
+        let log = handle.read(Clone::clone);
+        assert!(
+            log.chunks(2)
+                .take(200)
+                .all(|pair| pair == ["wake", "event"]),
+            "{log:?}"
+        );
+    }
+
+    #[test]
+    fn a_command_is_heard_while_due_work_remains() {
+        let (changes, handle) = alarmed(0, 200);
+        let sent = Instant::now();
+        assert!(handle.send("label".to_owned()));
+        assert!(settle(&changes, &handle.view(), |log| *log == ["label"]));
+        let waited = sent.elapsed();
+        assert!(waited < Duration::from_millis(500), "{waited:?}");
+    }
+
+    #[test]
+    fn a_command_goes_before_a_backlog_of_events() {
+        let changes = Changes::default();
+        let (handled, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes.doorbell(), move |_, mailbox: Mailbox<Slow>| {
+            let _ = sinks.send(mailbox.sink(|number: u32| number));
+            Slow { handled }
+        })
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        for number in 1..=2_000 {
+            assert!(sink.deliver(number));
+        }
+        assert!(handle.send(()));
+        let position = numbers.iter().take(2_001).position(|number| number == 0);
+        assert!(
+            position.is_some_and(|position| position < 50),
+            "{position:?}"
+        );
+    }
+
+    #[test]
+    fn stop_waits_for_the_service_to_end() {
+        let changes = Changes::default();
+        let (handled, numbers) = mpsc::channel();
+        let handle =
+            start((), &changes.doorbell(), move |_, _| Slow { handled }).expect("it starts");
+        let view = handle.view();
+        assert!(handle.stop());
+        assert!(!view.is_live());
+        assert_eq!(numbers.try_iter().last(), Some(u32::MAX));
+    }
+
+    #[test]
+    fn stop_says_when_the_service_had_panicked() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::Fail));
+        assert!(ends(&changes, &handle.view(), PATIENCE));
+        assert!(!handle.stop());
+    }
+
+    #[test]
+    fn a_service_whose_time_comes_with_nothing_to_do_keeps_serving() {
+        let changes = Changes::default();
+        let handle = start(Vec::new(), &changes.doorbell(), |log, mailbox| Once {
+            log,
+            mailbox,
+            is_due: Cell::new(true),
+        })
+        .expect("it starts");
+        assert!(handle.send("hello".to_owned()));
+        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
+    }
+
+    #[test]
+    fn a_service_without_a_timer_waits_for_its_next_letter() {
+        let changes = Changes::default();
+        let handle = start(Vec::new(), &changes.doorbell(), |log, mailbox| Plain {
+            log,
+            mailbox,
+        })
+        .expect("it starts");
+        let commands = handle.commands().clone();
+        assert!(commands.send("hello".to_owned()));
+        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
+    }
+
+    #[test]
+    fn stops_when_its_handle_is_dropped_and_refuses_letters_from_then_on() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        let view = handle.view();
+        let commands = handle.commands();
+        drop(handle);
+        assert!(!commands.send(Order::Add(1)));
+        assert!(ends(&changes, &view, PATIENCE));
+    }
+
+    #[test]
+    fn stops_at_once_however_many_letters_wait() {
+        let changes = Changes::default();
+        let (handled, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes.doorbell(), move |_, mailbox: Mailbox<Slow>| {
+            let _ = sinks.send(mailbox.sink(|number: u32| number));
+            Slow { handled }
+        })
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        for number in 1..=2_000 {
+            assert!(sink.deliver(number));
+        }
+        assert!(numbers.recv_timeout(PATIENCE).is_ok());
+        let view = handle.view();
+        drop(handle);
+        assert!(ends(&changes, &view, Duration::from_secs(1)));
+        assert!(!sink.deliver(0));
+    }
+
+    #[test]
+    fn runs_until_it_stops_even_with_nothing_to_publish() {
+        let changes = Changes::default();
+        let (handled, numbers) = mpsc::channel();
+        let handle = start((), &changes.doorbell(), move |publisher, _| {
+            drop(publisher);
+            Slow { handled }
+        })
+        .expect("it starts");
+        assert!(handle.send(()));
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(0));
+        assert!(handle.is_running());
+        let view = handle.view();
+        drop(handle);
+        assert!(ends(&changes, &view, PATIENCE));
+    }
+
+    #[test]
+    fn a_service_that_panics_is_no_longer_live_and_refuses_letters() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::Fail));
+        assert!(ends(&changes, &handle.view(), PATIENCE));
+        assert!(!handle.is_running());
+        assert!(!handle.send(Order::Add(1)));
+    }
+
+    #[test]
+    fn a_slow_reader_never_holds_up_the_service() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        let view = handle.view();
+        let (entered, reading) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            view.read(|tally| {
+                let _ = entered.send(());
+                thread::sleep(Duration::from_millis(600));
+                tally.added
+            })
+        });
+        assert_eq!(reading.recv_timeout(PATIENCE), Ok(()));
+        assert!(handle.send(Order::Add(1)));
+        let started = Instant::now();
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
+        assert!(started.elapsed() < Duration::from_millis(300));
+        assert_eq!(reader.join().ok(), Some(0));
+    }
+
+    #[test]
+    fn says_which_service_could_not_start() {
+        let changes = Changes::default();
+        let refused = start_on(
+            thread::Builder::new().stack_size(1 << 50),
+            Tally::default(),
+            &changes.doorbell(),
+            counter,
+        );
+        let error = refused.err();
+        assert!(
+            matches!(&error, Some(StartError { thread, reason }) if thread == "counter" && !reason.is_empty()),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_cancelled_sink_refuses_what_it_used_to_deliver() {
+        let (sender, receiver) = mpsc::channel();
+        let (sink, cancel) =
+            Sink::new(move |word: &str| sender.send(word.to_owned()).is_ok()).cancellable();
+        assert!(sink.deliver("before"));
+        drop(cancel);
+        assert!(!sink.deliver("after"));
+        assert_eq!(receiver.try_iter().collect::<Vec<_>>(), ["before"]);
+    }
+
+    #[test]
+    fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
+        let changes = Changes::default();
+        let doorbell = changes.doorbell();
+        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        doorbell.ring();
+        doorbell.ring();
+        assert_eq!(changes.wait(Duration::ZERO), Wake::Changed);
+        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+    }
+}

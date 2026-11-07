@@ -8,6 +8,24 @@ use crate::special;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
+const RAW_IP: pcap::Linktype = pcap::Linktype(12);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Ethernet,
+    Ip,
+}
+
+impl Link {
+    #[must_use]
+    pub fn of(link_type: pcap::Linktype) -> Option<Self> {
+        match link_type {
+            pcap::Linktype::ETHERNET => Some(Self::Ethernet),
+            RAW_IP => Some(Self::Ip),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Direction {
@@ -25,8 +43,12 @@ pub struct Datagram {
 
 impl Datagram {
     #[must_use]
-    pub fn read(frame: &[u8], network: AddressBlock, time: SystemTime) -> Option<Self> {
-        let packet = SlicedPacket::from_ethernet(frame).ok()?;
+    pub fn read(frame: &[u8], link: Link, network: AddressBlock, time: SystemTime) -> Option<Self> {
+        let packet = match link {
+            Link::Ethernet => SlicedPacket::from_ethernet(frame),
+            Link::Ip => SlicedPacket::from_ip(frame),
+        }
+        .ok()?;
         let Some(NetSlice::Ipv4(ipv4)) = &packet.net else {
             return None;
         };
@@ -65,7 +87,7 @@ mod tests {
 
     use etherparse::PacketBuilder;
 
-    use super::{Datagram, Direction};
+    use super::{Datagram, Direction, Link};
     use crate::block::AddressBlock;
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
@@ -91,7 +113,7 @@ mod tests {
     }
 
     fn read(frame: &[u8]) -> Option<Datagram> {
-        Datagram::read(frame, network(), time())
+        Datagram::read(frame, Link::Ethernet, network(), time())
     }
 
     #[test]
@@ -199,5 +221,29 @@ mod tests {
             read(&frame).map(|datagram| datagram.direction),
             Some(Direction::Sent)
         );
+    }
+
+    #[test]
+    fn reads_raw_ip_from_an_adapter_without_ethernet() {
+        let mut packet = Vec::new();
+        PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
+            .udp(6672, 6672)
+            .write(&mut packet, &[0; 20])
+            .expect("the packet is built");
+        assert_eq!(
+            Datagram::read(&packet, Link::Ip, network(), time()).map(|datagram| datagram.bytes),
+            Some(48)
+        );
+        assert_eq!(
+            Datagram::read(&packet, Link::Ethernet, network(), time()),
+            None
+        );
+    }
+
+    #[test]
+    fn reads_the_link_types_npcap_gives_ethernet_and_raw_ip_adapters() {
+        assert_eq!(Link::of(pcap::Linktype::ETHERNET), Some(Link::Ethernet));
+        assert_eq!(Link::of(pcap::Linktype(12)), Some(Link::Ip));
+        assert_eq!(Link::of(pcap::Linktype::NULL), None);
     }
 }

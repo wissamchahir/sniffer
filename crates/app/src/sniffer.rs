@@ -105,7 +105,7 @@ impl Session {
                         .or_insert_with(|| locate(datagram.remote));
                 }
                 CaptureEvent::Statistics(statistics) => self.statistics = Some(statistics),
-                CaptureEvent::Ended(CaptureEnd::Stopped) => {}
+                CaptureEvent::Idle | CaptureEvent::Ended(CaptureEnd::Stopped) => {}
                 CaptureEvent::Ended(CaptureEnd::Finished) => {
                     self.capture = Capture::Paused("the capture ended".to_owned());
                 }

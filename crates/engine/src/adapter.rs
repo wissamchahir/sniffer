@@ -112,23 +112,54 @@ pub struct CaptureAdapter {
     pub origin: Origin,
 }
 
+impl CaptureAdapter {
+    #[must_use]
+    pub fn is_listed(&self, adapters: &[Adapter]) -> bool {
+        adapters.iter().any(|adapter| {
+            adapter.name == self.name
+                && adapter
+                    .addresses
+                    .iter()
+                    .any(|interface| interface.network == self.network)
+        })
+    }
+}
+
 #[must_use]
 pub fn choose(adapters: &[Adapter], internet_address: Option<IpAddr>) -> Option<CaptureAdapter> {
     console(adapters).or_else(|| this_pc(adapters, internet_address?))
 }
 
-fn console(adapters: &[Adapter]) -> Option<CaptureAdapter> {
-    adapters.iter().find_map(|adapter| {
-        let (interface, sharing) = if adapter.description.starts_with(HOTSPOT_DESCRIPTION) {
-            (adapter.usable_address()?, Sharing::MobileHotspot)
-        } else {
-            (
-                adapter.address(IpAddr::V4(SHARING_ADDRESS))?,
-                Sharing::InternetConnectionSharing,
-            )
-        };
-        Some(adapter.capture(interface, Origin::Console(sharing)))
-    })
+#[must_use]
+pub fn find(
+    adapters: &[Adapter],
+    origin: Origin,
+    internet_address: Option<IpAddr>,
+) -> Option<CaptureAdapter> {
+    match origin {
+        Origin::Console(_) => adapters
+            .iter()
+            .filter_map(console_adapter)
+            .find(|found| found.origin == origin),
+        Origin::ThisPc => this_pc(adapters, internet_address?),
+    }
+}
+
+#[must_use]
+pub fn console(adapters: &[Adapter]) -> Option<CaptureAdapter> {
+    adapters.iter().find_map(console_adapter)
+}
+
+fn console_adapter(adapter: &Adapter) -> Option<CaptureAdapter> {
+    let (interface, sharing) = if adapter.description.starts_with(HOTSPOT_DESCRIPTION) {
+        (adapter.usable_address()?, Sharing::MobileHotspot)
+    } else {
+        (
+            adapter.address(IpAddr::V4(SHARING_ADDRESS))?,
+            Sharing::InternetConnectionSharing,
+        )
+    };
+    Some(adapter.capture(interface, Origin::Console(sharing)))
 }
 
 fn this_pc(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdapter> {
@@ -146,7 +177,7 @@ pub fn list() -> Result<Vec<Adapter>, String> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Adapter, CaptureAdapter, InterfaceAddress, Origin, Sharing, choose, list};
+    use super::{Adapter, CaptureAdapter, InterfaceAddress, Origin, Sharing, choose, find, list};
     use crate::block::AddressBlock;
 
     fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
@@ -206,6 +237,56 @@ mod tests {
 
     fn wifi_address() -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17))
+    }
+
+    #[test]
+    fn a_capture_adapter_is_listed_only_while_it_keeps_its_network() {
+        let shared = recorded_pc([192, 168, 137, 1], SHARING_OFF.1);
+        let hotspot = choose(&shared, None).expect("the hotspot");
+        assert!(hotspot.is_listed(&shared));
+        assert!(!hotspot.is_listed(&recorded_pc(SHARING_OFF.0, SHARING_OFF.1)));
+        assert!(!hotspot.is_listed(&recorded_pc(SHARING_OFF.0, [192, 168, 137, 1])));
+        assert!(!hotspot.is_listed(&[]));
+    }
+
+    #[test]
+    fn finds_only_the_way_of_capturing_it_is_asked_for() {
+        let hotspot_on = recorded_pc([192, 168, 137, 1], SHARING_OFF.1);
+        let cable_on = recorded_pc(SHARING_OFF.0, [192, 168, 137, 1]);
+        let hotspot = Origin::Console(Sharing::MobileHotspot);
+        let cable = Origin::Console(Sharing::InternetConnectionSharing);
+        assert_eq!(
+            find(&hotspot_on, hotspot, Some(wifi_address())).map(|found| found.origin),
+            Some(hotspot)
+        );
+        assert_eq!(find(&hotspot_on, cable, Some(wifi_address())), None);
+        assert_eq!(
+            find(&cable_on, cable, Some(wifi_address())).map(|found| found.description),
+            Some("Intel(R) Ethernet Connection (10) I219-LM".to_owned())
+        );
+        assert_eq!(find(&cable_on, hotspot, Some(wifi_address())), None);
+        assert_eq!(
+            find(&hotspot_on, Origin::ThisPc, Some(wifi_address())).map(|found| found.origin),
+            Some(Origin::ThisPc)
+        );
+        assert_eq!(find(&hotspot_on, Origin::ThisPc, None), None);
+    }
+
+    #[test]
+    fn finds_a_hotspot_that_comes_back_on_another_adapter() {
+        let mut adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+        let first = adapters
+            .iter_mut()
+            .find(|adapter| adapter.description == "Microsoft Wi-Fi Direct Virtual Adapter")
+            .expect("the second Wi-Fi Direct adapter");
+        first.addresses = vec![InterfaceAddress {
+            address: Ipv4Addr::new(192, 168, 137, 1),
+            network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+        }];
+        assert_eq!(
+            find(&adapters, Origin::Console(Sharing::MobileHotspot), None).map(|found| found.name),
+            Some("\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}".to_owned())
+        );
     }
 
     #[test]

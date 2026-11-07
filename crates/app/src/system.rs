@@ -55,10 +55,10 @@ pub(crate) fn batched(
 #[cfg(windows)]
 pub(crate) mod windows {
     use iced::futures::channel::mpsc;
-    use iced::futures::stream::BoxStream;
+    use iced::futures::stream::{self, BoxStream};
     use iced::futures::{SinkExt, StreamExt};
     use sniffer_engine::adapter::AddressWatch;
-    use sniffer_engine::capture::CaptureEvent;
+    use sniffer_engine::capture::{CaptureEnd, CaptureEvent};
     use windows::Win32::UI::Shell::ShellExecuteW;
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::w;
@@ -82,10 +82,14 @@ pub(crate) mod windows {
 
     pub(crate) fn capture(target: &Target) -> BoxStream<'static, Vec<CaptureEvent>> {
         let (sender, events) = mpsc::unbounded();
-        sniffer_engine::capture::start(target.adapter.clone(), target.network, move |event| {
+        match sniffer_engine::capture::start(target.adapter.clone(), target.network, move |event| {
             sender.unbounded_send(event).is_ok()
-        });
-        batched(events)
+        }) {
+            Ok(()) => batched(events),
+            Err(reason) => {
+                stream::iter([vec![CaptureEvent::Ended(CaptureEnd::Failed(reason))]]).boxed()
+            }
+        }
     }
 
     pub(crate) fn open_npcap_download() {

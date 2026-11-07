@@ -7,6 +7,8 @@ use std::time::{Instant, SystemTime};
 
 use crate::block::AddressBlock;
 use crate::datagram::Datagram;
+#[cfg(any(windows, test))]
+use crate::datagram::Link;
 
 #[cfg(windows)]
 pub use windows::start;
@@ -39,6 +41,7 @@ pub enum CaptureEnd {
 pub enum CaptureEvent {
     Datagram(Datagram),
     Statistics(Statistics),
+    Idle,
     Ended(CaptureEnd),
 }
 
@@ -67,6 +70,8 @@ impl From<pcap::Error> for Next<'_> {
 
 #[cfg(any(windows, test))]
 pub(crate) trait Frames {
+    fn link_type(&self) -> pcap::Linktype;
+
     fn next_frame(&mut self) -> Next<'_>;
 
     fn statistics(&mut self) -> Option<Statistics> {
@@ -76,6 +81,10 @@ pub(crate) trait Frames {
 
 #[cfg(any(windows, test))]
 impl<T: pcap::Activated> Frames for pcap::Capture<T> {
+    fn link_type(&self) -> pcap::Linktype {
+        self.get_datalink()
+    }
+
     fn next_frame(&mut self) -> Next<'_> {
         match self.next_packet() {
             Ok(packet) => time_of(packet.header).map_or(Next::Idle, |time| Next::Frame {
@@ -96,6 +105,37 @@ fn time_of(header: &pcap::PacketHeader) -> Option<SystemTime> {
         .checked_add(Duration::from_micros(microseconds))
 }
 
+#[cfg(any(windows, test))]
+pub(crate) struct Reporter<S: FnMut(CaptureEvent) -> bool> {
+    send: S,
+    end: Option<CaptureEnd>,
+}
+
+#[cfg(any(windows, test))]
+impl<S: FnMut(CaptureEvent) -> bool> Reporter<S> {
+    pub(crate) fn new(send: S) -> Self {
+        Self { send, end: None }
+    }
+
+    pub(crate) fn send(&mut self, event: CaptureEvent) -> bool {
+        (self.send)(event)
+    }
+
+    pub(crate) fn finish(mut self, end: CaptureEnd) {
+        self.end = Some(end);
+    }
+}
+
+#[cfg(any(windows, test))]
+impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
+    fn drop(&mut self) {
+        let end = self.end.take().unwrap_or_else(|| {
+            CaptureEnd::Failed("The capture stopped without saying why".to_owned())
+        });
+        (self.send)(CaptureEvent::Ended(end));
+    }
+}
+
 #[must_use]
 pub fn filter(network: AddressBlock) -> String {
     format!(
@@ -112,17 +152,28 @@ pub(crate) fn run(
     statistics_interval: Duration,
     send: &mut impl FnMut(CaptureEvent) -> bool,
 ) -> CaptureEnd {
+    let link_type = frames.link_type();
+    let Some(link) = Link::of(link_type) else {
+        return CaptureEnd::Failed(format!(
+            "Sniffer can't read this adapter's packets, whose link type is {}",
+            link_type.0
+        ));
+    };
     let mut last_statistics = Instant::now();
     loop {
         match frames.next_frame() {
             Next::Frame { time, bytes } => {
-                if let Some(datagram) = Datagram::read(bytes, network, time)
+                if let Some(datagram) = Datagram::read(bytes, link, network, time)
                     && !send(CaptureEvent::Datagram(datagram))
                 {
                     return CaptureEnd::Stopped;
                 }
             }
-            Next::Idle => {}
+            Next::Idle => {
+                if !send(CaptureEvent::Idle) {
+                    return CaptureEnd::Stopped;
+                }
+            }
             Next::Finished => return CaptureEnd::Finished,
             Next::Failed(reason) => return CaptureEnd::Failed(reason),
         }
@@ -153,7 +204,9 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
-    use super::{CaptureEnd, CaptureEvent, Frames, Next, Statistics, filter, filtered, run};
+    use super::{
+        CaptureEnd, CaptureEvent, Frames, Next, Reporter, Statistics, filter, filtered, run,
+    };
     use crate::block::AddressBlock;
     use crate::datagram::{Datagram, Direction};
     use crate::peers::{Peers, Traffic};
@@ -317,11 +370,16 @@ mod tests {
     }
 
     struct Script {
+        link_type: pcap::Linktype,
         frames: Vec<Next<'static>>,
         statistics: Option<Statistics>,
     }
 
     impl Frames for Script {
+        fn link_type(&self) -> pcap::Linktype {
+            self.link_type
+        }
+
         fn next_frame(&mut self) -> Next<'_> {
             if self.frames.is_empty() {
                 Next::Finished
@@ -342,6 +400,7 @@ mod tests {
             dropped: 0,
         };
         let mut script = Script {
+            link_type: pcap::Linktype::ETHERNET,
             frames: vec![Next::Idle, Next::Idle],
             statistics: Some(statistics),
         };
@@ -354,16 +413,37 @@ mod tests {
         assert_eq!(
             events,
             [
+                CaptureEvent::Idle,
                 CaptureEvent::Statistics(statistics),
+                CaptureEvent::Idle,
                 CaptureEvent::Statistics(statistics)
             ]
         );
     }
 
     #[test]
+    fn notices_nobody_listens_while_no_packet_or_statistics_arrive() {
+        let mut script = Script {
+            link_type: pcap::Linktype::ETHERNET,
+            frames: vec![Next::Idle, Next::Idle, Next::Idle],
+            statistics: None,
+        };
+        let mut sends = 0;
+        let end = run(&mut script, this_pc(), Duration::ZERO, &mut |_| {
+            sends += 1;
+            false
+        });
+        assert_eq!((end, sends), (CaptureEnd::Stopped, 1));
+    }
+
+    #[test]
     fn stops_when_nobody_listens_anymore() {
         let mut script = Script {
-            frames: vec![Next::Idle],
+            link_type: pcap::Linktype::ETHERNET,
+            frames: vec![Next::Frame {
+                time: SystemTime::UNIX_EPOCH,
+                bytes: &[],
+            }],
             statistics: Some(Statistics::default()),
         };
         assert_eq!(
@@ -432,6 +512,84 @@ mod tests {
             "ip and udp and not port 53 and not port 123 and \
              ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
              (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))"
+        );
+    }
+
+    #[test]
+    fn reads_the_packets_of_an_adapter_without_ethernet() {
+        let mut packet = Vec::new();
+        etherparse::PacketBuilder::ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+            .udp(50_000, 3478)
+            .write(&mut packet, &[0; 20])
+            .expect("the packet is built");
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535);
+        let mut script = Script {
+            link_type: pcap::Linktype(12),
+            frames: vec![Next::Frame {
+                time,
+                bytes: packet.leak(),
+            }],
+            statistics: None,
+        };
+        let (events, end) = replay(&mut script);
+        assert_eq!(end, CaptureEnd::Finished);
+        assert_eq!(
+            events,
+            [CaptureEvent::Datagram(Datagram {
+                remote: Ipv4Addr::new(74, 125, 250, 129),
+                direction: Direction::Sent,
+                bytes: 48,
+                time,
+            })]
+        );
+    }
+
+    #[test]
+    fn says_once_how_a_capture_ended() {
+        let mut events = Vec::new();
+        let mut reporter = Reporter::new(|event| {
+            events.push(event);
+            true
+        });
+        assert!(reporter.send(CaptureEvent::Idle));
+        reporter.finish(CaptureEnd::Finished);
+        assert_eq!(
+            events,
+            [
+                CaptureEvent::Idle,
+                CaptureEvent::Ended(CaptureEnd::Finished)
+            ]
+        );
+    }
+
+    #[test]
+    fn says_a_capture_failed_when_its_thread_dies_without_an_end() {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        let outcome = std::panic::catch_unwind(move || {
+            let _reporter = Reporter::new(move |event| sender.send(event).is_ok());
+            panic!("the capture thread dies");
+        });
+        assert!(outcome.is_err());
+        assert_eq!(
+            receiver.try_iter().collect::<Vec<_>>(),
+            [CaptureEvent::Ended(CaptureEnd::Failed(
+                "The capture stopped without saying why".to_owned()
+            ))]
+        );
+    }
+
+    #[test]
+    fn refuses_an_adapter_whose_packets_it_cannot_read() {
+        let mut script = Script {
+            link_type: pcap::Linktype::LINUX_SLL,
+            frames: vec![Next::Idle],
+            statistics: Some(Statistics::default()),
+        };
+        assert_eq!(
+            run(&mut script, this_pc(), Duration::ZERO, &mut |_| true),
+            CaptureEnd::Failed(
+                "Sniffer can't read this adapter's packets, whose link type is 113".to_owned()
+            )
         );
     }
 }
