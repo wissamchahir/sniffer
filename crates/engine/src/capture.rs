@@ -2,6 +2,8 @@
 mod windows;
 
 use std::fmt;
+#[cfg(any(windows, test))]
+use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 #[cfg(any(windows, test))]
 use std::time::{Instant, SystemTime};
@@ -36,6 +38,7 @@ pub enum CaptureFailure {
     Npcap(String),
     UnreadableLink(i32),
     Unopened(String),
+    Panicked(String),
     Vanished,
     EndedOnItsOwn,
 }
@@ -43,7 +46,9 @@ pub enum CaptureFailure {
 impl fmt::Display for CaptureFailure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Npcap(said) | Self::Unopened(said) => formatter.write_str(said),
+            Self::Npcap(said) | Self::Unopened(said) | Self::Panicked(said) => {
+                formatter.write_str(said)
+            }
             Self::UnreadableLink(link_type) => write!(
                 formatter,
                 "Sniffer can't read this adapter's packets, whose link type is {link_type}"
@@ -164,6 +169,16 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
     }
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
+    match panic::catch_unwind(AssertUnwindSafe(work)) {
+        Ok(end) => end,
+        Err(cause) => CaptureEnd::Failed(CaptureFailure::Panicked(crate::service::cause_of(
+            cause.as_ref(),
+        ))),
+    }
+}
+
 #[must_use]
 pub fn filter(network: AddressBlock) -> String {
     let left_out = LEFT_OUT_PORTS
@@ -240,7 +255,7 @@ mod tests {
 
     use super::{
         CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, Reporter, Statistics, filter,
-        filtered, run,
+        filtered, guarded, run,
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
@@ -784,6 +799,17 @@ mod tests {
     }
 
     #[test]
+    fn says_why_a_capture_thread_panicked() {
+        assert_eq!(
+            guarded(|| panic!("the capture thread gave up")),
+            CaptureEnd::Failed(CaptureFailure::Panicked(
+                "the capture thread gave up".to_owned()
+            ))
+        );
+        assert_eq!(guarded(|| CaptureEnd::Finished), CaptureEnd::Finished);
+    }
+
+    #[test]
     fn says_a_capture_failed_when_its_thread_dies_without_an_end() {
         let (sender, receiver) = std::sync::mpsc::channel();
         let outcome = std::panic::catch_unwind(move || {
@@ -818,6 +844,7 @@ mod tests {
             CaptureFailure::Npcap("libpcap error: read error".to_owned()),
             CaptureFailure::UnreadableLink(113),
             CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned()),
+            CaptureFailure::Panicked("the capture thread gave up".to_owned()),
             CaptureFailure::Vanished,
             CaptureFailure::EndedOnItsOwn,
         ]
@@ -828,6 +855,7 @@ mod tests {
                 "libpcap error: read error",
                 "Sniffer can't read this adapter's packets, whose link type is 113",
                 "Sniffer couldn't start the capture: no thread",
+                "the capture thread gave up",
                 "The capture stopped without saying why",
                 "The capture ended on its own",
             ]

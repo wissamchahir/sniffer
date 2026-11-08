@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod windows;
 
+use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -52,6 +53,15 @@ pub struct HttpsAddress(String);
 pub enum AddressError {
     NotHttps,
     CarriesAPublicAddress,
+}
+
+impl fmt::Display for AddressError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::NotHttps => "isn't an HTTPS address with a domain name",
+            Self::CarriesAPublicAddress => "carries a public address",
+        })
+    }
 }
 
 impl HttpsAddress {
@@ -863,6 +873,18 @@ mod tests {
                 "{text}"
             );
         }
+    }
+
+    #[test]
+    fn says_why_an_address_is_refused() {
+        assert_eq!(
+            AddressError::NotHttps.to_string(),
+            "isn't an HTTPS address with a domain name"
+        );
+        assert_eq!(
+            AddressError::CarriesAPublicAddress.to_string(),
+            "carries a public address"
+        );
     }
 
     #[test]

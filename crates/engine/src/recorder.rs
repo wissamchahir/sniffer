@@ -972,7 +972,10 @@ mod tests {
         let recording = with_output(&sniffer, Output::new(scratch(), Panicking));
         let error = recording.finish().expect_err("the recorder panicked");
         assert!(matches!(error, RecordingError::Stopped(_)));
-        assert_eq!(error.to_string(), "Sniffer's recorder service stopped.");
+        assert_eq!(
+            error.to_string(),
+            "Sniffer's recorder service stopped: the disk vanished"
+        );
     }
 
     #[test]

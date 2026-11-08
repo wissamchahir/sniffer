@@ -148,6 +148,9 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 |capturing| matches!(capturing.state(), CaptureState::Failed { .. }).then_some(()),
             );
         }
+        if let Some(stopped) = sniffer.died() {
+            return Err(Failure::Unable(stopped.to_string()));
+        }
         if !sniffer.capture.is_running() {
             return Err(Failure::Unable(STOPPED.to_owned()));
         }
@@ -783,8 +786,8 @@ pub(crate) mod tests {
             Err("the tests reach no registry".to_owned())
         }
 
-        fn shelf(&self) -> Option<sniffer_engine::cache::Shelf> {
-            None
+        fn shelf(&self) -> Result<Option<sniffer_engine::cache::Shelf>, String> {
+            Ok(None)
         }
     }
 
@@ -1128,7 +1131,10 @@ pub(crate) mod tests {
         });
         assert_eq!(
             (outcome.code, outcome.errors.as_str()),
-            (1, "Sniffer's capture service stopped.\n")
+            (
+                1,
+                "Sniffer's capturing service stopped: the capture can't open\n"
+            )
         );
     }
 

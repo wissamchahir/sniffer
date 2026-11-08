@@ -1,29 +1,45 @@
 use std::net::Ipv4Addr;
 
 use crate::block::AddressBlock;
-use crate::http::HttpsAddress;
+use crate::http::{AddressError, HttpsAddress};
 use crate::json::Json;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bootstrap {
     prefixes: Vec<(AddressBlock, HttpsAddress)>,
+    refusals: Vec<(AddressBlock, AddressError)>,
 }
 
 impl Bootstrap {
     #[must_use]
     pub fn read(file: &Json) -> Option<Self> {
         let mut prefixes = Vec::new();
+        let mut refusals = Vec::new();
         for service in file.member("services")?.items() {
             let [blocks, bases] = service.items() else {
                 continue;
             };
-            let Some(base) = bases
-                .items()
+            let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
+            let base = texts
                 .iter()
-                .filter_map(Json::text)
                 .filter_map(|text| HttpsAddress::parse(text).ok())
-                .find(|base| HttpsAddress::rdap(base, Ipv4Addr::UNSPECIFIED).is_some())
-            else {
+                .find(|base| HttpsAddress::rdap(base, Ipv4Addr::UNSPECIFIED).is_some());
+            let Some(base) = base else {
+                if let Some(refusal) = texts
+                    .iter()
+                    .find_map(|text| HttpsAddress::parse(text).err())
+                {
+                    for block in blocks
+                        .items()
+                        .iter()
+                        .filter_map(Json::text)
+                        .filter_map(|text| AddressBlock::try_from(text).ok())
+                    {
+                        if !refusals.iter().any(|(known, _)| *known == block) {
+                            refusals.push((block, refusal));
+                        }
+                    }
+                }
                 continue;
             };
             for block in blocks
@@ -37,7 +53,7 @@ impl Bootstrap {
                 }
             }
         }
-        (!prefixes.is_empty()).then_some(Self { prefixes })
+        (!prefixes.is_empty()).then_some(Self { prefixes, refusals })
     }
 
     #[must_use]
@@ -47,6 +63,15 @@ impl Bootstrap {
             .filter(|(block, _)| block.contains(address))
             .max_by_key(|(block, _)| block.prefix_length())
             .map(|(_, base)| base)
+    }
+
+    #[must_use]
+    pub fn refusal(&self, address: Ipv4Addr) -> Option<AddressError> {
+        self.refusals
+            .iter()
+            .filter(|(block, _)| block.contains(address))
+            .max_by_key(|(block, _)| block.prefix_length())
+            .map(|(_, refusal)| *refusal)
     }
 
     #[must_use]
@@ -60,7 +85,7 @@ pub(crate) mod tests {
     use std::net::Ipv4Addr;
 
     use super::Bootstrap;
-    use crate::http::HttpsAddress;
+    use crate::http::{AddressError, HttpsAddress};
     use crate::json::Json;
     use crate::json::tests::{object, text};
 
@@ -150,6 +175,42 @@ pub(crate) mod tests {
             base(bootstrap.as_ref(), [8, 8, 8, 8]),
             Some("https://rdap.arin.net/registry/")
         );
+        let unqueryable = Bootstrap::read(&file(&[
+            (&["9.0.0.0/8"], &["https://rdap.example.net/?source=iana"]),
+            (&["8.0.0.0/8"], &["https://rdap.arin.net/registry/"]),
+        ]));
+        assert_eq!(base(unqueryable.as_ref(), [9, 0, 0, 0]), None);
+        assert_eq!(
+            unqueryable
+                .as_ref()
+                .and_then(|bootstrap| bootstrap.refusal(Ipv4Addr::new(9, 0, 0, 0))),
+            None
+        );
+    }
+
+    #[test]
+    fn names_the_reason_a_base_of_a_block_no_other_base_covers_was_refused() {
+        let bootstrap = Bootstrap::read(&file(&[
+            (&["8.0.0.0/8"], &["https://rdap.example.net/8.8.8.8/"]),
+            (&["196.0.0.0/8"], &["http://rdap.afrinic.net/rdap/"]),
+            (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
+        ]));
+        let refusal = |address: [u8; 4]| {
+            bootstrap
+                .as_ref()
+                .and_then(|bootstrap| bootstrap.refusal(Ipv4Addr::from(address)))
+        };
+        assert_eq!(
+            refusal([8, 8, 8, 8]),
+            Some(AddressError::CarriesAPublicAddress)
+        );
+        assert_eq!(refusal([196, 216, 2, 1]), Some(AddressError::NotHttps));
+        assert_eq!(
+            base(bootstrap.as_ref(), [193, 0, 6, 139]),
+            Some("https://rdap.db.ripe.net/")
+        );
+        assert_eq!(refusal([193, 0, 6, 139]), None);
+        assert_eq!(refusal([1, 1, 1, 1]), None);
     }
 
     #[test]

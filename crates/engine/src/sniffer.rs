@@ -221,6 +221,21 @@ impl Sniffer {
         self.session.as_ref()
     }
 
+    #[must_use]
+    pub fn died(&self) -> Option<Stopped> {
+        [
+            self.capture.death(),
+            self.storage.death(),
+            self.lookups.death(),
+            self.lists.death(),
+            self.session.as_ref().and_then(Handle::death),
+        ]
+        .into_iter()
+        .flatten()
+        .min_by_key(|(order, _)| *order)
+        .map(|(_, stopped)| stopped)
+    }
+
     pub fn stop(mut self) -> Result<(), StopError> {
         let storage = self.storage.view();
         let mut outcomes = vec![self.capture.finish()];
@@ -231,7 +246,11 @@ impl Sniffer {
         outcomes.push(self.lists.finish());
         outcomes.push(self.storage.finish());
         let saved = storage.read(|stored| stored.final_save.clone());
-        stop_error(saved, outcomes.into_iter().find_map(Result::err))
+        let stopped = outcomes
+            .into_iter()
+            .filter_map(Result::err)
+            .min_by_key(|stopped| stopped.order);
+        stop_error(saved, stopped)
     }
 }
 
@@ -292,6 +311,34 @@ mod tests {
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+
+    struct PanickingPc(OnePc);
+
+    impl CaptureSystem for PanickingPc {
+        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            self.0.detect_npcap()
+        }
+
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+            self.0.list_adapters()
+        }
+
+        fn internet_address(&self) -> Option<IpAddr> {
+            self.0.internet_address()
+        }
+
+        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+            self.0.watch_addresses(changes)
+        }
+
+        fn open(
+            &self,
+            _adapter: &CaptureAdapter,
+            _events: Sink<CaptureEvent>,
+        ) -> Result<(), String> {
+            panic!("the capture service gave up");
+        }
+    }
 
     struct OnePc;
 
@@ -354,12 +401,17 @@ mod tests {
         let save = StopError::Save(crate::storage::Problem::Failed("disk I/O error".to_owned()));
         let service = StopError::Service(crate::service::Stopped {
             thread: "storage".to_owned(),
+            cause: "the disk gave up".to_owned(),
+            order: 0,
         });
         assert_eq!(
             save.to_string(),
             "Sniffer couldn't use its storage: disk I/O error"
         );
-        assert_eq!(service.to_string(), "Sniffer's storage service stopped.");
+        assert_eq!(
+            service.to_string(),
+            "Sniffer's storage service stopped: the disk gave up"
+        );
     }
 
     #[test]
@@ -395,6 +447,35 @@ mod tests {
     }
 
     #[test]
+    fn says_which_service_died_first_and_why() {
+        let mut pc = Pc::new("sniffer-died");
+        pc.can_exchange = false;
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(PanickingPc(OnePc)),
+                folders: Err(FolderError("no folders in this test".to_owned())),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(pc),
+            },
+            None,
+        )
+        .expect("the services start");
+        assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
+        assert!(sniffer.capture.send(Command::Start));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.died().is_some()
+        }));
+        let died = sniffer.died().expect("the capture service died");
+        assert_eq!(died.thread, "capturing");
+        assert_eq!(died.cause, "the capture service gave up");
+        let stopped = sniffer.stop().expect_err("a service died");
+        assert_eq!(
+            stopped.to_string(),
+            "Sniffer's capturing service stopped: the capture service gave up"
+        );
+    }
+
+    #[test]
     fn a_wiring_send_that_a_stopped_capture_refuses_names_it() {
         let changes = Changes::default();
         let capture = start(
@@ -411,7 +492,7 @@ mod tests {
             "the saved adapter choice was sent",
         );
         assert_eq!(wiring.check(), Ok(()));
-        assert!(capture.stop());
+        assert!(capture.stop().is_ok());
         wiring.join(
             &commands,
             Command::Choose(Choice::Automatic),

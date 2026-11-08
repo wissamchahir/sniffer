@@ -37,6 +37,12 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
             .read(|lookups| lookups.answers(address))
             .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
         let place = sniffer.lists.read(|lists| lists.place(address));
+        if let Some(problem) = sniffer
+            .lookups
+            .read(|lookups| lookups.problem().map(str::to_owned))
+        {
+            writeln!(output, "{problem}").map_err(|error| unwritable(&error))?;
+        }
         write!(output, "{}", render(address, &answers, place))
             .map_err(|error| unwritable(&error))?;
         (is_answered(&answers.registration) && is_answered(&answers.hostname))
@@ -174,19 +180,46 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::SystemTime;
 
+    use sniffer_engine::cache::Shelf;
+    use sniffer_engine::connectivity::Reach;
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::Lists;
     use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use sniffer_engine::lists::ip_types::{Answer, HostName, Registered};
-    use sniffer_engine::lookups::{Answers, Hostname, Lookup, Pending, Registration};
+    use sniffer_engine::lookups::{
+        Answers, Hostname, Lookup, LookupSystem, Pending, Question, Registration, Reply,
+    };
     use sniffer_engine::peers::Peers;
+    use sniffer_engine::service::Sink;
 
     use super::{lines, render};
     use crate::capture::tests::{Opening, Pc};
     use crate::command::tests::run_with;
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+
+    struct NoShelf;
+
+    impl LookupSystem for NoShelf {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.deliver(Reach::Internet);
+            Some(Box::new(()))
+        }
+
+        fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
+            reply.deliver(Reply::Failed("the fake asks nothing".to_owned()));
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the fake has no HTTP".to_owned())
+        }
+
+        fn shelf(&self) -> Result<Option<Shelf>, String> {
+            Err("Windows named no folder".to_owned())
+        }
+    }
 
     fn google() -> Registration {
         Registration {
@@ -406,6 +439,30 @@ mod tests {
         assert_eq!(
             sorted.hidden.first().map(|(_, rule)| rule.target.clone()),
             Some(Target::Organization("gogl".to_owned()))
+        );
+    }
+
+    #[test]
+    fn details_says_when_lookup_answers_cannot_be_kept() {
+        let outcome = run_with(&["details", "8.8.8.8"], || {
+            let mut parts = Pc::with(vec![], Opening::Panics).parts();
+            parts.lookups = Box::new(NoShelf);
+            parts
+        });
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome
+                .output
+                .contains("Sniffer couldn't keep lookup answers: Windows named no folder"),
+            "{}",
+            outcome.output
+        );
+        assert!(
+            outcome
+                .output
+                .contains("Hostname            Couldn't look up: the fake asks nothing"),
+            "{}",
+            outcome.output
         );
     }
 }

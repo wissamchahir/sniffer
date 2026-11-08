@@ -585,7 +585,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),
-            "Sniffer's capturing service stopped.\n"
+            "Sniffer's capturing service stopped: this PC's Npcap check fails\n"
         );
     }
 

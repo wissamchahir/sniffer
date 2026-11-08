@@ -171,15 +171,19 @@ impl LookupService {
                     })
             })?;
             let address = self.registrations.remove(position)?.address;
-            match bootstrap
+            let job = bootstrap
                 .base(address)
-                .and_then(|base| Job::registration(base, address))
-            {
-                Some(job) => return Some(job),
-                None => {
-                    self.fail_registration(address, "No registry lists this address".to_owned());
-                }
+                .and_then(|base| Job::registration(base, address));
+            if let Some(job) = job {
+                return Some(job);
             }
+            let reason = match bootstrap.refusal(address) {
+                Some(refusal) => {
+                    format!("The registry's base in IANA's bootstrap file {refusal}")
+                }
+                None => "No registry lists this address".to_owned(),
+            };
+            self.fail_registration(address, reason);
         }
     }
 
@@ -415,7 +419,16 @@ impl Service for LookupService {
     const THREAD: &str = "lookups";
 
     fn begin(&mut self, now: Moment) {
-        self.kept = self.system.shelf().map(Kept::new);
+        self.kept = match self.system.shelf() {
+            Ok(Some(held)) => Some(Kept::new(held)),
+            Ok(None) => None,
+            Err(reason) => {
+                let problem = format!("Sniffer couldn't keep lookup answers: {reason}");
+                self.lookups
+                    .update(|lookups| lookups.problem = Some(problem));
+                None
+            }
+        };
         self.courier = self
             .system
             .exchange()
@@ -522,6 +535,7 @@ pub(crate) mod tests {
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
         pub(crate) has_broken_http: bool,
         pub(crate) shelf_root: Option<PathBuf>,
+        pub(crate) shelf_problem: Option<String>,
     }
 
     struct Exchanging {
@@ -651,10 +665,17 @@ pub(crate) mod tests {
             }))
         }
 
-        fn shelf(&self) -> Option<Shelf> {
-            let root = self.shelf_root.as_ref()?;
+        fn shelf(&self) -> Result<Option<Shelf>, String> {
+            if let Some(problem) = &self.shelf_problem {
+                return Err(problem.clone());
+            }
+            let Some(root) = self.shelf_root.as_ref() else {
+                return Ok(None);
+            };
             let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-            Some(Shelf::open(&folders, &FileName::new("lookups")?))
+            let name = FileName::new("lookups")
+                .ok_or_else(|| "Sniffer's cache files have no names".to_owned())?;
+            Ok(Some(Shelf::open(&folders, &name)))
         }
     }
 
@@ -933,6 +954,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_when_iana_names_a_registry_base_sniffer_refuses() {
+        let fake = Fake::default();
+        fake.serve(
+            IANA,
+            200,
+            br#"{"services":[[["8.0.0.0/8"],["https:\/\/rdap.example.net\/8.8.8.8\/"]],[["193.0.0.0/8"],["https:\/\/rdap.db.ripe.net\/"]]]}"#,
+        );
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(settle(&running, GOOGLE, |answers| !matches!(
+            answers.registration,
+            Lookup::Pending(Pending::Queued)
+        )));
+        let answers = running
+            .handle
+            .read(|lookups| lookups.answers(GOOGLE))
+            .expect("an answer");
+        assert_eq!(
+            answers.registration,
+            Lookup::Failed(
+                "The registry's base in IANA's bootstrap file carries a public address".to_owned()
+            )
+        );
+        assert_eq!(fake.fetched(), [IANA]);
+    }
+
+    #[test]
     fn waits_out_a_refusal_and_reports_a_bootstrap_it_cannot_read() {
         let fake = Fake::default();
         bootstrap(&fake);
@@ -1055,6 +1104,27 @@ pub(crate) mod tests {
             );
             assert!(fake.fetched().contains(&dropped.to_owned()), "{dropped}");
         }
+    }
+
+    #[test]
+    fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
+        let fake = Fake {
+            shelf_problem: Some("Windows named no folder".to_owned()),
+            ..Fake::default()
+        };
+        let running = run(&fake);
+        assert!(until(&running.changes, Duration::from_secs(1), || {
+            running.handle.read(|lookups| {
+                lookups.problem()
+                    == Some("Sniffer couldn't keep lookup answers: Windows named no folder")
+            })
+        }));
+        fake.set_reach(Reach::Internet);
+        running.feed.deliver(datagram(GOOGLE));
+        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+            == Lookup::Pending(Pending::Retrying {
+                reason: "no such name in the fake".to_owned()
+            })));
     }
 
     #[test]

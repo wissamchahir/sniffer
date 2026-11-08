@@ -212,8 +212,8 @@ pub(crate) fn follow(
             }
             shown = Some(text);
         }
-        if !sniffer.capture.is_running() {
-            break Err(Failure::Unable(STOPPED.to_owned()));
+        if let Some(stopped) = sniffer.died() {
+            break Err(Failure::Unable(stopped.to_string()));
         }
         if matches!(
             frame.state,
@@ -982,7 +982,10 @@ pub(crate) mod tests {
     fn stops_when_the_capture_service_dies_while_capturing() {
         let outcome = watch(&[], || Pc::with(vec![wi_fi()], Opening::Panics));
         assert_eq!(outcome.code, 1);
-        assert_eq!(outcome.errors, "Sniffer's capture service stopped.\n");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer's capturing service stopped: the capture can't open\n"
+        );
     }
 
     #[test]
@@ -1001,7 +1004,9 @@ pub(crate) mod tests {
         drop(release);
         assert_eq!(
             settle_within(&sniffer, &is_never_interrupted, STARTUP_PATIENCE, |_| true).err(),
-            Some(Failure::Unable(STOPPED.to_owned()))
+            Some(Failure::Unable(
+                "Sniffer's capturing service stopped: this PC's Npcap check fails".to_owned()
+            ))
         );
     }
 

@@ -33,7 +33,7 @@ pub trait LookupSystem: Send + 'static {
 
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
 
-    fn shelf(&self) -> Option<Shelf>;
+    fn shelf(&self) -> Result<Option<Shelf>, String>;
 }
 
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
@@ -54,8 +54,8 @@ impl LookupSystem for Unplugged {
         Ok(Box::new(Self))
     }
 
-    fn shelf(&self) -> Option<Shelf> {
-        None
+    fn shelf(&self) -> Result<Option<Shelf>, String> {
+        Ok(None)
     }
 }
 
@@ -123,6 +123,7 @@ pub(crate) struct KeptAnswers {
 pub struct Lookups {
     found: HashMap<Ipv4Addr, StoredAnswers>,
     link: Link,
+    problem: Option<String>,
 }
 
 impl Lookups {
@@ -133,6 +134,11 @@ impl Lookups {
             registration: self.shown(&found.registration),
             hostname: self.shown(&found.hostname),
         })
+    }
+
+    #[must_use]
+    pub fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
     }
 
     fn shown<T: Clone>(&self, stored: &Stored<T>) -> Lookup<T> {
@@ -365,6 +371,7 @@ mod tests {
                 ),
             ]),
             link: Link::Up,
+            problem: None,
         }
         .answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
     }
@@ -616,6 +623,6 @@ mod tests {
                 .err()
         });
         assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));
-        assert!(Unplugged.shelf().is_none());
+        assert!(matches!(Unplugged.shelf(), Ok(None)));
     }
 }

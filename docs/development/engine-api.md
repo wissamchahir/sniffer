@@ -39,15 +39,16 @@ if let Err(why) = sniffer.stop() {
 
 `Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
 Each service handles every command and event already queued in it, runs `end`, and is joined.
-`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
+`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its cause.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
-`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread })` when the thread had panicked.
-`Handle::stop` stops at once without draining, waits for its thread, and returns `false` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread, cause })` when the thread had panicked.
+`Handle::stop` stops at once without draining, waits for its thread, and returns the same `Err` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+`View::died()` gives the cause alone, and `Handle::died` or `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
 
 ## Waiting for changes
 

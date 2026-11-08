@@ -326,17 +326,23 @@ fn seconds(found: Option<u32>) -> Duration {
 
 fn hostname_text(name: &str) -> Option<String> {
     let name = name.strip_suffix('.').unwrap_or(name);
-    let is_hostname = name.len() <= LONGEST_NAME
-        && name.split('.').all(|label| {
-            let bytes = label.as_bytes();
-            (1..=LONGEST_LABEL).contains(&label.len())
-                && bytes
-                    .iter()
-                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_')
-                && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
-                && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
-        });
+    let is_hostname = name.len() <= LONGEST_NAME && name.split('.').all(is_label);
     is_hostname.then(|| name.to_ascii_lowercase())
+}
+
+fn is_label(label: &str) -> bool {
+    (1..=LONGEST_LABEL).contains(&label.len())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+        && label
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
+        && label
+            .bytes()
+            .next_back()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]
@@ -516,9 +522,16 @@ mod tests {
             "\u{1b}[2J.example",
             "a..example",
             "-",
+            "_",
             "-example",
             "a-.example",
+            "a_.example",
+            "-a.example",
+            "_a.example",
             "example.-com",
+            "a.-b.example",
+            "a._b.example",
+            "a-.b.example.",
             "_example",
             "a._example",
             "example_.com",
