@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 
-use crate::capturing::PEER_LIMIT;
 use crate::datagram::{Datagram, Direction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,14 +16,14 @@ pub struct Devices {
 }
 
 impl Devices {
-    pub fn record(&mut self, datagram: Datagram) {
+    pub fn record(&mut self, datagram: Datagram, limit: usize) {
         if datagram.direction != Direction::Sent {
             return;
         }
         let Some(hardware) = datagram.hardware else {
             return;
         };
-        if self.arrival_order.len() >= PEER_LIMIT {
+        if self.arrival_order.len() >= limit {
             return;
         }
         if self.by_hardware.contains_key(&hardware) {
@@ -63,8 +62,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Device, Devices};
-    use crate::capturing::PEER_LIMIT;
     use crate::datagram::{Datagram, Direction, Ports};
+    use crate::peers::PEER_LIMIT;
     use crate::recording::{self, Entry};
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
@@ -101,36 +100,31 @@ mod tests {
     fn keeps_each_device_that_sends_once_in_the_order_it_first_appears() {
         let mut devices = Devices::default();
         assert!(devices.is_empty());
-        devices.record(datagram(
-            [74, 125, 250, 129],
-            CONSOLE,
-            Some(SONY),
-            Direction::Sent,
-        ));
-        devices.record(datagram(
-            [74, 125, 250, 130],
-            PHONE,
-            Some(RANDOM),
-            Direction::Sent,
-        ));
-        devices.record(datagram(
-            [74, 125, 250, 131],
-            CONSOLE,
-            Some(SONY),
-            Direction::Sent,
-        ));
-        devices.record(datagram(
-            [74, 125, 250, 129],
-            CONSOLE,
-            Some(ROUTER),
-            Direction::Received,
-        ));
-        devices.record(datagram(
-            [74, 125, 250, 129],
-            CONSOLE,
-            None,
-            Direction::Sent,
-        ));
+        devices.record(
+            datagram([74, 125, 250, 129], CONSOLE, Some(SONY), Direction::Sent),
+            PEER_LIMIT,
+        );
+        devices.record(
+            datagram([74, 125, 250, 130], PHONE, Some(RANDOM), Direction::Sent),
+            PEER_LIMIT,
+        );
+        devices.record(
+            datagram([74, 125, 250, 131], CONSOLE, Some(SONY), Direction::Sent),
+            PEER_LIMIT,
+        );
+        devices.record(
+            datagram(
+                [74, 125, 250, 129],
+                CONSOLE,
+                Some(ROUTER),
+                Direction::Received,
+            ),
+            PEER_LIMIT,
+        );
+        devices.record(
+            datagram([74, 125, 250, 129], CONSOLE, None, Direction::Sent),
+            PEER_LIMIT,
+        );
         assert_eq!(
             devices.iter().copied().collect::<Vec<_>>(),
             [
@@ -158,7 +152,7 @@ mod tests {
         let mut devices = Devices::default();
         for entry in recording::entries(recording.as_bytes()) {
             if let Ok(Entry::Datagram(datagram)) = entry {
-                devices.record(datagram);
+                devices.record(datagram, PEER_LIMIT);
             }
         }
         assert_eq!(
@@ -189,12 +183,15 @@ mod tests {
                 u8::try_from((host >> 8) & 0xff).expect("a byte"),
                 u8::try_from(host & 0xff).expect("a byte"),
             ];
-            devices.record(datagram(
-                [74, 125, 250, 129],
-                CONSOLE,
-                Some(hardware),
-                Direction::Sent,
-            ));
+            devices.record(
+                datagram(
+                    [74, 125, 250, 129],
+                    CONSOLE,
+                    Some(hardware),
+                    Direction::Sent,
+                ),
+                PEER_LIMIT,
+            );
         }
         assert_eq!(devices.count(), PEER_LIMIT);
     }

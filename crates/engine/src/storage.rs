@@ -1102,7 +1102,7 @@ mod tests {
     #[test]
     fn stop_saves_every_packet_the_capture_already_fed() {
         let scratch = Scratch::new("service-stop");
-        let count = u32::try_from(crate::capturing::PEER_LIMIT).expect("the limit fits");
+        let count = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
         let datagrams = (0..count)
             .map(|index| crate::datagram::Datagram {
                 ports: crate::datagram::Ports {
@@ -1133,7 +1133,7 @@ mod tests {
             &watching.changes,
             Duration::from_secs(60),
             || watching.capture.read(|capturing| capturing.peers().count())
-                == crate::capturing::PEER_LIMIT
+                == crate::peers::PEER_LIMIT
         ));
         let releasing = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(2));
@@ -1146,7 +1146,7 @@ mod tests {
             Command::History(Query::Everyone, reply)
         })
         .expect("history answers");
-        assert_eq!(everyone.len(), crate::capturing::PEER_LIMIT);
+        assert_eq!(everyone.len(), crate::peers::PEER_LIMIT);
     }
 
     #[test]

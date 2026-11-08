@@ -10,11 +10,12 @@ mod windows;
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
+use std::fmt;
 use std::net::Ipv4Addr;
 
 use crate::cache::Shelf;
 use crate::connectivity::{Link, Reach};
-use crate::http::{Exchange, Incoming, Outgoing};
+use crate::http::{AddressError, Ceiling, Exchange, FetchError, Incoming, Outgoing};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
 use crate::special;
@@ -40,6 +41,85 @@ pub trait LookupSystem: Send + 'static {
 }
 
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LookupFailure {
+    NoRegistry,
+    BootstrapRefused(AddressError),
+    BootstrapUnreadable,
+    AnswerUnreadable,
+    HttpUnavailable(String),
+    Hostname(String),
+    Unreachable(String),
+    RedirectRefused,
+    LeftHttps,
+    Status(u16),
+    TooLarge(Ceiling),
+    Interrupted(String),
+    TimedOut,
+    Stopped,
+    Lost,
+    Unsaved(String),
+}
+
+impl fmt::Display for LookupFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoRegistry => formatter.write_str("No registry lists this address"),
+            Self::BootstrapRefused(refusal) => write!(
+                formatter,
+                "The registry's base in IANA's bootstrap file {refusal}"
+            ),
+            Self::BootstrapUnreadable => {
+                formatter.write_str("Sniffer couldn't read IANA's RDAP bootstrap file")
+            }
+            Self::AnswerUnreadable => formatter.write_str("The registry's answer couldn't be read"),
+            Self::HttpUnavailable(reason) => write!(
+                formatter,
+                "Sniffer couldn't open Windows' HTTP stack: {reason}"
+            ),
+            Self::Hostname(reason) => formatter.write_str(reason),
+            Self::Unreachable(reason) => {
+                write!(formatter, "Couldn't reach the registry: {reason}")
+            }
+            Self::RedirectRefused | Self::LeftHttps => {
+                formatter.write_str("The registry sent Sniffer away from HTTPS")
+            }
+            Self::Status(code) => write!(formatter, "The registry answered {code}"),
+            Self::TooLarge(ceiling) => write!(
+                formatter,
+                "The registry's answer passed its ceiling of {} bytes",
+                ceiling.0
+            ),
+            Self::Interrupted(reason) => {
+                write!(formatter, "The registry's answer didn't finish: {reason}")
+            }
+            Self::TimedOut => formatter.write_str("The registry didn't answer in time"),
+            Self::Stopped => formatter.write_str("Sniffer stopped the request"),
+            Self::Lost => formatter.write_str("The lookup thread stopped before it answered"),
+            Self::Unsaved(reason) => {
+                write!(formatter, "Sniffer couldn't save the answer: {reason}")
+            }
+        }
+    }
+}
+
+impl From<FetchError> for LookupFailure {
+    fn from(error: FetchError) -> Self {
+        match error {
+            FetchError::Unreachable(reason) => Self::Unreachable(reason),
+            FetchError::RefusedRedirect => Self::RedirectRefused,
+            FetchError::LeftHttps(_) => Self::LeftHttps,
+            FetchError::Status { code, .. } => Self::Status(code),
+            FetchError::TooLarge(ceiling) => Self::TooLarge(ceiling),
+            FetchError::Interrupted(reason) => Self::Interrupted(reason),
+            FetchError::TimedOut => Self::TimedOut,
+            FetchError::Stopped => Self::Stopped,
+            FetchError::Lost => Self::Lost,
+            FetchError::Unsaved(reason) => Self::Unsaved(reason),
+        }
+    }
+}
 
 pub struct Unplugged;
 
@@ -72,7 +152,7 @@ impl Exchange for Unplugged {
 pub enum Pending {
     Queued,
     InFlight,
-    Retrying { reason: String },
+    Retrying { reason: LookupFailure },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +164,7 @@ pub(crate) enum Settled<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Stored<T> {
     Pending(Pending),
-    Failed(String),
+    Failed(LookupFailure),
     Settled(Settled<T>),
 }
 
@@ -92,7 +172,7 @@ enum Stored<T> {
 pub enum Lookup<T> {
     Pending(Pending),
     Offline,
-    Failed(String),
+    Failed(LookupFailure),
     Nothing,
     Found(T),
 }
@@ -173,11 +253,16 @@ impl Lookups {
     pub(crate) fn admission(&self, address: Ipv4Addr) -> Admission {
         if !special::is_public(address) {
             Admission::NotPublic
-        } else if self.found.contains_key(&address) {
+        } else if self.is_known(address) {
             Admission::AlreadyKnown
         } else {
             Admission::Open
         }
+    }
+
+    #[must_use]
+    pub(crate) fn is_known(&self, address: Ipv4Addr) -> bool {
+        self.found.contains_key(&address)
     }
 
     #[must_use]
@@ -223,7 +308,7 @@ impl Lookups {
         }
     }
 
-    pub(crate) fn fail_registration(&mut self, address: Ipv4Addr, reason: String) {
+    pub(crate) fn fail_registration(&mut self, address: Ipv4Addr, reason: LookupFailure) {
         if let Some(answers) = self.found.get_mut(&address) {
             answers.registration = Stored::Failed(reason);
         }
@@ -367,11 +452,12 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Answered, Answers, Hostname, KeptAnswers, Lookup, LookupSystem, Lookups, Pending, Question,
-        Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED, Unplugged, ranges::Ranges,
+        Answered, Answers, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem, Lookups,
+        Pending, Question, Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED,
+        Unplugged, ranges::Ranges,
     };
     use crate::connectivity::{Link, Reach};
-    use crate::http::{HttpsAddress, Outgoing};
+    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use crate::lists::ip_types::{
@@ -385,6 +471,91 @@ mod tests {
     const UNASKED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 163);
     const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
     const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
+
+    #[test]
+    fn keeps_a_registry_status_as_its_own_kind() {
+        let refusal = LookupFailure::from(FetchError::Status {
+            code: 429,
+            wait: None,
+        });
+        assert_eq!(refusal, LookupFailure::Status(429));
+        assert_eq!(refusal.to_string(), "The registry answered 429");
+    }
+
+    #[test]
+    fn says_each_lookup_failure_in_a_sentence() {
+        let failures = [
+            (LookupFailure::NoRegistry, "No registry lists this address"),
+            (
+                LookupFailure::BootstrapRefused(AddressError::NotHttps),
+                "The registry's base in IANA's bootstrap file isn't an HTTPS address with a domain name",
+            ),
+            (
+                LookupFailure::BootstrapUnreadable,
+                "Sniffer couldn't read IANA's RDAP bootstrap file",
+            ),
+            (
+                LookupFailure::AnswerUnreadable,
+                "The registry's answer couldn't be read",
+            ),
+            (
+                LookupFailure::HttpUnavailable("WinHTTP is missing".to_owned()),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
+            ),
+            (
+                LookupFailure::Hostname("no such name in the fake".to_owned()),
+                "no such name in the fake",
+            ),
+            (
+                LookupFailure::Unreachable("timed out".to_owned()),
+                "Couldn't reach the registry: timed out",
+            ),
+            (
+                LookupFailure::from(FetchError::RefusedRedirect),
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (
+                LookupFailure::from(FetchError::LeftHttps("https://example.net/".to_owned())),
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (
+                LookupFailure::from(FetchError::Status {
+                    code: 503,
+                    wait: None,
+                }),
+                "The registry answered 503",
+            ),
+            (
+                LookupFailure::from(FetchError::TooLarge(Ceiling(73_904))),
+                "The registry's answer passed its ceiling of 73904 bytes",
+            ),
+            (
+                LookupFailure::from(FetchError::Interrupted(
+                    "the server promised 10 bytes and sent 3".to_owned(),
+                )),
+                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
+            ),
+            (
+                LookupFailure::from(FetchError::TimedOut),
+                "The registry didn't answer in time",
+            ),
+            (
+                LookupFailure::from(FetchError::Stopped),
+                "Sniffer stopped the request",
+            ),
+            (
+                LookupFailure::from(FetchError::Lost),
+                "The lookup thread stopped before it answered",
+            ),
+            (
+                LookupFailure::from(FetchError::Unsaved("the disk is full".to_owned())),
+                "Sniffer couldn't save the answer: the disk is full",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(failure.to_string(), sentence);
+        }
+    }
 
     fn heard() -> Answered {
         let answers = |registration, hostname| StoredAnswers {
@@ -424,14 +595,14 @@ mod tests {
                     answers(
                         Stored::Settled(Settled::Nothing),
                         Stored::Pending(Pending::Retrying {
-                            reason: "timed out".to_owned(),
+                            reason: LookupFailure::Hostname("timed out".to_owned()),
                         }),
                     ),
                 ),
                 (
                     REJECTED,
                     answers(
-                        Stored::Failed("No registry lists this address".to_owned()),
+                        Stored::Failed(LookupFailure::NoRegistry),
                         Stored::Settled(Settled::Nothing),
                     ),
                 ),
@@ -501,7 +672,7 @@ mod tests {
     fn answers_a_final_failure_as_nothing_and_lets_the_type_settle() {
         let mut lookups = Lookups::default();
         lookups.admit(REJECTED, KeptAnswers::default());
-        lookups.fail_registration(REJECTED, "No registry lists this address".to_owned());
+        lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
         lookups.settle_hostname(REJECTED, Settled::Nothing);
         let answered = lookups.answered([REJECTED]);
         assert_eq!(answered.registered(REJECTED), Answer::Nothing);
@@ -611,7 +782,7 @@ mod tests {
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::InFlight))
         );
-        let reason = "timed out".to_owned();
+        let reason = LookupFailure::Hostname("timed out".to_owned());
         lookups.work_hostname(
             address,
             Pending::Retrying {

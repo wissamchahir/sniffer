@@ -1,8 +1,37 @@
-use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use crate::datagram::{Datagram, Direction};
+use crate::devices::Devices;
+
+pub const PEER_LIMIT: usize = 20_000;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PacketsBeforeConsoleSent {
+    packets: u64,
+    addresses: HashSet<Ipv4Addr>,
+}
+
+impl PacketsBeforeConsoleSent {
+    fn record(&mut self, address: Ipv4Addr) {
+        self.packets = self.packets.saturating_add(1);
+        if self.addresses.len() < PEER_LIMIT {
+            self.addresses.insert(address);
+        }
+    }
+
+    #[must_use]
+    pub fn packets(&self) -> u64 {
+        self.packets
+    }
+
+    #[must_use]
+    pub fn addresses(&self) -> usize {
+        self.addresses.len()
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Traffic {
@@ -25,6 +54,27 @@ pub struct Peer {
     pub last_packet: SystemTime,
 }
 
+impl Peer {
+    fn starting(datagram: Datagram) -> Self {
+        let mut peer = Self {
+            address: datagram.remote,
+            sent: Traffic::default(),
+            received: Traffic::default(),
+            last_packet: datagram.time,
+        };
+        peer.add(datagram);
+        peer
+    }
+
+    fn add(&mut self, datagram: Datagram) {
+        match datagram.direction {
+            Direction::Sent => self.sent.add(datagram.bytes),
+            Direction::Received => self.received.add(datagram.bytes),
+        }
+        self.last_packet = self.last_packet.max(datagram.time);
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peers {
     by_address: HashMap<Ipv4Addr, Peer>,
@@ -32,21 +82,24 @@ pub struct Peers {
 }
 
 impl Peers {
-    pub fn record(&mut self, datagram: Datagram) {
-        let peer = self.by_address.entry(datagram.remote).or_insert_with(|| {
-            self.arrival_order.push(datagram.remote);
-            Peer {
-                address: datagram.remote,
-                sent: Traffic::default(),
-                received: Traffic::default(),
-                last_packet: datagram.time,
+    pub fn record(&mut self, datagram: Datagram, limit: usize) -> Admission {
+        match self.by_address.entry(datagram.remote) {
+            Entry::Occupied(mut entry) => {
+                entry.get_mut().add(datagram);
+                Admission::Kept { is_new: false }
             }
-        });
-        match datagram.direction {
-            Direction::Sent => peer.sent.add(datagram.bytes),
-            Direction::Received => peer.received.add(datagram.bytes),
+            Entry::Vacant(entry) => {
+                if datagram.direction == Direction::Received {
+                    return Admission::Unanswered;
+                }
+                if self.arrival_order.len() >= limit {
+                    return Admission::LeftOut;
+                }
+                self.arrival_order.push(datagram.remote);
+                entry.insert(Peer::starting(datagram));
+                Admission::Kept { is_new: true }
+            }
         }
-        peer.last_packet = peer.last_packet.max(datagram.time);
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Peer> {
@@ -71,12 +124,83 @@ impl Peers {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Kept { is_new: bool },
+    Unanswered,
+    LeftOut,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Roster {
+    peers: Peers,
+    devices: Devices,
+    packets_before_console_sent: PacketsBeforeConsoleSent,
+    left_out: u64,
+    limit: usize,
+}
+
+impl Default for Roster {
+    fn default() -> Self {
+        Self {
+            peers: Peers::default(),
+            devices: Devices::default(),
+            packets_before_console_sent: PacketsBeforeConsoleSent::default(),
+            left_out: 0,
+            limit: PEER_LIMIT,
+        }
+    }
+}
+
+impl Roster {
+    pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {
+        match self.peers.record(datagram, self.limit) {
+            Admission::Kept { is_new } => {
+                self.devices.record(datagram, self.limit);
+                Admission::Kept { is_new }
+            }
+            Admission::Unanswered => {
+                self.packets_before_console_sent.record(datagram.remote);
+                Admission::Unanswered
+            }
+            Admission::LeftOut => {
+                self.left_out = self.left_out.saturating_add(1);
+                Admission::LeftOut
+            }
+        }
+    }
+
+    pub(crate) fn peers(&self) -> &Peers {
+        &self.peers
+    }
+
+    pub(crate) fn devices(&self) -> &Devices {
+        &self.devices
+    }
+
+    pub(crate) fn packets_before_console_sent(&self) -> &PacketsBeforeConsoleSent {
+        &self.packets_before_console_sent
+    }
+
+    pub(crate) fn left_out(&self) -> u64 {
+        self.left_out
+    }
+
+    #[cfg(test)]
+    fn holding(limit: usize) -> Self {
+        Self {
+            limit,
+            ..Self::default()
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
-    use super::{Peer, Peers, Traffic};
+    use super::{Admission, Peer, Roster, Traffic};
     use crate::datagram::{Datagram, Direction, Ports};
 
     fn at(seconds: u64) -> SystemTime {
@@ -98,14 +222,35 @@ mod tests {
         }
     }
 
+    fn from_device(
+        remote: [u8; 4],
+        hardware: [u8; 6],
+        direction: Direction,
+        seconds: u64,
+    ) -> Datagram {
+        Datagram {
+            hardware: Some(hardware),
+            ..datagram(remote, direction, 48, seconds)
+        }
+    }
+
     #[test]
     fn counts_packets_and_bytes_each_way_per_address() {
-        let mut peers = Peers::default();
-        peers.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 10));
-        peers.record(datagram([74, 125, 250, 129], Direction::Received, 60, 11));
-        peers.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 12));
+        let mut roster = Roster::default();
         assert_eq!(
-            peers.iter().copied().collect::<Vec<_>>(),
+            roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 10)),
+            Admission::Kept { is_new: true }
+        );
+        assert_eq!(
+            roster.record(datagram([74, 125, 250, 129], Direction::Received, 60, 11)),
+            Admission::Kept { is_new: false }
+        );
+        assert_eq!(
+            roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 12)),
+            Admission::Kept { is_new: false }
+        );
+        assert_eq!(
+            roster.peers().iter().copied().collect::<Vec<_>>(),
             [Peer {
                 address: Ipv4Addr::new(74, 125, 250, 129),
                 sent: Traffic {
@@ -123,37 +268,101 @@ mod tests {
 
     #[test]
     fn lists_peers_in_the_order_they_first_appeared() {
-        let mut peers = Peers::default();
-        assert!(peers.is_empty());
+        let mut roster = Roster::default();
+        assert!(roster.peers().is_empty());
         for remote in [
             [162, 159, 207, 0],
             [74, 125, 250, 129],
             [162, 159, 207, 0],
             [1, 1, 1, 1],
         ] {
-            peers.record(datagram(remote, Direction::Sent, 48, 1));
+            roster.record(datagram(remote, Direction::Sent, 48, 1));
         }
-        let addresses: Vec<String> = peers.iter().map(|peer| peer.address.to_string()).collect();
+        let addresses: Vec<String> = roster
+            .peers()
+            .iter()
+            .map(|peer| peer.address.to_string())
+            .collect();
         assert_eq!(addresses, ["162.159.207.0", "74.125.250.129", "1.1.1.1"]);
-        assert_eq!(peers.count(), 3);
-        assert!(!peers.is_empty());
+        assert_eq!(roster.peers().count(), 3);
+        assert!(!roster.peers().is_empty());
         assert_eq!(
-            peers
+            roster
+                .peers()
                 .get(Ipv4Addr::new(74, 125, 250, 129))
                 .map(|peer| peer.sent.packets),
             Some(1)
         );
-        assert_eq!(peers.get(Ipv4Addr::new(8, 8, 8, 8)), None);
+        assert_eq!(roster.peers().get(Ipv4Addr::new(8, 8, 8, 8)), None);
     }
 
     #[test]
     fn keeps_the_latest_packet_time_when_packets_arrive_out_of_order() {
-        let mut peers = Peers::default();
-        peers.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 20));
-        peers.record(datagram([1, 1, 1, 1], Direction::Received, 32, 19));
+        let mut roster = Roster::default();
+        roster.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 20));
+        roster.record(datagram([1, 1, 1, 1], Direction::Received, 32, 19));
         assert_eq!(
-            peers.iter().next().map(|peer| peer.last_packet),
+            roster.peers().iter().next().map(|peer| peer.last_packet),
             Some(at(20))
         );
+    }
+
+    #[test]
+    fn counts_a_packet_from_an_address_the_console_never_answered() {
+        let mut roster = Roster::default();
+        assert_eq!(
+            roster.record(datagram([203, 0, 113, 9], Direction::Received, 48, 1)),
+            Admission::Unanswered
+        );
+        assert!(roster.peers().is_empty());
+        let before = roster.packets_before_console_sent();
+        assert_eq!((before.packets(), before.addresses()), (1, 1));
+        assert_eq!(roster.left_out(), 0);
+    }
+
+    #[test]
+    fn leaves_out_a_new_peer_past_the_limit_and_keeps_a_known_one() {
+        let mut roster = Roster::holding(2);
+        assert_eq!(
+            roster.record(datagram([1, 1, 1, 1], Direction::Sent, 48, 1)),
+            Admission::Kept { is_new: true }
+        );
+        assert_eq!(
+            roster.record(datagram([8, 8, 8, 8], Direction::Sent, 48, 1)),
+            Admission::Kept { is_new: true }
+        );
+        assert_eq!(
+            roster.record(datagram([9, 9, 9, 9], Direction::Sent, 48, 1)),
+            Admission::LeftOut
+        );
+        assert_eq!(roster.peers().count(), 2);
+        assert_eq!(roster.left_out(), 1);
+        assert_eq!(
+            roster.record(datagram([1, 1, 1, 1], Direction::Received, 48, 2)),
+            Admission::Kept { is_new: false }
+        );
+        assert_eq!(
+            roster
+                .peers()
+                .get(Ipv4Addr::new(1, 1, 1, 1))
+                .map(|peer| peer.received.packets),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn bounds_the_devices_by_the_same_limit() {
+        let mut roster = Roster::holding(1);
+        let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+        let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+        assert_eq!(
+            roster.record(from_device([74, 125, 250, 129], sony, Direction::Sent, 1)),
+            Admission::Kept { is_new: true }
+        );
+        assert_eq!(
+            roster.record(from_device([74, 125, 250, 129], random, Direction::Sent, 2)),
+            Admission::Kept { is_new: false }
+        );
+        assert_eq!(roster.devices().count(), 1);
     }
 }

@@ -193,7 +193,7 @@ pub(super) mod tests {
 
     impl Shape {
         fn rewrite(self, frame: &mut [u8], count: u32) {
-            let limit = u32::try_from(crate::capturing::PEER_LIMIT).expect("the limit fits");
+            let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
             let (host, is_sent) = match self {
                 Self::Strangers => (count, false),
                 Self::NewPeers => (count, true),

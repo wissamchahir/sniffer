@@ -171,36 +171,13 @@ fn until_midnight(wall: SystemTime) -> Duration {
     Duration::from_secs((SECONDS_PER_DAY - seconds % SECONDS_PER_DAY) % SECONDS_PER_DAY)
 }
 
-pub(crate) fn describe(error: &FetchError) -> String {
-    match error {
-        FetchError::Unreachable(reason) => format!("Couldn't reach the registry: {reason}"),
-        FetchError::RefusedRedirect | FetchError::LeftHttps(_) => {
-            "The registry sent Sniffer away from HTTPS".to_owned()
-        }
-        FetchError::Status { code, .. } => format!("The registry answered {code}"),
-        FetchError::TooLarge(ceiling) => {
-            format!(
-                "The registry's answer passed its ceiling of {} bytes",
-                ceiling.0
-            )
-        }
-        FetchError::Interrupted(reason) => {
-            format!("The registry's answer didn't finish: {reason}")
-        }
-        FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
-        FetchError::Stopped => "Sniffer stopped the request".to_owned(),
-        FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
-        FetchError::Unsaved(reason) => format!("Sniffer couldn't save the answer: {reason}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
-    use super::{Job, base, describe, pause_after_refusal, rdap, spacing};
-    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress};
+    use super::{Job, base, pause_after_refusal, rdap, spacing};
+    use crate::http::{AddressError, Ceiling, HttpsAddress};
     use crate::service::Moment;
 
     fn address(text: &str) -> HttpsAddress {
@@ -294,51 +271,5 @@ mod tests {
         assert_eq!(pause(10 * 86_400), Duration::ZERO);
         assert_eq!(pause(10 * 86_400 + 86_399), Duration::from_secs(1));
         assert_eq!(pause(10 * 86_400 + 86_000), Duration::from_secs(400));
-    }
-
-    #[test]
-    fn describes_each_failure_in_words() {
-        let failures = [
-            (
-                FetchError::Unreachable("timed out".to_owned()),
-                "Couldn't reach the registry: timed out",
-            ),
-            (
-                FetchError::RefusedRedirect,
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                FetchError::LeftHttps("https://example.net/".to_owned()),
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                FetchError::Status {
-                    code: 503,
-                    wait: None,
-                },
-                "The registry answered 503",
-            ),
-            (
-                FetchError::TooLarge(Ceiling(73_904)),
-                "The registry's answer passed its ceiling of 73904 bytes",
-            ),
-            (
-                FetchError::Interrupted("the server promised 10 bytes and sent 3".to_owned()),
-                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
-            ),
-            (FetchError::TimedOut, "The registry didn't answer in time"),
-            (FetchError::Stopped, "Sniffer stopped the request"),
-            (
-                FetchError::Lost,
-                "The lookup thread stopped before it answered",
-            ),
-            (
-                FetchError::Unsaved("the disk is full".to_owned()),
-                "Sniffer couldn't save the answer: the disk is full",
-            ),
-        ];
-        for (error, sentence) in failures {
-            assert_eq!(describe(&error), sentence, "{error:?}");
-        }
     }
 }

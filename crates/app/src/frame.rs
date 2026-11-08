@@ -1,8 +1,9 @@
 use std::iter;
 
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
+use sniffer_engine::capturing::{CaptureState, Capturing, Source};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::peers::PEER_LIMIT;
 
 use crate::table;
 use crate::wording;
@@ -295,8 +296,9 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
 mod tests {
     use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, PEER_LIMIT, Source};
+    use sniffer_engine::capturing::{CaptureState, Source};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+    use sniffer_engine::peers::PEER_LIMIT;
 
     use std::net::Ipv4Addr;
 

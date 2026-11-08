@@ -202,7 +202,8 @@ mod tests {
     use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use sniffer_engine::lists::ip_types::{Answer, HostName, Registered};
     use sniffer_engine::lookups::{
-        Answers, Hostname, Lookup, LookupSystem, Pending, Question, Registration, Reply,
+        Answers, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
+        Reply,
     };
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
@@ -313,7 +314,7 @@ mod tests {
         assert!(render(GOOGLE, &missing, None).contains("Region and city     Unknown"));
         let waiting = Answers {
             registration: Lookup::Pending(Pending::Retrying {
-                reason: "The registry answered 503".to_owned(),
+                reason: LookupFailure::Status(503),
             }),
             hostname: Lookup::Pending(Pending::Queued),
         };
@@ -340,7 +341,7 @@ mod tests {
     fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
         let retrying = Answers {
             registration: Lookup::Pending(Pending::Retrying {
-                reason: "The registry answered 429".to_owned(),
+                reason: LookupFailure::Status(429),
             }),
             hostname: Lookup::Pending(Pending::InFlight),
         };
@@ -350,9 +351,9 @@ mod tests {
         ));
         assert!(rendered.contains("Hostname            Looking up"));
         let failed = Answers {
-            registration: Lookup::Failed("No registry lists this address".to_owned()),
+            registration: Lookup::Failed(LookupFailure::NoRegistry),
             hostname: Lookup::Pending(Pending::Retrying {
-                reason: "timed out".to_owned(),
+                reason: LookupFailure::Hostname("timed out".to_owned()),
             }),
         };
         let rendered = render(GOOGLE, &failed, None);
