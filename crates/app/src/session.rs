@@ -3,13 +3,13 @@ use std::fs;
 use std::net::Ipv4Addr;
 
 use sniffer_engine::session::{EveryAddressUnlisted, Kind, Numbers, Session, State};
-use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::sniffer::{SessionParts, Sniffer};
 
-use crate::command::{Failure, unable_to_start};
+use crate::command::Failure;
 
 pub(crate) type Sessions = HashMap<Ipv4Addr, String>;
 
-pub(crate) fn measure(sniffer: &mut Sniffer, report: &str) -> Result<(), Failure> {
+pub(crate) fn measured(report: &str) -> Result<SessionParts, Failure> {
     let text = fs::read_to_string(report).map_err(|error| {
         Failure::Unable(format!(
             "Sniffer couldn't read the report {report}: {error}"
@@ -20,16 +20,14 @@ pub(crate) fn measure(sniffer: &mut Sniffer, report: &str) -> Result<(), Failure
             "Sniffer won't run the session model on {report}: {refusal}."
         ))
     })?;
-    sniffer
-        .measure(numbers, Box::new(EveryAddressUnlisted))
-        .map_err(|error| unable_to_start(&error))
+    Ok(SessionParts {
+        numbers,
+        owners: Box::new(EveryAddressUnlisted),
+    })
 }
 
 pub(crate) fn sessions(sniffer: &Sniffer) -> Option<Sessions> {
-    sniffer
-        .session
-        .as_ref()
-        .map(|session| session.read(describe))
+    sniffer.session().map(|session| session.read(describe))
 }
 
 fn describe(session: &Session) -> Sessions {

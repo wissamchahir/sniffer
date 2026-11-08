@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
-use sniffer_engine::sniffer::{Parts, Sniffer};
+use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
 use crate::{capture, interrupt, lists, lookups, recording, storage};
 
@@ -82,7 +82,16 @@ pub(crate) fn with_engine<T>(
     host: &Host<'_>,
     work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
-    let mut sniffer = Sniffer::assemble((host.parts)()).map_err(|error| unable_to_start(&error))?;
+    with_session(host, None, work)
+}
+
+pub(crate) fn with_session<T>(
+    host: &Host<'_>,
+    session: Option<SessionParts>,
+    work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let mut sniffer =
+        Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
     interrupt::listen(&sniffer.changes.doorbell());
     let outcome = work(&mut sniffer);
     let stopped = sniffer.stop();

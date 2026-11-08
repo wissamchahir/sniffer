@@ -3,8 +3,8 @@ use std::net::Ipv4Addr;
 use std::time::{Instant, SystemTime};
 
 use super::{Owner, Owners, Session};
-use crate::capturing::{CaptureService, Command, Feed};
-use crate::service::{Commands, Mailbox, Moment, Publisher, Service, Sink};
+use crate::capturing::Feed;
+use crate::service::{Moment, Publisher, Service, Sink};
 use crate::storage::Event as StorageEvent;
 
 pub struct EveryAddressUnlisted;
@@ -46,11 +46,8 @@ impl SessionService {
     pub fn new(
         session: Publisher<Session>,
         owners: Box<dyn Owners>,
-        capture: &Commands<CaptureService>,
-        mailbox: &Mailbox<Self>,
         history: Sink<StorageEvent>,
     ) -> Self {
-        capture.send(Command::RouteHistory(mailbox.sink(|feed| feed)));
         Self {
             session,
             owners,
@@ -149,7 +146,7 @@ mod tests {
     use crate::service::tests::until;
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
-    use crate::sniffer::{Parts, Sniffer};
+    use crate::sniffer::{Parts, SessionParts, Sniffer};
     use crate::storage::{Command as StorageCommand, Query, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
@@ -417,7 +414,7 @@ mod tests {
     }
 
     fn seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
-        let session = sniffer.session.as_ref().expect("a session service");
+        let session = sniffer.session().expect("a session service");
         until(&sniffer.changes, PATIENCE, || session.read(&is_done))
     }
 
@@ -427,20 +424,51 @@ mod tests {
 
     fn assembled(pc: &Pc, numbers: Numbers) -> Sniffer {
         pc.is_present.store(true, Ordering::Release);
-        let mut sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Err(crate::folders::FolderError(
-                "this test keeps no history".to_owned(),
-            )),
-            capture: Box::new(pc.clone()),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Err(crate::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                capture: Box::new(pc.clone()),
+            },
+            Some(SessionParts {
+                numbers,
+                owners: Box::new(EveryAddressUnlisted),
+            }),
+        )
         .expect("the services start");
-        sniffer
-            .measure(numbers, Box::new(EveryAddressUnlisted))
-            .expect("the session starts");
         assert!(sniffer.capture.send(Command::Start));
         sniffer
+    }
+
+    #[test]
+    fn starts_with_the_capture_and_sees_its_first_run() {
+        let pc = Pc::default();
+        pc.is_present.store(true, Ordering::Release);
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("session-start")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Err(crate::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                capture: Box::new(pc),
+            },
+            Some(SessionParts {
+                numbers: quick(),
+                owners: Box::new(EveryAddressUnlisted),
+            }),
+        )
+        .expect("the services start");
+        let session = sniffer
+            .session()
+            .expect("the session starts with the others");
+        assert_eq!(session.read(Session::phase), Phase::Idle);
+        assert!(sniffer.capture.send(Command::Start));
+        assert!(seen(&sniffer, |session| session.phase() == Phase::Live));
+        assert!(seen(&sniffer, |session| session.peer(PLAYER).is_some()));
     }
 
     fn state_of(session: &Session, address: Ipv4Addr) -> Option<State> {
@@ -489,8 +517,7 @@ mod tests {
                 .packets
                 == 2)));
         let other = sniffer
-            .session
-            .as_ref()
+            .session()
             .map(|session| session.read(|session| state_of(session, OTHER)));
         assert_eq!(other, Some(Some(State::Active)));
         let behind = Pc {
@@ -531,7 +558,7 @@ mod tests {
                 .received
                 .packets
                 == 2)));
-        let session = sniffer.session.as_ref().expect("a session service");
+        let session = sniffer.session().expect("a session service");
         let is_left = || session.read(|session| state_of(session, OTHER) == Some(State::Left));
         assert!(!until(&sniffer.changes, Duration::from_secs(1), is_left));
     }
@@ -571,18 +598,21 @@ mod tests {
     fn takes_each_address_owner_from_the_lists() {
         let pc = Pc::default();
         pc.is_present.store(true, Ordering::Release);
-        let mut sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Err(crate::folders::FolderError(
-                "this test keeps no history".to_owned(),
-            )),
-            capture: Box::new(pc),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Err(crate::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                capture: Box::new(pc),
+            },
+            Some(SessionParts {
+                numbers: quick(),
+                owners: Box::new(Companies),
+            }),
+        )
         .expect("the services start");
-        sniffer
-            .measure(quick(), Box::new(Companies))
-            .expect("the session starts");
         assert!(sniffer.capture.send(Command::Start));
         assert!(seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
@@ -592,19 +622,22 @@ mod tests {
     fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         let scratch = Scratch::new("session-rejoin");
         let pc = OnDemand::default();
-        let mut sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Ok(Folders::under(
-                &scratch.path().join("Roaming"),
-                &scratch.path().join("Local"),
-            )),
-            capture: Box::new(pc.clone()),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Ok(Folders::under(
+                    &scratch.path().join("Roaming"),
+                    &scratch.path().join("Local"),
+                )),
+                capture: Box::new(pc.clone()),
+            },
+            Some(SessionParts {
+                numbers: quick(),
+                owners: Box::new(EveryAddressUnlisted),
+            }),
+        )
         .expect("the services start");
-        sniffer
-            .measure(quick(), Box::new(EveryAddressUnlisted))
-            .expect("the session starts");
         assert!(sniffer.capture.send(Command::Start));
         assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
         assert!(pc.deliver(packet(PLAYER, Direction::Sent, 60)));
@@ -676,19 +709,22 @@ mod tests {
         let scratch = Scratch::new("session-rejoin-order");
         let pc = OnDemand::default();
         let (owners, release) = Gate::new(3);
-        let mut sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Ok(Folders::under(
-                &scratch.path().join("Roaming"),
-                &scratch.path().join("Local"),
-            )),
-            capture: Box::new(pc.clone()),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Ok(Folders::under(
+                    &scratch.path().join("Roaming"),
+                    &scratch.path().join("Local"),
+                )),
+                capture: Box::new(pc.clone()),
+            },
+            Some(SessionParts {
+                numbers: quick(),
+                owners: Box::new(owners),
+            }),
+        )
         .expect("the services start");
-        sniffer
-            .measure(quick(), Box::new(owners))
-            .expect("the session starts");
         assert!(sniffer.capture.send(Command::Start));
         assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
         let opening = [

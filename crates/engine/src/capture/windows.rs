@@ -81,7 +81,7 @@ pub(super) mod tests {
     use crate::service::Handle;
     use crate::session::numbers::tests::REPORT;
     use crate::session::{EveryAddressUnlisted, Numbers};
-    use crate::sniffer::{Parts, Sniffer};
+    use crate::sniffer::{Parts, SessionParts, Sniffer};
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -403,14 +403,17 @@ pub(super) mod tests {
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
         let delivered = Arc::new(AtomicU64::new(0));
-        let sniffer = Sniffer::assemble(Parts {
-            capture: Box::new(flood_system(load, shape, &delivered)),
-            folders: Err(crate::folders::FolderError(
-                "the ceiling measurement keeps no history".to_owned(),
-            )),
-            lookups: Box::new(Unplugged),
-            lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(flood_system(load, shape, &delivered)),
+                folders: Err(crate::folders::FolderError(
+                    "the ceiling measurement keeps no history".to_owned(),
+                )),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+            },
+            None,
+        )
         .expect("the services start");
         ready(&sniffer);
         (sniffer, delivered)
@@ -422,19 +425,19 @@ pub(super) mod tests {
     ) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
         let delivered = Arc::new(AtomicU64::new(0));
         let scratch = Scratch::unique(&format!("{shape:?}"));
-        let mut sniffer = Sniffer::assemble(Parts {
-            capture: Box::new(flood_system(load, shape, &delivered)),
-            folders: Ok(scratch.folders()),
-            lookups: Box::new(Unplugged),
-            lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(flood_system(load, shape, &delivered)),
+                folders: Ok(scratch.folders()),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+            },
+            Some(SessionParts {
+                numbers: Numbers::read(REPORT).expect("the report reads"),
+                owners: Box::new(EveryAddressUnlisted),
+            }),
+        )
         .expect("the services start");
-        sniffer
-            .measure(
-                Numbers::read(REPORT).expect("the report reads"),
-                Box::new(EveryAddressUnlisted),
-            )
-            .expect("the session starts");
         let recorder = sniffer
             .record(scratch.recording().to_str().expect("a path"), |path| {
                 Ok(Box::new(File::create_new(path)?))
@@ -460,7 +463,7 @@ pub(super) mod tests {
                 storage: sniffer.storage.backlog(),
                 lookups: sniffer.lookups.backlog(),
                 lists: sniffer.lists.backlog(),
-                session: sniffer.session.as_ref().map_or(0, Handle::backlog),
+                session: sniffer.session().map_or(0, Handle::backlog),
                 recorder: recorder.backlog(),
             }
         }

@@ -9,7 +9,7 @@ How the services run is in [architecture.md](architecture.md).
 ```text
  window thread                          engine threads
  ─────────────                          ──────────────
- Sniffer::assemble(Parts::windows()) ─► one thread per service
+ Sniffer::assemble(Parts::windows(), None) ─► one thread per service
  sniffer.changes.wait(..)   ◄─ rings ── any service changed its state
  sniffer.capture.read(..)   ◄─ snapshot of the published state
  sniffer.capture.send(..)   ─► command, handled in order
@@ -29,7 +29,7 @@ How the services run is in [architecture.md](architecture.md).
 ```rust
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-let mut sniffer = Sniffer::assemble(Parts::windows())
+let mut sniffer = Sniffer::assemble(Parts::windows(), None)
     .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
 // ... run the window ...
 if let Err(why) = sniffer.stop() {
@@ -41,6 +41,7 @@ if let Err(why) = sniffer.stop() {
 Each service handles every command and event already queued in it, runs `end`, and is joined.
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread })` when the thread had panicked.
@@ -305,19 +306,26 @@ It starts only when given numbers, so without a report every peer is unmeasured.
 
 ```rust
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
 let text = std::fs::read_to_string(report_path).map_err(|error| error.to_string())?;
 let numbers = Numbers::read(&text).map_err(|refusal| refusal.to_string())?;
-sniffer
-    .measure(numbers, Box::new(EveryAddressUnlisted))
-    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+let sniffer = Sniffer::assemble(
+    Parts::windows(),
+    Some(SessionParts {
+        numbers,
+        owners: Box::new(EveryAddressUnlisted),
+    }),
+)
+.map_err(|error| format!("{}: {}", error.thread, error.reason))?;
 ```
 
-`sniffer.session` is then `Some(Handle<SessionService>)`, published as `session::Session`, and calling `measure` again replaces it.
+`sniffer.session()` is then `Some(&Handle<SessionService>)`, published as `session::Session`.
+`assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
 `Session::peer(address)`, `phase()` and `numbers()` read one peer, the session's phase and the numbers in use.
 
 ```rust
-if let Some(session) = &sniffer.session {
+if let Some(session) = sniffer.session() {
     session.read(|session| {
         for peer in session.peers() {
             // peer.address, peer.kind, peer.state, peer.rejoins, peer.latest, peer.earlier

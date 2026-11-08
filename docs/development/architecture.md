@@ -91,7 +91,7 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 | `lists`          | `Sniffer::assemble`       | Loads the lists, refreshes the ones that are due, and answers IP types                                     |
 | `lists-download` | `lists`, once per refresh | Downloads and checks one list                                                                              |
 | `lists-trial`    | `lists`, once per trial   | Fetches one list once from another address, and keeps nothing                                              |
-| `session`        | `Sniffer::measure`        | Turns the feed into each peer's kind and state, from an analyser's numbers                                 |
+| `session`        | `Sniffer::assemble`       | Turns the feed into each peer's kind and state, from an analyser's numbers                                 |
 | `recorder`       | `Sniffer::record`         | Owns its file and the recording, writes each item of the feed, and finishes after the capture's last close |
 
 Windows also calls Sniffer back on its own threads: when an adapter's address changes, when the internet connection comes or goes, and when a DNS answer arrives.

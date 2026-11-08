@@ -67,7 +67,7 @@ mod tests {
     }
 
     fn sniffer(pc: Pc) -> Sniffer {
-        Sniffer::assemble(pc.parts()).expect("the Sniffer starts")
+        Sniffer::assemble(pc.parts(), None).expect("the Sniffer starts")
     }
 
     #[test]

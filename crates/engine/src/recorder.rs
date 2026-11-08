@@ -642,14 +642,17 @@ mod tests {
     }
 
     fn engine(pc: &Pc) -> Sniffer {
-        let sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Err(crate::folders::FolderError(
-                "this test keeps no history".to_owned(),
-            )),
-            capture: Box::new(pc.clone()),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Err(crate::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                capture: Box::new(pc.clone()),
+            },
+            None,
+        )
         .expect("the engine starts");
         assert!(until(&sniffer.changes, PATIENCE, || sniffer
             .capture
