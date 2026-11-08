@@ -12,20 +12,21 @@ The list says how many peers are hidden, and names the rule that hid each one.
 
 ## Hide rules
 
-| Hide by       | Matches                                            | Comes from                             |
-| ------------- | -------------------------------------------------- | -------------------------------------- |
-| Address       | One IPv4 address                                   | Captured packets                       |
-| Address block | Every address in a block, such as `203.0.113.0/24` | You                                    |
-| Network       | Every address announced by one AS number           | ip-location-db `origin-asn`            |
-| Organization  | Every address RDAP registers to one organization   | RDAP                                   |
-| Type          | Every peer of one type, such as Hosting            | [ip-types.md](../concepts/ip-types.md) |
+| Hide by       | Matches                                                                                              | Comes from                             |
+| ------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Address       | One IPv4 address                                                                                     | Captured packets                       |
+| Address block | Every address in a block, such as `203.0.113.0/24`                                                   | You                                    |
+| Network       | Every address announced by one AS number                                                             | ip-location-db `origin-asn`            |
+| Organization  | Every address whose RDAP answer names that organization, or that block when it lists no organization | RDAP                                   |
+| Type          | Every peer of one type, such as Hosting                                                              | [ip-types.md](../concepts/ip-types.md) |
 
 When more than one rule matches a peer, the first rule added is the one named.
-An organization rule matches once that peer's RDAP answer arrives, and a type rule once its type is known.
+An organization rule matches once that peer's RDAP answer arrives, whatever the organization's capitalization, and a type rule once its type is known.
+When RDAP lists no organization, the block's name counts as the organization, so the column, the Lookups block and the rule name the same organization.
 
 ## Game company networks
 
-Sniffer warns before any rule over a Game server network, whether by a block inside one, a network in the Game server list from [ip-types.md](../concepts/ip-types.md), an organization that is a game company, or the Game server type.
+Sniffer warns before any rule over a Game server network, whether by an address inside one, a block inside one, a network in the Game server list from [ip-types.md](../concepts/ip-types.md), an organization that is a game company, or the Game server type.
 An organization rule warns when its name holds a game company's name, such as `Sony Interactive Entertainment LLC`, so it can't warn for a game network registered under another name, such as a reseller's `Private Customer`.
 Game relays live in those networks, and players behind a relay show only as that relay.
 The rule is added only once you confirm it.

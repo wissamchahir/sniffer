@@ -72,7 +72,7 @@ mod tests {
     }
 
     fn listed() -> Sniffer {
-        let sniffer = Sniffer::assemble(Parts::windows()).expect("the services start");
+        let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
         assert!(settle(&sniffer, PATIENCE, |capturing| {
             capturing.source() != Source::Unchecked
         }));

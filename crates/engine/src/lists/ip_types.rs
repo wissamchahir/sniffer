@@ -140,7 +140,6 @@ impl<'list> Classification<'list> {
 pub enum Answer<T> {
     Waiting,
     Offline,
-    Failed,
     Nothing,
     Found(T),
 }
@@ -156,6 +155,21 @@ pub struct Registered {
     pub name: Option<String>,
     pub remarks: Vec<String>,
     pub organization: Option<String>,
+}
+
+#[must_use]
+pub fn organization<'text>(
+    organization: Option<&'text str>,
+    name: Option<&'text str>,
+) -> Option<&'text str> {
+    organization.or(name)
+}
+
+impl Registered {
+    #[must_use]
+    pub fn organization(&self) -> Option<&str> {
+        organization(self.organization.as_deref(), self.name.as_deref())
+    }
 }
 
 pub trait Lookups {
@@ -354,7 +368,7 @@ fn ip_type(role: Role) -> IpType {
 fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Option<bool> {
     match answer {
         Answer::Waiting | Answer::Offline => None,
-        Answer::Failed | Answer::Nothing => Some(false),
+        Answer::Nothing => Some(false),
         Answer::Found(found) => Some(says(found)),
     }
 }
@@ -445,7 +459,6 @@ mod tests {
         match answer {
             Answer::Waiting => Answer::Waiting,
             Answer::Offline => Answer::Offline,
-            Answer::Failed => Answer::Failed,
             Answer::Nothing => Answer::Nothing,
             Answer::Found(found) => Answer::Found(found),
         }
@@ -716,8 +729,8 @@ mod tests {
                 Classification::Known(by_registration),
             ),
             (
-                Answer::Failed,
-                Answer::Failed,
+                Answer::Nothing,
+                Answer::Nothing,
                 Classification::Known(hosting),
             ),
             (

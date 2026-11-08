@@ -698,15 +698,18 @@ mod tests {
         let added = scratch.run(&hiding);
         assert_eq!(added.code, 0, "{}", added.errors);
         let folder = scratch.0.clone();
-        let sniffer = sniffer_engine::sniffer::Sniffer::assemble(Parts {
-            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
-            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
-            folders: Ok(Folders::under(
-                &folder.join("Roaming"),
-                &folder.join("Local"),
-            )),
-        })
+        let sniffer = sniffer_engine::sniffer::Sniffer::assemble(
+            Parts {
+                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                folders: Ok(Folders::under(
+                    &folder.join("Roaming"),
+                    &folder.join("Local"),
+                )),
+            },
+            None,
+        )
         .expect("the engine opens");
         let mut book = RuleBook::open(Box::new(
             StoredRules::open(&sniffer.storage).expect("a notebook"),
@@ -742,15 +745,18 @@ mod tests {
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new("held");
         let folder = scratch.0.clone();
-        let holder = sniffer_engine::sniffer::Sniffer::assemble(Parts {
-            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
-            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
-            folders: Ok(Folders::under(
-                &folder.join("Roaming"),
-                &folder.join("Local"),
-            )),
-        })
+        let holder = sniffer_engine::sniffer::Sniffer::assemble(
+            Parts {
+                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                folders: Ok(Folders::under(
+                    &folder.join("Roaming"),
+                    &folder.join("Local"),
+                )),
+            },
+            None,
+        )
         .expect("the first Sniffer starts");
         let held = "Another Sniffer is using your storage. Close it and try again.\n";
         assert_eq!(

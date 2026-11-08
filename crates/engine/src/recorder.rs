@@ -49,6 +49,7 @@ impl fmt::Display for RecordingError {
 
 pub enum Command {
     Note(Note),
+    Unread(io::Error),
 }
 
 pub enum Event {
@@ -165,13 +166,18 @@ impl Recording {
     pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
         let notes = self.recorder.commands();
         thread::spawn(move || {
-            reader
-                .lines()
-                .map_while(Result::ok)
-                .filter_map(|line| Note::new(&line))
-                .map(|note| notes.send(Command::Note(note)))
-                .take_while(|is_sent| *is_sent)
-                .for_each(drop);
+            for line in reader.lines() {
+                let should_continue = match line {
+                    Ok(line) => Note::new(&line).is_none_or(|note| notes.send(Command::Note(note))),
+                    Err(error) => {
+                        let _ = notes.send(Command::Unread(error));
+                        false
+                    }
+                };
+                if !should_continue {
+                    break;
+                }
+            }
         });
     }
 
@@ -217,8 +223,8 @@ impl Recorder {
 
     fn write(&mut self, line: &dyn fmt::Display) {
         let is_written = match self.output.as_mut() {
-            Some(output) if self.written.failure.is_none() => output.write(line),
-            _ => return,
+            Some(output) => output.write(line),
+            None => return,
         };
         if let Some(error) = is_written.err() {
             self.fail(&error);
@@ -269,8 +275,8 @@ impl Recorder {
 
     fn flush(&mut self) {
         let is_flushed = match self.output.as_mut() {
-            Some(output) if self.written.failure.is_none() => output.flush(),
-            _ => return,
+            Some(output) => output.flush(),
+            None => return,
         };
         if let Some(error) = is_flushed.err() {
             self.fail(&error);
@@ -298,22 +304,27 @@ impl Service for Recorder {
     fn begin(&mut self, now: Moment) {
         self.write(&FIRST_LINE);
         self.flush();
-        if self.written.failure.is_none()
-            && let Some(output) = self.output.as_mut()
-        {
+        if let Some(output) = self.output.as_mut() {
             output.keep();
         }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
     }
 
     fn command(&mut self, command: Command, now: Moment) {
-        let Command::Note(note) = command;
-        self.written.notes += 1;
-        self.write(&Entry::Note {
-            time: now.wall,
-            note,
-        });
-        self.publish();
+        match command {
+            Command::Note(note) => {
+                self.written.notes += 1;
+                self.write(&Entry::Note {
+                    time: now.wall,
+                    note,
+                });
+                self.publish();
+            }
+            Command::Unread(error) => {
+                self.written.failure = Some(format!("Sniffer couldn't read a note: {error}"));
+                self.publish();
+            }
+        }
     }
 
     fn event(&mut self, event: Event, now: Moment) {
@@ -626,6 +637,14 @@ mod tests {
         }
     }
 
+    struct Unreadable;
+
+    impl io::Read for Unreadable {
+        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
+            Err(io::Error::other("the console is gone"))
+        }
+    }
+
     fn datagram(bytes: u16) -> Datagram {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
@@ -642,14 +661,17 @@ mod tests {
     }
 
     fn engine(pc: &Pc) -> Sniffer {
-        let sniffer = Sniffer::assemble(Parts {
-            lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            folders: Err(crate::folders::FolderError(
-                "this test keeps no history".to_owned(),
-            )),
-            capture: Box::new(pc.clone()),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                folders: Err(crate::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                capture: Box::new(pc.clone()),
+            },
+            None,
+        )
         .expect("the engine starts");
         assert!(until(&sniffer.changes, PATIENCE, || sniffer
             .capture
@@ -965,5 +987,35 @@ mod tests {
         assert!(file.entries().iter().any(
             |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
         ));
+    }
+
+    #[test]
+    fn reports_a_note_it_cannot_read_and_still_closes_the_run() {
+        let pc = Pc::with(Vec::new());
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
+        recording.take_notes(Box::new(io::BufReader::new(Unreadable)));
+        assert!(
+            until(&sniffer.changes, PATIENCE, || recording
+                .progress()
+                .failure
+                .is_some()),
+            "the recorder never learned the notes could not be read"
+        );
+        assert_eq!(
+            recording.progress().failure.as_deref(),
+            Some("Sniffer couldn't read a note: the console is gone")
+        );
+        let error = recording.finish().expect_err("the notes could not be read");
+        assert_eq!(
+            error.to_string(),
+            "Sniffer couldn't read a note: the console is gone"
+        );
+        assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
     }
 }

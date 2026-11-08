@@ -9,7 +9,7 @@ How the services run is in [architecture.md](architecture.md).
 ```text
  window thread                          engine threads
  ─────────────                          ──────────────
- Sniffer::assemble(Parts::windows()) ─► one thread per service
+ Sniffer::assemble(Parts::windows(), None) ─► one thread per service
  sniffer.changes.wait(..)   ◄─ rings ── any service changed its state
  sniffer.capture.read(..)   ◄─ snapshot of the published state
  sniffer.capture.send(..)   ─► command, handled in order
@@ -29,7 +29,7 @@ How the services run is in [architecture.md](architecture.md).
 ```rust
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-let mut sniffer = Sniffer::assemble(Parts::windows())
+let mut sniffer = Sniffer::assemble(Parts::windows(), None)
     .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
 // ... run the window ...
 if let Err(why) = sniffer.stop() {
@@ -41,6 +41,7 @@ if let Err(why) = sniffer.stop() {
 Each service handles every command and event already queued in it, runs `end`, and is joined.
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread })` when the thread had panicked.
@@ -283,9 +284,10 @@ The recorder creates the file exclusively, writes the first line and flushes it 
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+A read error ends the notes and publishes `Sniffer couldn't read a note: REASON`.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason }`, `Start(StartError)`, `Stopped(Stopped)` or `Write(String)`.
-`Write` carries the sentence the recorder published, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
+`Write` carries the sentence the recorder published for a file it could not write or a note it could not read, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
 
 ```rust
 let recording = sniffer
@@ -305,19 +307,26 @@ It starts only when given numbers, so without a report every peer is unmeasured.
 
 ```rust
 use sniffer_engine::session::{EveryAddressUnlisted, Numbers};
+use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
 let text = std::fs::read_to_string(report_path).map_err(|error| error.to_string())?;
 let numbers = Numbers::read(&text).map_err(|refusal| refusal.to_string())?;
-sniffer
-    .measure(numbers, Box::new(EveryAddressUnlisted))
-    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+let sniffer = Sniffer::assemble(
+    Parts::windows(),
+    Some(SessionParts {
+        numbers,
+        owners: Box::new(EveryAddressUnlisted),
+    }),
+)
+.map_err(|error| format!("{}: {}", error.thread, error.reason))?;
 ```
 
-`sniffer.session` is then `Some(Handle<SessionService>)`, published as `session::Session`, and calling `measure` again replaces it.
+`sniffer.session()` is then `Some(&Handle<SessionService>)`, published as `session::Session`.
+`assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
 `Session::peer(address)`, `phase()` and `numbers()` read one peer, the session's phase and the numbers in use.
 
 ```rust
-if let Some(session) = &sniffer.session {
+if let Some(session) = sniffer.session() {
     session.read(|session| {
         for peer in session.peers() {
             // peer.address, peer.kind, peer.state, peer.rejoins, peer.latest, peer.earlier
@@ -340,7 +349,8 @@ if let Some(session) = &sniffer.session {
 ## Lookups
 
 `sniffer.lookups` is a `Handle<lookups::LookupService>`.
-It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 
 ```rust
@@ -361,7 +371,8 @@ if let Some(answers) = answers {
 | Type                    | Values                                                                                                                                   |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `lookups::Answers`      | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                       |
-| `lookups::Lookup<T>`    | `Waiting`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`; `Nothing`, no record; `Found(T)`                              |
+| `lookups::Lookup<T>`    | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`, a final failure; `Nothing`, no record; `Found(T)`    |
+| `lookups::Pending`      | `Queued`; `InFlight`; `Retrying { reason }`, shown with ", trying again"                                                                 |
 | `lookups::Registration` | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks` |
 | `lookups::Hostname`     | `Verified(String)`, `Unverified(String)`                                                                                                 |
 
@@ -396,7 +407,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
-`lookups::Answered` implements `ip_types::Lookups`; a failed lookup reads as still waiting, since the lookups service retries it, so that type stays provisional.
+`lookups::Answered` implements `ip_types::Lookups`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
 ## Hiding peers
 

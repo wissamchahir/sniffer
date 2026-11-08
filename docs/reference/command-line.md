@@ -89,15 +89,15 @@ US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        
 US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
 ```
 
-| Line    | Shows                                                                                                                                    |
-| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Npcap   | Its version, and whether a capture asks for administrator approval                                                                       |
-| Adapter | Its name, why Sniffer picked it, and its network                                                                                         |
-| Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                            |
-| State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                            |
-| Peers   | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers             |
-| Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                    |
-| Table   | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization and your label                         |
+| Line    | Shows                                                                                                                           |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Npcap   | Its version, and whether a capture asks for administrator approval                                                              |
+| Adapter | Its name, why Sniffer picked it, and its network                                                                                |
+| Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                   |
+| State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                   |
+| Peers   | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers    |
+| Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                           |
+| Table   | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label |
 
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
@@ -162,6 +162,8 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
 ```
 
 It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one couldn't, such as `Not looked up, offline`.
+When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
+A lookup that failed and will try again puts `, trying again` after its reason.
 
 ### `sniffer type ADDRESS...`
 
@@ -173,20 +175,20 @@ It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one cou
 ```
 
 `(stale)` marks a match from a list that is stale, and `(provisional)` a type that RDAP or reverse DNS could still change.
-`type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only when a lookup couldn't answer, such as offline.
+`type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only while a lookup still waits or will retry, such as offline.
 `types` decides a type from the lists and from the RDAP and reverse DNS answers that have arrived during its capture.
 
 ### `sniffer types --for N`
 
 Captures like `watch` for N seconds, prints its last frame, then one type line per peer it shows.
 
-| Option                        | Hides every peer                         |
-| ----------------------------- | ---------------------------------------- |
-| `--hide-address 203.0.113.7`  | With that address                        |
-| `--hide-block 203.0.113.0/24` | In that block                            |
-| `--hide-network AS15169`      | In that network                          |
-| `--hide-organization NAME`    | That RDAP registers to that organization |
-| `--hide-type hosting`         | Of that type                             |
+| Option                        | Hides every peer                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------- |
+| `--hide-address 203.0.113.7`  | With that address                                                                      |
+| `--hide-block 203.0.113.0/24` | In that block                                                                          |
+| `--hide-network AS15169`      | In that network                                                                        |
+| `--hide-organization NAME`    | Whose RDAP answer names that organization, or that block when it lists no organization |
+| `--hide-type hosting`         | Of that type                                                                           |
 
 A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`, and the name Sniffer shows, such as `Hosting`, reads too.
 Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the number it was given, so a removed rule leaves the other numbers as they are and later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
@@ -197,7 +199,7 @@ Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the
 74.125.250.129   Hosting, ipverse AS15169 (provisional), hidden by rule 1: network AS15169
 ```
 
-A rule that would hide a game company's network, or the Game server type, stops the command with 2 before it captures, and runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.
+A rule that would hide a Game server network, or the Game server type, stops the command with 2 before it captures, and runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.
 
 ### `sniffer unhide KIND RULE`
 

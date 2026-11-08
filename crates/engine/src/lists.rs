@@ -1,13 +1,7 @@
 mod catalogue;
 pub(crate) mod csv;
 pub mod details;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the refresher parses its downloads through it once it exists"
-    )
-)]
+mod failure;
 mod formats;
 pub mod hiding;
 mod index;
@@ -34,9 +28,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use self::catalogue::{CATALOGUE, Entry, Kind, Source};
+use self::catalogue::{CATALOGUE, Downloadable, Entry, Kind, Source};
+use self::failure::Failure;
 use self::ledger::{Ledger, Memory};
-use self::refresh::{Failure, Index, Order, Refreshed};
+use self::refresh::{Held, Index, Order, Refresh, Refreshed};
 use self::schedule::Month;
 use crate::cache::{FileName, Shelf};
 use crate::capturing::Feed;
@@ -392,29 +387,36 @@ impl ListsService {
             return;
         };
         let is_capturing = self.is_capturing;
-        let due = self.lists.read(|lists| {
-            CATALOGUE
-                .iter()
-                .zip(&lists.shelved)
-                .enumerate()
-                .find(|(_, (entry, shelved))| {
-                    !(is_capturing && entry.is_large())
-                        && schedule::is_due(
-                            entry.every,
-                            &shelved.memory,
-                            held_month(&shelved.memory),
-                            now.wall,
-                        )
-                })
-                .map(|(list, (entry, _))| (list, entry))
-        });
+        let due =
+            self.lists.read(|lists| {
+                CATALOGUE.iter().zip(&lists.shelved).enumerate().find_map(
+                    |(list, (entry, shelved))| {
+                        let download = entry.downloadable()?;
+                        (!(is_capturing && entry.is_large())
+                            && schedule::is_due(
+                                entry.every,
+                                &shelved.memory,
+                                held_month(&shelved.memory),
+                                now.wall,
+                            ))
+                        .then_some((list, entry, download))
+                    },
+                )
+            });
         match due {
-            Some((list, entry)) => self.start(list, entry, cache, now),
+            Some((list, entry, download)) => self.start(list, entry, download, cache, now),
             None => self.lists.update(|lists| lists.is_idle = true),
         }
     }
 
-    fn start(&mut self, list: usize, entry: &'static Entry<'static>, cache: Shelf, now: Moment) {
+    fn start(
+        &mut self,
+        list: usize,
+        entry: &'static Entry<'static>,
+        download: Downloadable<'static>,
+        cache: Shelf,
+        now: Moment,
+    ) {
         let held = self
             .lists
             .read(|lists| lists.shelved.get(list).cloned())
@@ -446,15 +448,18 @@ impl ListsService {
             let digest = |bytes: &[u8]| system.sha256(bytes);
             let order = Order {
                 entry,
-                validators: &held.memory.validators,
-                held_records: held.records.unwrap_or(0),
-                held_built: held.built,
+                download,
+                held: Held {
+                    validators: &held.memory.validators,
+                    records: held.records.unwrap_or(0),
+                    built: held.built,
+                    stamp: held.memory.stamp.as_deref(),
+                },
                 stop: &job_stop,
                 now: now.wall,
-                held_stamp: held.memory.stamp.as_deref(),
                 digest: &digest,
             };
-            reply.send(refresh::refresh(&order, &mut http, &cache));
+            reply.send(Refresh::new(&order, &mut http, &cache).run());
         });
         match spawned {
             Ok(_) => {
@@ -571,7 +576,7 @@ impl Service for ListsService {
                 .iter()
                 .zip(&lists.shelved)
                 .find(|(entry, _)| entry.key == key)
-                .map(|(entry, shelved)| (entry, shelved.records.unwrap_or(0)))
+                .map(|(entry, shelved)| (entry, shelved.clone()))
         });
         let exchange = self.system.exchange();
         let trial_from = from.text().to_owned();
@@ -581,11 +586,17 @@ impl Service for ListsService {
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| match (held, exchange) {
                 (None, _) => Err(format!("no list is named {key}")),
                 (Some(_), Err(reason)) => {
-                    Err(sentence(&Failure::Fetch(FetchError::Unreachable(reason))))
+                    Err(Failure::Fetch(FetchError::Unreachable(reason)).to_string())
                 }
-                (Some((entry, held_records)), Ok(exchange)) => {
-                    refresh::trial(entry, &from, held_records, &mut Http::new(exchange))
-                        .map_err(|failure| sentence(&failure))
+                (Some((entry, shelved)), Ok(exchange)) => {
+                    let held = Held {
+                        validators: &shelved.memory.validators,
+                        records: shelved.records.unwrap_or(0),
+                        built: shelved.built,
+                        stamp: shelved.memory.stamp.as_deref(),
+                    };
+                    refresh::trial(entry, &from, &held, &mut Http::new(exchange))
+                        .map_err(|failure| failure.to_string())
                 }
             }))
             .unwrap_or_else(|_| {
@@ -683,18 +694,6 @@ fn retiring(
     refresh::stored_name(entry, Some(held))
 }
 
-fn sentence(failure: &Failure) -> String {
-    failure
-        .to_string()
-        .chars()
-        .flat_map(|character| {
-            let shown = character.is_control().then(|| character.escape_default());
-            let plain = shown.is_none().then_some(character);
-            shown.into_iter().flatten().chain(plain)
-        })
-        .collect()
-}
-
 fn record(
     shelved: &mut Shelved,
     entry: &Entry<'_>,
@@ -729,7 +728,7 @@ fn record(
                 entry.every,
                 now,
             ));
-            shelved.memory.error = Some(sentence(&failure));
+            shelved.memory.error = Some(failure.to_string());
         }
     }
     shelved.is_stale = is_stale(entry, &shelved.memory, now);
@@ -1407,8 +1406,8 @@ pub(crate) mod tests {
             ),
             None
         );
-        let failed: Result<super::refresh::Refreshed, super::refresh::Failure> =
-            Err(super::refresh::Failure::Stopped);
+        let failed: Result<super::refresh::Refreshed, super::failure::Failure> =
+            Err(super::failure::Failure::Stopped);
         assert_eq!(retiring(origin, Some("20261107"), &failed), None);
     }
 

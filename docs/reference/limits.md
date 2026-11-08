@@ -55,7 +55,7 @@ So no peer can reach the `Behind relay` state in any command.
 
 ## IP types
 
-A peer's type stays provisional until its RDAP and reverse DNS answers arrive.
+A peer's type stays provisional until its RDAP and reverse DNS lookups finish; a lookup that will retry keeps it provisional.
 Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-types.md).
 
 ## Storage

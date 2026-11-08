@@ -2,7 +2,7 @@ use std::io::Write;
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::{Hostname, Lookup, Registration};
+use super::{Hostname, Registration, Settled};
 use crate::cache::{FileName, Shelf, Written};
 
 pub(crate) const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
@@ -17,12 +17,14 @@ impl Kept {
         Self { shelf }
     }
 
-    pub(crate) fn hostname(&self, address: Ipv4Addr, now: SystemTime) -> Option<Lookup<Hostname>> {
+    pub(crate) fn hostname(&self, address: Ipv4Addr, now: SystemTime) -> Option<Settled<Hostname>> {
         let text = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
         match lines(&text).as_slice() {
-            [("nothing", "")] => Some(Lookup::Nothing),
-            [("verified", name)] => Some(Lookup::Found(Hostname::Verified((*name).to_owned()))),
-            [("unverified", name)] => Some(Lookup::Found(Hostname::Unverified((*name).to_owned()))),
+            [("nothing", "")] => Some(Settled::Nothing),
+            [("verified", name)] => Some(Settled::Found(Hostname::Verified((*name).to_owned()))),
+            [("unverified", name)] => {
+                Some(Settled::Found(Hostname::Unverified((*name).to_owned())))
+            }
             _ => None,
         }
     }
@@ -31,11 +33,11 @@ impl Kept {
         &self,
         address: Ipv4Addr,
         now: SystemTime,
-    ) -> Option<Lookup<Registration>> {
+    ) -> Option<Settled<Registration>> {
         let text = self.load(&name("registration", address)?, now, REGISTRATION_LIFETIME)?;
         let lines = lines(&text);
         if lines == [("nothing", "")] {
-            return Some(Lookup::Nothing);
+            return Some(Settled::Nothing);
         }
         let mut found = Registration {
             first: Ipv4Addr::UNSPECIFIED,
@@ -60,21 +62,20 @@ impl Kept {
                 _ => return None,
             }
         }
-        (has_first && has_last && found.contains(address)).then_some(Lookup::Found(found))
+        (has_first && has_last && found.contains(address)).then_some(Settled::Found(found))
     }
 
     pub(crate) fn keep_hostname(
         &self,
         address: Ipv4Addr,
-        hostname: &Lookup<Hostname>,
+        hostname: &Settled<Hostname>,
         lifetime: Duration,
         now: SystemTime,
     ) {
         let line = match hostname {
-            Lookup::Found(Hostname::Verified(name)) => format!("verified {name}"),
-            Lookup::Found(Hostname::Unverified(name)) => format!("unverified {name}"),
-            Lookup::Nothing => "nothing".to_owned(),
-            Lookup::Waiting | Lookup::Offline | Lookup::Failed(_) => return,
+            Settled::Found(Hostname::Verified(name)) => format!("verified {name}"),
+            Settled::Found(Hostname::Unverified(name)) => format!("unverified {name}"),
+            Settled::Nothing => "nothing".to_owned(),
         };
         if !lifetime.is_zero()
             && let Some(name) = name("hostname", address)
@@ -86,11 +87,11 @@ impl Kept {
     pub(crate) fn keep_registration(
         &self,
         address: Ipv4Addr,
-        registration: &Lookup<Registration>,
+        registration: &Settled<Registration>,
         now: SystemTime,
     ) {
         let lines = match registration {
-            Lookup::Found(found) => [
+            Settled::Found(found) => [
                 Some(format!("first {}", found.first)),
                 Some(format!("last {}", found.last)),
                 found.name.as_ref().map(|text| format!("name {text}")),
@@ -110,8 +111,7 @@ impl Kept {
                     .map(|remark| format!("remark {remark}")),
             )
             .collect(),
-            Lookup::Nothing => vec!["nothing".to_owned()],
-            Lookup::Waiting | Lookup::Offline | Lookup::Failed(_) => return,
+            Settled::Nothing => vec!["nothing".to_owned()],
         };
         if let Some(name) = name("registration", address) {
             self.store(&name, &lines, now.checked_add(REGISTRATION_LIFETIME));
@@ -175,7 +175,7 @@ pub(crate) mod tests {
     use super::{Kept, REGISTRATION_LIFETIME};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::lookups::{Hostname, Lookup, Registration};
+    use crate::lookups::{Hostname, Registration, Settled};
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const NOW: Duration = Duration::from_mins(29_375_000);
@@ -234,34 +234,34 @@ pub(crate) mod tests {
         let kept = Kept::new(scratch.shelf());
         let now = at(NOW);
         let day = Duration::from_secs(72_883);
-        kept.keep_registration(GOOGLE, &Lookup::Found(google()), now);
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         kept.keep_hostname(
             GOOGLE,
-            &Lookup::Found(Hostname::Verified("dns.google".to_owned())),
+            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
             day,
             now,
         );
         let later = at(NOW + Duration::from_hours(1));
         assert_eq!(
             kept.registration(GOOGLE, later),
-            Some(Lookup::Found(google()))
+            Some(Settled::Found(google()))
         );
         assert_eq!(
             kept.hostname(GOOGLE, later),
-            Some(Lookup::Found(Hostname::Verified("dns.google".to_owned())))
+            Some(Settled::Found(Hostname::Verified("dns.google".to_owned())))
         );
         let other = Ipv4Addr::new(1, 2, 3, 4);
-        kept.keep_registration(other, &Lookup::Nothing, now);
+        kept.keep_registration(other, &Settled::Nothing, now);
         kept.keep_hostname(
             other,
-            &Lookup::Found(Hostname::Unverified("spoofed.example".to_owned())),
+            &Settled::Found(Hostname::Unverified("spoofed.example".to_owned())),
             day,
             now,
         );
-        assert_eq!(kept.registration(other, later), Some(Lookup::Nothing));
+        assert_eq!(kept.registration(other, later), Some(Settled::Nothing));
         assert_eq!(
             kept.hostname(other, later),
-            Some(Lookup::Found(Hostname::Unverified(
+            Some(Settled::Found(Hostname::Unverified(
                 "spoofed.example".to_owned()
             )))
         );
@@ -275,31 +275,26 @@ pub(crate) mod tests {
             abuse: None,
             remarks: vec![],
         };
-        kept.keep_registration(bare, &Lookup::Found(unnamed.clone()), now);
-        kept.keep_hostname(bare, &Lookup::Nothing, day, now);
-        assert_eq!(kept.registration(bare, later), Some(Lookup::Found(unnamed)));
-        assert_eq!(kept.hostname(bare, later), Some(Lookup::Nothing));
+        kept.keep_registration(bare, &Settled::Found(unnamed.clone()), now);
+        kept.keep_hostname(bare, &Settled::Nothing, day, now);
+        assert_eq!(
+            kept.registration(bare, later),
+            Some(Settled::Found(unnamed))
+        );
+        assert_eq!(kept.hostname(bare, later), Some(Settled::Nothing));
     }
 
     #[test]
-    fn keeps_nothing_unfinished_or_already_expired_and_forgets_what_expires() {
+    fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
         let scratch = Scratch::new("expiry");
         let kept = Kept::new(scratch.shelf());
         let now = at(NOW);
-        kept.keep_hostname(GOOGLE, &Lookup::Nothing, Duration::ZERO, now);
-        kept.keep_hostname(
-            GOOGLE,
-            &Lookup::Failed("timed out".to_owned()),
-            Duration::from_hours(1),
-            now,
-        );
-        kept.keep_registration(GOOGLE, &Lookup::Waiting, now);
+        kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::ZERO, now);
         assert_eq!(kept.hostname(GOOGLE, now), None);
-        assert_eq!(kept.registration(GOOGLE, now), None);
-        kept.keep_registration(GOOGLE, &Lookup::Found(google()), now);
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         kept.keep_registration(
             GOOGLE,
-            &Lookup::Found(google()),
+            &Settled::Found(google()),
             UNIX_EPOCH
                 .checked_sub(Duration::from_hours(48))
                 .unwrap_or(now),
@@ -368,7 +363,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("clock");
         let kept = Kept::new(scratch.shelf());
         let ahead = at(NOW + Duration::from_hours(24 * 365));
-        kept.keep_registration(GOOGLE, &Lookup::Found(google()), ahead);
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), ahead);
         assert_eq!(kept.registration(GOOGLE, at(NOW)), None);
     }
 }

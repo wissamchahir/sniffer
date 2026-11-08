@@ -413,12 +413,15 @@ mod tests {
     }
 
     fn sniffer(folders: Result<Folders, FolderError>, pc: OnePc) -> Sniffer {
-        Sniffer::assemble(Parts {
-            lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("storage")),
-            lookups: Box::new(crate::lookups::Unplugged),
-            capture: Box::new(pc),
-            folders,
-        })
+        Sniffer::assemble(
+            Parts {
+                lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("storage")),
+                lookups: Box::new(crate::lookups::Unplugged),
+                capture: Box::new(pc),
+                folders,
+            },
+            None,
+        )
         .expect("the services start")
     }
 

@@ -14,6 +14,7 @@ use sniffer_engine::storage::StoredRules;
 
 use crate::command::{
     Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
+    with_session,
 };
 use crate::frame::{self, Frame};
 use crate::lists;
@@ -141,10 +142,11 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let options = options(arguments, &["--adapter", "--for", "--numbers"])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);
-    with_engine(host, |sniffer| {
-        if let Some(report) = options.get("--numbers") {
-            session::measure(sniffer, report)?;
-        }
+    let session = options
+        .get("--numbers")
+        .map(|report| session::measured(report))
+        .transpose()?;
+    with_session(host, session, |sniffer| {
         follow(sniffer, choice, duration, output, host, &mut || {
             Ok(String::new())
         })
@@ -736,9 +738,8 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_report_it_cannot_read_or_trust() {
         let missing = env::temp_dir().join("sniffer-no-such-report.md");
-        let outcome = watch(&["--numbers", &missing.to_string_lossy()], || {
-            Pc::with(vec![wi_fi()], Opening::Panics)
-        });
+        let given = missing.to_string_lossy();
+        let outcome = watch(&["--numbers", &given], || unreachable!());
         assert_eq!(outcome.code, 1);
         assert!(
             outcome
@@ -754,9 +755,7 @@ pub(crate) mod tests {
                 "- Quiet after: not measured, no players",
             ),
         );
-        let outcome = watch(&["--numbers", &path.to_string_lossy()], || {
-            Pc::with(vec![wi_fi()], Opening::Panics)
-        });
+        let outcome = watch(&["--numbers", &path.to_string_lossy()], || unreachable!());
         fs::remove_file(&path).expect("the report is removed");
         assert_eq!(outcome.code, 1);
         assert!(
@@ -948,6 +947,7 @@ pub(crate) mod tests {
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
+            None,
         )
         .expect("the Sniffer starts");
         drop(release);
@@ -966,6 +966,7 @@ pub(crate) mod tests {
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
+            None,
         )
         .expect("the Sniffer starts");
         assert_eq!(
@@ -980,7 +981,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_waiting_when_it_cannot_count_the_startup_patience() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts())
+        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
             .expect("the Sniffer starts");
         assert_eq!(
             settle_within(&sniffer, &is_never_interrupted, Duration::MAX, |_| true).err(),

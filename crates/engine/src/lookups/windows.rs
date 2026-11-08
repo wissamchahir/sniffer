@@ -53,12 +53,13 @@ fn resolve(question: &Question, sink: Sink<Reply>) {
             | DNS_QUERY_TREAT_AS_FQDN)
             .0,
     );
+    let question = question.clone();
     query(&question.name(), question_type, options, move |outcome| {
-        sink.deliver(answer(&outcome));
+        sink.deliver(answer(&outcome, &question));
     });
 }
 
-fn answer(outcome: &Outcome<'_>) -> Reply {
+fn answer(outcome: &Outcome<'_>, question: &Question) -> Reply {
     match outcome {
         Outcome::Answered(result) => {
             let status = match result.queryStatus {
@@ -70,7 +71,7 @@ fn answer(outcome: &Outcome<'_>) -> Reply {
                 }
                 code => Status::Failed(code),
             };
-            reply(status, &unsafe { records(result.queryRecords) })
+            reply(status, &unsafe { records(result.queryRecords) }, question)
         }
         Outcome::Missing => Reply::Failed("Windows gave no DNS result".to_owned()),
         Outcome::Refused(status) => {
@@ -151,12 +152,12 @@ mod tests {
     fn finds_the_name_of_a_public_address_and_the_addresses_of_that_name() {
         let pointer = ask(&Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)));
         assert!(
-            matches!(&pointer, Reply::Records { names, lifetime, .. } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
+            matches!(&pointer, Reply::Names { names, lifetime } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
             "{pointer:?}"
         );
         let forward = ask(&Question::Address("dns.google".to_owned()));
         assert!(
-            matches!(&forward, Reply::Records { addresses, .. } if addresses.contains(&Ipv4Addr::new(8, 8, 8, 8))),
+            matches!(&forward, Reply::Addresses { addresses, .. } if addresses.contains(&Ipv4Addr::new(8, 8, 8, 8))),
             "{forward:?}"
         );
     }
@@ -171,7 +172,7 @@ mod tests {
     fn asks_only_the_network_never_the_local_name() {
         let empty = ask(&Question::Address(String::new()));
         assert!(
-            !matches!(&empty, Reply::Records { addresses, .. } if !addresses.is_empty()),
+            !matches!(&empty, Reply::Addresses { addresses, .. } if !addresses.is_empty()),
             "{empty:?}"
         );
     }
@@ -193,7 +194,7 @@ mod tests {
         );
         assert!(matches!(
             receiver.recv_timeout(Duration::from_secs(30)),
-            Ok(Reply::Records { .. })
+            Ok(Reply::Names { .. })
         ));
     }
 
@@ -205,16 +206,17 @@ mod tests {
 
     #[test]
     fn says_why_windows_gave_no_answer() {
+        let pointer = Question::Pointer(Ipv4Addr::new(8, 8, 8, 8));
         assert_eq!(
-            answer(&Outcome::TimedOut),
+            answer(&Outcome::TimedOut, &pointer),
             Reply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())
         );
         assert_eq!(
-            answer(&Outcome::Refused(9506)),
+            answer(&Outcome::Refused(9506), &pointer),
             Reply::Failed("Windows refused the DNS query, status 9506".to_owned())
         );
         assert_eq!(
-            answer(&Outcome::Missing),
+            answer(&Outcome::Missing, &pointer),
             Reply::Failed("Windows gave no DNS result".to_owned())
         );
     }

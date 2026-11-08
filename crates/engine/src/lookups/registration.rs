@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 
 use crate::json::Json;
+use crate::lists::ip_types;
 
 const COUNTRY_LETTERS: usize = 2;
 const INVISIBLE: [(char, char); 21] = [
@@ -75,6 +76,11 @@ impl Registration {
     #[must_use]
     pub fn contains(&self, address: Ipv4Addr) -> bool {
         (self.first..=self.last).contains(&address)
+    }
+
+    #[must_use]
+    pub fn organization(&self) -> Option<&str> {
+        ip_types::organization(self.organization.as_deref(), self.name.as_deref())
     }
 }
 

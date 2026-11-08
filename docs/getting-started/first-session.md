@@ -29,19 +29,19 @@ US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  
 
 ## Read the table
 
-| Column       | Shows                                                                                |
-| ------------ | ------------------------------------------------------------------------------------ |
-| Country      | The peer's country code, from the data built into Sniffer, or `Unknown`              |
-| City         | The peer's city and region from DB-IP City Lite, or `Unknown` until it is downloaded |
-| Address      | The peer's public IPv4 address                                                       |
-| Network      | The network's name and AS number, or `Unknown`                                       |
-| Sent         | Data and packets from your console to the peer                                       |
-| Received     | Data and packets from the peer to your console                                       |
-| Last packet  | How long ago the last packet to or from the peer passed                              |
-| Type         | Its IP type, and whose list matched, as [ip-types.md](../concepts/ip-types.md) says  |
-| Organization | Who RDAP registers the address to, or `Unknown` until it answers                     |
-| Label        | Your label for it, if you gave one                                                   |
-| Session      | `Unmeasured`, until a report from a console recording measures sessions              |
+| Column       | Shows                                                                                           |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| Country      | The peer's country code, from the data built into Sniffer, or `Unknown`                         |
+| City         | The peer's city and region from DB-IP City Lite, or `Unknown` until it is downloaded            |
+| Address      | The peer's public IPv4 address                                                                  |
+| Network      | The network's name and AS number, or `Unknown`                                                  |
+| Sent         | Data and packets from your console to the peer                                                  |
+| Received     | Data and packets from the peer to your console                                                  |
+| Last packet  | How long ago the last packet to or from the peer passed                                         |
+| Type         | Its IP type, and whose list matched, as [ip-types.md](../concepts/ip-types.md) says             |
+| Organization | The organization RDAP names for the address, or its block's name, or `Unknown` until it answers |
+| Label        | Your label for it, if you gave one                                                              |
+| Session      | `Unmeasured`, until a report from a console recording measures sessions                         |
 
 A `Device` line above the table names each device on the PC's side, with its maker when the IEEE list names one.
 Peers stay in the order they first appeared, and a peer that left stays in the table, with its last packet growing older.

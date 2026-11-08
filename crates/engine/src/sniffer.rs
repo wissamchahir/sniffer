@@ -41,6 +41,11 @@ pub struct Parts {
     pub lists: Arc<dyn ListsSystem>,
 }
 
+pub struct SessionParts {
+    pub numbers: Numbers,
+    pub owners: Box<dyn Owners>,
+}
+
 #[cfg(windows)]
 impl Parts {
     #[must_use]
@@ -58,10 +63,33 @@ pub struct Sniffer {
     pub changes: Changes,
     pub capture: Handle<CaptureService>,
     pub storage: Handle<StorageService>,
-    events: Option<Mailbox<StorageService>>,
-    pub session: Option<Handle<SessionService>>,
     pub lookups: Handle<LookupService>,
     pub lists: Handle<ListsService>,
+    session: Option<Handle<SessionService>>,
+}
+
+fn start_session(
+    parts: SessionParts,
+    events: Option<Mailbox<StorageService>>,
+    capture: Commands<CaptureService>,
+    changes: &Changes,
+    wiring: Arc<Wiring>,
+) -> Result<Handle<SessionService>, StartError> {
+    let SessionParts { numbers, owners } = parts;
+    start(
+        Session::new(numbers),
+        &changes.doorbell(),
+        move |publisher, mailbox| {
+            let fallback = Sink::new(|_: Event| false);
+            let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
+            wiring.join(
+                &capture,
+                Command::RouteHistory(mailbox.sink(|feed| feed)),
+                "the session feed joined it",
+            );
+            SessionService::new(publisher, owners, history)
+        },
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +108,7 @@ impl fmt::Display for StopError {
 }
 
 impl Sniffer {
-    pub fn assemble(parts: Parts) -> Result<Self, StartError> {
+    pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
         let Parts {
             capture: capture_system,
             folders,
@@ -94,82 +122,89 @@ impl Sniffer {
             &changes.doorbell(),
             move |publisher, mailbox| CaptureService::new(publisher, capture_system, mailbox),
         );
-        capture.and_then(|capture| {
-            let feed = capture.commands();
-            let mut events = None;
-            let slot = &mut events;
-            let wire = Arc::clone(&wiring);
-            start(
-                Stored::default(),
-                &changes.doorbell(),
-                move |publisher, mailbox| {
-                    let service = StorageService::new(publisher, folders);
-                    wire.join(
-                        &feed,
-                        Command::RouteHistory(mailbox.sink(Event::Feed)),
-                        "the history feed joined it",
-                    );
-                    *slot = Some(mailbox);
-                    service
-                },
-            )
-            .and_then(|storage| {
-                wiring.join(
-                    &capture.commands(),
-                    Command::Choose(storage.read(|stored| stored.notebook.choice().clone())),
-                    "the saved adapter choice was sent",
+        let capture = capture?;
+        let feed = capture.commands();
+        let mut events = None;
+        let slot = &mut events;
+        let wire = Arc::clone(&wiring);
+        let storage = start(
+            Stored::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                let service = StorageService::new(publisher, folders);
+                wire.join(
+                    &feed,
+                    Command::RouteHistory(mailbox.sink(Event::Feed)),
+                    "the history feed joined it",
                 );
-                wiring.check()?;
-                let feeds = capture.commands();
-                let wire = Arc::clone(&wiring);
-                start(
-                    Lookups::default(),
-                    &changes.doorbell(),
-                    move |publisher, mailbox| {
+                *slot = Some(mailbox);
+                service
+            },
+        );
+        let storage = storage?;
+        wiring.join(
+            &capture.commands(),
+            Command::Choose(storage.read(|stored| stored.notebook.choice().clone())),
+            "the saved adapter choice was sent",
+        );
+        wiring.check()?;
+        let feeds = capture.commands();
+        let wire = Arc::clone(&wiring);
+        let lookups = start(
+            Lookups::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                wire.join(
+                    &feeds,
+                    Command::Subscribe(mailbox.sink(lookups::Event::Feed)),
+                    "the lookup feed joined it",
+                );
+                LookupService::new(publisher, lookup_system, mailbox)
+            },
+        );
+        let lookups = lookups?;
+        wiring.check()?;
+        let commands = capture.commands();
+        let wire = Arc::clone(&wiring);
+        let lists = start(
+            Lists::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                ListsService::new(
+                    publisher,
+                    lists_system,
+                    mailbox,
+                    Box::new(move |feed| {
                         wire.join(
-                            &feeds,
-                            Command::Subscribe(mailbox.sink(lookups::Event::Feed)),
-                            "the lookup feed joined it",
+                            &commands,
+                            Command::Subscribe(feed),
+                            "the list feed joined it",
                         );
-                        LookupService::new(publisher, lookup_system, mailbox)
-                    },
+                    }),
                 )
-                .and_then(|lookup_service| {
-                    wiring.check()?;
-                    let commands = capture.commands();
-                    let wire = Arc::clone(&wiring);
-                    start(
-                        Lists::default(),
-                        &changes.doorbell(),
-                        move |publisher, mailbox| {
-                            ListsService::new(
-                                publisher,
-                                lists_system,
-                                mailbox,
-                                Box::new(move |feed| {
-                                    wire.join(
-                                        &commands,
-                                        Command::Subscribe(feed),
-                                        "the list feed joined it",
-                                    );
-                                }),
-                            )
-                        },
-                    )
-                    .and_then(|lists| {
-                        wiring.check()?;
-                        Ok(Self {
-                            changes,
-                            capture,
-                            storage,
-                            events,
-                            session: None,
-                            lookups: lookup_service,
-                            lists,
-                        })
-                    })
-                })
+            },
+        );
+        let lists = lists?;
+        wiring.check()?;
+        let session = session
+            .map(|session| {
+                start_session(
+                    session,
+                    events.take(),
+                    capture.commands(),
+                    &changes,
+                    Arc::clone(&wiring),
+                )
             })
+            .transpose()?;
+        wiring.check()?;
+        Ok(Self {
+            changes,
+            capture,
+            storage,
+            lookups,
+            lists,
+            session,
         })
     }
 
@@ -179,6 +214,11 @@ impl Sniffer {
         create: impl FnOnce(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
     ) -> Result<Recording, RecordingError> {
         crate::recorder::start(self, path, create)
+    }
+
+    #[must_use]
+    pub fn session(&self) -> Option<&Handle<SessionService>> {
+        self.session.as_ref()
     }
 
     pub fn stop(mut self) -> Result<(), StopError> {
@@ -196,23 +236,6 @@ impl Sniffer {
             (None, Some(stopped)) => Err(StopError::Service(stopped)),
             (None, None) => Ok(()),
         }
-    }
-
-    pub fn measure(&mut self, numbers: Numbers, owners: Box<dyn Owners>) -> Result<(), StartError> {
-        let capture = self.capture.commands();
-        let history = self
-            .events
-            .as_ref()
-            .map(|mailbox| mailbox.sink(|event: Event| event));
-        start(
-            Session::new(numbers),
-            &self.changes.doorbell(),
-            move |publisher, mailbox| {
-                let history = history.unwrap_or_else(|| Sink::new(|_| false));
-                SessionService::new(publisher, owners, &capture, &mailbox, history)
-            },
-        )
-        .map(|session| self.session = Some(session))
     }
 }
 
@@ -313,12 +336,15 @@ mod tests {
     fn starts_every_service_on_the_shared_doorbell() {
         let mut pc = Pc::new("sniffer");
         pc.can_exchange = false;
-        let sniffer = Sniffer::assemble(Parts {
-            capture: Box::new(OnePc),
-            folders: Err(FolderError("no folders in this test".to_owned())),
-            lookups: Box::new(Unplugged),
-            lists: Arc::new(pc),
-        })
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(OnePc),
+                folders: Err(FolderError("no folders in this test".to_owned())),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(pc),
+            },
+            None,
+        )
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
         assert!(sniffer.capture.send(Command::Start));
