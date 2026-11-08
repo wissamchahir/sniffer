@@ -112,13 +112,14 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                          | What it does                                                                                                                   |
-| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Command::Start`                 | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
-| `Command::Stop`                  | Stops; the peers stay until the next start                                                                                     |
-| `Command::Choose(Choice)`        | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
-| `Command::CheckNpcap`            | Checks Npcap again, as after the user installs it                                                                              |
-| `Command::Subscribe(Sink<Feed>)` | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
+| Command                             | What it does                                                                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
+| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
+| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
+| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
+| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
+| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live         |
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};

@@ -1,4 +1,5 @@
 use std::net::Ipv4Addr;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -7,7 +8,7 @@ use crate::http::{
     Accept, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request, RetryAfter,
     Validators,
 };
-use crate::service::{Moment, Sink};
+use crate::service::{Moment, Reply, Sink};
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
 const BOOTSTRAP_CEILING: Ceiling = Ceiling(22_516);
@@ -70,10 +71,17 @@ pub(crate) fn start_courier(
     thread::Builder::new()
         .name("lookups-fetch".to_owned())
         .spawn(move || {
-            let _ = inbox.into_iter().try_for_each(|job| {
-                let mut body = Vec::new();
-                let outcome = http
-                    .fetch(
+            for job in inbox {
+                let reply = Reply::new(
+                    done.clone(),
+                    Fetch {
+                        job: job.clone(),
+                        outcome: Err(FetchError::Lost),
+                    },
+                );
+                let fetched = panic::catch_unwind(AssertUnwindSafe(|| {
+                    let mut body = Vec::new();
+                    http.fetch(
                         &Request {
                             address: &job.address,
                             validators: &Validators::default(),
@@ -85,9 +93,13 @@ pub(crate) fn start_courier(
                         },
                         &mut body,
                     )
-                    .map(|_| body);
-                done.deliver(Fetch { job, outcome }).then_some(()).ok_or(())
-            });
+                    .map(|_| body)
+                }));
+                let Ok(outcome) = fetched else {
+                    continue;
+                };
+                reply.send(Fetch { job, outcome });
+            }
         })
         .map(|_| jobs)
         .map_err(|error| error.to_string())
@@ -141,6 +153,7 @@ pub(crate) fn describe(error: &FetchError) -> String {
         FetchError::Unreachable(reason) => format!("Couldn't reach the registry: {reason}"),
         FetchError::Status { code, .. } => format!("The registry answered {code}"),
         FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
+        FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
         other => format!("The registry's answer failed: {other:?}"),
     }
 }

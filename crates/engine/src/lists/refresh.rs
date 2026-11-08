@@ -141,6 +141,9 @@ impl fmt::Display for Failure {
             Self::Fetch(FetchError::TimedOut) => {
                 formatter.write_str("the server didn't answer in time")
             }
+            Self::Fetch(FetchError::Lost) => {
+                formatter.write_str("the download thread stopped before it answered")
+            }
             Self::Fetch(FetchError::Stopped) | Self::Stopped => {
                 formatter.write_str("a capture started, so the download waits")
             }
@@ -188,7 +191,7 @@ pub(crate) fn load(entry: &Entry<'_>, shelf: &Shelf, stamp: Option<&str>) -> Opt
         .filter(|index| index.records() > 0)
 }
 
-fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
+pub(crate) fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
     match (&entry.source, stamp) {
         (Source::Checksummed { .. } | Source::Monthly { .. }, Some(stamp)) => {
             FileName::new(&format!("{}-{stamp}{DATABASE}", entry.key))
@@ -335,7 +338,6 @@ fn checksummed(
         return Err(Failure::Checksum);
     }
     let index = keep(order, shelf, &name, written)?;
-    replace_held(order, shelf, &stamp);
     Ok(Refreshed::Changed {
         index,
         validators,
@@ -390,7 +392,6 @@ fn monthly(
             &name,
             staged.written().map_err(|error| unsaved(&error))?,
         )?;
-        replace_held(order, shelf, &stamp);
         return Ok(Refreshed::Changed {
             index,
             validators: Validators::default(),
@@ -410,16 +411,6 @@ fn named(text: &str) -> Result<FileName, Failure> {
 
 fn unsaved(error: &io::Error) -> Failure {
     Failure::Unsaved(error.to_string())
-}
-
-fn replace_held(order: &Order<'_>, shelf: &Shelf, stamp: &str) {
-    if let Some(old) = order
-        .held_stamp
-        .filter(|held| *held != stamp)
-        .and_then(|held| stored_name(order.entry, Some(held)))
-    {
-        let _ = shelf.remove(&old);
-    }
 }
 
 fn whole(
@@ -1109,6 +1100,33 @@ mod tests {
             Ok(Refreshed::Unchanged)
         ));
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
+        let scratch = Scratch::new("swap");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let origin = entry("origin-asn");
+        let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+        let mut staged = shelf.stage(&old).expect("the shelf stages");
+        io::Write::write_all(&mut staged, FIXTURE_NETWORKS).expect("the old file writes");
+        staged
+            .written()
+            .expect("the old file syncs")
+            .commit()
+            .expect("the old file commits");
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        let mut held = order(origin, 24, &stop, &validators);
+        held.held_stamp = Some("20200101");
+        assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
+        let names = shelf.names().expect("the shelf lists");
+        assert!(names.contains(&old), "{names:?}");
+        assert_eq!(names.len(), 2, "{names:?}");
     }
 
     #[test]

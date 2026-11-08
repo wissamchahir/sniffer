@@ -158,7 +158,8 @@ So country, AS number, continent and Local work on a first run offline.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
 - ip-location-db files must match the SHA-256 published beside them.
 - A list is written to a temporary file in the same folder, then renamed over the old one.
-- A GeoIP file gets a dated name, and Sniffer opens the new one before deleting the old one.
+- A GeoIP file gets a dated name, and Sniffer writes the ledger that names the new one before deleting the old one.
+- A quit during a refresh leaves the old file in place, and the next launch removes any file the ledger doesn't name.
 
 ## Licenses
 

@@ -86,12 +86,12 @@ pub struct Stored {
     pub saved: Option<SystemTime>,
 }
 
-pub struct Reply<T: Send + 'static>(Option<Sink<Result<T, Problem>>>);
+pub struct Reply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
 
 impl<T: Send + 'static> Reply<T> {
     #[must_use]
     pub fn to(sink: Sink<Result<T, Problem>>) -> Self {
-        Self(Some(sink))
+        Self(crate::service::Reply::new(sink, Err(Problem::Stopped)))
     }
 
     #[must_use]
@@ -103,18 +103,8 @@ impl<T: Send + 'static> Reply<T> {
         )
     }
 
-    fn send(mut self, answer: Result<T, Problem>) {
-        if let Some(sink) = self.0.take() {
-            sink.deliver(answer);
-        }
-    }
-}
-
-impl<T: Send + 'static> Drop for Reply<T> {
-    fn drop(&mut self) {
-        if let Some(sink) = self.0.take() {
-            sink.deliver(Err(Problem::Stopped));
-        }
+    fn send(self, answer: Result<T, Problem>) {
+        self.0.send(answer);
     }
 }
 
@@ -128,15 +118,12 @@ pub enum Command {
     History(Query, Reply<Vec<PeerHistory>>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rejoin {
-    pub datagram: Datagram,
-    pub previous_last: SystemTime,
-}
-
 pub enum Event {
     Feed(Feed),
-    Rejoin(Rejoin),
+    Datagram {
+        datagram: Datagram,
+        is_join_start: bool,
+    },
 }
 
 const TYPE_NAMES: [(IpType, &str); 8] = [
@@ -348,8 +335,8 @@ impl Storage {
         (!matches!(feed, Feed::Datagram(_))).then_some(heard)
     }
 
-    fn rejoin(&mut self, rejoin: &Rejoin, now: Moment) {
-        self.recorder.rejoin(rejoin, now);
+    fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
+        self.recorder.heard(datagram, is_join_start, now);
     }
 
     fn save(&mut self, now: Moment) -> Result<(), Problem> {
@@ -435,7 +422,10 @@ impl Service for StorageService {
                     self.report(heard);
                 }
             }
-            Event::Rejoin(rejoin) => self.storage.rejoin(&rejoin, now),
+            Event::Datagram {
+                datagram,
+                is_join_start,
+            } => self.storage.heard(datagram, is_join_start, now),
         }
     }
 

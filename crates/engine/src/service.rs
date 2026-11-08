@@ -435,11 +435,17 @@ impl<S: Service> Mailbox<S> {
     }
 }
 
-pub struct Sink<T>(Box<dyn Fn(T) -> bool + Send + Sync>);
+pub struct Sink<T>(Arc<dyn Fn(T) -> bool + Send + Sync>);
+
+impl<T> Clone for Sink<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
 
 impl<T: 'static> Sink<T> {
     pub fn new(deliver: impl Fn(T) -> bool + Send + Sync + 'static) -> Self {
-        Self(Box::new(deliver))
+        Self(Arc::new(deliver))
     }
 
     pub fn deliver(&self, item: T) -> bool {
@@ -461,6 +467,33 @@ pub struct Cancel(Arc<AtomicBool>);
 impl Drop for Cancel {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Release);
+    }
+}
+
+pub struct Reply<T: Send + 'static> {
+    answer: Option<(Sink<T>, T)>,
+}
+
+impl<T: Send + 'static> Reply<T> {
+    #[must_use]
+    pub fn new(sink: Sink<T>, lost: T) -> Self {
+        Self {
+            answer: Some((sink, lost)),
+        }
+    }
+
+    pub fn send(mut self, answer: T) {
+        if let Some((sink, _)) = self.answer.take() {
+            sink.deliver(answer);
+        }
+    }
+}
+
+impl<T: Send + 'static> Drop for Reply<T> {
+    fn drop(&mut self) {
+        if let Some((sink, lost)) = self.answer.take() {
+            sink.deliver(lost);
+        }
     }
 }
 

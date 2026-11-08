@@ -7,8 +7,8 @@ use crate::lists::{Lists, ListsService, ListsSystem};
 use crate::lookups::{self, LookupService, LookupSystem, Lookups};
 use crate::service::Sink;
 use crate::service::{Changes, Commands, Handle, Mailbox, Service, StartError, Stopped, start};
-use crate::session::{self, Numbers, Owners, Session, SessionService};
-use crate::storage::{self, Event, Problem, StorageService, Stored};
+use crate::session::{Numbers, Owners, Session, SessionService};
+use crate::storage::{Event, Problem, StorageService, Stored};
 
 #[derive(Default)]
 struct Wiring(OnceLock<StartError>);
@@ -105,7 +105,7 @@ impl Sniffer {
                     let service = StorageService::new(publisher, folders);
                     wire.join(
                         &feed,
-                        Command::Subscribe(mailbox.sink(Event::Feed)),
+                        Command::RouteHistory(mailbox.sink(Event::Feed)),
                         "the history feed joined it",
                     );
                     *slot = Some(mailbox);
@@ -191,20 +191,16 @@ impl Sniffer {
 
     pub fn measure(&mut self, numbers: Numbers, owners: Box<dyn Owners>) -> Result<(), StartError> {
         let capture = self.capture.commands();
-        let events = self.events.as_ref().map(|mailbox| {
-            mailbox.sink(|rejoin: session::Rejoin| {
-                Event::Rejoin(storage::Rejoin {
-                    datagram: rejoin.datagram,
-                    previous_last: rejoin.previous_last,
-                })
-            })
-        });
+        let history = self
+            .events
+            .as_ref()
+            .map(|mailbox| mailbox.sink(|event: Event| event));
         start(
             Session::new(numbers),
             &self.changes.doorbell(),
             move |publisher, mailbox| {
-                let rejoins = events.unwrap_or_else(|| Sink::new(|_| false));
-                SessionService::new(publisher, owners, &capture, &mailbox, rejoins)
+                let history = history.unwrap_or_else(|| Sink::new(|_| false));
+                SessionService::new(publisher, owners, &capture, &mailbox, history)
             },
         )
         .map(|session| self.session = Some(session))

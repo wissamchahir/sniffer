@@ -2,9 +2,10 @@ use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::time::{Instant, SystemTime};
 
-use super::{Owner, Owners, Rejoin, Session};
+use super::{Owner, Owners, Session};
 use crate::capturing::{CaptureService, Command, Feed};
 use crate::service::{Commands, Mailbox, Moment, Publisher, Service, Sink};
+use crate::storage::Event as StorageEvent;
 
 pub struct EveryAddressUnlisted;
 
@@ -37,7 +38,7 @@ pub struct SessionService {
     session: Publisher<Session>,
     owners: Box<dyn Owners>,
     anchor: Option<Anchor>,
-    rejoins: Sink<Rejoin>,
+    history: Sink<StorageEvent>,
 }
 
 impl SessionService {
@@ -47,14 +48,14 @@ impl SessionService {
         owners: Box<dyn Owners>,
         capture: &Commands<CaptureService>,
         mailbox: &Mailbox<Self>,
-        rejoins: Sink<Rejoin>,
+        history: Sink<StorageEvent>,
     ) -> Self {
-        capture.send(Command::Subscribe(mailbox.sink(|feed| feed)));
+        capture.send(Command::RouteHistory(mailbox.sink(|feed| feed)));
         Self {
             session,
             owners,
             anchor: None,
-            rejoins,
+            history,
         }
     }
 
@@ -76,13 +77,15 @@ impl Service for SessionService {
 
     fn event(&mut self, feed: Feed, now: Moment) {
         match feed {
-            Feed::Started(_) => {
+            Feed::Started(run) => {
                 self.anchor = None;
                 self.session.update(Session::start);
+                self.history.deliver(StorageEvent::Feed(Feed::Started(run)));
             }
-            Feed::Resumed(_) => {
+            Feed::Resumed(run) => {
                 self.anchor = None;
                 self.session.update(Session::resume);
+                self.history.deliver(StorageEvent::Feed(Feed::Resumed(run)));
             }
             Feed::Datagram(datagram) => {
                 if self.anchor.is_none_or(|anchor| datagram.time > anchor.time) {
@@ -92,15 +95,22 @@ impl Service for SessionService {
                     });
                 }
                 let owner = self.owners.owner(datagram.remote);
-                let rejoin = self
+                let is_join_start = self
                     .session
                     .update(|session| session.record(datagram, owner));
-                if let Some(rejoin) = rejoin {
-                    self.rejoins.deliver(rejoin);
-                }
+                self.history.deliver(StorageEvent::Datagram {
+                    datagram,
+                    is_join_start,
+                });
             }
-            Feed::Paused(_) => self.session.update(Session::pause),
-            Feed::Closed(_) => self.session.update(Session::close),
+            Feed::Paused(run) => {
+                self.session.update(Session::pause);
+                self.history.deliver(StorageEvent::Feed(Feed::Paused(run)));
+            }
+            Feed::Closed(run) => {
+                self.session.update(Session::close);
+                self.history.deliver(StorageEvent::Feed(Feed::Closed(run)));
+            }
         }
     }
 
@@ -122,7 +132,7 @@ impl Service for SessionService {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
@@ -132,7 +142,7 @@ mod tests {
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureSystem, Command};
     use crate::database::tests::Scratch;
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
@@ -319,7 +329,11 @@ mod tests {
     }
 
     fn packet(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
-        CaptureEvent::Datagram(Datagram {
+        CaptureEvent::Datagram(heard(remote, direction, bytes))
+    }
+
+    fn heard(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
+        Datagram {
             remote,
             local: THIS_PC,
             ports: Ports {
@@ -330,7 +344,15 @@ mod tests {
             bytes,
             time: SystemTime::now(),
             hardware: None,
-        })
+        }
+    }
+
+    fn milliseconds(time: SystemTime) -> SystemTime {
+        let since = time
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap_or_default();
+        SystemTime::UNIX_EPOCH
+            + Duration::from_millis(u64::try_from(since.as_millis()).unwrap_or(u64::MAX))
     }
 
     struct Companies;
@@ -610,6 +632,132 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .expect("the peer is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    struct Gate {
+        visits: AtomicUsize,
+        held_at: usize,
+        release: Mutex<Option<mpsc::Receiver<()>>>,
+    }
+
+    impl Gate {
+        fn new(held_at: usize) -> (Self, mpsc::Sender<()>) {
+            let (sender, receiver) = mpsc::channel();
+            (
+                Self {
+                    visits: AtomicUsize::new(0),
+                    held_at,
+                    release: Mutex::new(Some(receiver)),
+                },
+                sender,
+            )
+        }
+    }
+
+    impl Owners for Gate {
+        fn owner(&self, _address: Ipv4Addr) -> Owner {
+            let visit = self.visits.fetch_add(1, Ordering::AcqRel) + 1;
+            if visit == self.held_at
+                && let Some(release) = self
+                    .release
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .take()
+            {
+                let _ = release.recv();
+            }
+            Owner::Unlisted
+        }
+    }
+
+    #[test]
+    fn a_rejoin_reaches_history_before_the_packets_after_it() {
+        let scratch = Scratch::new("session-rejoin-order");
+        let pc = OnDemand::default();
+        let (owners, release) = Gate::new(3);
+        let mut sniffer = Sniffer::assemble(Parts {
+            lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
+            lookups: Box::new(crate::lookups::Unplugged),
+            folders: Ok(Folders::under(
+                &scratch.path().join("Roaming"),
+                &scratch.path().join("Local"),
+            )),
+            capture: Box::new(pc.clone()),
+        })
+        .expect("the services start");
+        sniffer
+            .measure(quick(), Box::new(owners))
+            .expect("the session starts");
+        assert!(sniffer.capture.send(Command::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
+        let opening = [
+            heard(PLAYER, Direction::Sent, 60),
+            heard(PLAYER, Direction::Received, 60),
+        ];
+        for datagram in opening {
+            assert!(pc.deliver(CaptureEvent::Datagram(datagram)));
+        }
+        assert!(seen(&sniffer, |session| peer(session)
+            == Some((Kind::Player, State::Left))));
+        let returning = heard(PLAYER, Direction::Received, 60);
+        let later = heard(PLAYER, Direction::Received, 60);
+        assert!(pc.deliver(CaptureEvent::Datagram(returning)));
+        assert!(pc.deliver(CaptureEvent::Datagram(later)));
+        assert!(pc.deliver(CaptureEvent::Unread(Unread::Ipv6)));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer
+            .capture
+            .read(|capturing| capturing.unread_ipv6() == 1)));
+        assert!(release.send(()).is_ok());
+        assert!(seen(&sniffer, |session| session
+            .peer(PLAYER)
+            .is_some_and(|peer| peer.rejoins == 1)));
+        let found = Mutex::new(None);
+        assert!(until(&sniffer.changes, PATIENCE, || {
+            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            *found = ask(&sniffer.storage, |reply| {
+                StorageCommand::History(Query::Peer(PLAYER), reply)
+            })
+            .expect("history answers")
+            .pop();
+            found.as_ref().is_some_and(|found| {
+                found.join_count == 2
+                    && found
+                        .joins
+                        .last()
+                        .is_some_and(|join| join.received.packets == 2)
+            })
+        }));
+        let found = found
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("the peer is in history");
+        assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+        let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found
+            .joins
+            .iter()
+            .map(|join| {
+                (
+                    join.first,
+                    join.last,
+                    join.sent.packets,
+                    join.received.packets,
+                )
+            })
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                (
+                    milliseconds(opening[0].time),
+                    milliseconds(opening[1].time),
+                    1,
+                    1,
+                ),
+                (milliseconds(returning.time), milliseconds(later.time), 0, 2,),
+            ]
+        );
+        assert!(joins[0].1 <= joins[1].0);
         assert!(sniffer.stop().is_ok());
     }
 

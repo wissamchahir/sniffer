@@ -208,6 +208,7 @@ pub enum FetchError {
     Interrupted(String),
     TimedOut,
     Stopped,
+    Lost,
     Unsaved(String),
 }
 

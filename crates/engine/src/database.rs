@@ -54,6 +54,7 @@ unsafe extern "system" {
     fn sqlite3_reset(prepared: *mut Prepared) -> c_int;
     fn sqlite3_clear_bindings(prepared: *mut Prepared) -> c_int;
     fn sqlite3_bind_parameter_count(prepared: *mut Prepared) -> c_int;
+    fn sqlite3_bind_parameter_index(prepared: *mut Prepared, name: *const c_char) -> c_int;
     fn sqlite3_bind_null(prepared: *mut Prepared, position: c_int) -> c_int;
     fn sqlite3_bind_int64(prepared: *mut Prepared, position: c_int, number: i64) -> c_int;
     fn sqlite3_bind_text64(
@@ -235,16 +236,42 @@ impl Statement<'_> {
     pub(crate) fn run(&mut self, values: &[Value<'_>]) -> Result<u64, DatabaseError> {
         let before = self.database.total_changes();
         self.rows(values, |_| Ok(()))?;
-        Ok(if self.database.total_changes() == before {
+        Ok(self.changed_since(before))
+    }
+
+    pub(crate) fn run_named(&mut self, values: &[(&str, Value<'_>)]) -> Result<u64, DatabaseError> {
+        let before = self.database.total_changes();
+        self.rows_named(values, |_| Ok(()))?;
+        Ok(self.changed_since(before))
+    }
+
+    fn changed_since(&self, before: i64) -> u64 {
+        if self.database.total_changes() == before {
             0
         } else {
             self.database.changes()
-        })
+        }
     }
 
     pub(crate) fn rows(
         &mut self,
         values: &[Value<'_>],
+        each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
+    ) -> Result<(), DatabaseError> {
+        self.read(|statement| statement.bind(values), each)
+    }
+
+    pub(crate) fn rows_named(
+        &mut self,
+        values: &[(&str, Value<'_>)],
+        each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
+    ) -> Result<(), DatabaseError> {
+        self.read(|statement| statement.bind_named(values), each)
+    }
+
+    fn read(
+        &mut self,
+        bind: impl FnOnce(&mut Self) -> Result<(), DatabaseError>,
         mut each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
     ) -> Result<(), DatabaseError> {
         if self.database.is_broken.get() {
@@ -258,7 +285,7 @@ impl Statement<'_> {
             ));
         }
         let prepared = self.prepared.as_ptr();
-        let outcome = self.bind(values).and_then(|()| {
+        let outcome = bind(&mut *self).and_then(|()| {
             loop {
                 match unsafe { sqlite3_step(prepared) } {
                     ROW => each(&Row {
@@ -286,25 +313,55 @@ impl Statement<'_> {
             ));
         }
         for (position, bound) in (1..).zip(values) {
-            let code = match *bound {
-                Value::Null => unsafe { sqlite3_bind_null(prepared, position) },
-                Value::Integer(number) => unsafe { sqlite3_bind_int64(prepared, position, number) },
-                Value::Text(text) => unsafe {
-                    sqlite3_bind_text64(
-                        prepared,
-                        position,
-                        text.as_ptr().cast(),
-                        text.len() as u64,
-                        TRANSIENT,
-                        UTF8,
-                    )
-                },
-            };
-            if code != OK {
+            if bind_value(prepared, position, *bound) != OK {
                 return Err(self.database.error());
             }
         }
         Ok(())
+    }
+
+    fn bind_named(&mut self, values: &[(&str, Value<'_>)]) -> Result<(), DatabaseError> {
+        let prepared = self.prepared.as_ptr();
+        let count = unsafe { sqlite3_bind_parameter_count(prepared) };
+        if c_int::try_from(values.len()).ok() != Some(count) {
+            return Err(DatabaseError::refused(
+                "SQL takes a different number of values",
+            ));
+        }
+        let mut positions = Vec::with_capacity(values.len());
+        for (name, bound) in values {
+            let name =
+                CString::new(*name).map_err(|_| DatabaseError::refused("SQL holds a NUL"))?;
+            let position = unsafe { sqlite3_bind_parameter_index(prepared, name.as_ptr()) };
+            if position == 0 {
+                return Err(DatabaseError::refused("SQL has no such value name"));
+            }
+            if positions.contains(&position) {
+                return Err(DatabaseError::refused("SQL names one value twice"));
+            }
+            positions.push(position);
+            if bind_value(prepared, position, *bound) != OK {
+                return Err(self.database.error());
+            }
+        }
+        Ok(())
+    }
+}
+
+fn bind_value(prepared: *mut Prepared, position: c_int, bound: Value<'_>) -> c_int {
+    match bound {
+        Value::Null => unsafe { sqlite3_bind_null(prepared, position) },
+        Value::Integer(number) => unsafe { sqlite3_bind_int64(prepared, position, number) },
+        Value::Text(text) => unsafe {
+            sqlite3_bind_text64(
+                prepared,
+                position,
+                text.as_ptr().cast(),
+                text.len() as u64,
+                TRANSIENT,
+                UTF8,
+            )
+        },
     }
 }
 
@@ -656,6 +713,94 @@ pub(crate) mod tests {
         assert_eq!(insert.run(&[Value::Integer(1)]), Ok(1));
         let mut select = database.prepare("SELECT word FROM words").expect("a query");
         assert_eq!(select.run(&[]), Ok(0));
+    }
+
+    #[test]
+    fn binds_values_by_name_whatever_their_order() {
+        let scratch = Scratch::new("named");
+        let database = with_words(&scratch);
+        let mut insert = database
+            .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
+            .expect("an insert");
+        assert_eq!(
+            insert.run_named(&[
+                (":word", Value::Text("one")),
+                (":number", Value::Integer(1)),
+            ]),
+            Ok(1)
+        );
+        let mut select = database
+            .prepare("SELECT word FROM words WHERE number = :number")
+            .expect("a query");
+        let mut found = None;
+        select
+            .rows_named(&[(":number", Value::Integer(1))], |row| {
+                found = row.text(0)?;
+                Ok(())
+            })
+            .expect("one row");
+        assert_eq!(found, Some("one".to_owned()));
+        let mut rename = database
+            .prepare("UPDATE words SET word = :word WHERE number = :number")
+            .expect("an update");
+        assert_eq!(
+            rename.run_named(&[
+                (":number", Value::Integer(1)),
+                (":word", Value::Text("uno")),
+            ]),
+            Ok(1)
+        );
+        assert_eq!(
+            rename.run_named(&[
+                (":number", Value::Integer(2)),
+                (":word", Value::Text("dos")),
+            ]),
+            Ok(0)
+        );
+        assert_eq!(words(&database), [(1, Some("uno".to_owned()))]);
+    }
+
+    #[test]
+    fn refuses_named_values_that_do_not_fit_the_sql() {
+        let scratch = Scratch::new("named-refused");
+        let database = with_words(&scratch);
+        let mut insert = database
+            .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
+            .expect("an insert");
+        assert_eq!(
+            refusal(insert.run_named(&[(":number", Value::Integer(1))])),
+            Some("SQL takes a different number of values".to_owned())
+        );
+        assert_eq!(
+            refusal(insert.run_named(&[
+                (":number", Value::Integer(1)),
+                (":other", Value::Text("one")),
+            ])),
+            Some("SQL has no such value name".to_owned())
+        );
+        assert_eq!(
+            refusal(insert.run_named(&[
+                (":number", Value::Integer(1)),
+                (":number", Value::Text("one")),
+            ])),
+            Some("SQL names one value twice".to_owned())
+        );
+        assert_eq!(
+            refusal(insert.run_named(&[
+                (":number\0", Value::Integer(1)),
+                (":word", Value::Text("one")),
+            ])),
+            Some("SQL holds a NUL".to_owned())
+        );
+        unsafe { super::sqlite3_limit(database.connection.as_ptr(), 0, 30) };
+        assert_eq!(
+            refusal(insert.run_named(&[
+                (":number", Value::Integer(1)),
+                (":word", Value::Text(&"x".repeat(40))),
+            ])),
+            Some("string or blob too big".to_owned())
+        );
+        assert_eq!(words(&database), []);
     }
 
     #[test]

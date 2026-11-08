@@ -62,7 +62,6 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 - Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
-- Two joins of one peer can overlap in time, since a rejoin reaches history after the packets around it.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
 - The beta has no retention, size cap, backup, export or import.

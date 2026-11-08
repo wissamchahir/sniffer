@@ -45,7 +45,7 @@ use crate::connectivity::Reach;
 use crate::folders::Folders;
 use crate::http::{Exchange, FetchError, Http, HttpsAddress};
 use crate::location::{self, Atlas, Layout};
-use crate::service::{Mailbox, Moment, Publisher, Service, Sink};
+use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::{self, Registry};
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
@@ -301,12 +301,32 @@ impl ListsService {
 
     fn load(&mut self, place: &Place, now: Moment) {
         let cache = place.shelf();
-        let mut memories = cache
-            .read(&place.ledger)
+        let contents = cache.read(&place.ledger);
+        let mut memories = contents
+            .as_ref()
             .ok()
-            .flatten()
-            .map(|ledger| ledger::decode(&ledger))
+            .and_then(|contents| contents.as_deref())
+            .map(ledger::decode)
             .unwrap_or_default();
+        let named: Vec<FileName> = CATALOGUE
+            .iter()
+            .filter_map(|entry| {
+                let stamp = memories
+                    .iter()
+                    .find(|(key, _)| key == entry.key)
+                    .and_then(|(_, memory)| memory.stamp.as_deref());
+                refresh::stored_name(entry, stamp)
+            })
+            .collect();
+        if contents.is_ok()
+            && let Ok(files) = cache.names()
+        {
+            for file in files {
+                if file != place.ledger && !named.contains(&file) {
+                    let _ = cache.remove(&file);
+                }
+            }
+        }
         let lists: Vec<(Option<Index>, Memory)> = CATALOGUE
             .iter()
             .map(|entry| {
@@ -421,6 +441,7 @@ impl ListsService {
             }
         };
         let spawned = self.builder("lists-download").spawn(move || {
+            let reply = Reply::new(finished, Err(Failure::Fetch(FetchError::Lost)));
             let cache = place.shelf();
             let mut http = Http::new(exchange);
             let digest = |bytes: &[u8]| system.sha256(bytes);
@@ -434,7 +455,7 @@ impl ListsService {
                 held_stamp: held.memory.stamp.as_deref(),
                 digest: &digest,
             };
-            finished.deliver(refresh::refresh(&order, &mut http, &cache));
+            reply.send(refresh::refresh(&order, &mut http, &cache));
         });
         match spawned {
             Ok(_) => {
@@ -463,6 +484,10 @@ impl ListsService {
         now: Moment,
     ) {
         self.running = self.running.take().filter(|running| running.list != list);
+        let held = self
+            .lists
+            .read(|lists| lists.shelved.get(list)?.memory.stamp.clone());
+        let retiring = retiring(entry, held.as_deref(), &result);
         let globals = self.globals;
         self.lists.update(|lists| {
             lists.is_idle = false;
@@ -470,11 +495,16 @@ impl ListsService {
                 record(shelved, entry, result, globals, now.wall);
             }
         });
-        self.remember();
+        if self.remember()
+            && let Some(place) = &self.place
+            && let Some(old) = retiring
+        {
+            let _ = place.shelf().remove(&old);
+        }
         self.pump(now);
     }
 
-    fn remember(&mut self) {
+    fn remember(&mut self) -> bool {
         let ledger = self.lists.read(|lists| {
             ledger::encode(
                 CATALOGUE
@@ -499,8 +529,10 @@ impl ListsService {
             })
             .map(|error| format!("Sniffer couldn't save what it knows of its lists: {error}"))
             .collect();
+        let is_saved = self.place.is_some() && problems.is_empty();
         self.lists
             .update(|lists| lists.problem = problems.into_iter().next());
+        is_saved
     }
 
     fn restale(&mut self, now: Moment) {
@@ -648,6 +680,24 @@ impl Service for ListsService {
     }
 }
 
+fn retiring(
+    entry: &Entry<'_>,
+    held: Option<&str>,
+    result: &Result<Refreshed, Failure>,
+) -> Option<FileName> {
+    let Ok(Refreshed::Changed {
+        stamp: Some(stamp), ..
+    }) = result
+    else {
+        return None;
+    };
+    let held = held?;
+    if held == stamp.as_str() {
+        return None;
+    }
+    refresh::stored_name(entry, Some(held))
+}
+
 fn sentence(failure: &Failure) -> String {
     failure
         .to_string()
@@ -761,16 +811,17 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
-        ListsSystem, Shelved, credits, next_retry,
+        ListsSystem, Shelved, credits, next_retry, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
+    use crate::cache::FileName;
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed};
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::Folders;
-    use crate::http::{Exchange, Header, HttpsAddress, Incoming, Outgoing};
+    use crate::http::{Exchange, Header, HttpsAddress, Incoming, Outgoing, Validators};
     use crate::lists::schedule::Retry;
     use crate::location::Atlas;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
@@ -810,6 +861,7 @@ pub(crate) mod tests {
     pub(crate) struct Pc {
         root: PathBuf,
         trickles: String,
+        panics_on: Option<String>,
         asked: Asked,
         reach: Arc<Mutex<Option<Sink<Reach>>>>,
         pub(crate) can_exchange: bool,
@@ -833,6 +885,7 @@ pub(crate) mod tests {
             Self {
                 root,
                 trickles: "nothing trickles".to_owned(),
+                panics_on: None,
                 asked: Arc::default(),
                 reach: Arc::default(),
                 can_exchange: true,
@@ -932,6 +985,14 @@ pub(crate) mod tests {
             let is_asking = outgoing
                 .headers
                 .contains(&Header::IfNoneMatch(TAG.to_owned()));
+            assert!(
+                !self
+                    .0
+                    .panics_on
+                    .as_ref()
+                    .is_some_and(|panics| address.contains(panics)),
+                "the fetch gave up"
+            );
             let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
                 trickling if trickling.contains(self.0.trickles.as_str()) => {
                     (200, Box::new(Trickle))
@@ -1057,6 +1118,30 @@ pub(crate) mod tests {
         thread::sleep(Duration::from_millis(60));
         assert_eq!(pc.asked().len(), asked);
         assert!(again.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn carries_on_when_a_download_thread_stops() {
+        let mut pc = Pc::new("download-panic");
+        pc.panics_on = Some("cloudflare".to_owned());
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| {
+            let status = |key: &str| {
+                lists
+                    .statuses()
+                    .into_iter()
+                    .find(|status| status.key == key)
+                    .expect("a list")
+            };
+            let cloudflare = status("cloudflare");
+            lists.is_idle()
+                && !cloudflare.is_fetching
+                && cloudflare.error.as_deref()
+                    == Some("the download thread stopped before it answered")
+                && status("user-country").records == Some(24)
+        }));
+        assert!(refresher.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1244,6 +1329,164 @@ pub(crate) mod tests {
             address.contains("mullvad") && headers.contains(&Header::IfNoneMatch(TAG.to_owned()))
         }));
         assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    fn shelf_files(pc: &Pc) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(pc.shelf())
+            .expect("the shelf reads")
+            .map(|entry| entry.expect("an entry"))
+            .filter(|entry| entry.file_type().expect("a file type").is_file())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| !name.ends_with(".partial"))
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn retires_only_the_file_the_new_stamp_replaces() {
+        let origin = CATALOGUE
+            .iter()
+            .find(|entry| entry.key == "origin-asn")
+            .expect("a list");
+        let index =
+            super::refresh::parse(&origin.kind, NETWORKS.to_vec()).expect("the list parses");
+        let changed = Ok(super::refresh::Refreshed::Changed {
+            index,
+            validators: Validators::default(),
+            stamp: Some("20261108".to_owned()),
+        });
+        assert_eq!(
+            retiring(origin, Some("20261107"), &changed),
+            FileName::new("origin-asn-20261107.mmdb")
+        );
+        assert_eq!(retiring(origin, Some("20261108"), &changed), None);
+        assert_eq!(retiring(origin, None, &changed), None);
+        assert_eq!(
+            retiring(
+                origin,
+                Some("20261107"),
+                &Ok(super::refresh::Refreshed::Unchanged)
+            ),
+            None
+        );
+        let failed: Result<super::refresh::Refreshed, super::refresh::Failure> =
+            Err(super::refresh::Failure::Stopped);
+        assert_eq!(retiring(origin, Some("20261107"), &failed), None);
+    }
+
+    #[test]
+    fn keeps_the_list_files_when_it_cannot_read_the_ledger() {
+        let pc = Pc::new("unreadable-ledger");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let dated = "origin-asn-20200101.mmdb";
+        fs::write(pc.shelf().join(dated), NETWORKS).expect("the dated list is kept");
+        fs::create_dir(pc.shelf().join("ledger.tsv")).expect("the ledger cannot be read");
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let refresher = Refresher::start(&offline, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        assert!(shelf_files(&pc).contains(&dated.to_owned()));
+        assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn retires_the_old_list_once_the_ledger_names_the_new_one() {
+        let pc = Pc::new("retire");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let old = "origin-asn-20200101.mmdb";
+        fs::write(pc.shelf().join(old), NETWORKS).expect("the old list is kept");
+        fs::write(
+            pc.shelf().join("ledger.tsv"),
+            "origin-asn\t1700000000\t\t\t\t\t\t20200101\n",
+        )
+        .expect("the ledger is kept");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| {
+            lists.is_idle()
+                && lists.statuses().iter().any(|status| {
+                    status.key == "origin-asn"
+                        && matches!(status.age, Age::Updated(confirmed)
+                            if confirmed > UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+                })
+        }));
+        let names = shelf_files(&pc);
+        assert!(!names.contains(&old.to_owned()), "{names:?}");
+        let new = names
+            .iter()
+            .find(|name| name.starts_with("origin-asn-"))
+            .expect("the new file is kept");
+        let stamp = new
+            .trim_start_matches("origin-asn-")
+            .trim_end_matches(".mmdb");
+        let ledger =
+            fs::read_to_string(pc.shelf().join("ledger.tsv")).expect("the ledger is saved");
+        let line = ledger
+            .lines()
+            .find(|line| line.starts_with("origin-asn\t"))
+            .expect("the ledger names the list");
+        assert!(line.ends_with(stamp), "{line}");
+        assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn keeps_the_old_list_until_the_ledger_names_the_new_one() {
+        let pc = Pc::new("swap");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let old = "origin-asn-20200101.mmdb";
+        fs::write(pc.shelf().join(old), NETWORKS).expect("the old list is kept");
+        let not_before = (SystemTime::now() + Duration::from_hours(1))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        fs::write(
+            pc.shelf().join("ledger.tsv"),
+            format!("origin-asn\t1700000000\t\t\t1\t{not_before}\t\t20200101\n"),
+        )
+        .expect("the ledger is kept");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let ledger = pc.shelf().join("ledger.tsv");
+        fs::remove_file(&ledger).expect("the ledger is taken");
+        fs::create_dir(&ledger).expect("the ledger cannot be written");
+        assert!(pc.ring(Reach::Offline));
+        assert!(pc.ring(Reach::Internet));
+        assert!(refresher.settle(|lists| {
+            lists
+                .problem()
+                .is_some_and(|problem| problem.contains("save what it knows"))
+                && lists.statuses().iter().any(|status| {
+                    status.key == "origin-asn"
+                        && matches!(status.age, Age::Updated(confirmed)
+                            if confirmed > UNIX_EPOCH + Duration::from_secs(1_700_000_000))
+                })
+        }));
+        let names = shelf_files(&pc);
+        assert!(
+            names.iter().any(|name| name == old),
+            "the old list is gone when the ledger still names it: {names:?}"
+        );
+        let new = names
+            .iter()
+            .find(|name| name.starts_with("origin-asn-") && *name != old)
+            .expect("the new file is kept")
+            .clone();
+        assert!(refresher.handle.stop());
+        fs::remove_dir(&ledger).expect("the ledger folder is taken");
+        fs::write(&ledger, "origin-asn\t1700000000\t\t\t\t\t\t20200101\n")
+            .expect("the ledger is back");
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let again = Refresher::start(&offline, unsubscribed(), None);
+        assert!(again.settle(Lists::is_idle));
+        assert_eq!(again.status("origin-asn").records, Some(24));
+        let names = shelf_files(&pc);
+        assert!(names.contains(&old.to_owned()), "{names:?}");
+        assert!(!names.contains(&new), "{names:?}");
+        assert!(again.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
