@@ -727,6 +727,44 @@ mod tests {
     }
 
     #[test]
+    fn stopping_ends_the_capture_service() {
+        let scratch = Scratch::new("service-stop-capture");
+        let sniffer = sniffer(Ok(folders(&scratch)), OnePc::delivering(Vec::new()));
+        let (feeds, receiver) = mpsc::channel();
+        assert!(
+            sniffer
+                .capture
+                .send(CaptureCommand::Subscribe(crate::service::Sink::new(
+                    move |feed| feeds.send(feed).is_ok()
+                )))
+        );
+        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
+            .capture
+            .read(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing { .. }
+            ))));
+        let capture = sniffer.capture.view();
+        assert!(sniffer.stop().is_ok());
+        assert!(capture.read(|capturing| matches!(capturing.state(), CaptureState::Stopped)));
+        assert!(
+            receiver
+                .try_iter()
+                .any(|feed| matches!(feed, crate::capturing::Feed::Closed(_)))
+        );
+    }
+
+    #[test]
+    fn a_missing_folder_does_not_fail_a_command_that_never_saved() {
+        let lost = sniffer(
+            Err(FolderError("Element not found.".to_owned())),
+            OnePc::quiet(),
+        );
+        assert!(lost.stop().is_ok());
+    }
+
+    #[test]
     fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
         let scratch = Scratch::new("service-history");
         let watching = sniffer(

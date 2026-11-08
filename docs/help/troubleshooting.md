@@ -29,30 +29,32 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 
 ## The capture
 
-| Message                                                               | Means                                                                                                 |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `20000 peers, the most Sniffer keeps`                                 | The table is full, and Sniffer counts the packets to new addresses it leaves out                      |
-| `N packets from M addresses before your console sent to them`         | They arrived before your console sent to them, so Sniffer counted them and left them out of the table |
-| `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter, and Sniffer lists IPv4 peers only                                       |
-| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried a tunnel whose endpoint is not a player                                         |
-| `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                   |
-| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                  |
-| `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                     |
-| `Sniffer's capture service stopped.`                                  | The capture thread ended by surprise, and the command stops                                           |
-| `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, and REASON names the first feed it could not join     |
+| Message                                                               | Means                                                                                                                                               |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `20000 peers, the most Sniffer keeps`                                 | The table is full, and Sniffer counts the packets to new addresses it leaves out                                                                    |
+| `N packets from M addresses before your console sent to them`         | They arrived before your console sent to them, so Sniffer counted them and left them out of the table                                               |
+| `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter, and Sniffer lists IPv4 peers only                                                                                     |
+| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried a tunnel whose endpoint is not a player                                                                                       |
+| `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                                                 |
+| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                                                                |
+| `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                                                                   |
+| `Sniffer's capture service stopped.`                                  | The capture thread ended by surprise, and the command stops                                                                                         |
+| `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed                                     |
 
 The Session column says `Unmeasured` until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
 
 ## Lookups
 
-| Message                                                               | Means                                                                                              |
-| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Not looked up, offline`                                              | Windows says the PC isn't online, and Sniffer asks again once it is                                |
-| `Couldn't look up: The registry answered 429, trying again`           | The registry limits how often it answers, and Sniffer waits as long as it asks before trying again |
-| `Couldn't look up: No registry lists this address`                    | IANA's bootstrap file names no registry for it, so Sniffer doesn't retry                           |
-| `Couldn't look up: Couldn't reach the registry: REASON, trying again` | Windows couldn't connect, and REASON is its own message, so Sniffer tries again                    |
-| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON` | Windows refused its HTTP stack, so nothing can be looked up and Sniffer doesn't retry              |
-| `ADDRESS is not a public IPv4 address.`                               | `sniffer details` looks up public addresses only                                                   |
+| Message                                                                   | Means                                                                                              |
+| ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `Not looked up, offline`                                                  | Windows says the PC isn't online, and Sniffer asks again once it is                                |
+| `Couldn't look up: The registry answered 429, trying again`               | The registry limits how often it answers, and Sniffer waits as long as it asks before trying again |
+| `Couldn't look up: No registry lists this address`                        | IANA's bootstrap file names no registry for it, so Sniffer doesn't retry                           |
+| `Couldn't look up: Couldn't reach the registry: REASON, trying again`     | Windows couldn't connect, and REASON is its own message, so Sniffer tries again                    |
+| `Couldn't look up: The registry didn't answer in time`                    | The registry didn't finish its answer within 30 seconds                                            |
+| `Couldn't look up: Windows didn't answer the DNS query within 10 seconds` | Windows' DNS client didn't answer within 10 seconds, and Sniffer tries again later                 |
+| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so nothing can be looked up and Sniffer doesn't retry              |
+| `ADDRESS is not a public IPv4 address.`                                   | `sniffer details` looks up public addresses only                                                   |
 
 A lookup that may pass tries again after 1 minute, then waits twice as long each time, up to 6 hours.
 One that can't pass, such as an address no registry lists or a Windows HTTP stack that won't open, is not retried.
@@ -65,6 +67,7 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 | --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
 | `a capture started, so the download waits`                      | Lists whose size ceiling would pass 5 MB download only while no capture runs |
 | `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                |
+| `the server didn't answer in time`                              | The download passed its 1-hour budget, and Sniffer keeps the last good copy  |
 | `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy             |
 | `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused            |
 | `Sniffer couldn't hash the download to check it`                | Windows couldn't compute the file's SHA-256, and Sniffer keeps the last copy |
@@ -74,11 +77,18 @@ A failed list tries again after 1 minute, then waits twice as long each time, up
 
 ## Storage
 
-| Message                                                                                                           | Fix                                                             |
-| ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| `Another Sniffer is using your storage. Close it and try again.`                                                  | Let `watch` or `record` end, then run the command again         |
-| `A newer Sniffer saved this storage, in layout 2; this one knows up to layout 1, so it leaves the file as it is.` | Use the newer Sniffer                                           |
-| `Sniffer couldn't find your AppData folders: REASON`                                                              | Windows couldn't name your AppData folders, and REASON says why |
+| Message                                                                                                           | Fix                                                                                                         |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `Another Sniffer is using your storage. Close it and try again.`                                                  | Let `watch` or `record` end, then run the command again                                                     |
+| `A newer Sniffer saved this storage, in layout 2; this one knows up to layout 1, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
+| `Sniffer couldn't find your AppData folders: REASON`                                                              | Windows couldn't name your AppData folders, and REASON says why                                             |
+| `Sniffer couldn't use its storage: REASON`                                                                        | Sniffer couldn't read or write its storage, and REASON says why; check the disk, then run the command again |
+
+## Services
+
+| Message                             | Means                                                         |
+| ----------------------------------- | ------------------------------------------------------------- |
+| `Sniffer's THREAD service stopped.` | The named service thread ended by surprise as Sniffer stopped |
 
 ## Recording
 

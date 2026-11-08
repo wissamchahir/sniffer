@@ -12,6 +12,7 @@ use crate::interrupt;
 use crate::recording;
 
 pub(crate) fn main() -> ExitCode {
+    interrupt::reset();
     install();
     let arguments: Vec<String> = std::env::args_os()
         .skip(1)
