@@ -7,14 +7,16 @@ Nothing here ever leaves the PC.
 
 | Data                                           | File                                    | If lost              |
 | ---------------------------------------------- | --------------------------------------- | -------------------- |
-| Labels, lists, notes, hide rules and settings  | `%APPDATA%\Sniffer\Sniffer.sqlite`      | Your own words, gone |
+| Labels, lists, notes, hide rules and settings  | `%LOCALAPPDATA%\Sniffer\Sniffer.sqlite` | Your own words, gone |
 | Peer history, one entry per join               | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
 | Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
+
+An earlier version kept the notebook in `%APPDATA%\Sniffer`, and the first run of this version moves it to the local folder once, so your labels, lists, notes and hide rules survive.
 
 History keeps one entry per join, not one per peer per capture.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
-Sniffer finds both folders through Windows' known folders, not environment variables.
+Sniffer finds its folders through Windows' known folders, not environment variables.
 It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.
 A recording goes only where you name it.
 

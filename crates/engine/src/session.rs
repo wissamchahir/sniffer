@@ -71,10 +71,61 @@ pub enum Phase {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Presence {
-    Active,
-    Quiet,
-    BehindRelay(Ipv4Addr),
-    Left,
+    Active { since: Duration },
+    Quiet { since: Duration },
+    BehindRelay { relay: Ipv4Addr, since: Duration },
+    Left { since: Duration },
+}
+
+impl Presence {
+    fn since(self) -> Duration {
+        match self {
+            Self::Active { since }
+            | Self::Quiet { since }
+            | Self::BehindRelay { since, .. }
+            | Self::Left { since } => since,
+        }
+    }
+
+    fn is_left(self) -> bool {
+        matches!(self, Self::Left { .. })
+    }
+
+    fn deadline(self, numbers: &Numbers) -> Option<Duration> {
+        self.next(numbers).map(|(at, _)| at)
+    }
+
+    fn next(self, numbers: &Numbers) -> Option<(Duration, Self)> {
+        match self {
+            Self::Active { since } => Some((
+                since.saturating_add(numbers.quiet_after().amount()),
+                Self::Quiet { since },
+            )),
+            Self::Quiet { since } => Some((
+                since.saturating_add(numbers.left_after().amount()),
+                Self::Left { since },
+            )),
+            Self::BehindRelay { .. } | Self::Left { .. } => None,
+        }
+    }
+
+    fn settle_to(&mut self, now: Duration, numbers: &Numbers) -> bool {
+        let mut has_turned_quiet = false;
+        while let Some((at, next)) = self.next(numbers) {
+            if now <= at {
+                break;
+            }
+            has_turned_quiet |= matches!(next, Self::Quiet { .. });
+            *self = next;
+        }
+        has_turned_quiet
+    }
+
+    fn heard(self, now: Duration) -> Self {
+        Self::Active {
+            since: self.since().max(now),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,21 +156,14 @@ struct Track {
     received: u64,
     stream: Stream,
     has_streamed: bool,
-    last_heard: Duration,
     presence: Presence,
-    rejoins: u32,
     latest: Join,
     earlier: Vec<Join>,
 }
 
 impl Track {
     fn deadline(&self, numbers: &Numbers) -> Option<Duration> {
-        let after = match self.presence {
-            Presence::Active => numbers.quiet_after(),
-            Presence::Quiet => numbers.left_after(),
-            Presence::BehindRelay(_) | Presence::Left => return None,
-        };
-        Some(self.last_heard.saturating_add(after.amount()))
+        self.presence.deadline(numbers)
     }
 
     fn kind(&self, numbers: &Numbers) -> Kind {
@@ -201,7 +245,9 @@ impl Session {
 
     pub fn pause(&mut self) {
         if self.phase == Phase::Live {
-            self.seen = self.clock.freeze();
+            let frozen = self.clock.freeze();
+            self.settle(frozen);
+            self.seen = frozen;
             self.phase = Phase::Paused;
         }
     }
@@ -214,7 +260,7 @@ impl Session {
 
     pub fn advance(&mut self, at: SystemTime) {
         if self.phase == Phase::Live {
-            self.seen = self.seen.max(self.clock.reading(at));
+            self.settle(self.clock.reading(at));
         }
     }
 
@@ -236,9 +282,7 @@ impl Session {
                 received: 0,
                 stream: Stream::starting(now),
                 has_streamed: false,
-                last_heard: now,
-                presence: Presence::Active,
-                rejoins: 0,
+                presence: Presence::Active { since: now },
                 latest: Join::starting(&datagram),
                 earlier: Vec::new(),
             }
@@ -262,19 +306,14 @@ impl Session {
                 track.stream.start
             });
         if datagram.direction == Direction::Received {
-            let was_heard = track.received > 0;
+            let has_been_heard = track.received > 0;
             track.received = track.received.saturating_add(1);
-            track.last_heard = track.last_heard.max(now);
-            match track.presence {
-                Presence::Left if was_heard => {
-                    track.rejoins = track.rejoins.saturating_add(1);
-                    let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
-                    track.earlier.push(ended);
-                    is_join_start = true;
-                }
-                Presence::Left | Presence::Quiet | Presence::BehindRelay(_) | Presence::Active => {}
+            if track.presence.is_left() && has_been_heard {
+                let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
+                track.earlier.push(ended);
+                is_join_start = true;
             }
-            track.presence = Presence::Active;
+            track.presence = track.presence.heard(now);
         } else {
             track.sent = track.sent.saturating_add(1);
         }
@@ -304,21 +343,10 @@ impl Session {
         if self.phase != Phase::Live {
             return None;
         }
-        let quiet_after = self.numbers.quiet_after().amount();
-        let left_after = self.numbers.left_after().amount();
         self.tracks
             .values()
-            .flat_map(|track| {
-                let afters = match track.presence {
-                    Presence::Active => [Some(quiet_after), Some(left_after)],
-                    Presence::Quiet => [Some(left_after), None],
-                    Presence::BehindRelay(_) | Presence::Left => [None, None],
-                };
-                afters
-                    .into_iter()
-                    .flatten()
-                    .map(|after| track.last_heard.saturating_add(after).saturating_add(TICK))
-            })
+            .filter_map(|track| track.deadline(&self.numbers))
+            .map(|due| due.saturating_add(TICK))
             .filter(|due| *due > self.seen)
             .min()
             .and_then(|due| self.clock.moment(due))
@@ -333,49 +361,21 @@ impl Session {
     #[must_use]
     pub fn peer(&self, address: Ipv4Addr) -> Option<PeerSession<'_>> {
         let track = self.tracks.get(&address)?;
-        let mut latest = track.latest;
-        let presence = match self.timed(track) {
-            Presence::BehindRelay(relay) => {
-                match self
-                    .tracks
-                    .get(&relay)
-                    .filter(|relay| self.timed(relay) == Presence::Left)
-                {
-                    Some(relay) => {
-                        latest.last_packet = latest.last_packet.max(relay.latest.last_packet);
-                        Presence::Left
-                    }
-                    None => Presence::BehindRelay(relay),
-                }
-            }
-            presence => presence,
-        };
-        let state = match (presence, self.phase) {
-            (Presence::Left, _) => State::Left,
+        let state = match (track.presence, self.phase) {
+            (Presence::Left { .. }, _) => State::Left,
             (_, Phase::Paused) => State::Paused,
-            (Presence::Active, _) => State::Active,
-            (Presence::Quiet, _) => State::Quiet,
-            (Presence::BehindRelay(relay), _) => State::BehindRelay(relay),
+            (Presence::Active { .. }, _) => State::Active,
+            (Presence::Quiet { .. }, _) => State::Quiet,
+            (Presence::BehindRelay { relay, .. }, _) => State::BehindRelay(relay),
         };
         Some(PeerSession {
             address,
             kind: track.kind(&self.numbers),
             state,
-            rejoins: track.rejoins,
-            latest,
+            rejoins: u32::try_from(track.earlier.len()).unwrap_or(u32::MAX),
+            latest: track.latest,
             earlier: &track.earlier,
         })
-    }
-
-    fn timed(&self, track: &Track) -> Presence {
-        let silence = self.seen.saturating_sub(track.last_heard);
-        match track.presence {
-            Presence::Active | Presence::Quiet if silence > self.numbers.left_after().amount() => {
-                Presence::Left
-            }
-            Presence::Active if silence > self.numbers.quiet_after().amount() => Presence::Quiet,
-            presence => presence,
-        }
     }
 
     fn settle(&mut self, now: Duration) {
@@ -390,7 +390,10 @@ impl Session {
         self.relay_starts
             .retain(|start| start.at.saturating_add(within).saturating_add(left_after) >= now);
         for address in turned_quiet {
-            let heard = self.tracks.get(&address).map(|track| track.last_heard);
+            let heard = self
+                .tracks
+                .get(&address)
+                .map(|track| track.presence.since());
             let starts: Vec<RelayStart> = self
                 .relay_starts
                 .iter()
@@ -404,37 +407,31 @@ impl Session {
     }
 
     fn walk(&mut self, now: Duration) -> Vec<Ipv4Addr> {
-        let quiet_after = self.numbers.quiet_after().amount();
-        let left_after = self.numbers.left_after().amount();
+        let numbers = &self.numbers;
         let mut turned_quiet = Vec::new();
         for (address, track) in &mut self.tracks {
-            let silence = now.saturating_sub(track.last_heard);
-            if track.presence == Presence::Active && silence > quiet_after {
-                track.presence = Presence::Quiet;
+            if track.presence.settle_to(now, numbers) {
                 turned_quiet.push(*address);
-            }
-            if track.presence == Presence::Quiet && silence > left_after {
-                track.presence = Presence::Left;
             }
         }
         let left: HashMap<Ipv4Addr, SystemTime> = self
             .tracks
             .iter()
-            .filter(|(_, track)| track.presence == Presence::Left)
+            .filter(|(_, track)| track.presence.is_left())
             .map(|(address, track)| (*address, track.latest.last_packet))
             .collect();
-        let leaving = self.tracks.values_mut().filter_map(|track| {
-            let presence = track.presence;
-            match presence {
-                Presence::BehindRelay(relay) => left.get(&relay).map(|at| (track, *at)),
-                Presence::Active | Presence::Quiet | Presence::Left => None,
-            }
-        });
+        let leaving = self
+            .tracks
+            .values_mut()
+            .filter_map(|track| match track.presence {
+                Presence::BehindRelay { relay, .. } => left.get(&relay).map(|at| (track, *at)),
+                Presence::Active { .. } | Presence::Quiet { .. } | Presence::Left { .. } => None,
+            });
         for (track, relay_left) in leaving {
-            track.presence = Presence::Left;
+            let since = track.presence.since();
+            track.presence = Presence::Left { since };
             track.latest.last_packet = track.latest.last_packet.max(relay_left);
         }
-        let numbers = &self.numbers;
         self.calm_until = self
             .tracks
             .values()
@@ -451,22 +448,29 @@ impl Session {
         let wave: Vec<Ipv4Addr> = self
             .tracks
             .iter()
-            .filter(|(_, track)| {
-                matches!(track.presence, Presence::Quiet)
-                    || track.presence == Presence::BehindRelay(start.relay)
+            .filter(|(_, track)| match track.presence {
+                Presence::Quiet { .. } => true,
+                Presence::BehindRelay { relay, .. } => relay == start.relay,
+                Presence::Active { .. } | Presence::Left { .. } => false,
             })
             .filter(|(_, track)| track.kind(numbers) == Kind::Player)
-            .filter(|(_, track)| distance(track.last_heard, start.at) <= within)
+            .filter(|(_, track)| distance(track.presence.since(), start.at) <= within)
             .map(|(address, _)| *address)
             .collect();
         let is_relay_here = self
             .tracks
             .get(&start.relay)
-            .is_some_and(|relay| relay.presence != Presence::Left);
+            .is_some_and(|relay| !relay.presence.is_left());
         if is_relay_here && u64::try_from(wave.len()).unwrap_or(u64::MAX) >= count {
             for address in wave {
-                if let Some(track) = self.tracks.get_mut(&address) {
-                    track.presence = Presence::BehindRelay(start.relay);
+                if let Some(track) = self.tracks.get_mut(&address)
+                    && let Presence::Quiet { since } | Presence::BehindRelay { since, .. } =
+                        track.presence
+                {
+                    track.presence = Presence::BehindRelay {
+                        relay: start.relay,
+                        since,
+                    };
                 }
             }
         }
@@ -676,7 +680,7 @@ mod tests {
         assert_eq!(session.next_change(), None);
         assert_eq!(
             state(&session, PLAYERS[1]).map(|peer| peer.1),
-            Some(State::Active)
+            Some(State::Quiet)
         );
         packet(
             &mut session,
@@ -721,6 +725,84 @@ mod tests {
         );
         session.resume();
         assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
+    }
+
+    #[test]
+    fn a_packet_delivered_after_the_timer_counts_the_rejoin_the_timer_showed() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        let quiet_at = at(9_900) + Duration::from_millis(4_218) + Duration::from_micros(1);
+        let left_at = at(9_900) + Duration::from_millis(31_500) + Duration::from_micros(1);
+        assert_eq!(session.next_change(), Some(quiet_at));
+        session.advance(quiet_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        assert_eq!(session.next_change(), Some(left_at));
+        session.advance(left_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Left, 0, 1))
+        );
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            41_000,
+            Owner::Unlisted,
+        );
+        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        assert_eq!(
+            (peer.state, peer.rejoins, peer.earlier.len() + 1),
+            (State::Active, 1, 2)
+        );
+        assert_eq!(peer.earlier[0].last_packet, at(9_900));
+        assert_eq!(peer.latest.first_packet, at(41_000));
+    }
+
+    #[test]
+    fn a_peer_the_timer_showed_as_left_stays_left_across_a_pause() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+        let quiet_at = at(900) + Duration::from_millis(4_218) + Duration::from_micros(1);
+        let left_at = at(900) + Duration::from_millis(31_500) + Duration::from_micros(1);
+        assert_eq!(session.next_change(), Some(quiet_at));
+        session.advance(quiet_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        assert_eq!(session.next_change(), Some(left_at));
+        session.advance(left_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        session.pause();
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        session.resume();
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            900_000,
+            Owner::Unlisted,
+        );
+        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        assert_eq!(
+            (peer.state, peer.rejoins, peer.earlier.len() + 1),
+            (State::Active, 1, 2)
+        );
+        assert_eq!(peer.earlier[0].last_packet, at(900));
+        assert_eq!(peer.latest.first_packet, at(900_000));
     }
 
     #[test]

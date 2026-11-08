@@ -487,7 +487,7 @@ mod tests {
             == Some((Kind::Player, State::Left))));
         pc.plug(false);
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused
-            && state_of(session, OTHER) == Some(State::Paused)));
+            && state_of(session, OTHER) == Some(State::Left)));
         pc.plug(true);
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
             && state_of(session, PLAYER) == Some(State::Active)));

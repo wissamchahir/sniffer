@@ -39,4 +39,4 @@ If Npcap is missing, too old or broken, `sniffer status` says which, and how to 
 ## Remove Sniffer
 
 Delete its folder.
-To delete your data too, delete `%APPDATA%\Sniffer` and `%LOCALAPPDATA%\Sniffer`, as [storage.md](../reference/storage.md) says.
+To delete your data too, delete `%LOCALAPPDATA%\Sniffer`, and `%APPDATA%\Sniffer` if an earlier version left it there, as [storage.md](../reference/storage.md) says.

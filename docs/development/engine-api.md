@@ -194,7 +194,8 @@ let country = location.country.map(|country| country.code).unwrap_or_default();
 
 ## Storage
 
-`sniffer.storage` is a `Handle<storage::StorageService>`; it keeps `Sniffer.sqlite` in `%APPDATA%\Sniffer` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
+`sniffer.storage` is a `Handle<storage::StorageService>`; it keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
+The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once.
 History records itself from the capture feed; a window only reads it.
 
 ### Reading its state

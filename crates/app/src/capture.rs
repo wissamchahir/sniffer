@@ -164,15 +164,17 @@ pub(crate) fn follow(
     let choice = choice.unwrap_or_else(|| stored(sniffer));
     sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     sniffer.capture.send(CaptureCommand::Start);
-    let mut frame = settle(sniffer, host, |frame| {
+    settle(sniffer, host, |frame| {
         frame.choice == choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
     })?;
-    frame.sessions = session::sessions(sniffer);
     let book = RuleBook::open(Box::new(
         StoredRules::open(&sniffer.storage)
             .map_err(|problem| Failure::Unable(problem.to_string()))?,
     ))
     .map_err(Failure::Unable)?;
+    lists::wait_loaded(sniffer, host);
+    let mut frame = sniffer.capture.read(Frame::of);
+    frame.sessions = session::sessions(sniffer);
     let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
@@ -254,7 +256,7 @@ pub(crate) mod tests {
 
     use super::{STARTUP_PATIENCE, STOPPED, settle_within};
     use crate::command::Failure;
-    use crate::command::tests::{Outcome, now, run_with};
+    use crate::command::tests::{Outcome, now, run_with, run_without_engine};
 
     pub(crate) const STANDARD: Npcap = Npcap {
         version: NpcapVersion::MINIMUM,
@@ -762,6 +764,39 @@ pub(crate) mod tests {
             outcome
                 .errors
                 .ends_with(": Quiet after was not measured: no players.\n"),
+            "{}",
+            outcome.errors
+        );
+    }
+
+    #[test]
+    fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
+        let recording = env::temp_dir().join(format!("sniffer-{}-zero.recording", process::id()));
+        let numbers = env::temp_dir().join(format!("sniffer-{}-zero.numbers", process::id()));
+        fs::write(
+            &recording,
+            "sniffer-recording 1\n\
+             1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}\n\
+             1793999000.000000 closed 1\n\
+             1793999000.000000 ended\n",
+        )
+        .expect("the recording is written");
+        let analysed = run_without_engine(&[
+            "analyse",
+            &recording.to_string_lossy(),
+            "--numbers",
+            &numbers.to_string_lossy(),
+        ]);
+        assert_eq!(analysed.code, 0, "{}", analysed.errors);
+        let given = numbers.to_string_lossy();
+        let outcome = watch(&["--numbers", &given], || unreachable!());
+        let _ = fs::remove_file(&recording);
+        let _ = fs::remove_file(&numbers);
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome.errors.ends_with(
+                ": Quiet after was not measured: the recording has no gaps to measure.\n"
+            ),
             "{}",
             outcome.errors
         );

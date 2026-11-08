@@ -426,8 +426,8 @@ fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
             relay
                 .packets
                 .iter()
+                .find(|packet| timeline.run(packet.time) == Some(playing.number))
                 .map(|packet| packet.time)
-                .find(|time| *time >= join.start)
         }) else {
             continue;
         };
@@ -436,16 +436,15 @@ fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
             .iter()
             .filter(|series| series.owner == Owner::Unlisted)
             .filter_map(|series| {
-                let inside = |direction| {
-                    series.packets.iter().filter(move |packet| {
-                        packet.direction == direction
+                let last = series
+                    .packets
+                    .iter()
+                    .filter(|packet| {
+                        packet.direction == Direction::Received
                             && timeline.run(packet.time) == Some(join.number)
                     })
-                };
-                let last = inside(Direction::Received)
                     .map(|packet| packet.time)
                     .max()?;
-                inside(Direction::Sent).next()?;
                 let is_silent = !series.packets.iter().any(|packet| {
                     packet.direction == Direction::Received
                         && packet.time >= join.end
@@ -514,7 +513,7 @@ fn public_name(name: &str) -> &str {
     let has_address = name
         .split(|character: char| !(character.is_ascii_digit() || character == '.'))
         .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
-    if has_address || name.chars().any(char::is_control) {
+    if has_address || name.chars().any(char::is_control) || name.trim().is_empty() {
         "the recording"
     } else {
         name
@@ -551,13 +550,16 @@ pub fn section(facts: &Facts) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::time::Duration;
 
     use super::{Outcome, Value, measure, section};
     use crate::analysis::tests::{PLAYER, RELAY, VOICE, facts, line, packet, recording};
     use crate::session::Number;
+    use crate::session::Numbers;
 
     const STRAY: Ipv4Addr = Ipv4Addr::new(5, 5, 5, 5);
     const LONE: Ipv4Addr = Ipv4Addr::new(6, 6, 6, 6);
+    const SILENT: Ipv4Addr = Ipv4Addr::new(7, 7, 7, 7);
     const FIRST: Ipv4Addr = Ipv4Addr::new(81, 2, 0, 1);
     const SECOND: Ipv4Addr = Ipv4Addr::new(81, 2, 0, 2);
 
@@ -660,7 +662,7 @@ mod tests {
             ),
             (
                 Number::TogetherWithin,
-                Value::Seconds(650_000),
+                Value::Seconds(850_000),
                 2,
                 "silent peers of 1 joins",
             ),
@@ -706,6 +708,26 @@ mod tests {
         for address in [PLAYER, RELAY, VOICE, STRAY, LONE, FIRST, SECOND] {
             assert!(!section.contains(&address.to_string()), "{address}");
         }
+        let numbers = Numbers::read(&section).expect("the session model reads the section");
+        assert_eq!(numbers.recording().length, Duration::from_secs(10));
+        assert_eq!(numbers.recording().packets, 28);
+    }
+
+    #[test]
+    fn reads_back_a_section_for_a_recording_with_no_time_or_packet() {
+        let mut empty = facts(&evening());
+        empty.observed = 0;
+        empty.packets = 0;
+        let section = section(&empty);
+        assert!(
+            section.starts_with(
+                "## Session numbers\n\n- Recording: test.recording, 0.000000 s, 0 packets\n"
+            ),
+            "{section}"
+        );
+        let numbers = Numbers::read(&section).expect("a zero recording reads back");
+        assert_eq!(numbers.recording().length, Duration::ZERO);
+        assert_eq!(numbers.recording().packets, 0);
     }
 
     #[test]
@@ -749,12 +771,44 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_relay_packet_from_the_playing_stretch_and_counts_a_peer_that_sent_before_the_join()
+    {
+        let evening = inserted(
+            4000,
+            "note joining",
+            &format!(
+                "{}{}",
+                packet(3900, "sent", SILENT, 90),
+                packet(4400, "received", SILENT, 90)
+            ),
+        );
+        assert_eq!(
+            found(&evening, Number::TogetherWithin),
+            Outcome::Measured {
+                value: Value::Seconds(850_000),
+                count: 3,
+                counted: "silent peers of 1 joins".to_owned()
+            }
+        );
+        assert_eq!(
+            found(&evening, Number::TogetherCount),
+            Outcome::Measured {
+                value: Value::Peers(3),
+                count: 1,
+                counted: "joins".to_owned()
+            }
+        );
+    }
+
+    #[test]
     fn names_the_recording_only_when_its_name_holds_no_address() {
         let mut named = facts(&evening());
         for (name, shown) in [
             ("81.2.0.1.recording", "the recording"),
             ("lobby-81.2.0.1", "the recording"),
             ("lobby\n- Quiet after: 1 s", "the recording"),
+            ("", "the recording"),
+            ("   ", "the recording"),
             ("ps5-evening-1.recording", "ps5-evening-1.recording"),
         ] {
             name.clone_into(&mut named.name);

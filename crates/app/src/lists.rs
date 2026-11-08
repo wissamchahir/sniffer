@@ -103,7 +103,7 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         return Err(Failure::Usage("Give at least one IPv4 address.".to_owned()));
     }
     let text = with_engine(host, |sniffer| {
-        wait(sniffer, host, None, Lists::is_loaded);
+        wait_loaded(sniffer, host);
         settle(sniffer, host, addresses.iter().copied())?;
         let answered = sniffer
             .lookups
@@ -130,7 +130,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 .map_err(|problem| Failure::Unable(problem.to_string()))?,
         ))
         .map_err(Failure::Unable)?;
-        wait(sniffer, host, None, Lists::is_loaded);
+        wait_loaded(sniffer, host);
         approve(&mut book, approvals, confirmed)?;
         sniffer.capture.send(CaptureCommand::Choose(choice));
         sniffer.capture.send(CaptureCommand::Start);
@@ -463,6 +463,12 @@ fn wait(
         host.is_interrupted,
         |lists| is_done(lists).then_some(()),
     );
+}
+
+pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) {
+    if !sniffer.lists.read(Lists::is_loaded) {
+        wait(sniffer, host, None, Lists::is_loaded);
+    }
 }
 
 fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>) -> String {
@@ -808,6 +814,102 @@ pub(crate) mod tests {
         let outcome = runner.join().expect("the command ends");
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(held.sha256(b"abc"), None);
+    }
+
+    fn peer_datagram() -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            ports: sniffer_engine::datagram::Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            remote: Ipv4Addr::new(1, 2, 3, 4),
+            local: Ipv4Addr::new(192, 168, 137, 23),
+            hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
+            direction: Direction::Sent,
+            bytes: 100,
+            time: now(),
+        })
+    }
+
+    fn held_root(root: PathBuf) -> (Arc<Held>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+        let (entered_sender, entered) = mpsc::channel();
+        let (release, release_receiver) = mpsc::channel();
+        let held = Arc::new(Held {
+            folders: root,
+            entered: Mutex::new(entered_sender),
+            release: Mutex::new(release_receiver),
+        });
+        (held, entered, release)
+    }
+
+    #[test]
+    fn watch_reads_the_cached_lists_before_its_first_frame() {
+        let root = fresh("watch-lists-loaded");
+        assert_eq!(
+            run_with(&["lists"], kept(root.clone(), vec![wi_fi()], Vec::new())).code,
+            0
+        );
+        let (held, entered, release) = held_root(root.clone());
+        let (opened_sender, opened) = mpsc::channel();
+        let lists = Arc::clone(&held);
+        let parts = move || Parts {
+            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            capture: Box::new(Pc {
+                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
+            }),
+            lists: lists.clone(),
+        };
+        let runner = thread::spawn(move || run_with(&["watch", "--for", "1"], parts));
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lists load starts");
+        opened
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the capture starts while the lists load");
+        thread::sleep(Duration::from_millis(250));
+        release.send(()).expect("the lists load continues");
+        let outcome = runner.join().expect("the command ends");
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let first = outcome.output.split("\n\n").next().expect("a frame");
+        for expected in [
+            "Helsinki, Uusimaa",
+            "Device 192.168.137.23, Nokia Shanghai Bell Co., Ltd.",
+        ] {
+            assert!(first.contains(expected), "{first}");
+        }
+    }
+
+    #[test]
+    fn details_reads_the_cached_lists_before_it_names_a_place() {
+        let root = fresh("details-lists-loaded");
+        assert_eq!(
+            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            0
+        );
+        let (held, entered, release) = held_root(root.clone());
+        let lists = Arc::clone(&held);
+        let parts = move || Parts {
+            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            capture: Box::new(Pc::with(vec![], Opening::Panics)),
+            lists: lists.clone(),
+        };
+        let runner = thread::spawn(move || run_with(&["details", "1.2.3.4"], parts));
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lists load starts");
+        thread::sleep(Duration::from_millis(250));
+        release.send(()).expect("the lists load continues");
+        let outcome = runner.join().expect("the command ends");
+        assert!(
+            outcome
+                .output
+                .contains("Region and city     Helsinki, Uusimaa"),
+            "{}",
+            outcome.output
+        );
     }
 
     #[test]
