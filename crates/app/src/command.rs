@@ -76,8 +76,14 @@ pub(crate) fn unable_to_start(error: &StartError) -> Failure {
     ))
 }
 
-pub(crate) fn engine(host: &Host<'_>) -> Result<Sniffer, Failure> {
-    Sniffer::assemble((host.parts)()).map_err(|error| unable_to_start(&error))
+pub(crate) fn with_engine<T>(
+    host: &Host<'_>,
+    work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let mut sniffer = Sniffer::assemble((host.parts)()).map_err(|error| unable_to_start(&error))?;
+    let outcome = work(&mut sniffer);
+    let _ = sniffer.stop();
+    outcome
 }
 
 pub(crate) fn run(

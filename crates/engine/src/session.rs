@@ -50,6 +50,12 @@ pub struct Join {
     pub received: Traffic,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejoin {
+    pub datagram: Datagram,
+    pub previous_last: SystemTime,
+}
+
 impl Join {
     fn starting(datagram: &Datagram) -> Self {
         Self {
@@ -207,13 +213,14 @@ impl Session {
         }
     }
 
-    pub fn record(&mut self, datagram: Datagram, owner: Owner) {
+    pub fn record(&mut self, datagram: Datagram, owner: Owner) -> Option<Rejoin> {
         if self.phase != Phase::Live {
-            return;
+            return None;
         }
         self.clock.heard(datagram.time);
         let now = self.clock.reading(datagram.time);
         self.settle(now);
+        let mut rejoin = None;
         let stream_gap = self.numbers.stream_gap().amount();
         let stream_lasts = self.numbers.stream_lasts().amount();
         let track = self.tracks.entry(datagram.remote).or_insert_with(|| {
@@ -258,6 +265,10 @@ impl Session {
                     track.rejoins = track.rejoins.saturating_add(1);
                     let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
                     track.earlier.push(ended);
+                    rejoin = Some(Rejoin {
+                        datagram,
+                        previous_last: ended.last_packet,
+                    });
                 }
                 Presence::Left | Presence::Quiet | Presence::BehindRelay(_) | Presence::Active => {}
             }
@@ -280,6 +291,7 @@ impl Session {
             self.relay_starts.push(start);
             self.gather(start);
         }
+        rejoin
     }
 
     #[must_use]
@@ -482,6 +494,7 @@ mod tests {
             Datagram {
                 remote: Ipv4Addr::from(remote),
                 local: Ipv4Addr::new(192, 168, 137, 23),
+                hardware: None,
                 ports: Ports {
                     local: 6672,
                     remote: 6672,

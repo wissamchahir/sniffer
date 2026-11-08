@@ -10,6 +10,7 @@ use std::time::{Instant, SystemTime};
 use crate::block::AddressBlock;
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
+use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
 use crate::lists::ip_types::IpType;
@@ -125,8 +126,15 @@ pub enum Command {
     History(Query, Reply<Vec<PeerHistory>>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rejoin {
+    pub datagram: Datagram,
+    pub previous_last: SystemTime,
+}
+
 pub enum Event {
     Feed(Feed),
+    Rejoin(Rejoin),
     Flush(Reply<()>),
 }
 
@@ -336,6 +344,10 @@ impl Storage {
         (!matches!(feed, Feed::Datagram(_))).then_some(heard)
     }
 
+    fn rejoin(&mut self, rejoin: &Rejoin, now: Moment) {
+        self.recorder.rejoin(rejoin, now);
+    }
+
     fn save(&mut self, now: Moment) -> Result<(), Problem> {
         let database = self.history.as_ref().map_err(Clone::clone)?;
         Ok(self.recorder.save(database, now)?)
@@ -398,6 +410,7 @@ impl Service for StorageService {
                     self.report(heard);
                 }
             }
+            Event::Rejoin(rejoin) => self.storage.rejoin(&rejoin, now),
             Event::Flush(reply) => {
                 let saved = self.storage.save(now);
                 self.report(saved.clone());
@@ -794,6 +807,7 @@ mod tests {
                 },
                 remote: Ipv4Addr::from(0x0A00_0000 + index),
                 local: Ipv4Addr::new(192, 168, 18, 17),
+                hardware: None,
                 direction: Direction::Sent,
                 bytes: 60,
                 time: std::time::SystemTime::now(),

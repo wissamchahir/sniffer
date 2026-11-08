@@ -2,9 +2,9 @@ use std::convert::Infallible;
 use std::net::Ipv4Addr;
 use std::time::{Instant, SystemTime};
 
-use super::{Owner, Owners, Session};
+use super::{Owner, Owners, Rejoin, Session};
 use crate::capturing::{CaptureService, Command, Feed};
-use crate::service::{Commands, Mailbox, Moment, Publisher, Service};
+use crate::service::{Commands, Mailbox, Moment, Publisher, Service, Sink};
 
 pub struct EveryAddressUnlisted;
 
@@ -37,6 +37,7 @@ pub struct SessionService {
     session: Publisher<Session>,
     owners: Box<dyn Owners>,
     anchor: Option<Anchor>,
+    rejoins: Sink<Rejoin>,
 }
 
 impl SessionService {
@@ -46,12 +47,14 @@ impl SessionService {
         owners: Box<dyn Owners>,
         capture: &Commands<CaptureService>,
         mailbox: &Mailbox<Self>,
+        rejoins: Sink<Rejoin>,
     ) -> Self {
         capture.send(Command::Subscribe(mailbox.sink(|feed| feed)));
         Self {
             session,
             owners,
             anchor: None,
+            rejoins,
         }
     }
 
@@ -89,8 +92,12 @@ impl Service for SessionService {
                     });
                 }
                 let owner = self.owners.owner(datagram.remote);
-                self.session
+                let rejoin = self
+                    .session
                     .update(|session| session.record(datagram, owner));
+                if let Some(rejoin) = rejoin {
+                    self.rejoins.deliver(rejoin);
+                }
             }
             Feed::Paused(_) => self.session.update(Session::pause),
             Feed::Closed(_) => self.session.update(Session::close),
@@ -124,13 +131,16 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureSystem, Command};
+    use crate::database::tests::Scratch;
     use crate::datagram::{Datagram, Direction, Ports};
+    use crate::folders::Folders;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::{Parts, Sniffer};
+    use crate::storage::{Command as StorageCommand, Query, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
@@ -215,6 +225,7 @@ mod tests {
                     CaptureEvent::Datagram(Datagram {
                         remote,
                         local: THIS_PC,
+                        hardware: None,
                         ports: Ports {
                             local: 6672,
                             remote: 6672,
@@ -246,6 +257,80 @@ mod tests {
             }
             Ok(())
         }
+    }
+
+    #[derive(Clone, Default)]
+    struct OnDemand {
+        events: Arc<Mutex<Option<Sink<CaptureEvent>>>>,
+    }
+
+    impl OnDemand {
+        fn is_open(&self) -> bool {
+            self.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some()
+        }
+
+        fn deliver(&self, event: CaptureEvent) -> bool {
+            self.events
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .is_some_and(|events| events.deliver(event))
+        }
+    }
+
+    impl CaptureSystem for OnDemand {
+        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            Ok(Npcap {
+                version: NpcapVersion::MINIMUM,
+                access: CaptureAccess::StandardUser,
+            })
+        }
+
+        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+            Ok(vec![Adapter {
+                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+                addresses: vec![InterfaceAddress {
+                    address: THIS_PC,
+                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
+                }],
+            }])
+        }
+
+        fn internet_address(&self) -> Option<IpAddr> {
+            Some(IpAddr::V4(THIS_PC))
+        }
+
+        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
+            None
+        }
+
+        fn open(
+            &self,
+            _adapter: &CaptureAdapter,
+            events: Sink<CaptureEvent>,
+        ) -> Result<(), String> {
+            *self.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
+            Ok(())
+        }
+    }
+
+    fn packet(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            remote,
+            local: THIS_PC,
+            ports: Ports {
+                local: 3072,
+                remote: 3072,
+            },
+            direction,
+            bytes,
+            time: SystemTime::now(),
+            hardware: None,
+        })
     }
 
     struct Companies;
@@ -479,6 +564,53 @@ mod tests {
         assert!(sniffer.capture.send(Command::Start));
         assert!(seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
+    }
+
+    #[test]
+    fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
+        let scratch = Scratch::new("session-rejoin");
+        let pc = OnDemand::default();
+        let mut sniffer = Sniffer::assemble(Parts {
+            lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
+            lookups: Box::new(crate::lookups::Unplugged),
+            folders: Ok(Folders::under(
+                &scratch.path().join("Roaming"),
+                &scratch.path().join("Local"),
+            )),
+            capture: Box::new(pc.clone()),
+        })
+        .expect("the services start");
+        sniffer
+            .measure(quick(), Box::new(EveryAddressUnlisted))
+            .expect("the session starts");
+        assert!(sniffer.capture.send(Command::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
+        assert!(pc.deliver(packet(PLAYER, Direction::Sent, 60)));
+        assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
+        assert!(seen(&sniffer, |session| peer(session)
+            == Some((Kind::Player, State::Active))));
+        assert!(seen(&sniffer, |session| peer(session)
+            == Some((Kind::Player, State::Left))));
+        assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
+        assert!(seen(&sniffer, |session| session
+            .peer(PLAYER)
+            .is_some_and(|peer| peer.rejoins == 1)));
+        let found = Mutex::new(None);
+        assert!(until(&sniffer.changes, PATIENCE, || {
+            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            *found = ask(&sniffer.storage, |reply| {
+                StorageCommand::History(Query::Peer(PLAYER), reply)
+            })
+            .expect("history answers")
+            .pop();
+            found.as_ref().is_some_and(|found| found.join_count == 2)
+        }));
+        let found = found
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner)
+            .expect("the peer is in history");
+        assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+        assert!(sniffer.stop());
     }
 
     #[test]

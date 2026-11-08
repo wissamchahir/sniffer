@@ -3,11 +3,12 @@ use std::iter;
 use std::net::Ipv4Addr;
 
 use sniffer_engine::capture::STATISTICS_INTERVAL;
+use sniffer_engine::lists::details::Place;
 use sniffer_engine::lookups::{Answers, Command as LookupCommand, Hostname, Lookup, Registration};
 use sniffer_engine::peers::Peers;
 use sniffer_engine::special;
 
-use crate::command::{Command, Failure, Host, engine, unwritable};
+use crate::command::{Command, Failure, Host, unwritable, with_engine};
 
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 
@@ -27,22 +28,25 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         .ok()
         .filter(|address| special::is_public(*address))
         .ok_or_else(|| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
-    let sniffer = engine(host)?;
-    sniffer.lookups.send(LookupCommand::LookUp(address));
-    let answers = iter::repeat_with(|| {
-        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-        (
-            sniffer.lookups.read(|lookups| lookups.answers(address)),
-            sniffer.lookups.is_running(),
-        )
+    with_engine(host, |sniffer| {
+        sniffer.lookups.send(LookupCommand::LookUp(address));
+        let answers = iter::repeat_with(|| {
+            let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
+            (
+                sniffer.lookups.read(|lookups| lookups.answers(address)),
+                sniffer.lookups.is_running(),
+            )
+        })
+        .find(|(answers, is_running)| !is_running || answers.as_ref().is_some_and(is_settled))
+        .and_then(|(answers, _)| answers.filter(is_settled))
+        .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
+        let place = sniffer.lists.read(|lists| lists.place(address));
+        write!(output, "{}", render(address, &answers, place))
+            .map_err(|error| unwritable(&error))?;
+        (is_answered(&answers.registration) && is_answered(&answers.hostname))
+            .then_some(())
+            .ok_or(Failure::Reported)
     })
-    .find(|(answers, is_running)| !is_running || answers.as_ref().is_some_and(is_settled))
-    .and_then(|(answers, _)| answers.filter(is_settled))
-    .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
-    write!(output, "{}", render(address, &answers)).map_err(|error| unwritable(&error))?;
-    (is_answered(&answers.registration) && is_answered(&answers.hostname))
-        .then_some(())
-        .ok_or(Failure::Reported)
 }
 
 fn is_settled(answers: &Answers) -> bool {
@@ -53,7 +57,7 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
     matches!(lookup, Lookup::Found(_) | Lookup::Nothing)
 }
 
-pub(crate) fn render(address: Ipv4Addr, answers: &Answers) -> String {
+pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>) -> String {
     let registration = |read: fn(&Registration) -> String| match &answers.registration {
         Lookup::Found(registration) => read(registration),
         Lookup::Nothing => "Not registered".to_owned(),
@@ -75,6 +79,7 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers) -> String {
             "Registered country",
             registration(|found| listed(found.country.as_deref())),
         ),
+        ("Region and city", crate::lists::place_text(place)),
         (
             "Abuse contact",
             registration(|found| listed(found.abuse.as_deref())),
@@ -152,6 +157,7 @@ mod tests {
     use std::time::SystemTime;
 
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::lists::details::Place;
     use sniffer_engine::lookups::{Answers, Hostname, Lookup, Registration};
     use sniffer_engine::peers::Peers;
 
@@ -179,9 +185,13 @@ mod tests {
             registration: Lookup::Found(google()),
             hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
         };
+        let place = Place {
+            region: Some("Île-de-France".to_owned()),
+            city: Some("Paris".to_owned()),
+        };
         assert_eq!(
-            render(GOOGLE, &answers),
-            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n"
+            render(GOOGLE, &answers, Some(place)),
+            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n"
         );
     }
 
@@ -195,20 +205,23 @@ mod tests {
             registration: Lookup::Found(unnamed),
             hostname: Lookup::Found(Hostname::Unverified("spoofed.example".to_owned())),
         };
-        assert!(render(GOOGLE, &answers).contains("8.8.8.0 - 8.8.8.255\n"));
-        assert!(render(GOOGLE, &answers).contains("spoofed.example, not verified"));
+        assert!(render(GOOGLE, &answers, None).contains("8.8.8.0 - 8.8.8.255\n"));
+        assert!(render(GOOGLE, &answers, None).contains("spoofed.example, not verified"));
         let missing = Answers {
             registration: Lookup::Nothing,
             hostname: Lookup::Nothing,
         };
-        assert!(render(GOOGLE, &missing).contains("Organization        Not registered"));
-        assert!(render(GOOGLE, &missing).contains("Hostname            None"));
+        assert!(render(GOOGLE, &missing, None).contains("Organization        Not registered"));
+        assert!(render(GOOGLE, &missing, None).contains("Hostname            None"));
+        assert!(render(GOOGLE, &missing, None).contains("Region and city     Unknown"));
         let waiting = Answers {
             registration: Lookup::Failed("The registry answered 503".to_owned()),
             hostname: Lookup::Waiting,
         };
-        assert!(render(GOOGLE, &waiting).contains("Couldn't look up: The registry answered 503"));
-        assert!(render(GOOGLE, &waiting).contains("Hostname            Looking up"));
+        assert!(
+            render(GOOGLE, &waiting, None).contains("Couldn't look up: The registry answered 503")
+        );
+        assert!(render(GOOGLE, &waiting, None).contains("Hostname            Looking up"));
     }
 
     #[test]
@@ -222,6 +235,7 @@ mod tests {
                 },
                 remote,
                 local: Ipv4Addr::new(192, 168, 137, 2),
+                hardware: None,
                 direction: Direction::Received,
                 bytes: 100,
                 time: SystemTime::UNIX_EPOCH,

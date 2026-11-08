@@ -2,7 +2,7 @@ use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use etherparse::{
-    IpNumber, Ipv4HeaderSlice, NetSlice, SlicedPacket, TransportSlice, UdpHeaderSlice,
+    IpNumber, Ipv4HeaderSlice, LinkSlice, NetSlice, SlicedPacket, TransportSlice, UdpHeaderSlice,
 };
 
 use crate::block::AddressBlock;
@@ -45,6 +45,7 @@ pub struct Ports {
 pub struct Datagram {
     pub remote: Ipv4Addr,
     pub local: Ipv4Addr,
+    pub hardware: Option<[u8; 6]>,
     pub ports: Ports,
     pub direction: Direction,
     pub bytes: u16,
@@ -61,6 +62,10 @@ impl Datagram {
         .ok()?;
         let Some(NetSlice::Ipv4(ipv4)) = &packet.net else {
             return None;
+        };
+        let hardware = match &packet.link {
+            Some(LinkSlice::Ethernet2(ethernet)) => Some(ethernet.source()),
+            _ => None,
         };
         if !packet.link_exts.is_empty() {
             return None;
@@ -90,6 +95,7 @@ impl Datagram {
         special::is_public(remote).then_some(Self {
             remote,
             local,
+            hardware,
             ports: match direction {
                 Direction::Sent => Ports {
                     local: source_port,
@@ -370,6 +376,7 @@ pub(crate) mod tests {
             Some(Datagram {
                 remote: Ipv4Addr::from(PLAYER),
                 local: Ipv4Addr::from(CONSOLE),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 6672,
                     remote: 6672
@@ -378,6 +385,23 @@ pub(crate) mod tests {
                 bytes: 128,
                 time: time(),
             })
+        );
+    }
+
+    #[test]
+    fn keeps_the_source_hardware_of_an_ethernet_frame_only() {
+        assert_eq!(
+            read(&udp(CONSOLE, PLAYER, (6672, 6672), 10)).map(|datagram| datagram.hardware),
+            Some(Some([2, 0, 0, 0, 0, 1]))
+        );
+        let mut packet = Vec::new();
+        PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
+            .udp(6672, 6672)
+            .write(&mut packet, &[0; 20])
+            .expect("the packet is built");
+        assert_eq!(
+            Datagram::read(&packet, Link::Ip, network(), time()).map(|datagram| datagram.hardware),
+            Some(None)
         );
     }
 

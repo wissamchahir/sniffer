@@ -11,7 +11,7 @@ use sniffer_engine::location;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
-use crate::command::{Command, Failure, Host, engine, options, unwritable};
+use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
 use crate::frame::{self, Frame};
 use crate::lists;
 use crate::lookups;
@@ -74,43 +74,43 @@ fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, 
 
 fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
-    let sniffer = engine(host)?;
-    settle(&sniffer, |_| true)?;
-    let (frame, listing) = sniffer.capture.read(|capturing| {
-        (
-            Frame::of(capturing),
-            frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
-        )
-    });
-    let _ = sniffer.stop();
-    let is_listed = matches!(frame.source, Source::Found(_) | Source::Absent);
-    let text = if is_listed {
-        listing
-    } else {
-        frame.render((host.clock)(), location::locate)
-    };
-    write!(output, "{text}").map_err(|error| unwritable(&error))?;
-    if is_listed {
-        Ok(())
-    } else {
-        Err(Failure::Reported)
-    }
+    with_engine(host, |sniffer| {
+        settle(sniffer, |_| true)?;
+        let (frame, listing) = sniffer.capture.read(|capturing| {
+            (
+                Frame::of(capturing),
+                frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
+            )
+        });
+        let is_listed = matches!(frame.source, Source::Found(_) | Source::Absent);
+        let text = if is_listed {
+            listing
+        } else {
+            frame.render((host.clock)(), location::locate)
+        };
+        write!(output, "{text}").map_err(|error| unwritable(&error))?;
+        if is_listed {
+            Ok(())
+        } else {
+            Err(Failure::Reported)
+        }
+    })
 }
 
 fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter"])?;
-    let sniffer = engine(host)?;
-    let choice = choice(&options, &sniffer);
-    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
-    let frame = settle(&sniffer, |frame| frame.choice == choice)?;
-    let _ = sniffer.stop();
-    write!(output, "{}", frame.render((host.clock)(), location::locate))
-        .map_err(|error| unwritable(&error))?;
-    if frame.can_capture() {
-        Ok(())
-    } else {
-        Err(Failure::Reported)
-    }
+    with_engine(host, |sniffer| {
+        let choice = choice(&options, sniffer);
+        sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+        let frame = settle(sniffer, |frame| frame.choice == choice)?;
+        write!(output, "{}", frame.render((host.clock)(), location::locate))
+            .map_err(|error| unwritable(&error))?;
+        if frame.can_capture() {
+            Ok(())
+        } else {
+            Err(Failure::Reported)
+        }
+    })
 }
 
 pub(crate) fn watching(
@@ -132,15 +132,14 @@ pub(crate) fn watching(
 fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter", "--for", "--numbers"])?;
     let (choice, duration) = watching(&options)?;
-    let mut sniffer = engine(host)?;
-    if let Some(report) = options.get("--numbers") {
-        session::measure(&mut sniffer, report)?;
-    }
-    let watched = follow(&sniffer, choice, duration, output, host, &mut || {
-        Ok(String::new())
-    });
-    let _ = sniffer.stop();
-    watched
+    with_engine(host, |sniffer| {
+        if let Some(report) = options.get("--numbers") {
+            session::measure(sniffer, report)?;
+        }
+        follow(sniffer, choice, duration, output, host, &mut || {
+            Ok(String::new())
+        })
+    })
 }
 
 pub(crate) fn follow(
@@ -165,6 +164,13 @@ pub(crate) fn follow(
     loop {
         let stored = sniffer.storage.read(Clone::clone);
         frame.joined = Some(lists::joined(sniffer, &book, &frame.peers, &stored));
+        frame.makers = Some(sniffer.lists.read(|lists| {
+            frame
+                .devices
+                .iter()
+                .map(|device| lists.maker(device.hardware))
+                .collect()
+        }));
         let text = frame.render((host.clock)(), location::locate)
             + &storage::lines(&frame.peers, &stored)
             + &sniffer
@@ -560,8 +566,8 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
-                 Country  Address         Network               Sent             Received        Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received        Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -571,6 +577,7 @@ pub(crate) mod tests {
         CaptureEvent::Datagram(Datagram {
             remote,
             local: WI_FI_ADDRESS,
+            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
@@ -601,9 +608,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
-                 Country  Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unmeasured\n"
             )
         );
     }
@@ -653,9 +660,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
-                 Country  Address         Network               Sent              Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Unknown (provisional)  Unknown              No      Player, active\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unconfirmed, active\n"
+                 Country  City     Address         Network               Sent              Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Unknown (provisional)  Unknown              No      Player, active\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unconfirmed, active\n"
             )
         );
     }

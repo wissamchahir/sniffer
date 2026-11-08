@@ -12,6 +12,7 @@ pub mod capturing;
 pub mod connectivity;
 mod database;
 pub mod datagram;
+pub mod devices;
 pub mod folders;
 pub mod http;
 pub mod json;

@@ -755,6 +755,7 @@ pub(crate) mod tests {
             },
             remote,
             local: CONSOLE,
+            hardware: None,
             direction: Direction::Received,
             bytes: 100,
             time: SystemTime::UNIX_EPOCH,

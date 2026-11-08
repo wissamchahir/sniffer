@@ -337,6 +337,7 @@ mod tests {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
             local: THIS_PC,
+            hardware: None,
             ports: Ports {
                 local: 57_365,
                 remote: 3478,

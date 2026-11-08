@@ -5,6 +5,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, Choice, Origin};
 use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
+use sniffer_engine::devices::Device;
 use sniffer_engine::location::{Location, Network};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::{Peer, Peers, Traffic};
@@ -31,7 +32,9 @@ pub(crate) struct Frame {
     pub(crate) unanswered: u64,
     pub(crate) left_out: u64,
     pub(crate) sessions: Option<Sessions>,
-    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 4]>>,
+    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 5]>>,
+    pub(crate) devices: Vec<Device>,
+    pub(crate) makers: Option<Vec<Option<String>>>,
 }
 
 impl Frame {
@@ -52,6 +55,8 @@ impl Frame {
             left_out: capturing.left_out(),
             sessions: None,
             joined: None,
+            devices: capturing.devices().iter().copied().collect(),
+            makers: None,
         }
     }
 
@@ -137,6 +142,17 @@ impl Frame {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
+        if let Some(makers) = &self.makers {
+            lines.extend(
+                self.devices
+                    .iter()
+                    .zip(makers)
+                    .map(|(device, maker)| match maker {
+                        Some(maker) => format!("Device {}, {maker}", device.address),
+                        None => format!("Device {}", device.address),
+                    }),
+            );
+        }
         let shown: Vec<&Peer> = self
             .peers
             .iter()
@@ -144,30 +160,34 @@ impl Frame {
             .collect();
         let rows = shown.iter().map(|peer| {
             let mut cells = row(peer, now, &locate);
-            if let Some(joined) = &self.joined {
-                cells.extend(joined.get(&peer.address).cloned().unwrap_or_default());
+            if let Some(joined) = &self.joined
+                && let Some(cells_for_peer) = joined.get(&peer.address)
+                && let Some((city, rest)) = cells_for_peer.split_first()
+            {
+                cells.insert(1, city.clone());
+                cells.extend(rest.iter().cloned());
             }
             cells.push(session::column(self.sessions.as_ref(), peer.address));
             cells
         });
-        let joined = ["Type", "Organization", "Label", "Hidden"];
-        let header = [
-            "Country",
-            "Address",
-            "Network",
-            "Sent",
-            "Received",
-            "Last packet",
-        ]
-        .into_iter()
-        .chain(self.joined.iter().flat_map(|_| joined))
-        .chain(["Session"])
-        .map(str::to_owned)
-        .collect();
         if !shown.is_empty() {
-            lines.extend(table(iter::once(header).chain(rows)));
+            lines.extend(table(iter::once(self.header()).chain(rows)));
         }
         format!("{}\n", lines.join("\n"))
+    }
+
+    fn header(&self) -> Vec<String> {
+        let joined = ["Type", "Organization", "Label", "Hidden"];
+        let mut header: Vec<String> = vec!["Country".to_owned()];
+        if self.joined.is_some() {
+            header.push("City".to_owned());
+        }
+        header.extend(["Address", "Network", "Sent", "Received", "Last packet"].map(str::to_owned));
+        if self.joined.is_some() {
+            header.extend(joined.map(str::to_owned));
+        }
+        header.push("Session".to_owned());
+        header
     }
 
     fn adapter(&self) -> Result<&CaptureAdapter, String> {
@@ -402,6 +422,7 @@ mod tests {
                 },
                 remote: Ipv4Addr::from(0x5100_0000 + host),
                 local: Ipv4Addr::new(192, 168, 137, 23),
+                hardware: None,
                 direction: Direction::Sent,
                 bytes: 48,
                 time: NOW,
@@ -438,6 +459,8 @@ mod tests {
             left_out: 0,
             sessions: None,
             joined: None,
+            devices: Vec::new(),
+            makers: None,
         }
     }
 

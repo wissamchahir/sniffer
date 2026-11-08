@@ -82,21 +82,24 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
-Country  Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Hidden                           Session
-US       74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Rule 1, organization Google LLC  Unmeasured
-US       162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  No                               Unmeasured
+Device 192.168.1.17, Intel Corporate
+Country  City                       Address         Network                     Sent               Received            Last packet  Type                      Organization      Label  Hidden  Session
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, ipverse AS15169  Google LLC               No      Unmeasured
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, Cloudflare       Cloudflare, Inc.         No      Unmeasured
 ```
 
-| Line    | Shows                                                                                                                          |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Npcap   | Its version, and whether a capture asks for administrator approval                                                             |
-| Adapter | Its name, why Sniffer picked it, and its network                                                                               |
-| Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                  |
-| State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                  |
-| Peers   | How many, with the packets from addresses your console never answered, and those left out past 20000 peers                     |
-| Table   | Each peer in the order it first appeared, with its IP type, its RDAP organization, your label, and the kept rule that hides it |
+| Line    | Shows                                                                                                                                    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Npcap   | Its version, and whether a capture asks for administrator approval                                                                       |
+| Adapter | Its name, why Sniffer picked it, and its network                                                                                         |
+| Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                            |
+| State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                            |
+| Peers   | How many, with the packets from addresses your console never answered, and those left out past 20000 peers                               |
+| Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                    |
+| Table   | Each peer in the order it first appeared, with its city, its IP type, its RDAP organization, your label, and the kept rule that hides it |
 
-Sizes count 1,000 bytes to a kilobyte, and a country or network with no match says `Unknown`.
+Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
+A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 
 Under the frame, `watch` adds a `Label:` line for each peer you labelled, and a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
@@ -149,6 +152,7 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
   Organization        Google LLC
   Address block       8.8.8.0 - 8.8.8.255 (GOGL)
   Registered country  Not listed
+  Region and city     Mountain View, California
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
 ```

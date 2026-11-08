@@ -7,6 +7,7 @@ use std::net::IpAddr;
 use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
 use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
 use crate::datagram::{Datagram, Direction};
+use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Peers;
 use crate::service::{Cancel, Mailbox, Moment, Publisher, Service, Sink};
@@ -123,6 +124,7 @@ pub struct Capturing {
     choice: Choice,
     state: CaptureState,
     peers: Peers,
+    devices: Devices,
     unanswered: u64,
     left_out: u64,
     last_run: u64,
@@ -138,6 +140,7 @@ impl Default for Capturing {
             choice: Choice::Automatic,
             state: CaptureState::Stopped,
             peers: Peers::default(),
+            devices: Devices::default(),
             unanswered: 0,
             left_out: 0,
             last_run: 0,
@@ -160,6 +163,11 @@ impl Capturing {
     #[must_use]
     pub fn peers(&self) -> &Peers {
         &self.peers
+    }
+
+    #[must_use]
+    pub fn devices(&self) -> &Devices {
+        &self.devices
     }
 
     #[must_use]
@@ -285,6 +293,7 @@ impl Capturing {
             return;
         };
         self.peers = Peers::default();
+        self.devices = Devices::default();
         self.unanswered = 0;
         self.left_out = 0;
         self.list = self.list.saturating_add(1);
@@ -344,6 +353,7 @@ impl Capturing {
                     }
                 }
                 self.peers.record(datagram);
+                self.devices.record(datagram);
             }
             CaptureEvent::Statistics(latest) => *statistics = Some(latest),
             CaptureEvent::Idle => {}
@@ -652,6 +662,7 @@ mod tests {
         CaptureEvent::Datagram(Datagram {
             remote: Ipv4Addr::from(PLAYER),
             local: Ipv4Addr::new(192, 168, 137, 23),
+            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
@@ -730,6 +741,7 @@ mod tests {
             },
             remote,
             local: Ipv4Addr::new(192, 168, 137, 23),
+            hardware: None,
             direction,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH,
@@ -784,6 +796,50 @@ mod tests {
         ));
         capturing.start();
         assert_eq!(capturing.left_out(), 0);
+    }
+
+    #[test]
+    fn keeps_each_device_on_this_side_that_sends() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        let console = Ipv4Addr::new(192, 168, 137, 23);
+        let phone = Ipv4Addr::new(192, 168, 137, 50);
+        let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+        let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+        for (local, hardware, direction) in [
+            (console, sony, Direction::Sent),
+            (phone, random, Direction::Sent),
+            (console, sony, Direction::Sent),
+            (console, sony, Direction::Received),
+        ] {
+            assert!(capturing.captured(RunNumber(1), from_device(local, hardware, direction)));
+        }
+        assert_eq!(
+            capturing
+                .devices()
+                .iter()
+                .map(|device| (device.address, device.hardware))
+                .collect::<Vec<_>>(),
+            [(console, sony), (phone, random)]
+        );
+        assert_eq!(capturing.devices().count(), 2);
+        capturing.start();
+        assert!(capturing.devices().is_empty());
+    }
+
+    fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            ports: Ports {
+                local: 3074,
+                remote: 3074,
+            },
+            remote: Ipv4Addr::from(PLAYER),
+            local,
+            hardware: Some(hardware),
+            direction,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH,
+        })
     }
 
     #[test]
