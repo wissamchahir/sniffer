@@ -24,6 +24,8 @@ mod table;
 mod waiting;
 #[cfg(windows)]
 mod windows;
+#[cfg(any(windows, test))]
+mod wording;
 
 #[cfg(windows)]
 fn main() -> std::process::ExitCode {

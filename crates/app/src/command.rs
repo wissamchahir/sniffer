@@ -4,13 +4,12 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
-use crate::{capture, lists, lookups, recording, storage};
+use crate::{capture, lists, lookups, recording, storage, wording};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
@@ -224,14 +223,10 @@ fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Resul
 
 fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
-    let credits: Vec<String> = credits()
-        .into_iter()
-        .map(|(owner, credit)| format!("{owner}:\n{}", credit.trim_end()))
-        .collect();
     let text = format!(
         "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
         env!("CARGO_PKG_VERSION"),
-        credits.join("\n\n")
+        wording::credits()
     );
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }

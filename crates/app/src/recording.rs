@@ -10,6 +10,7 @@ use sniffer_engine::recording::MARKERS;
 
 use crate::capture::follow;
 use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
+use crate::wording;
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -61,9 +62,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
                 progress.failure.map_or_else(
                 || {
                     Ok(format!(
-                        "Recording to {path}: {} packets, {} notes.\nType a note and press Enter, marking what you do with one of: {}.\n",
-                        progress.datagrams,
-                        progress.notes,
+                        "Recording to {path}: {}, {}.\nType a note and press Enter, marking what you do with one of: {}.\n",
+                        wording::counted(progress.datagrams, "packet", "packets"),
+                        wording::counted(progress.notes, "note", "notes"),
                         MARKERS.join(", ")
                     ))
                 },
@@ -76,8 +77,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         let progress = finished.map_err(|error| Failure::Unable(error.to_string()))?;
         writeln!(
             output,
-            "\nSaved {} packets and {} notes to {path}.",
-            progress.datagrams, progress.notes
+            "\nSaved {} and {} to {path}.",
+            wording::counted(progress.datagrams, "packet", "packets"),
+            wording::counted(progress.notes, "note", "notes")
         )
         .map_err(|error| unwritable(&error))
     })
@@ -209,7 +211,7 @@ mod tests {
             outcome.output
         );
         assert!(outcome.output.ends_with(&format!(
-            "\nSaved 1 packets and 1 notes to {}.\n",
+            "\nSaved 1 packet and 1 note to {}.\n",
             recording.path()
         )));
         let saved = recording.entries();
@@ -321,7 +323,9 @@ mod tests {
                 Some([Entry::Closed { .. }, Entry::Ended { .. }])
             ));
             assert!(outcome.output.ends_with(&format!(
-                "\nSaved {datagrams} packets and 0 notes to {}.\n",
+                "\nSaved {} and {} to {}.\n",
+                crate::wording::counted(datagrams, "packet", "packets"),
+                crate::wording::counted(0_u64, "note", "notes"),
                 recording.path()
             )));
         }

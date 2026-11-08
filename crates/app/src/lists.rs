@@ -3,7 +3,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
 use std::net::Ipv4Addr;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::CaptureState;
@@ -24,13 +24,7 @@ use crate::lookups::settle;
 use crate::sightings::{self, Layout};
 use crate::table;
 use crate::waiting;
-
-const UNITS: [(u64, &str); 4] = [
-    (24 * 60 * 60, "day"),
-    (60 * 60, "hour"),
-    (60, "minute"),
-    (1, "second"),
-];
+use crate::wording;
 
 const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
@@ -281,7 +275,7 @@ fn approve(
                 let networks: Vec<String> = warned
                     .networks
                     .iter()
-                    .map(|(company, network)| format!("{company} AS{network}"))
+                    .map(|(company, network)| format!("{company} {}", wording::as_number(*network)))
                     .collect();
                 return Err(Failure::Usage(format!(
                     "{} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
@@ -387,15 +381,7 @@ fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>
         }
         (None, None) => {}
     }
-    let credits: Vec<String> = statuses
-        .iter()
-        .filter_map(|status| {
-            status
-                .credit
-                .map(|credit| format!("{}:\n{}", status.owner, credit.trim_end()))
-        })
-        .collect();
-    let _ = write!(text, "\nCredits\n\n{}\n", credits.join("\n\n"));
+    let _ = write!(text, "\nCredits\n\n{}\n", wording::credits());
     text
 }
 
@@ -403,10 +389,7 @@ fn row(status: &ListStatus<'_>, now: SystemTime) -> [String; 5] {
     let age = match status.age {
         Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
         Age::BuiltIn => "Built in".to_owned(),
-        Age::Updated(updated) => format!(
-            "Updated {} ago",
-            span(now.duration_since(updated).unwrap_or_default())
-        ),
+        Age::Updated(updated) => format!("Updated {}", wording::ago(now, updated)),
         Age::Unknown => "Downloaded, age unknown".to_owned(),
     };
     let stale = if status.is_stale { ", stale" } else { "" };
@@ -426,23 +409,13 @@ fn row(status: &ListStatus<'_>, now: SystemTime) -> [String; 5] {
     ]
 }
 
-fn span(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    let (size, unit) = UNITS
-        .iter()
-        .find(|(size, _)| seconds >= *size)
-        .copied()
-        .unwrap_or((1, "second"));
-    let count = seconds / size;
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural}")
-}
-
 fn tried(trial: &Trial) -> String {
     match &trial.outcome {
         Ok(records) => format!(
-            "Tried {} once from {}: it reads as {records} records, and Sniffer kept nothing from it.",
-            trial.key, trial.from
+            "Tried {} once from {}: it reads as {}, and Sniffer kept nothing from it.",
+            trial.key,
+            trial.from,
+            wording::counted(*records, "record", "records")
         ),
         Err(reason) => format!(
             "Tried {} once from {}: refused, {reason}; the list in use is unchanged.",
@@ -472,7 +445,7 @@ pub(crate) mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
 
-    use super::{Waited, row, span, wait, wait_loaded};
+    use super::{Waited, row, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -1683,10 +1656,5 @@ pub(crate) mod tests {
             )[2],
             "Downloaded, age unknown"
         );
-        assert_eq!(span(Duration::from_secs(3_600)), "1 hour");
-        assert_eq!(span(Duration::from_mins(121)), "2 hours");
-        assert_eq!(span(Duration::from_secs(61)), "1 minute");
-        assert_eq!(span(Duration::from_secs(5)), "5 seconds");
-        assert_eq!(span(Duration::ZERO), "0 seconds");
     }
 }

@@ -22,9 +22,9 @@ No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Ho
 Capturing, run 1, kernel drops 0
 2 peers
 Device 192.168.1.17, Intel Corporate
-Country  City     Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Session
-US       Unknown  74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Unmeasured
-US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  Unmeasured
+Country  City     Address         Network                     Sent              Received          Last packet     Type                      Organization      Label            Session
+US       Unknown  74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 seconds ago  Hosting, ipverse AS15169  Google LLC                         Unmeasured
+US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 seconds ago  Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  Unmeasured
 ```
 
 ## Read the table

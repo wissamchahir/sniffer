@@ -498,7 +498,7 @@ pub(crate) mod tests {
     }
 
     const NO_PICK: &str =
-        "Automatic picks no adapter: no console adapter and no internet connection.\n";
+        "Automatic picks no adapter. No console adapter and no internet connection.\n";
 
     #[test]
     fn lists_every_adapter_with_the_one_automatic_picks() {
@@ -694,8 +694,8 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
-                 Country  City     Address         Network               Sent             Received        Last packet  Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unknown (provisional)  Unknown              Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received        Last packet    Type                   Organization  Label  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -738,9 +738,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
-                 Country  City     Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              Unmeasured\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received          Last packet    Type                   Organization  Label  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    2 minutes ago  Local, IANA            Unknown              Unmeasured\n"
             )
         );
     }
@@ -813,9 +813,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
-                 Country  City     Address         Network               Sent              Received          Last packet  Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Unknown (provisional)  Unknown              Player, active\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Local, IANA            Unknown              Unconfirmed, active\n"
+                 Country  City     Address         Network               Sent              Received          Last packet    Type                   Organization  Label  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  2 minutes ago  Unknown (provisional)  Unknown              Player, active\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    2 minutes ago  Local, IANA            Unknown              Unconfirmed, active\n"
             )
         );
     }

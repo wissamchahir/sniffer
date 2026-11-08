@@ -153,7 +153,7 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
             "Registered country",
             registration(|found| listed(found.country.as_deref())),
         ),
-        ("Region and city", crate::sightings::place_text(place)),
+        ("Region and city", crate::wording::place_text(place)),
         (
             "Abuse contact",
             registration(|found| listed(found.abuse.as_deref())),
