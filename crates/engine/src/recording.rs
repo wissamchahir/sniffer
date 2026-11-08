@@ -1461,6 +1461,14 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_line_of_the_longest_length_without_a_line_feed_as_cut() {
+        let mut text = RECORDING.to_owned();
+        text.push_str(&"a".repeat(LONGEST_LINE));
+        let read: Vec<_> = entries(text.as_bytes()).collect();
+        assert_eq!(read.last(), Some(&Err(ReadError::Cut { line: 5 })));
+    }
+
+    #[test]
     fn names_a_line_that_is_not_text() {
         let mut text = format!("{RECORDING}1793999541.000000 note ").into_bytes();
         text.extend_from_slice(b"\xc3\n1793999600.000000 ended\n");
