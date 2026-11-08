@@ -13,6 +13,10 @@ use super::hostname::{Data, Question, Record, Reply, Section, Status, reply};
 use crate::notification::{Outcome, QUERY_TIMEOUT, query};
 use crate::service::Sink;
 
+const DNS_SECTION_MASK: u32 = 0b11;
+const DNS_CHARACTER_SET_SHIFT: u32 = 3;
+const DNS_CHARACTER_SET_MASK: u32 = 0b11;
+
 pub struct WindowsLookups;
 
 impl LookupSystem for WindowsLookups {
@@ -68,8 +72,9 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<Record> {
     let mut found = Vec::new();
     while let Some(record) = unsafe { next.as_ref() } {
         let flags = unsafe { record.Flags.DW };
-        let is_wide = i32::try_from((flags >> 3) & 3) == Ok(DnsCharSetUnicode.0);
-        let section = match i32::try_from(flags & 3) {
+        let is_wide = i32::try_from((flags >> DNS_CHARACTER_SET_SHIFT) & DNS_CHARACTER_SET_MASK)
+            == Ok(DnsCharSetUnicode.0);
+        let section = match i32::try_from(flags & DNS_SECTION_MASK) {
             Ok(section) if section == DnsSectionAnswer.0 => Section::Answer,
             Ok(section) if section == DnsSectionAuthority.0 => Section::Authority,
             Ok(_) | Err(_) => Section::Other,

@@ -1,12 +1,12 @@
 use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 
-use super::ListsSystem;
+use super::{ListsSystem, SHA_256_BYTES};
 
 pub struct WindowsLists;
 
 impl ListsSystem for WindowsLists {
-    fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
-        let mut digest = [0; 32];
+    fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+        let mut digest = [0; SHA_256_BYTES];
         unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, bytes, &mut digest) }
             .is_ok()
             .then_some(digest)

@@ -17,6 +17,7 @@ const BUSY: c_int = 5;
 const CORRUPT: c_int = 11;
 const CONSTRAINT: c_int = 19;
 const NOT_A_DATABASE: c_int = 26;
+const PRIMARY_RESULT_CODE_MASK: c_int = 0xff;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 const INTEGER_TYPE: c_int = 1;
@@ -94,15 +95,18 @@ impl DatabaseError {
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        self.code & 0xff == BUSY
+        self.code & PRIMARY_RESULT_CODE_MASK == BUSY
     }
 
     pub(crate) fn is_constraint(&self) -> bool {
-        self.code & 0xff == CONSTRAINT
+        self.code & PRIMARY_RESULT_CODE_MASK == CONSTRAINT
     }
 
     pub(crate) fn is_corrupt(&self) -> bool {
-        matches!(self.code & 0xff, CORRUPT | NOT_A_DATABASE)
+        matches!(
+            self.code & PRIMARY_RESULT_CODE_MASK,
+            CORRUPT | NOT_A_DATABASE
+        )
     }
 }
 

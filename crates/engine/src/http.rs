@@ -15,6 +15,8 @@ const SCHEME: &str = "https://";
 const HTTPS_PORT: u16 = 443;
 const OK: u16 = 200;
 const NOT_MODIFIED: u16 = 304;
+pub(crate) const NOT_FOUND: u16 = 404;
+pub(crate) const TOO_MANY_REQUESTS: u16 = 429;
 const FIRST_YEAR: i64 = 1900;
 const LAST_YEAR: i64 = 9999;
 const TWO_DIGIT_YEAR_REACH: i64 = 50;
@@ -354,7 +356,7 @@ impl Http {
                     last_modified: headers.last_modified,
                 },
             }),
-            300..=303 | 305..=399 => Err(FetchError::RefusedRedirect),
+            status if is_unhandled_redirect(status) => Err(FetchError::RefusedRedirect),
             code => {
                 drop(body);
                 Err(FetchError::Status {
@@ -366,6 +368,10 @@ impl Http {
             }
         }
     }
+}
+
+fn is_unhandled_redirect(status: u16) -> bool {
+    matches!(status, 300..=303 | 305..=399)
 }
 
 fn accept(accept: Accept) -> Option<Header> {

@@ -3,10 +3,14 @@ use std::net::Ipv6Addr;
 use std::str;
 
 use super::AS_PREFIX;
+use super::SHA_256_BYTES;
 use super::catalogue::deepest_path;
 use super::csv::records;
 use super::index::{Blocks, Categories, Category, Makers, Networks, Shares, range};
 use crate::json::{Part, Scalar, Step, texts_at, visit};
+
+const HEX_DIGITS_PER_BYTE: usize = 2;
+const SHA_256_HEX_DIGITS: usize = SHA_256_BYTES * HEX_DIGITS_PER_BYTE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParseError(pub(crate) String);
@@ -299,19 +303,19 @@ pub(crate) fn link<'page>(
     found.ok_or_else(|| ParseError(format!("the page names no {starts}…{ends} file")))
 }
 
-pub(crate) fn checksum(download: &[u8]) -> Result<[u8; 32], ParseError> {
+pub(crate) fn checksum(download: &[u8]) -> Result<[u8; SHA_256_BYTES], ParseError> {
     let refusal = || ParseError("the checksum file holds no SHA-256".to_owned());
     let digits = text(download)?
         .split_whitespace()
         .next()
         .ok_or_else(refusal)?;
-    if digits.len() != 64 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if digits.len() != SHA_256_HEX_DIGITS || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(refusal());
     }
-    let mut digest = [0; 32];
+    let mut digest = [0; SHA_256_BYTES];
     for (index, byte) in digest.iter_mut().enumerate() {
         *byte = digits
-            .get(index * 2..index * 2 + 2)
+            .get(index * HEX_DIGITS_PER_BYTE..(index + 1) * HEX_DIGITS_PER_BYTE)
             .and_then(|pair| u8::from_str_radix(pair, 16).ok())
             .ok_or_else(refusal)?;
     }

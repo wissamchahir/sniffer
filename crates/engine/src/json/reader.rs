@@ -1,5 +1,12 @@
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
+
+const HIGH_SURROGATES: Range<u32> = 0xD800..0xDC00;
+const LOW_SURROGATES: Range<u32> = 0xDC00..0xE000;
+const SUPPLEMENTARY_CODE_POINT_BASE: u32 = 0x10000;
+const SURROGATE_PAYLOAD_BITS: u32 = 10;
+const ESCAPE_HEX_DIGITS: usize = 4;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step<'text> {
@@ -317,7 +324,7 @@ impl<'text> Reader<'text> {
                     self.escaped(&mut text)?;
                     return Ok(Cow::Owned(text));
                 }
-                Some(0x20..) => self.offset += 1,
+                Some(b' '..) => self.offset += 1,
                 _ => return Err(self.error()),
             }
         }
@@ -335,7 +342,7 @@ impl<'text> Reader<'text> {
                     let character = self.escape()?;
                     text.push(character);
                 }
-                Some(0x20..) => {
+                Some(b' '..) => {
                     let character = self
                         .text
                         .get(self.offset..)
@@ -370,15 +377,17 @@ impl<'text> Reader<'text> {
             b't' => Some('\t'),
             b'u' => {
                 let first = self.hexadecimal()?;
-                let code = if (0xD800..0xDC00).contains(&first) {
+                let code = if HIGH_SURROGATES.contains(&first) {
                     if !(self.eat(b'\\') && self.eat(b'u')) {
                         return None;
                     }
                     let second = self.hexadecimal()?;
-                    if !(0xDC00..0xE000).contains(&second) {
+                    if !LOW_SURROGATES.contains(&second) {
                         return None;
                     }
-                    0x10000 + ((first - 0xD800) << 10) + (second - 0xDC00)
+                    SUPPLEMENTARY_CODE_POINT_BASE
+                        + ((first - HIGH_SURROGATES.start) << SURROGATE_PAYLOAD_BITS)
+                        + (second - LOW_SURROGATES.start)
                 } else {
                     first
                 };
@@ -391,9 +400,9 @@ impl<'text> Reader<'text> {
     fn hexadecimal(&mut self) -> Option<u32> {
         let digits = self
             .text
-            .get(self.offset..self.offset + 4)
+            .get(self.offset..self.offset + ESCAPE_HEX_DIGITS)
             .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_hexdigit()))?;
-        self.offset += 4;
+        self.offset += ESCAPE_HEX_DIGITS;
         u32::from_str_radix(digits, 16).ok()
     }
 

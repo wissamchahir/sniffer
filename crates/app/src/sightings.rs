@@ -14,6 +14,8 @@ use crate::frame::Frame;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
+const ADDRESS_WIDTH: usize = 15;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     Watch,
@@ -192,7 +194,7 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
 
 fn typed_row(sighting: &Sighting<'_>) -> String {
     format!(
-        "{:15}  {}",
+        "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
         typed(sighting.classification)
     )

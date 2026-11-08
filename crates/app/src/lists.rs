@@ -443,7 +443,7 @@ pub(crate) mod tests {
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
     use sniffer_engine::http::{Exchange, Headers, Incoming, Outgoing};
-    use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
+    use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
     use sniffer_engine::lookups::{LookupSystem, Question, Reply};
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
@@ -470,7 +470,7 @@ pub(crate) mod tests {
     pub(crate) struct Unplugged;
 
     impl ListsSystem for Unplugged {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -488,7 +488,7 @@ pub(crate) mod tests {
     struct Died;
 
     impl ListsSystem for Died {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -506,7 +506,7 @@ pub(crate) mod tests {
     struct LoadedThenDied;
 
     impl ListsSystem for LoadedThenDied {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -524,7 +524,7 @@ pub(crate) mod tests {
     struct Served;
 
     impl ListsSystem for Served {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -641,7 +641,7 @@ pub(crate) mod tests {
     }
 
     impl ListsSystem for Held {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }

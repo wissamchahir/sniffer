@@ -13,6 +13,7 @@ use crate::command::{Command, Failure, Host, unwritable, with_engine};
 use crate::waiting;
 
 const STOPPED: &str = "Sniffer's lookups service stopped.";
+const LABEL_WIDTH: usize = 18;
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[Command {
     name: "details",
@@ -169,7 +170,7 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
     ];
     let body: Vec<String> = lines
         .iter()
-        .map(|(label, text)| format!("  {label:<18}  {text}"))
+        .map(|(label, text)| format!("  {label:<LABEL_WIDTH$}  {text}"))
         .collect();
     format!("{address}\n{}\n", body.join("\n"))
 }

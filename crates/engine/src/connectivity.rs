@@ -17,12 +17,17 @@ pub enum Reach {
 impl Reach {
     #[cfg(any(windows, test))]
     fn from_level(level: i32) -> Self {
+        const WINDOWS_NONE_LEVEL: i32 = 1;
+        const WINDOWS_LOCAL_ACCESS_LEVEL: i32 = 2;
+        const WINDOWS_INTERNET_ACCESS_LEVEL: i32 = 3;
+        const WINDOWS_CONSTRAINED_INTERNET_ACCESS_LEVEL: i32 = 4;
+        const WINDOWS_HIDDEN_LEVEL: i32 = 5;
         match level {
-            1 => Self::Offline,
-            2 => Self::LocalOnly,
-            3 => Self::Internet,
-            4 => Self::CaptivePortal,
-            5 => Self::Hidden,
+            WINDOWS_NONE_LEVEL => Self::Offline,
+            WINDOWS_LOCAL_ACCESS_LEVEL => Self::LocalOnly,
+            WINDOWS_INTERNET_ACCESS_LEVEL => Self::Internet,
+            WINDOWS_CONSTRAINED_INTERNET_ACCESS_LEVEL => Self::CaptivePortal,
+            WINDOWS_HIDDEN_LEVEL => Self::Hidden,
             _ => Self::Unknown,
         }
     }

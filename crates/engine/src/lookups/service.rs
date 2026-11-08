@@ -14,7 +14,7 @@ use super::{
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::FetchError;
+use crate::http::{FetchError, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::network::Network;
 use crate::retry;
@@ -326,10 +326,14 @@ impl LookupService {
                     None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
                 }
             }
-            Err(FetchError::Status { code: 404, .. }) => {
+            Err(FetchError::Status {
+                code: NOT_FOUND, ..
+            }) => {
                 self.keep_registration(address, Settled::Nothing, now);
             }
-            Err(FetchError::Status { code, wait }) if code == 429 || wait.is_some() => {
+            Err(FetchError::Status { code, wait })
+                if code == TOO_MANY_REQUESTS || wait.is_some() =>
+            {
                 let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
                 *refusals = refusals.saturating_add(1);
                 let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
