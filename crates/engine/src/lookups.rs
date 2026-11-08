@@ -14,7 +14,6 @@ use std::net::Ipv4Addr;
 use crate::cache::Shelf;
 use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing};
-use crate::json::Json;
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
 
@@ -32,8 +31,6 @@ pub trait LookupSystem: Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<Reply>);
 
     fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
-
-    fn parse(&self, bytes: &[u8]) -> Option<Json>;
 
     fn shelf(&self) -> Option<Shelf>;
 }
@@ -54,10 +51,6 @@ impl LookupSystem for Unplugged {
 
     fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
         Ok(Box::new(Self))
-    }
-
-    fn parse(&self, _bytes: &[u8]) -> Option<Json> {
-        None
     }
 
     fn shelf(&self) -> Option<Shelf> {
@@ -335,7 +328,6 @@ mod tests {
                 .err()
         });
         assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));
-        assert_eq!(Unplugged.parse(b"{}"), None);
         assert!(Unplugged.shelf().is_none());
     }
 }

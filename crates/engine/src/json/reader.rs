@@ -15,6 +15,14 @@ pub(crate) enum Scalar<'text> {
     Null,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Event<'text> {
+    Object,
+    List,
+    End,
+    Scalar(Scalar<'text>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct JsonError {
     offset: usize,
@@ -76,6 +84,17 @@ pub(crate) fn visit<'text>(
     text: &'text str,
     visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
 ) -> Result<(), JsonError> {
+    walk(text, &mut |path, event| {
+        if let Event::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
+pub(crate) fn walk<'text>(
+    text: &'text str,
+    visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
+) -> Result<(), JsonError> {
     let mut reader = Reader {
         text,
         offset: 0,
@@ -88,11 +107,11 @@ pub(crate) fn visit<'text>(
 impl<'text> Reader<'text> {
     fn document(
         &mut self,
-        visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+        visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
     ) -> Result<(), JsonError> {
         loop {
             if self.value(visitor)? {
-                self.close()?;
+                self.close(visitor)?;
             }
             if self.containers.is_empty() {
                 self.skip_space();
@@ -107,17 +126,19 @@ impl<'text> Reader<'text> {
 
     fn value(
         &mut self,
-        visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+        visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
     ) -> Result<bool, JsonError> {
         self.skip_space();
         match self.peek() {
             Some(b'{') => {
                 self.offset += 1;
                 self.containers.push(Container::Object);
+                visitor(&self.path, Event::Object);
                 self.skip_space();
                 if self.peek() == Some(b'}') {
                     self.offset += 1;
                     self.containers.pop();
+                    visitor(&self.path, Event::End);
                     return Ok(true);
                 }
                 self.key()?;
@@ -126,10 +147,12 @@ impl<'text> Reader<'text> {
             Some(b'[') => {
                 self.offset += 1;
                 self.containers.push(Container::Array(0));
+                visitor(&self.path, Event::List);
                 self.skip_space();
                 if self.peek() == Some(b']') {
                     self.offset += 1;
                     self.containers.pop();
+                    visitor(&self.path, Event::End);
                     return Ok(true);
                 }
                 self.path.push(Step::Index(0));
@@ -137,7 +160,7 @@ impl<'text> Reader<'text> {
             }
             Some(b'"') => {
                 let text = self.string()?;
-                visitor(&self.path, Scalar::Text(text));
+                visitor(&self.path, Event::Scalar(Scalar::Text(text)));
                 Ok(true)
             }
             Some(b't') => self.literal("true", Scalar::Boolean(true), visitor),
@@ -145,14 +168,17 @@ impl<'text> Reader<'text> {
             Some(b'n') => self.literal("null", Scalar::Null, visitor),
             Some(b'-' | b'0'..=b'9') => {
                 let number = self.number()?;
-                visitor(&self.path, Scalar::Number(number));
+                visitor(&self.path, Event::Scalar(Scalar::Number(number)));
                 Ok(true)
             }
             _ => Err(self.error()),
         }
     }
 
-    fn close(&mut self) -> Result<(), JsonError> {
+    fn close(
+        &mut self,
+        visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
+    ) -> Result<(), JsonError> {
         while let Some(is_object) = self
             .containers
             .last()
@@ -177,6 +203,7 @@ impl<'text> Reader<'text> {
                 (true, Some(b'}')) | (false, Some(b']')) => {
                     self.offset += 1;
                     self.containers.pop();
+                    visitor(&self.path, Event::End);
                 }
                 _ => return Err(self.error()),
             }
@@ -202,14 +229,14 @@ impl<'text> Reader<'text> {
         &mut self,
         word: &str,
         scalar: Scalar<'text>,
-        visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+        visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
     ) -> Result<bool, JsonError> {
         let end = self.offset + word.len();
         if self.text.get(self.offset..end) != Some(word) {
             return Err(self.error());
         }
         self.offset = end;
-        visitor(&self.path, scalar);
+        visitor(&self.path, Event::Scalar(scalar));
         Ok(true)
     }
 

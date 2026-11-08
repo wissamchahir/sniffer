@@ -1,4 +1,5 @@
 mod catalogue;
+pub(crate) mod csv;
 pub mod details;
 #[cfg_attr(
     not(test),
@@ -11,14 +12,6 @@ mod formats;
 pub mod hiding;
 mod index;
 pub mod ip_types;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the refresher reads its JSON lists through it once it exists"
-    )
-)]
-mod json;
 mod ledger;
 #[cfg_attr(
     not(test),

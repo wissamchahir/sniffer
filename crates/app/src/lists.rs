@@ -736,10 +736,6 @@ pub(crate) mod tests {
             Err("the tests reach no registry".to_owned())
         }
 
-        fn parse(&self, _bytes: &[u8]) -> Option<sniffer_engine::json::Json> {
-            None
-        }
-
         fn shelf(&self) -> Option<sniffer_engine::cache::Shelf> {
             None
         }
@@ -788,7 +784,6 @@ pub(crate) mod tests {
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
-        assert!(Mobile.parse(b"{}").is_none());
     }
 
     #[test]

@@ -184,6 +184,11 @@ impl Atlas {
             .map(|(database, cidr)| networks_in(&database.reader, cidr))
             .unwrap_or_default()
     }
+
+    pub(crate) fn network_number(&self, address: Ipv4Addr) -> Option<u32> {
+        let database = self.database(Layout::Networks)?;
+        autonomous_system(&database.reader, IpAddr::V4(address))?.autonomous_system_number
+    }
 }
 
 fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Country> {
@@ -216,11 +221,7 @@ fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<u32>
 }
 
 fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Network> {
-    let record = reader
-        .lookup(address)
-        .ok()?
-        .decode::<geoip2::Asn<'_>>()
-        .ok()??;
+    let record = autonomous_system(reader, address)?;
     Some(Network {
         number: record.autonomous_system_number?,
         name: record
@@ -228,6 +229,17 @@ fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Netwo
             .unwrap_or_default()
             .to_owned(),
     })
+}
+
+fn autonomous_system<'reader>(
+    reader: &'reader Reader<Cow<'static, [u8]>>,
+    address: IpAddr,
+) -> Option<geoip2::Asn<'reader>> {
+    reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::Asn<'_>>()
+        .ok()?
 }
 
 fn continents(table: &str) -> HashMap<String, Continent> {
@@ -338,6 +350,10 @@ mod tests {
         let atlas = Atlas::built_in();
         let address = Ipv4Addr::new(1, 2, 3, 4);
         let before = atlas.locate(address);
+        assert_eq!(
+            atlas.network_number(address),
+            before.network.as_ref().map(|network| network.number)
+        );
         let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
             .expect("the fixture is an ASN database");
         atlas.install(Layout::Networks, Arc::new(networks));
@@ -349,6 +365,7 @@ mod tests {
                 name: "Fixture Networks".to_owned(),
             })
         );
+        assert_eq!(atlas.network_number(address), Some(64_500));
         assert_eq!(after.country, before.country);
         let countries = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
             .expect("the fixture is a country database");
@@ -358,6 +375,7 @@ mod tests {
             Some("FI".to_owned())
         );
         assert_eq!(atlas.locate(Ipv4Addr::new(1, 2, 4, 4)), Location::default());
+        assert_eq!(atlas.network_number(Ipv4Addr::new(1, 2, 4, 4)), None);
         assert_eq!(locate(address), before);
     }
 
