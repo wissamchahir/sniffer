@@ -260,29 +260,35 @@ fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registrati
     if lines == [(Answer::Nothing.word(), "")] {
         return Some(Settled::Nothing);
     }
-    let mut found = Registration {
-        first: Ipv4Addr::UNSPECIFIED,
-        last: Ipv4Addr::UNSPECIFIED,
-        name: None,
-        organization: None,
-        country: None,
-        abuse: None,
-        remarks: Vec::new(),
-    };
-    let (mut has_first, mut has_last) = (false, false);
+    let mut first = None;
+    let mut last = None;
+    let mut name = None;
+    let mut organization = None;
+    let mut country = None;
+    let mut abuse = None;
+    let mut remarks = Vec::new();
     for (word, text) in lines {
         let owned = Some(text.to_owned());
         match Key::named(word)? {
-            Key::First => (found.first, has_first) = (text.parse().ok()?, true),
-            Key::Last => (found.last, has_last) = (text.parse().ok()?, true),
-            Key::Name => found.name = owned,
-            Key::Organization => found.organization = owned,
-            Key::Country => found.country = owned,
-            Key::Abuse => found.abuse = owned,
-            Key::Remark => found.remarks.push(text.to_owned()),
+            Key::First => first = Some(text.parse().ok()?),
+            Key::Last => last = Some(text.parse().ok()?),
+            Key::Name => name = owned,
+            Key::Organization => organization = owned,
+            Key::Country => country = owned,
+            Key::Abuse => abuse = owned,
+            Key::Remark => remarks.push(text.to_owned()),
         }
     }
-    (has_first && has_last && found.contains(address)).then_some(Settled::Found(found))
+    let found = Registration {
+        first: first?,
+        last: last?,
+        name,
+        organization,
+        country,
+        abuse,
+        remarks,
+    };
+    found.contains(address).then_some(Settled::Found(found))
 }
 
 fn found_lines(found: &Registration) -> Vec<String> {
@@ -496,6 +502,26 @@ pub(crate) mod tests {
             assert_eq!(Answer::named(answer.word()), Some(answer));
         }
         assert_eq!(UNTIL, "until ");
+    }
+
+    #[test]
+    fn reads_the_ends_of_a_registration_whatever_order_they_come_in() {
+        let scratch = Scratch::new("end-order");
+        let valid = at(NOW + Duration::from_hours(1))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        scratch.write(
+            "registration-8.8.8.8",
+            &format!(
+                "until {valid}\nlast 8.8.8.255\nfirst 8.8.8.0\nname GOGL\norganization Google LLC\ncountry US\nabuse network-abuse@google.com\nremark first remark\nremark second remark\n"
+            ),
+        );
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(
+            kept.registration(GOOGLE, at(NOW)),
+            Some(Settled::Found(google()))
+        );
     }
 
     #[test]

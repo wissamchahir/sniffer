@@ -108,12 +108,47 @@ pub fn microseconds(time: SystemTime) -> u64 {
         })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stretching {
+    Before,
+    Open { since: u64, number: u32 },
+    Closed { number: u32 },
+}
+
+impl Stretching {
+    fn number(self) -> u32 {
+        match self {
+            Self::Before => 0,
+            Self::Open { number, .. } | Self::Closed { number } => number,
+        }
+    }
+
+    fn close(&mut self, time: u64) -> Option<u64> {
+        let Self::Open { since, number } = *self else {
+            return None;
+        };
+        *self = Self::Closed {
+            number: number.saturating_add(1),
+        };
+        Some(time.saturating_sub(since))
+    }
+
+    fn open(&mut self, time: u64) -> Option<u64> {
+        let closed = self.close(time);
+        let number = self.number().saturating_add(1);
+        *self = Self::Open {
+            since: time,
+            number,
+        };
+        closed
+    }
+}
+
 struct Tally<'locate> {
     facts: Facts,
     index: HashMap<Ipv4Addr, usize>,
-    stretch: u32,
+    stretching: Stretching,
     runs: Runs,
-    opened: Option<u64>,
     locate: &'locate dyn Fn(Ipv4Addr) -> Location,
 }
 
@@ -125,11 +160,13 @@ impl Tally<'_> {
         self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
         match lifecycle {
             Some(RunLifecycle::Started | RunLifecycle::Resumed) => {
-                self.close(time);
-                self.stretch += 1;
-                self.opened = Some(time);
+                let closed = self.stretching.open(time);
+                self.close(closed);
             }
-            Some(RunLifecycle::Paused | RunLifecycle::Closed) => self.close(time),
+            Some(RunLifecycle::Paused | RunLifecycle::Closed) => {
+                let closed = self.stretching.close(time);
+                self.close(closed);
+            }
             None => {}
         }
         match entry {
@@ -146,13 +183,9 @@ impl Tally<'_> {
         Ok(())
     }
 
-    fn close(&mut self, time: u64) {
-        if let Some(opened) = self.opened.take() {
-            self.facts.observed = self
-                .facts
-                .observed
-                .saturating_add(time.saturating_sub(opened));
-            self.stretch += 1;
+    fn close(&mut self, closed: Option<u64>) {
+        if let Some(closed) = closed {
+            self.facts.observed = self.facts.observed.saturating_add(closed);
         }
     }
 
@@ -172,7 +205,7 @@ impl Tally<'_> {
         });
         if let Some(series) = series.get_mut(index) {
             series.packets.push(Packet {
-                stretch: self.stretch,
+                stretch: self.stretching.number(),
                 time: microseconds(datagram.time),
                 direction: datagram.direction,
                 bytes: datagram.bytes,
@@ -200,9 +233,8 @@ pub fn gather(
             series: Vec::new(),
         },
         index: HashMap::new(),
-        stretch: 0,
+        stretching: Stretching::Before,
         runs: Runs::new(),
-        opened: None,
         locate,
     };
     for entry in entries(input) {
@@ -220,7 +252,8 @@ pub fn gather(
         }
     }
     let last = tally.facts.last.unwrap_or_default();
-    tally.close(last);
+    let closed = tally.stretching.close(last);
+    tally.close(closed);
     for series in &mut tally.facts.series {
         series
             .packets
@@ -370,7 +403,7 @@ impl fmt::Display for Spread {
 pub(crate) mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{Ending, Facts, Owner, Packet, Spread, gaps, gather, owner};
+    use super::{Ending, Facts, Owner, Packet, Spread, Stretching, gaps, gather, owner};
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::Direction;
@@ -426,6 +459,21 @@ pub(crate) mod tests {
     }
 
     const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
+
+    #[test]
+    fn numbers_each_stretch_once_and_closes_it_once() {
+        let mut stretching = Stretching::Before;
+        assert_eq!(stretching.number(), 0);
+        assert_eq!(stretching.close(10), None);
+        assert_eq!(stretching.number(), 0);
+        assert_eq!(stretching.open(10), None);
+        assert_eq!(stretching.number(), 1);
+        assert_eq!(stretching.open(20), Some(10));
+        assert_eq!(stretching.number(), 3);
+        assert_eq!(stretching.close(25), Some(5));
+        assert_eq!(stretching.number(), 4);
+        assert_eq!(stretching.close(30), None);
+    }
 
     #[test]
     fn gathers_each_peers_packets_in_time_order_within_each_stretch() {

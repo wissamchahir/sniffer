@@ -90,31 +90,46 @@ fn is_ipv6(text: &str) -> bool {
             .is_ok_and(|prefix_length| prefix_length <= 128)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Field {
+    Network,
+    Category,
+    Other,
+}
+
+fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
+    match path {
+        [Step::Index(element), Step::Key(key)] if key == "asn" => Some((*element, Field::Network)),
+        [Step::Index(element), Step::Key(metadata), Step::Key(key)]
+            if metadata == "metadata" && key == "category" =>
+        {
+            Some((*element, Field::Category))
+        }
+        [Step::Index(element), ..] => Some((*element, Field::Other)),
+        _ => None,
+    }
+}
+
 pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     let mut found = Vec::new();
     let mut entry: Option<(usize, Option<u32>, Option<Category>)> = None;
     visit(text(download)?, deepest_path(), &mut |path, scalar| {
-        let (element, field) = match path {
-            [Step::Index(element), Step::Key(key)] if key == "asn" => (*element, Some(true)),
-            [Step::Index(element), Step::Key(metadata), Step::Key(key)]
-                if metadata == "metadata" && key == "category" =>
-            {
-                (*element, Some(false))
-            }
-            [Step::Index(element), ..] => (*element, None),
-            _ => return,
+        let Some((element, field)) = field(path) else {
+            return;
         };
         if entry.is_some_and(|(current, _, _)| current != element) {
             found.extend(complete(entry.take()));
         }
         let (_, network, category) = entry.get_or_insert((element, None, None));
         match (field, scalar) {
-            (Some(true), Scalar::Number(number)) => *network = number.parse().ok(),
-            (Some(false), Scalar::Text(name)) if name == "hosting" => {
+            (Field::Network, Scalar::Number(number)) => *network = number.parse().ok(),
+            (Field::Category, Scalar::Text(name)) if name == "hosting" => {
                 *category = Some(Category::Hosting);
             }
-            (Some(false), Scalar::Text(name)) if name == "isp" => *category = Some(Category::Isp),
-            _ => {}
+            (Field::Category, Scalar::Text(name)) if name == "isp" => {
+                *category = Some(Category::Isp);
+            }
+            (Field::Network | Field::Category | Field::Other, _) => {}
         }
     })
     .map_err(|error| ParseError(error.to_string()))?;
@@ -308,10 +323,11 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::{
-        AddressFormat, After, ParseError, addresses, categories, checksum, hosting_networks,
-        kept_categories, link, makers, shares, text,
+        AddressFormat, After, Field, ParseError, addresses, categories, checksum, field,
+        hosting_networks, kept_categories, link, makers, shares, text,
     };
     use crate::json::Part::{Any, Each, Key};
+    use crate::json::Step;
     use crate::lists::index::Category;
 
     const PIA: AddressFormat<'_> = AddressFormat::Json {
@@ -360,6 +376,32 @@ mod tests {
             Ok(0)
         );
         assert_eq!(super::categories(b"7").map(|kept| kept.records()), Ok(0));
+    }
+
+    #[test]
+    fn names_the_field_a_network_element_carries() {
+        assert_eq!(
+            field(&[Step::Index(3), Step::Key("asn".into())]),
+            Some((3, Field::Network))
+        );
+        assert_eq!(
+            field(&[
+                Step::Index(3),
+                Step::Key("metadata".into()),
+                Step::Key("category".into())
+            ]),
+            Some((3, Field::Category))
+        );
+        assert_eq!(
+            field(&[
+                Step::Index(3),
+                Step::Key("stats".into()),
+                Step::Key("ipv4".into())
+            ]),
+            Some((3, Field::Other))
+        );
+        assert_eq!(field(&[Step::Key("asn".into())]), None);
+        assert_eq!(field(&[]), None);
     }
 
     #[test]

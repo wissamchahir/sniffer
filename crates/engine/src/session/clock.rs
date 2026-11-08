@@ -2,38 +2,80 @@ use std::time::{Duration, SystemTime};
 
 pub(super) const TICK: Duration = Duration::from_micros(1);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Clock {
-    frozen: Duration,
-    first_packet: Option<SystemTime>,
-    last_packet: Option<SystemTime>,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Clock {
+    Stopped {
+        elapsed: Duration,
+    },
+    Running {
+        started: SystemTime,
+        last: SystemTime,
+        elapsed: Duration,
+    },
+}
+
+impl Default for Clock {
+    fn default() -> Self {
+        Self::Stopped {
+            elapsed: Duration::ZERO,
+        }
+    }
 }
 
 impl Clock {
     pub(super) fn heard(&mut self, at: SystemTime) {
-        let first = *self.first_packet.get_or_insert(at);
-        self.last_packet = Some(self.last_packet.unwrap_or(first).max(at));
+        *self = match *self {
+            Self::Stopped { elapsed } => Self::Running {
+                started: at,
+                last: at,
+                elapsed,
+            },
+            Self::Running {
+                started,
+                last,
+                elapsed,
+            } => Self::Running {
+                started,
+                last: last.max(at),
+                elapsed,
+            },
+        };
     }
 
     pub(super) fn reading(&self, at: SystemTime) -> Duration {
-        self.first_packet.map_or(self.frozen, |first| {
-            self.frozen
-                .saturating_add(at.duration_since(first).unwrap_or_default())
-        })
+        match *self {
+            Self::Stopped { elapsed } => elapsed,
+            Self::Running {
+                started, elapsed, ..
+            } => elapsed.saturating_add(at.duration_since(started).unwrap_or_default()),
+        }
     }
 
     pub(super) fn freeze(&mut self) -> Duration {
-        self.frozen = self
-            .last_packet
-            .map_or(self.frozen, |last| self.reading(last));
-        self.first_packet = None;
-        self.last_packet = None;
-        self.frozen
+        let elapsed = self.elapsed_at_last();
+        *self = Self::Stopped { elapsed };
+        elapsed
+    }
+
+    fn elapsed_at_last(&self) -> Duration {
+        match *self {
+            Self::Stopped { elapsed } => elapsed,
+            Self::Running {
+                started,
+                last,
+                elapsed,
+            } => elapsed.saturating_add(last.duration_since(started).unwrap_or_default()),
+        }
     }
 
     pub(super) fn moment(&self, reading: Duration) -> Option<SystemTime> {
-        self.first_packet?
-            .checked_add(reading.checked_sub(self.frozen).unwrap_or_default())
+        let Self::Running {
+            started, elapsed, ..
+        } = *self
+        else {
+            return None;
+        };
+        started.checked_add(reading.checked_sub(elapsed).unwrap_or_default())
     }
 }
 
@@ -67,5 +109,37 @@ mod tests {
         clock.freeze();
         clock.freeze();
         assert_eq!(clock.reading(at(9_999)), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn holds_a_run_and_its_stopped_time_in_one_value() {
+        let mut clock = Clock::default();
+        assert_eq!(
+            clock,
+            Clock::Stopped {
+                elapsed: Duration::ZERO
+            }
+        );
+        clock.heard(at(100));
+        assert!(matches!(
+            clock,
+            Clock::Running { started, last, elapsed }
+                if started == at(100) && last == at(100) && elapsed.is_zero()
+        ));
+        clock.heard(at(110));
+        clock.heard(at(105));
+        assert_eq!(clock.freeze(), Duration::from_secs(10));
+        assert_eq!(
+            clock,
+            Clock::Stopped {
+                elapsed: Duration::from_secs(10)
+            }
+        );
+        clock.heard(at(9_000));
+        assert!(matches!(
+            clock,
+            Clock::Running { started, elapsed, .. }
+                if started == at(9_000) && elapsed == Duration::from_secs(10)
+        ));
     }
 }
