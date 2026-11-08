@@ -11,7 +11,7 @@ use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction};
 use crate::location::Location;
 use crate::microseconds::Microseconds;
-use crate::recording::{Entry, ReadError, entries};
+use crate::recording::{Entry, ReadError, RunLifecycle, Runs, entries};
 use crate::session::Owner;
 
 const COMPANIES: [(u32, Owner); 6] = [
@@ -114,29 +114,38 @@ struct Tally<'locate> {
     facts: Facts,
     index: HashMap<Ipv4Addr, usize>,
     stretch: u32,
+    runs: Runs,
     opened: Option<u64>,
     locate: &'locate dyn Fn(Ipv4Addr) -> Location,
 }
 
 impl Tally<'_> {
-    fn add(&mut self, entry: Entry) {
-        let time = microseconds(entry_time(&entry));
+    fn add(&mut self, entry: Entry) -> Result<(), ReadError> {
+        let lifecycle = self.runs.track(&entry)?;
+        let time = microseconds(entry.time());
         self.facts.first = Some(self.facts.first.map_or(time, |first| first.min(time)));
         self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
-        match entry {
-            Entry::Started { opening, .. } | Entry::Resumed { opening, .. } => {
+        match lifecycle {
+            Some(RunLifecycle::Started | RunLifecycle::Resumed) => {
                 self.close(time);
                 self.stretch += 1;
                 self.opened = Some(time);
+            }
+            Some(RunLifecycle::Paused | RunLifecycle::Closed) => self.close(time),
+            None => {}
+        }
+        match entry {
+            Entry::Started { opening, .. } | Entry::Resumed { opening, .. } => {
                 self.facts.runs.push(opening.run);
             }
-            Entry::Paused { .. } | Entry::Closed { .. } | Entry::Ended { .. } => self.close(time),
             Entry::Datagram(datagram) => self.datagram(&datagram),
             Entry::Note { note, .. } => self.facts.notes.push((time, note.to_string())),
             Entry::Statistics {
                 run, statistics, ..
             } => self.facts.statistics.push((run, statistics)),
+            Entry::Paused { .. } | Entry::Closed { .. } | Entry::Ended { .. } => {}
         }
+        Ok(())
     }
 
     fn close(&mut self, time: u64) {
@@ -174,19 +183,6 @@ impl Tally<'_> {
     }
 }
 
-fn entry_time(entry: &Entry) -> SystemTime {
-    match entry {
-        Entry::Started { time, .. }
-        | Entry::Resumed { time, .. }
-        | Entry::Paused { time, .. }
-        | Entry::Closed { time, .. }
-        | Entry::Note { time, .. }
-        | Entry::Statistics { time, .. }
-        | Entry::Ended { time } => *time,
-        Entry::Datagram(datagram) => datagram.time,
-    }
-}
-
 pub fn gather(
     input: impl BufRead,
     name: &str,
@@ -207,6 +203,7 @@ pub fn gather(
         },
         index: HashMap::new(),
         stretch: 0,
+        runs: Runs::new(),
         opened: None,
         locate,
     };
@@ -218,7 +215,7 @@ pub fn gather(
                 } else {
                     Ending::Unended
                 };
-                tally.add(entry);
+                tally.add(entry)?;
             }
             Err(ReadError::Cut { .. }) => tally.facts.ending = Ending::Cut,
             Err(error) => return Err(error),
@@ -493,6 +490,18 @@ pub(crate) mod tests {
                 (1, 1_500_000, 120),
                 (3, 9_500_000, 130)
             ]
+        );
+    }
+
+    #[test]
+    fn refuses_a_recording_whose_run_line_names_another_run() {
+        let text = recording(&[line(0, STARTED), line(1000, "closed 2")]);
+        assert_eq!(
+            gather(text.as_bytes(), "test.recording", &locate),
+            Err(crate::recording::ReadError::Run {
+                named: RunNumber::of(2),
+                open: Some(RunNumber::of(1))
+            })
         );
     }
 

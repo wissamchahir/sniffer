@@ -323,16 +323,31 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
                 service.command(command, Moment::now());
                 continue;
             }
-            let wait = service.due().map_or(Some(Duration::MAX), |due| {
-                due.checked_duration_since(Instant::now())
+            let due = service.due();
+            let now = Moment::now();
+            let wait = due.map_or(Some(Duration::MAX), |due| {
+                due.checked_duration_since(now.instant)
                     .filter(|wait| !wait.is_zero())
             });
             let letter = wait.and_then(|wait| inbox.receive(wait));
             if letter.is_none() {
-                service.wake(Moment::now());
+                service.wake(now);
             }
-            if let Some(Letter::Event(event)) = letter.or_else(|| inbox.try_receive()) {
-                service.event(event, Moment::now());
+            let mut letter = letter.or_else(|| inbox.try_receive());
+            while let Some(next) = letter {
+                if let Letter::Event(event) = next {
+                    service.event(event, now);
+                }
+                while let Ok(command) = inbox.commands.try_recv() {
+                    service.command(command, Moment::now());
+                }
+                if lifecycle.is_stopping()
+                    || lifecycle.is_ended()
+                    || due.is_some_and(|due| due > now.instant && Instant::now() >= due)
+                {
+                    break;
+                }
+                letter = inbox.try_receive();
             }
         }
     }));
@@ -650,6 +665,17 @@ impl<T: Clone> Publisher<T> {
         result
     }
 
+    pub fn update_if<R>(
+        &mut self,
+        is_changed: impl FnOnce(&T) -> bool,
+        change: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        if !self.read(is_changed) {
+            return None;
+        }
+        Some(self.update(change))
+    }
+
     pub fn read<R>(&self, reader: impl FnOnce(&T) -> R) -> R {
         reader(&latest(&self.shared))
     }
@@ -697,7 +723,7 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 pub(crate) mod tests {
     use std::cell::Cell;
     use std::iter;
-    use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, RwLock};
     use std::thread;
@@ -969,16 +995,65 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_timer_due_this_instant_goes_before_the_events_that_wait() {
-        let (changes, handle) = alarmed(200, 0);
-        assert!(settle(&changes, &handle.view(), |log| log.len() > 400));
-        let log = handle.read(Clone::clone);
-        assert!(
-            log.chunks(2)
-                .take(200)
-                .all(|pair| pair == ["wake", "event"]),
-            "{log:?}"
+    fn a_batch_of_waiting_events_is_heard_before_its_timer_rings_again() {
+        let (changes, handle) = alarmed(3, 0);
+        assert!(settle(&changes, &handle.view(), |log| log.len() >= 5));
+        assert_eq!(
+            handle.read(Clone::clone),
+            ["wake", "event", "event", "event", "wake"]
         );
+    }
+
+    struct Counting {
+        log: Publisher<Vec<String>>,
+        dues: Arc<AtomicUsize>,
+    }
+
+    impl Service for Counting {
+        type Command = String;
+        type Event = String;
+        type State = Vec<String>;
+
+        const THREAD: &str = "counting";
+
+        fn command(&mut self, word: String, _now: Moment) {
+            self.log.update(|log| log.push(word));
+        }
+
+        fn event(&mut self, word: String, _now: Moment) {
+            self.log.update(|log| log.push(word));
+        }
+
+        fn due(&self) -> Option<Instant> {
+            self.dues.fetch_add(1, Ordering::Relaxed);
+            None
+        }
+    }
+
+    #[test]
+    fn asks_for_the_time_once_for_each_batch_of_letters() {
+        let changes = Changes::default();
+        let dues = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&dues);
+        let handle = start(
+            Vec::new(),
+            &changes.doorbell(),
+            move |log, mailbox: Mailbox<Counting>| {
+                let sink = mailbox.sink(|word: String| word);
+                for _ in 0..3 {
+                    assert!(sink.deliver("event".to_owned()));
+                }
+                Counting { log, dues: counted }
+            },
+        )
+        .expect("it starts");
+        assert!(settle(&changes, &handle.view(), |log| log.len() == 3));
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(dues.load(Ordering::Relaxed), 2);
+        assert!(handle.send("command".to_owned()));
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().any(|word| word == "command")
+        }));
     }
 
     #[test]
@@ -1576,6 +1651,27 @@ pub(crate) mod tests {
         assert_eq!(second_stopped.cause, "the service gives up");
         assert!(second_order < first_order);
         drop((first_numbers, second_numbers));
+    }
+
+    #[test]
+    fn a_write_that_changes_nothing_does_not_ring() {
+        let changes = Changes::default();
+        let shared = Arc::new(RwLock::new(Arc::new(0u32)));
+        let mut publisher = Publisher {
+            shared,
+            doorbell: changes.doorbell(),
+        };
+        assert_eq!(
+            publisher.update_if(|value| *value == 0, |value| *value = 1),
+            Some(())
+        );
+        assert_eq!(changes.wait(Duration::ZERO), Wake::Changed);
+        assert_eq!(
+            publisher.update_if(|value| *value != 1, |value| *value = 1),
+            None
+        );
+        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        assert_eq!(publisher.read(|value| *value), 1);
     }
 
     #[test]

@@ -507,7 +507,9 @@ impl ListsService {
             .filter(|_| self.can_download())
             .map(|place| place.shelf.clone())
         else {
-            self.lists.update(|lists| lists.is_idle = true);
+            let _ = self
+                .lists
+                .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
             return;
         };
         let is_capturing = self.is_capturing;
@@ -529,7 +531,11 @@ impl ListsService {
             });
         match due {
             Some((list, entry, download)) => self.start(list, entry, download, cache, now),
-            None => self.lists.update(|lists| lists.is_idle = true),
+            None => {
+                let _ = self
+                    .lists
+                    .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
+            }
         }
     }
 
@@ -655,8 +661,11 @@ impl ListsService {
             (Some(watch), None) => Some(watch.clone()),
             (None, problem) => problem,
         };
-        self.lists
-            .update(|lists| lists.problem = problem.map(|problem| escaped(&problem)));
+        let problem = problem.map(|problem| escaped(&problem));
+        let _ = self.lists.update_if(
+            |lists| lists.problem != problem,
+            |lists| lists.problem.clone_from(&problem),
+        );
     }
 
     fn restale(&mut self, now: Moment) {
@@ -975,7 +984,7 @@ pub(crate) mod tests {
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Moment;
     use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Reply, Sink, start};
+    use crate::service::{Changes, Handle, Reply, Sink, Wake, start};
     use crate::special::Registry;
 
     #[test]
@@ -1200,6 +1209,15 @@ pub(crate) mod tests {
             subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
             stack: Option<usize>,
         ) -> Self {
+            Self::start_with(pc, subscribe, stack, Duration::from_millis(20))
+        }
+
+        fn start_with(
+            pc: &Pc,
+            subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+            stack: Option<usize>,
+            check_every: Duration,
+        ) -> Self {
             let changes = Changes::default();
             let globals = Globals {
                 atlas: Box::leak(Box::new(Atlas::built_in())),
@@ -1216,7 +1234,7 @@ pub(crate) mod tests {
                         mailbox,
                         subscribe,
                         globals,
-                        Duration::from_millis(20),
+                        check_every,
                         stack,
                     )
                 },
@@ -1330,6 +1348,23 @@ pub(crate) mod tests {
                 .iter()
                 .any(|(address, _)| address.contains("ips-v4"))
         );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn a_wake_with_nothing_to_do_does_not_ring() {
+        let pc = Pc {
+            has_folders: false,
+            ..Pc::new("quiet-pump")
+        };
+        let refresher = Refresher::start_with(&pc, unsubscribed(), None, Duration::from_hours(1));
+        assert!(refresher.settle(Lists::is_idle));
+        thread::sleep(Duration::from_millis(50));
+        while refresher.changes.wait(Duration::ZERO) == Wake::Changed {}
+        assert!(pc.ring(Reach::Internet));
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(refresher.changes.wait(Duration::ZERO), Wake::Quiet);
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }

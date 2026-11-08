@@ -71,10 +71,10 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, and returns a `Handle`.
-- The thread calls `begin`, then takes queued commands first, and otherwise waits for an event until `due()` and calls `wake` when that time comes.
+- The thread calls `begin`, then takes queued commands first, asks `due()` once for the batch, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A service asked to finish handles every command and event already queued, then runs `end`.
-- `Publisher::update` changes the state under a lock and rings `Changes`, and a reader gets a shared snapshot, so reading never blocks a service.
+- `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued, runs `end` and waits; dropping a `Handle` only asks.
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.

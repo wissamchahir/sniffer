@@ -4,9 +4,7 @@ use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{
-    CaptureState, Capturing, Command as CaptureCommand, StartAnswer, StartRefusal,
-};
+use sniffer_engine::capturing::{Capturing, Command as CaptureCommand, StartAnswer, StartRefusal};
 use sniffer_engine::lists::hiding::RuleBook;
 use sniffer_engine::location;
 use sniffer_engine::service::Reply;
@@ -113,21 +111,14 @@ fn await_started_within(
     };
     match waiting::answer(&answer, Some(deadline), is_interrupted) {
         waiting::Waited::Ready(StartAnswer::Refused(StartRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => {
-            let waited = waiting::until(
-                &sniffer.changes,
-                &sniffer.capture,
-                Some(deadline),
-                is_interrupted,
-                |_| None::<()>,
-            );
-            match waited {
-                waiting::Waited::Stopped(Some(stopped)) => {
-                    Err(Failure::Unable(stopped.to_string()))
-                }
-                _ => Err(Failure::Unable(STOPPED.to_owned())),
-            }
-        }
+        | waiting::Waited::Stopped(_) => waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            Some(deadline),
+            is_interrupted,
+            |_| None,
+        )
+        .ready(STOPPED),
         waiting::Waited::Ready(StartAnswer::Started(_) | StartAnswer::Refused(_)) => {
             Ok(sniffer.capture.read(Frame::of))
         }
@@ -357,7 +348,7 @@ pub(crate) mod tests {
 
     pub(crate) enum Opening {
         Delivers(Vec<CaptureEvent>),
-        DeliversWhen(std::sync::Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
+        DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
         Fails(String),
         Lists(Vec<Adapter>),
         ListsAfter(Duration, Vec<Adapter>),
@@ -473,7 +464,7 @@ pub(crate) mod tests {
                     }
                 }
                 Opening::DeliversWhen(release, delivered) => {
-                    let release = std::sync::Arc::clone(release);
+                    let release = Arc::clone(release);
                     let delivered = delivered.clone();
                     let events = events.clone();
                     thread::spawn(move || {
@@ -946,7 +937,7 @@ pub(crate) mod tests {
             Pc::with(
                 vec![wi_fi()],
                 Opening::DeliversWhen(
-                    std::sync::Arc::new(Mutex::new(released)),
+                    Arc::new(Mutex::new(released)),
                     vec![datagram(
                         Ipv4Addr::new(74, 125, 250, 129),
                         Direction::Sent,

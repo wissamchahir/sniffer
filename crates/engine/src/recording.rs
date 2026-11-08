@@ -209,6 +209,20 @@ impl fmt::Display for Time {
 }
 
 impl Entry {
+    #[must_use]
+    pub fn time(&self) -> SystemTime {
+        match self {
+            Self::Started { time, .. }
+            | Self::Resumed { time, .. }
+            | Self::Paused { time, .. }
+            | Self::Closed { time, .. }
+            | Self::Note { time, .. }
+            | Self::Statistics { time, .. }
+            | Self::Ended { time } => *time,
+            Self::Datagram(datagram) => datagram.time,
+        }
+    }
+
     fn write(&self, formatter: &mut fmt::Formatter<'_>, layout: Layout) -> fmt::Result {
         match self {
             Self::Started { time, opening } => {
@@ -264,6 +278,88 @@ impl Entry {
 impl fmt::Display for Entry {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.write(formatter, Layout::NEWEST)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunLifecycle {
+    Started,
+    Resumed,
+    Paused,
+    Closed,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Runs {
+    open: Option<Open>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    Live(RunNumber),
+    Paused(RunNumber),
+}
+
+impl Runs {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn track(&mut self, entry: &Entry) -> Result<Option<RunLifecycle>, ReadError> {
+        match entry {
+            Entry::Started { opening, .. } => self.open(opening.run, RunLifecycle::Started),
+            Entry::Resumed { opening, .. } => self.open(opening.run, RunLifecycle::Resumed),
+            Entry::Paused { run, .. } => {
+                self.check(*run)?;
+                self.open = Some(Open::Paused(*run));
+                Ok(Some(RunLifecycle::Paused))
+            }
+            Entry::Closed { run, .. } => {
+                self.check(*run)?;
+                self.open = None;
+                Ok(Some(RunLifecycle::Closed))
+            }
+            Entry::Statistics { run, .. } => {
+                self.check(*run)?;
+                Ok(None)
+            }
+            Entry::Ended { .. } => Ok(self.open.take().map(|_| RunLifecycle::Closed)),
+            Entry::Datagram(_) | Entry::Note { .. } => Ok(None),
+        }
+    }
+
+    fn open(
+        &mut self,
+        run: RunNumber,
+        lifecycle: RunLifecycle,
+    ) -> Result<Option<RunLifecycle>, ReadError> {
+        match self.open {
+            None => {}
+            Some(Open::Paused(_)) if lifecycle == RunLifecycle::Resumed => {}
+            Some(Open::Live(open) | Open::Paused(open)) => {
+                return Err(ReadError::Run {
+                    named: run,
+                    open: Some(open),
+                });
+            }
+        }
+        self.open = Some(Open::Live(run));
+        Ok(Some(lifecycle))
+    }
+
+    fn check(&self, run: RunNumber) -> Result<(), ReadError> {
+        match self.open {
+            Some(Open::Live(open) | Open::Paused(open)) if open == run => Ok(()),
+            Some(Open::Live(open) | Open::Paused(open)) => Err(ReadError::Run {
+                named: run,
+                open: Some(open),
+            }),
+            None => Err(ReadError::Run {
+                named: run,
+                open: None,
+            }),
+        }
     }
 }
 
@@ -434,10 +530,23 @@ fn hexadecimal(text: &str) -> Option<u8> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadError {
     NotARecording,
-    Newer { found: u64, known: u64 },
-    Unreadable { line: usize },
-    TooLong { line: usize },
-    Cut { line: usize },
+    Newer {
+        found: u64,
+        known: u64,
+    },
+    Unreadable {
+        line: usize,
+    },
+    TooLong {
+        line: usize,
+    },
+    Cut {
+        line: usize,
+    },
+    Run {
+        named: RunNumber,
+        open: Option<RunNumber>,
+    },
     Failed(String),
 }
 
@@ -459,6 +568,17 @@ impl fmt::Display for ReadError {
             Self::Cut { line } => write!(
                 formatter,
                 "The recording is cut short in line {line}, which was left out."
+            ),
+            Self::Run {
+                named,
+                open: Some(open),
+            } => write!(
+                formatter,
+                "The recording names run {named} while run {open} is open."
+            ),
+            Self::Run { named, open: None } => write!(
+                formatter,
+                "The recording names run {named} while no run is open."
             ),
             Self::Failed(reason) => write!(formatter, "The recording can't be read: {reason}"),
         }
@@ -589,8 +709,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Entry, FIRST_LINE, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, UnreadableLine,
-        entries,
+        Entry, FIRST_LINE, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
+        Runs, UnreadableLine, entries,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -679,6 +799,123 @@ mod tests {
             assert!(!line.contains(['\n', '\r']), "{line}");
             assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
         }
+    }
+
+    #[test]
+    fn follows_one_run_through_a_pause_and_a_resume() {
+        let mut runs = Runs::new();
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(0),
+                opening: opening(RunNumber::of(1), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Started))
+        );
+        assert_eq!(
+            runs.track(&Entry::Statistics {
+                time: at(1),
+                run: RunNumber::of(1),
+                statistics: Statistics {
+                    received: 4,
+                    dropped: 0,
+                },
+            }),
+            Ok(None)
+        );
+        assert_eq!(
+            runs.track(&Entry::Paused {
+                time: at(2),
+                run: RunNumber::of(1),
+            }),
+            Ok(Some(RunLifecycle::Paused))
+        );
+        assert_eq!(
+            runs.track(&Entry::Resumed {
+                time: at(3),
+                opening: opening(RunNumber::of(2), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Resumed))
+        );
+        assert_eq!(
+            runs.track(&Entry::Closed {
+                time: at(4),
+                run: RunNumber::of(2),
+            }),
+            Ok(Some(RunLifecycle::Closed))
+        );
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(5),
+                opening: opening(RunNumber::of(3), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Started))
+        );
+        assert_eq!(
+            runs.track(&Entry::Ended { time: at(6) }),
+            Ok(Some(RunLifecycle::Closed))
+        );
+        let mut attached = Runs::new();
+        assert_eq!(
+            attached.track(&Entry::Resumed {
+                time: at(7),
+                opening: opening(RunNumber::of(9), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Resumed))
+        );
+    }
+
+    #[test]
+    fn refuses_a_run_line_that_names_another_run() {
+        let mut runs = Runs::new();
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(0),
+                opening: opening(RunNumber::of(1), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Started))
+        );
+        for entry in [
+            Entry::Paused {
+                time: at(1),
+                run: RunNumber::of(2),
+            },
+            Entry::Closed {
+                time: at(2),
+                run: RunNumber::of(2),
+            },
+            Entry::Statistics {
+                time: at(3),
+                run: RunNumber::of(2),
+                statistics: Statistics {
+                    received: 4,
+                    dropped: 0,
+                },
+            },
+            Entry::Started {
+                time: at(4),
+                opening: opening(RunNumber::of(2), Origin::ThisPc),
+            },
+        ] {
+            assert_eq!(
+                runs.track(&entry),
+                Err(ReadError::Run {
+                    named: RunNumber::of(2),
+                    open: Some(RunNumber::of(1))
+                }),
+                "{entry}"
+            );
+        }
+        let mut closed = Runs::new();
+        assert_eq!(
+            closed.track(&Entry::Closed {
+                time: at(5),
+                run: RunNumber::of(1),
+            }),
+            Err(ReadError::Run {
+                named: RunNumber::of(1),
+                open: None
+            })
+        );
     }
 
     #[test]

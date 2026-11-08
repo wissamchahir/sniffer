@@ -29,19 +29,21 @@ That test fails above 2,098,807 bytes, 5% over the measured value.
 
 ## Throughput and kernel drops
 
-Measured on the PC on 2026-11-08 at commit `b881449`, with Windows 11, 8 logical cores and Npcap 1.88, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
+Measured on the PC on 2026-11-08 at `Fix the session model to keep up with a busy lobby`, with Windows 11, 8 logical cores and Npcap 1.88, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
 
-| Traffic                                  | Sent each second | Handled each second | Kernel drops | Largest backlog                                                                              |
-| ---------------------------------------- | ---------------- | ------------------- | ------------ | -------------------------------------------------------------------------------------------- |
-| Before the console sent to them          | 132,607          | 132,607             | 0            | 720 packets, in the peer table                                                               |
-| A new peer in every packet, up to 20,000 | 76,250           | 76,250              | 0            | 13,662 packets, in the session, and back to 0 by the 18th second                             |
-| Peers already in the table               | 110,372          | 110,372             | 0            | 1,084,975 packets, in the session, and still 1,073,595 ten seconds after the blast           |
+| Traffic                                  | Sent each second | Handled each second | Kernel drops | Largest backlog                                            |
+| ---------------------------------------- | ---------------- | ------------------- | ------------ | ---------------------------------------------------------- |
+| Strangers your console never answered    | 140,900          | 140,900             | 0            | 10 packets, in the capture                                 |
+| A new peer in every packet, up to 20,000 | 140,391          | 140,391             | 0            | 157 packets, in the capture                                |
+| Peers already in the table               | 128,857          | 128,857             | 0            | 153 packets, in the capture, with the session at 0 packets |
 
 Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap's loopback adapter for 10 seconds each, and the run reported every second until 10 seconds after the blast.
 Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
 Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
-The backlog is the number of letters waiting in a service's queue, and the peer table, storage, lookups, lists and the recorder all returned to zero within the 10 seconds after the blast.
-The session model did not keep up with the known-peer shape, so Sniffer did not keep up with that traffic, and its queue held 1,073,595 letters ten seconds after the senders stopped.
+The backlog is the number of letters waiting in a service's queue, and every service returned to zero within the 10 seconds after the blast.
+The shared PC sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 34 at most.
+The session model kept up with the known-peer shape, since it keeps each peer's next deadline in an index instead of reading every peer to schedule a wake.
+In the known-peer run above the session left no letters behind, while storage left 8,732 behind at that rate.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.
 
 Each service's queue holds at most 32,768 letters.
@@ -59,7 +61,7 @@ Measured on the PC on 2026-11-08 at commit `4c5be52` with the same test, across 
 | Session    | 32,768          | 766,347             |
 | Recorder   | 255             | 0                   |
 
-The session's queue held the ceiling and left 766,347 letters behind in the known-peer shape, while every other queue drained; that shape sent 83,496 packets a second and the kernel dropped none.
+The session's queue held the ceiling and left 766,347 letters behind in the known-peer shape before the deadline index landed, while every other queue drained; that shape sent 83,496 packets a second and the kernel dropped none.
 
 Sniffer hands each packet to every service through a queue of at most 32,768 letters, so an overload shows as that service's backlog and as a count of the letters it left behind, like the kernel's drop count; a service that keeps up leaves none behind.
 Npcap's drop count covers only its own buffer and resource limits, so `kernel drops 0` does not mean no packet was lost before it.

@@ -83,21 +83,14 @@ fn request_within(
             Ok(Request::NotPublic)
         }
         waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => {
-            let waited = waiting::until(
-                &sniffer.changes,
-                &sniffer.lookups,
-                deadline,
-                host.is_interrupted,
-                |_| None::<()>,
-            );
-            match waited {
-                waiting::Waited::Stopped(Some(stopped)) => {
-                    Err(Failure::Unable(stopped.to_string()))
-                }
-                _ => Err(Failure::Unable(STOPPED.to_owned())),
-            }
-        }
+        | waiting::Waited::Stopped(_) => waiting::until(
+            &sniffer.changes,
+            &sniffer.lookups,
+            deadline,
+            host.is_interrupted,
+            |_| None,
+        )
+        .ready(STOPPED),
         waiting::Waited::Late => Err(Failure::Unable(STOPPED.to_owned())),
         waiting::Waited::Interrupted => Err(Failure::Reported),
     }
