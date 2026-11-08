@@ -20,6 +20,12 @@ Sniffer finds its folders through Windows' known folders, not environment variab
 It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.
 A recording goes only where you name it.
 
+## One Sniffer at a time
+
+Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
+Another Sniffer, or any other tool, can't read or write them until it closes.
+While `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` say another Sniffer is using the storage.
+
 ## Format
 
 Both databases are SQLite, the copy that comes with Windows.

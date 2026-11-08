@@ -165,7 +165,7 @@ impl RuleBook {
             .filter(|(company, network)| match &approved.target {
                 Target::Network(hidden) => hidden == network,
                 Target::Block(_) | Target::Address(_) => inside.contains(network),
-                Target::Organization(name) => names_a_company(name, company),
+                Target::Organization(name) => has_company_name(name, company),
                 Target::Type(ip_type) => *ip_type == IpType::GameServer,
             })
             .collect();
@@ -233,7 +233,7 @@ fn matches(target: &Target, peer: &Observed) -> bool {
     }
 }
 
-fn names_a_company(organization: &str, company: &str) -> bool {
+fn has_company_name(organization: &str, company: &str) -> bool {
     fold_case(organization).contains(&fold_case(company))
 }
 

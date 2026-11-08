@@ -231,11 +231,39 @@ impl Sniffer {
         outcomes.push(self.lists.finish());
         outcomes.push(self.storage.finish());
         let saved = storage.read(|stored| stored.final_save.clone());
-        match (saved, outcomes.into_iter().find_map(Result::err)) {
-            (Some(problem), _) => Err(StopError::Save(problem)),
-            (None, Some(stopped)) => Err(StopError::Service(stopped)),
-            (None, None) => Ok(()),
-        }
+        stop_error(saved, outcomes.into_iter().find_map(Result::err))
+    }
+}
+
+fn stop_error(saved: Option<Problem>, outcome: Option<Stopped>) -> Result<(), StopError> {
+    match (saved, outcome) {
+        (Some(problem), _) => Err(StopError::Save(problem)),
+        (None, Some(stopped)) => Err(StopError::Service(stopped)),
+        (None, None) => Ok(()),
+    }
+}
+
+pub struct StorageOnly {
+    pub changes: Changes,
+    pub storage: Handle<StorageService>,
+}
+
+impl StorageOnly {
+    pub fn open(folders: Result<Folders, FolderError>) -> Result<Self, StartError> {
+        let changes = Changes::default();
+        let storage = start(
+            Stored::default(),
+            &changes.doorbell(),
+            move |publisher, _mailbox| StorageService::new(publisher, folders),
+        );
+        let storage = storage?;
+        Ok(Self { changes, storage })
+    }
+
+    pub fn stop(self) -> Result<(), StopError> {
+        let saved = self.storage.view();
+        let outcome = self.storage.finish().err();
+        stop_error(saved.read(|stored| stored.final_save.clone()), outcome)
     }
 }
 
@@ -245,13 +273,14 @@ mod tests {
     use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
-    use super::{Parts, Sniffer, StopError, Wiring};
+    use super::{Parts, Sniffer, StopError, StorageOnly, Wiring};
     use crate::adapter::{Adapter, CaptureAdapter, Choice, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureService, CaptureState, CaptureSystem, Capturing, Command};
+    use crate::database::tests::Scratch;
     use crate::datagram::{Datagram, Direction};
-    use crate::folders::FolderError;
+    use crate::folders::{FolderError, Folders};
     use crate::lists::Lists;
     use crate::lists::tests::Pc;
     use crate::lookups::{Lookup, Unplugged};
@@ -259,6 +288,7 @@ mod tests {
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::service::{Changes, StartError, start};
+    use crate::storage::{Command as StorageCommand, Edit, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
@@ -394,5 +424,38 @@ mod tests {
                 reason: "it stopped before the saved adapter choice was sent".to_owned(),
             })
         );
+    }
+
+    #[test]
+    fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
+        let scratch = Scratch::new("sniffer-storage-only");
+        let folders = Folders::under(
+            &scratch.path().join("Roaming"),
+            &scratch.path().join("Local"),
+        );
+        let friend = Ipv4Addr::new(203, 0, 113, 7);
+        let label = |storage: &StorageOnly| {
+            storage.storage.read(|stored| {
+                stored
+                    .notebook
+                    .peer(friend)
+                    .and_then(|notes| notes.label.as_ref())
+                    .map(|label| label.text.clone())
+            })
+        };
+        let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
+        let edit = Edit::Label {
+            peer: friend,
+            text: Some("Friend".to_owned()),
+        };
+        assert_eq!(
+            ask(&storage.storage, |reply| StorageCommand::Edit(edit, reply)),
+            Ok(())
+        );
+        assert_eq!(label(&storage), Some("Friend".to_owned()));
+        assert!(storage.stop().is_ok());
+        let again = StorageOnly::open(Ok(folders)).expect("the storage starts again");
+        assert_eq!(label(&again), Some("Friend".to_owned()));
+        assert!(again.stop().is_ok());
     }
 }
