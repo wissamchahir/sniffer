@@ -1,42 +1,16 @@
-use std::ffi::c_void;
-
-use windows::Win32::NetworkManagement::IpHelper::NotifyNetworkConnectivityHintChange;
-use windows::Win32::Networking::WinSock::NL_NETWORK_CONNECTIVITY_HINT;
-
 use super::Reach;
-use crate::notification::Registration;
-
-type Callback = Box<dyn Fn(Reach) + Send + Sync>;
+use crate::notification::ConnectivityChanges;
 
 pub struct ConnectivityWatch {
-    _registration: Registration<Callback>,
+    _changes: ConnectivityChanges,
 }
 
 impl ConnectivityWatch {
     pub fn start(on_change: impl Fn(Reach) + Send + Sync + 'static) -> Option<Self> {
-        let callback: Callback = Box::new(on_change);
-        let registration = Registration::start(callback, |callback, handle| unsafe {
-            NotifyNetworkConnectivityHintChange(
-                Some(connectivity_changed),
-                Some(callback.cast()),
-                true,
-                handle,
-            )
+        let changes = ConnectivityChanges::start(move |hint| {
+            on_change(Reach::from_level(hint.ConnectivityLevel.0));
         })?;
-        Some(Self {
-            _registration: registration,
-        })
-    }
-}
-
-unsafe extern "system" fn connectivity_changed(
-    callback: *const c_void,
-    hint: NL_NETWORK_CONNECTIVITY_HINT,
-) {
-    unsafe {
-        Registration::<Callback>::deliver(callback, |callback| {
-            callback(Reach::from_level(hint.ConnectivityLevel.0));
-        });
+        Some(Self { _changes: changes })
     }
 }
 

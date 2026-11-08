@@ -44,17 +44,18 @@ The party host networks are chosen, since the analyser's company list names them
 
 ## Lookups
 
-| Number                            | Value                                         | From                                                                                |
-| --------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| The RDAP bootstrap file's ceiling | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                        |
-| An RDAP bootstrap replacement     | At least half the prefixes of the file in use | Chosen, so a truncated file can't shrink the registry list                          |
-| An RDAP answer's ceiling          | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                         |
-| Time between two LACNIC requests  | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms |
-| RIPE's pause after it answers 429 | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                      |
-| How long an RDAP answer is kept   | 24 hours                                      | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08              |
-| How long a hostname is kept       | Its DNS record's lifetime                     | RFC 2181                                                                            |
-| Retries after a failed lookup     | 1 minute, doubling up to 6 hours              | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                |
-| The longest hostname, and label   | 253 and 63 characters                         | DNS's limits                                                                        |
+| Number                            | Value                                         | From                                                                                                 |
+| --------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The RDAP bootstrap file's ceiling | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                                         |
+| An RDAP bootstrap replacement     | At least half the prefixes of the file in use | Chosen, so a truncated file can't shrink the registry list                                           |
+| An RDAP answer's ceiling          | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                                          |
+| Time between two LACNIC requests  | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                  |
+| RIPE's pause after it answers 429 | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                                       |
+| How long an RDAP answer is kept   | 24 hours                                      | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                               |
+| How long a hostname is kept       | Its DNS record's lifetime                     | RFC 2181                                                                                             |
+| Retries after a failed lookup     | 1 minute, doubling up to 6 hours              | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                 |
+| A DNS query's timeout             | 10 seconds                                    | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts |
+| The longest hostname, and label   | 253 and 63 characters                         | DNS's limits                                                                                         |
 
 ## Storage and downloads
 

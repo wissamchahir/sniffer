@@ -1,13 +1,9 @@
-use std::ffi::c_void;
 use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 
-use windows::Win32::NetworkManagement::IpHelper::{
-    GetBestRoute2, MIB_IPFORWARD_ROW2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
-    NotifyUnicastIpAddressChange,
-};
-use windows::Win32::Networking::WinSock::{AF_INET, SOCKADDR_INET};
+use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
+use windows::Win32::Networking::WinSock::SOCKADDR_INET;
 
-use crate::notification::Registration;
+use crate::notification::AddressChanges;
 
 const DOCUMENTATION_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
@@ -34,36 +30,15 @@ pub fn internet_address() -> Option<IpAddr> {
     })
 }
 
-type Callback = Box<dyn Fn() + Send + Sync>;
-
 pub struct AddressWatch {
-    _registration: Registration<Callback>,
+    _changes: AddressChanges,
 }
 
 impl AddressWatch {
     pub fn start(on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        let callback: Callback = Box::new(on_change);
-        let registration = Registration::start(callback, |callback, handle| unsafe {
-            NotifyUnicastIpAddressChange(
-                AF_INET,
-                Some(address_changed),
-                Some(callback.cast()),
-                true,
-                handle,
-            )
-        })?;
-        Some(Self {
-            _registration: registration,
-        })
+        let changes = AddressChanges::start(on_change)?;
+        Some(Self { _changes: changes })
     }
-}
-
-unsafe extern "system" fn address_changed(
-    callback: *const c_void,
-    _row: *const MIB_UNICASTIPADDRESS_ROW,
-    _change: MIB_NOTIFICATION_TYPE,
-) {
-    unsafe { Registration::<Callback>::deliver(callback, |callback| callback()) };
 }
 
 #[cfg(test)]

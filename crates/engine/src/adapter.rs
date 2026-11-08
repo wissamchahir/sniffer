@@ -462,6 +462,22 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_point_to_point_netmask_on_an_adapter_that_is_not_the_consoles() {
+        let adapter = listed(
+            "WireGuard Tunnel",
+            &[reported([10, 9, 9, 1], Some([255, 255, 255, 255]))],
+        )
+        .expect("an adapter that is not the console's");
+        assert_eq!(
+            adapter.addresses,
+            vec![InterfaceAddress {
+                address: Ipv4Addr::new(10, 9, 9, 1),
+                network: AddressBlock::try_from("10.9.9.1/32").expect("a block"),
+            }]
+        );
+    }
+
+    #[test]
     fn refuses_a_console_adapter_whose_netmask_it_cannot_read() {
         let hotspot = listed(
             "Microsoft Wi-Fi Direct Virtual Adapter #2",

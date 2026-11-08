@@ -87,6 +87,7 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 | `storage`        | `Sniffer::assemble`           | Saves labels, lists, notes, hide rules, the adapter choice and history       |
 | `lookups`        | `Sniffer::assemble`           | Asks RDAP and reverse DNS about each public peer, and keeps the answers      |
 | `lookups-fetch`  | `lookups`                     | Makes the RDAP requests, one at a time                                       |
+| `dns-timeout`    | `lookups`, once per query     | Cancels a DNS query Windows hasn't answered in 10 seconds                    |
 | `lists`          | `Sniffer::assemble`           | Loads the lists, refreshes the ones that are due, and answers IP types       |
 | `lists-download` | `lists`, once per refresh     | Downloads and checks one list                                                |
 | `lists-trial`    | `lists`, once per trial       | Fetches one list once from another address, and keeps nothing                |
@@ -94,7 +95,9 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 | `recorder`       | `recorder::start`             | Writes each item of the feed to a recording                                  |
 
 Windows also calls Sniffer back on its own threads: when an adapter's address changes, when the internet connection comes or goes, and when a DNS answer arrives.
-Each callback only sends an event to its service.
+Each callback only sends an event to its service, and a panic inside one can't end the process.
+A DNS query Windows doesn't answer within 10 seconds is cancelled, the point where Windows' own client stops querying.
+A watch dropped inside its own callback cancels on a new thread, and when that thread can't start, Windows keeps the callback until the process ends.
 
 ## From a packet to a row
 
