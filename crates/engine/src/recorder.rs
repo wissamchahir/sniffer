@@ -205,7 +205,7 @@ mod tests {
     use crate::capturing::{CaptureState, CaptureSystem, Command as CaptureCommand};
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::recording::{Entry, Note, entries};
+    use crate::recording::{Entry, FIRST_LINE, Note, entries};
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
@@ -410,7 +410,7 @@ mod tests {
             saved.get(1..3),
             Some(&[Entry::Datagram(datagram(48)), Entry::Datagram(datagram(60))][..])
         );
-        assert!(file.text().starts_with("sniffer-recording 1\n"));
+        assert!(file.text().starts_with(&format!("{FIRST_LINE}\n")));
     }
 
     #[test]
@@ -465,7 +465,7 @@ mod tests {
 
     #[test]
     fn reports_a_recording_it_cannot_write_and_writes_nothing_after() {
-        let first_line = "sniffer-recording 1\n";
+        let first_line = format!("{FIRST_LINE}\n");
         for (room, note) in [
             (0, "friend left"),
             (first_line.len(), &*"long ".repeat(2000)),

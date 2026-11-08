@@ -7,17 +7,17 @@ How Sniffer saves a console session to a file, so its peer rules can be measured
 `sniffer record FILE` captures exactly as `sniffer watch` does, with the same adapter and filter, and only listens.
 It saves every packet the capture keeps, one line each, and never a byte of its payload.
 
-| Saved                    | Holds                                                                                                                |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| A packet                 | Its time, sent or received, your device's address and port, the peer's address and port, and its size                |
-| A run started or resumed | Its number, how Sniffer found the adapter, the network, and the adapter's ID                                         |
-| A run paused or closed   | Its number                                                                                                           |
-| Kernel statistics        | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, whenever they change |
-| A note                   | A line you typed while recording, with the time you pressed Enter                                                    |
-| The end                  | That the recording stopped cleanly                                                                                   |
+| Saved                    | Holds                                                                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| A packet                 | Its time, sent or received, your device's address and port, the peer's address and port, its size and the sender's hardware address |
+| A run started or resumed | Its number, how Sniffer found the adapter, the network, and the adapter's ID                                                        |
+| A run paused or closed   | Its number                                                                                                                          |
+| Kernel statistics        | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, whenever they change                |
+| A note                   | A line you typed while recording, with the time you pressed Enter                                                                   |
+| The end                  | That the recording stopped cleanly                                                                                                  |
 
 Six notes mark what you are doing at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`.
-Sniffer never overwrites a file, and a recording holds your peers' public addresses, so keep it on the PC.
+Sniffer never overwrites a file, and a recording holds your peers' public addresses and the hardware addresses of the devices on your side, so keep it on the PC.
 
 ## Recording a console session
 
@@ -50,18 +50,21 @@ Name each recording without an address in its name, and `sniffer analyse FILE --
 
 Every line is in [recording-format.md](../reference/recording-format.md).
 
-A recording is text, one entry per line, and its first line is `sniffer-recording 1`.
+A recording is text, one entry per line, and its first line is `sniffer-recording 2`.
 Each line starts with the time in seconds and microseconds since 1970.
+Sniffer reads version 1 recordings too.
 
 ```text
-sniffer-recording 1
+sniffer-recording 2
 1793999534.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}
-1793999534.137643 sent 192.168.137.23:57365 162.159.207.0:3478 48
+1793999534.137643 sent 192.168.137.23:57365 162.159.207.0:3478 48 -
 1793999540.512000 note playing
 1793999541.000000 statistics 1 530002 0
 1793999600.000000 closed 1
 1793999600.000000 ended
 ```
+
+The last field of a packet line is the hardware address of the device that sent the frame, or `-` when the frame had none.
 
 Packet times come from Npcap's clock, and notes and runs from the PC's clock, which can drift apart by however much Windows adjusts its clock during a recording.
 A recording cut short by a crash is read up to its last whole line.

@@ -6,19 +6,24 @@ How to record a session is in [recording.md](../guides/recording.md).
 ## Lines
 
 A recording is UTF-8 text, one entry per line, each ending in a line feed.
-Its first line is `sniffer-recording 1`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
+Its first line is `sniffer-recording 2`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
+The number is the format's version, and Sniffer reads versions 1 and 2.
 
-| Entry             | Line                                         | Fields                                                                                                             |
-| ----------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`    | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                 |
-| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`    | The same, for a run that follows the adapter coming back                                                           |
-| A run paused      | `TIME paused RUN`                            | The run's number                                                                                                   |
-| A run closed      | `TIME closed RUN`                            | The run's number                                                                                                   |
-| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES`     | Your device's address and port, the peer's address and port, and the IPv4 total length                             |
-| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES` | The same, for a packet from the peer                                                                               |
-| A note            | `TIME note TEXT`                             | The line you typed                                                                                                 |
-| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`       | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far |
-| The end           | `TIME ended`                                 | That the recording stopped cleanly                                                                                 |
+| Entry             | Line                                                  | Fields                                                                                                               |
+| ----------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`             | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                   |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back                                                             |
+| A run paused      | `TIME paused RUN`                                     | The run's number                                                                                                     |
+| A run closed      | `TIME closed RUN`                                     | The run's number                                                                                                     |
+| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE`     | Your device's address and port, the peer's address and port, the IPv4 total length, and the frame's hardware address |
+| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE` | The same, for a packet from the peer                                                                                 |
+| A note            | `TIME note TEXT`                                      | The line you typed                                                                                                   |
+| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`                | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far   |
+| The end           | `TIME ended`                                          | That the recording stopped cleanly                                                                                   |
+
+`HARDWARE` is six pairs of uppercase hexadecimal digits separated by colons, such as `28:6F:B9:01:02:03`, or `-` when the frame had no Ethernet header.
+It names the device that sent the frame on the local network: a device on the PC's side for a sent packet, and the next hop for a received one.
+A recording therefore holds the local devices' hardware addresses as well as the peers' public addresses.
 
 `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
 The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.
@@ -28,9 +33,15 @@ Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`,
 Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
 Statistics lines are written only when the counts change.
 
+## Versions
+
+Version 1 packet lines stop at `BYTES`.
+Version 2 adds `HARDWARE`, so a version 1 recording reads with no hardware address for any packet.
+A first line naming a version above 2 is refused, and the message says which version the file is and which version Sniffer reads.
+
 ## An example
 
-The first lines of a real recording of this PC's own traffic, `crates/engine/tests/recordings/this-pc.recording`:
+The first lines of a real recording of this PC's own traffic, `crates/engine/tests/recordings/this-pc.recording`, which is version 1:
 
 ```text
 sniffer-recording 1
@@ -55,12 +66,13 @@ It ends with these lines:
 `sniffer analyse` reads a line only when writing it back gives the same text, so a leading zero, a lowercase adapter ID or an extra space is refused.
 A line that ends in a carriage return and a line feed reads as one that ends in a line feed.
 
-| The file                                 | `sniffer analyse` says                                                           |
-| ---------------------------------------- | -------------------------------------------------------------------------------- |
-| Doesn't start with `sniffer-recording 1` | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops |
-| Has a line Sniffer doesn't write         | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops  |
-| Ends in the middle of a line             | The report, cut short, with that last line left out                              |
-| Ends after a whole line, with no `ended` | The report, stopped without its end line                                         |
+| The file                                            | `sniffer analyse` says                                                                                              |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                    |
+| Names a version above 2                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 2.`, and stops |
+| Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                     |
+| Ends in the middle of a line                        | The report, cut short, with that last line left out                                                                 |
+| Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                            |
 
 Sniffer writes the file through a buffer it empties every second and at the end, so a crash loses up to the last second and leaves no `ended` line.
 Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `closed` and `ended`.
