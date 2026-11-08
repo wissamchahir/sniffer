@@ -58,6 +58,11 @@ impl FileName {
     pub fn text(&self) -> &str {
         &self.0
     }
+
+    #[must_use]
+    pub(crate) fn known(name: &str) -> Self {
+        Self(name.to_owned())
+    }
 }
 
 #[cfg(not(windows))]

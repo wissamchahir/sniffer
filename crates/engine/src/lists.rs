@@ -7,13 +7,6 @@ pub mod hiding;
 mod index;
 pub mod ip_types;
 mod ledger;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the refresher runs each download through it once it exists"
-    )
-)]
 mod refresh;
 mod upkeep;
 #[cfg(windows)]
@@ -338,7 +331,7 @@ struct Place {
 impl Place {
     fn open(folders: &Folders) -> Result<Self, String> {
         let shelf = folders.cache(LISTS_SHELF).map_err(|error| error.0)?;
-        let ledger = Ledger::new().ok_or("Sniffer's cache files have no names")?;
+        let ledger = Ledger::new();
         shelf.sweep();
         Ok(Self { shelf, ledger })
     }
@@ -375,6 +368,22 @@ pub struct Sources {
     pub folders: Result<Folders, FolderError>,
 }
 
+pub(crate) struct Settings {
+    pub(crate) special: Arc<Registry>,
+    pub(crate) check_every: Duration,
+    pub(crate) stack: Option<usize>,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            special: Arc::new(Registry::built_in()),
+            check_every: CHECK_EVERY,
+            stack: None,
+        }
+    }
+}
+
 impl ListsService {
     #[must_use]
     pub fn new(
@@ -389,9 +398,10 @@ impl ListsService {
             sources,
             mailbox,
             subscribe,
-            special,
-            CHECK_EVERY,
-            None,
+            Settings {
+                special,
+                ..Settings::default()
+            },
         )
     }
 
@@ -400,9 +410,7 @@ impl ListsService {
         sources: Sources,
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
-        special: Arc<Registry>,
-        check_every: Duration,
-        stack: Option<usize>,
+        settings: Settings,
     ) -> Self {
         let Sources {
             system,
@@ -421,7 +429,7 @@ impl ListsService {
             network,
             folders,
             mailbox,
-            special,
+            special: settings.special,
             place: None,
             watch: None,
             watch_problem: None,
@@ -429,8 +437,8 @@ impl ListsService {
             link: Link::Unsure,
             is_capturing: false,
             next_check: Instant::now(),
-            check_every,
-            stack,
+            check_every: settings.check_every,
+            stack: settings.stack,
             trial_replies: HashMap::new(),
             next_trial: 0,
         }
@@ -960,11 +968,11 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
-        SHA_256_BYTES, Sources, Trial, TrialAnswer, credits, ledger, retiring,
+        SHA_256_BYTES, Settings, Sources, Trial, TrialAnswer, credits, ledger, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
-    use crate::cache::FileName;
+    use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
     use crate::connectivity::Reach;
@@ -1002,6 +1010,13 @@ pub(crate) mod tests {
     const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
     const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
     const TAG: &str = "\"seven\"";
+
+    #[test]
+    fn gives_each_cache_file_a_name_the_shelf_accepts() {
+        for name in [LISTS_SHELF, ledger::NAME, ledger::LOCK] {
+            assert!(FileName::new(name).is_some(), "{name}");
+        }
+    }
 
     type Asked = Arc<Mutex<Vec<(String, Vec<Header>)>>>;
 
@@ -1236,9 +1251,11 @@ pub(crate) mod tests {
                         },
                         mailbox,
                         subscribe,
-                        special,
-                        check_every,
-                        stack,
+                        Settings {
+                            special,
+                            check_every,
+                            stack,
+                        },
                     )
                 },
             )

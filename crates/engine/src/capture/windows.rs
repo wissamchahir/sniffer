@@ -7,14 +7,13 @@ use crate::block::AddressBlock;
 use crate::npcap::Loaded;
 use crate::special::Registry;
 
-const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
-
 fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
+    let timeout = i32::try_from(STATISTICS_INTERVAL.as_millis()).unwrap_or(i32::MAX);
     pcap::Capture::from_device(adapter).and_then(|inactive| {
         inactive
             .promisc(false)
             .immediate_mode(true)
-            .timeout(READ_TIMEOUT_MILLISECONDS)
+            .timeout(timeout)
             .open()
     })
 }
@@ -82,7 +81,7 @@ pub(super) mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
-    use super::{READ_TIMEOUT_MILLISECONDS, opened, start, start_on};
+    use super::{opened, start, start_on};
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
@@ -756,14 +755,6 @@ pub(super) mod tests {
                 .as_ref()
                 .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the capture: ")),
             "{started:?}"
-        );
-    }
-
-    #[test]
-    fn wakes_up_as_often_as_it_reports() {
-        assert_eq!(
-            u128::try_from(READ_TIMEOUT_MILLISECONDS).ok(),
-            Some(STATISTICS_INTERVAL.as_millis())
         );
     }
 }

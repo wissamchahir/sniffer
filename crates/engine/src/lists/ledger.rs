@@ -6,8 +6,8 @@ use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::Validators;
 
-const NAME: &str = "ledger.tsv";
-const LOCK: &str = "ledger.lock";
+pub(crate) const NAME: &str = "ledger.tsv";
+pub(crate) const LOCK: &str = "ledger.lock";
 const VERSION: &str = "ledger 1";
 
 pub(crate) struct Ledger {
@@ -18,13 +18,13 @@ pub(crate) struct Ledger {
 }
 
 impl Ledger {
-    pub(crate) fn new() -> Option<Self> {
-        Some(Self {
-            name: FileName::new(NAME)?,
-            lock: FileName::new(LOCK)?,
+    pub(crate) fn new() -> Self {
+        Self {
+            name: FileName::known(NAME),
+            lock: FileName::known(LOCK),
             held: None,
             refusal: None,
-        })
+        }
     }
 
     pub(crate) fn owns(&self, file: &FileName) -> bool {
@@ -437,8 +437,8 @@ mod tests {
     #[test]
     fn reads_the_ledger_of_a_second_sniffer_but_refuses_to_write_it() {
         let (root, shelf) = scratch("held");
-        let mut first = Ledger::new().expect("a ledger name");
-        let mut second = Ledger::new().expect("a ledger name");
+        let mut first = Ledger::new();
+        let mut second = Ledger::new();
         first.load(&shelf).expect("the first reads");
         second.load(&shelf).expect("the second reads");
         first
@@ -474,7 +474,7 @@ mod tests {
                 .join("ledger.lock"),
         )
         .expect("a folder where the lock belongs");
-        let mut ledger = Ledger::new().expect("a ledger name");
+        let mut ledger = Ledger::new();
         ledger.load(&shelf).expect("the ledger reads");
         let refusal = ledger
             .save(&shelf, &[("mullvad", remembered())])

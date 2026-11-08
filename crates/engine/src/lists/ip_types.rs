@@ -180,11 +180,6 @@ pub trait Lookups {
 }
 
 impl Lists {
-    #[must_use]
-    pub fn classify(&self, address: Ipv4Addr, lookups: &dyn Lookups) -> Classification<'static> {
-        self.classify_on(address, self.network(address), lookups)
-    }
-
     pub(crate) fn network(&self, address: Ipv4Addr) -> Option<u32> {
         self.locations().network_number(address)
     }
@@ -948,7 +943,9 @@ mod tests {
             &[],
         );
         assert_eq!(
-            lists.classify(Ipv4Addr::new(1, 2, 3, 4), &SILENT),
+            lists
+                .observe(Ipv4Addr::new(1, 2, 3, 4), &SILENT)
+                .classification,
             known(IpType::Isp, by("ipverse", 64_500))
         );
     }
@@ -996,11 +993,15 @@ mod tests {
             &[],
         );
         assert_eq!(
-            first.classify(Ipv4Addr::new(8, 8, 8, 8), &SILENT),
+            first
+                .observe(Ipv4Addr::new(8, 8, 8, 8), &SILENT)
+                .classification,
             known(IpType::Local, Matched::List("IANA"))
         );
         assert_eq!(
-            second.classify(Ipv4Addr::new(8, 8, 8, 8), &SILENT),
+            second
+                .observe(Ipv4Addr::new(8, 8, 8, 8), &SILENT)
+                .classification,
             known(IpType::GameServer, Matched::List("Valve"))
         );
     }
