@@ -87,9 +87,9 @@ No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Ho
 Capturing, run 1, kernel drops 0
 2 peers
 Device 192.168.1.17, Intel Corporate
-Country  City                       Address         Network                     Sent               Received            Last packet  Type                      Organization      Label  Session
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, ipverse AS15169  Google LLC               Unmeasured
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
+Country  City                       Address         Network                     Sent               Received            Last packet   Type                      Organization      Label  Session
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  1.1 kB, 19 packets  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
 ```
 
 | Line    | Shows                                                                                                                           |
@@ -137,7 +137,7 @@ Never seen.
 ```
 
 A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
-`sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniffs, 1 joins, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
+`sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
 

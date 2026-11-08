@@ -120,15 +120,16 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                              | What it does                                                                                                                                                        |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Command::Start(Reply<StartAnswer>)` | Starts capturing on the chosen adapter, with an empty peer list, answers `Started(Run)` or `Refused(StartRefusal)`, and starts nothing unless `can_start()` is true |
-| `Command::Stop`                      | Stops; the peers stay until the next start                                                                                                                          |
-| `Command::Settle(Sink<()>)`          | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
-| `Command::Choose(Choice)`            | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
-| `Command::CheckNpcap`                | Checks Npcap again, as after the user installs it                                                                                                                   |
-| `Command::Subscribe(Sink<Feed>)`     | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                                                             |
-| `Command::RouteHistory(Sink<Feed>)`  | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live                                              |
+| Command                                   | What it does                                                                                                                                                        |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Command::Start(Reply<StartAnswer>)`      | Starts capturing on the chosen adapter, with an empty peer list, answers `Started(Run)` or `Refused(StartRefusal)`, and starts nothing unless `can_start()` is true |
+| `Command::Stop`                           | Stops; the peers stay until the next start                                                                                                                          |
+| `Command::Settle(Sink<()>)`               | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
+| `Command::Choose(Choice)`                 | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
+| `Command::CheckNpcap`                     | Checks Npcap again, as after the user installs it                                                                                                                   |
+| `Command::Subscribe(Sink<Feed>)`          | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                                                             |
+| `Command::SubscribePeers(Sink<Ipv4Addr>)` | Delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed                               |
+| `Command::RouteHistory(Sink<Feed>)`       | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live                                              |
 
 `StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(String)`.
 `Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
@@ -169,14 +170,17 @@ Packets from addresses before the console sent to them, with their distinct addr
 The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
 A sink returning `false` unsubscribes itself.
 `Sink::cancellable()` also gives a `Cancel`, and dropping that `Cancel` unsubscribes the sink.
+`Command::SubscribePeers` carries a second stream, one address when the peer table first keeps it, so its subscriber hears each new peer once instead of every packet.
 
 ## Peers
 
 | Type                  | Fields                                                                                                                   |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `peers::Peers`        | `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                                                                       |
+| `peers::Peers`        | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                               |
+| `peers::Admission`    | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                               |
 | `peers::Peer`         | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                               |
 | `peers::Traffic`      | `packets`, `bytes`                                                                                                       |
+| `peers::PEER_LIMIT`   | 20,000, the most peers one run keeps                                                                                     |
 | `datagram::Datagram`  | `remote`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
 | `datagram::Direction` | `Sent`, `Received`                                                                                                       |
 
@@ -226,6 +230,7 @@ History records itself from the capture feed; a window only reads it.
 | `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
 | `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
+| `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
 
 ```rust
@@ -237,14 +242,14 @@ sniffer.storage.read(|stored| {
 });
 ```
 
-| Type                 | Fields                                                                                                                                                                                                    |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                              |
-| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                             |
-| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                           |
-| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                     |
-| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                    |
+| Type                 | Fields                                                                                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                     |
+| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                    |
+| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                                                                                                  |
+| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                            |
+| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
+| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                           |
 
 ### Commands
 
@@ -280,7 +285,7 @@ Choosing an adapter in a window sends both `storage` `Edit::Choose(choice)`, to 
 
 ## Limits on the peer table
 
-The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `capturing::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
 
 | Call                                       | Meaning                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -370,7 +375,7 @@ if let Some(session) = sniffer.session() {
 ## Lookups
 
 `sniffer.lookups` is a `Handle<lookups::LookupService>`.
-It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file, where one answer serves every address in its registered range, and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 
@@ -389,17 +394,19 @@ if let Some(answers) = answers {
 }
 ```
 
-| Type                    | Values                                                                                                                                   |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `lookups::Answers`      | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                       |
-| `lookups::Lookup<T>`    | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`, a final failure; `Nothing`, no record; `Found(T)`    |
-| `lookups::Pending`      | `Queued`; `InFlight`; `Retrying { reason }`, shown with ", trying again"                                                                 |
-| `lookups::Registration` | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks` |
-| `lookups::Hostname`     | `Verified(String)`, `Unverified(String)`                                                                                                 |
+| Type                     | Values                                                                                                                                       |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookups::Answers`       | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                           |
+| `lookups::Lookup<T>`     | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)` |
+| `lookups::Pending`       | `Queued`; `InFlight`; `Retrying { reason: LookupFailure }`, shown with ", trying again"                                                      |
+| `lookups::LookupFailure` | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(REASON)`; `Display` writes the sentence the screen shows       |
+| `lookups::Registration`  | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`     |
+| `lookups::Hostname`      | `Verified(String)`, `Unverified(String)`                                                                                                     |
 
 `Command::LookUp(Ipv4Addr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
 It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
+`Lookups::problem()` says why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use.
 
 ## IP types and lists
 

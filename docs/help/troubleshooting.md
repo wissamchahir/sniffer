@@ -77,14 +77,14 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 | `Sniffer couldn't read the saved LIST list: REASON`             | The saved copy was unreadable or corrupt, and Sniffer downloads that list again |
 
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.
-When the lists thread ends by surprise, every command that reads the lists stops and says `Sniffer's lists service stopped.` before it prints anything.
+When the lists thread ends by surprise, every command that reads the lists stops and says `Sniffer's lists service stopped`, with the cause when the service left one, before it prints anything.
 
 ## Storage
 
 | Message                                                                                                           | Fix                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `Another Sniffer is using your storage. Close it and try again.`                                                  | Let `watch` or `record` end, then run the command again                                                     |
-| `A newer Sniffer saved this storage, in layout 2; this one knows up to layout 1, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
+| `A newer Sniffer saved this storage, in layout 4; this one knows up to layout 3, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
 | `Sniffer couldn't find your AppData folders: REASON`                                                              | Windows couldn't name your AppData folders, and REASON says why                                             |
 | `Sniffer couldn't use its storage: REASON`                                                                        | Sniffer couldn't read or write its storage, and REASON says why; check the disk, then run the command again |
 

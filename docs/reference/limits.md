@@ -50,7 +50,7 @@ Each service's queue holds at most 32,768 letters.
 The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
 A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history.
 
-Measured on the PC on 2026-11-08 at commit `4c5be52` with the same test, across its three shapes:
+Measured on the PC on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:
 
 | Service    | Largest backlog | Letters left behind |
 | ---------- | --------------- | ------------------- |

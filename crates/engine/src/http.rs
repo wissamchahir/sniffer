@@ -218,21 +218,12 @@ pub enum Fetched {
     Unchanged,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum RetryAfter {
-    Delay(Duration),
-    At(SystemTime),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
     Unreachable(String),
     RefusedRedirect,
     LeftHttps(String),
-    Status {
-        code: u16,
-        retry_after: Option<RetryAfter>,
-    },
+    Status { code: u16, wait: Option<Duration> },
     TooLarge(Ceiling),
     Interrupted(String),
     TimedOut,
@@ -368,9 +359,9 @@ impl Http {
                 drop(body);
                 Err(FetchError::Status {
                     code,
-                    retry_after: headers
+                    wait: headers
                         .retry_after
-                        .and_then(|text| retry_after(&text, received)),
+                        .and_then(|text| wait_asked_for(&text, received)),
                 })
             }
         }
@@ -498,14 +489,11 @@ impl Write for Saving<'_> {
     }
 }
 
-fn retry_after(text: &str, received: SystemTime) -> Option<RetryAfter> {
+fn wait_asked_for(text: &str, received: SystemTime) -> Option<Duration> {
     if text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return text
-            .parse()
-            .ok()
-            .map(|seconds| RetryAfter::Delay(Duration::from_secs(seconds)));
+        return text.parse().ok().map(Duration::from_secs);
     }
-    http_date(text, received).map(RetryAfter::At)
+    http_date(text, received).map(|at| at.duration_since(received).unwrap_or(Duration::ZERO))
 }
 
 enum Year {
@@ -650,7 +638,7 @@ mod tests {
 
     use super::{
         Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Headers,
-        Http, HttpsAddress, Incoming, Outgoing, Request, RetryAfter, Validators,
+        Http, HttpsAddress, Incoming, Outgoing, Request, Validators,
     };
 
     const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -1224,7 +1212,7 @@ mod tests {
             ),
             Err(FetchError::Status {
                 code: 304,
-                retry_after: None
+                wait: None
             })
         );
         assert_eq!(disk.saved, b"");
@@ -1438,11 +1426,8 @@ mod tests {
         fetch_once(server)
     }
 
-    fn unavailable(retry_after: Option<RetryAfter>) -> Result<Fetched, FetchError> {
-        Err(FetchError::Status {
-            code: 503,
-            retry_after,
-        })
+    fn unavailable(wait: Option<Duration>) -> Result<Fetched, FetchError> {
+        Err(FetchError::Status { code: 503, wait })
     }
 
     fn time(seconds: i64) -> SystemTime {
@@ -1454,8 +1439,17 @@ mod tests {
         }
     }
 
-    fn at(seconds: i64) -> RetryAfter {
-        RetryAfter::At(time(seconds))
+    fn waited(at: i64) -> Duration {
+        wait_between(
+            i64::try_from(RECEIVED_SECONDS).expect("a small received time"),
+            at,
+        )
+    }
+
+    fn wait_between(received: i64, at: i64) -> Duration {
+        time(at)
+            .duration_since(time(received))
+            .unwrap_or(Duration::ZERO)
     }
 
     #[test]
@@ -1465,27 +1459,34 @@ mod tests {
             fetch_once(&server),
             Err(FetchError::Status {
                 code: 503,
-                retry_after: None
+                wait: None
             })
         );
-        let rfc_9110_date = Some(at(
-            i64::try_from(RFC_9110_DATE_SECONDS).expect("a small date")
-        ));
+        let rfc_9110_date = waited(i64::try_from(RFC_9110_DATE_SECONDS).expect("a small date"));
         for (header, read) in [
-            ("120", Some(RetryAfter::Delay(Duration::from_secs(120)))),
+            ("120", Some(Duration::from_secs(120))),
             ("99999999999999999999", None),
-            (RFC_9110_DATE, rfc_9110_date),
-            ("Sunday, 06-Nov-94 08:49:37 GMT", rfc_9110_date),
-            ("Sun Nov  6 08:49:37 1994", rfc_9110_date),
-            ("Sun Nov 06 08:49:37 1994", rfc_9110_date),
-            ("Fri, 31 Dec 1999 23:59:59 GMT", Some(at(946_684_799))),
-            ("Tue, 29 Feb 2000 00:00:00 GMT", Some(at(951_782_400))),
-            ("Wed, 01 Mar 2000 00:00:00 GMT", Some(at(951_868_800))),
-            ("Thu, 29 Feb 2024 00:00:00 GMT", Some(at(1_709_164_800))),
-            ("Mon, 01 Jan 1900 00:00:00 GMT", Some(at(-2_208_988_800))),
-            ("Thu, 01 Mar 1900 00:00:00 GMT", Some(at(-2_203_891_200))),
-            ("Thu, 31 Dec 1998 23:59:60 GMT", Some(at(915_148_800))),
-            ("Fri, 31 Dec 9999 23:59:59 GMT", Some(at(253_402_300_799))),
+            (RFC_9110_DATE, Some(rfc_9110_date)),
+            ("Sunday, 06-Nov-94 08:49:37 GMT", Some(rfc_9110_date)),
+            ("Sun Nov  6 08:49:37 1994", Some(rfc_9110_date)),
+            ("Sun Nov 06 08:49:37 1994", Some(rfc_9110_date)),
+            ("Fri, 31 Dec 1999 23:59:59 GMT", Some(waited(946_684_799))),
+            ("Tue, 29 Feb 2000 00:00:00 GMT", Some(waited(951_782_400))),
+            ("Wed, 01 Mar 2000 00:00:00 GMT", Some(waited(951_868_800))),
+            ("Thu, 29 Feb 2024 00:00:00 GMT", Some(waited(1_709_164_800))),
+            (
+                "Mon, 01 Jan 1900 00:00:00 GMT",
+                Some(waited(-2_208_988_800)),
+            ),
+            (
+                "Thu, 01 Mar 1900 00:00:00 GMT",
+                Some(waited(-2_203_891_200)),
+            ),
+            ("Thu, 31 Dec 1998 23:59:60 GMT", Some(waited(915_148_800))),
+            (
+                "Fri, 31 Dec 9999 23:59:59 GMT",
+                Some(waited(253_402_300_799)),
+            ),
         ] {
             assert_eq!(
                 retry_after(&mut server, header),
@@ -1544,39 +1545,40 @@ mod tests {
             (
                 1_794_009_600,
                 "Friday, 06-Nov-76 08:49:37 GMT",
-                Some(at(3_371_878_177)),
+                Some(3_371_878_177),
             ),
             (
                 1_794_009_600,
                 "Sunday, 06-Nov-77 08:49:37 GMT",
-                Some(at(247_654_177)),
+                Some(247_654_177),
             ),
             (
                 1_794_009_600,
                 "Wednesday, 06-Nov-30 08:49:37 GMT",
-                Some(at(1_920_185_377)),
+                Some(1_920_185_377),
             ),
             (
                 1_793_954_977,
                 "Friday, 06-Nov-76 08:49:37 GMT",
-                Some(at(3_371_878_177)),
+                Some(3_371_878_177),
             ),
             (1_793_954_976, "Friday, 06-Nov-76 08:49:37 GMT", None),
             (
                 -315_619_200,
                 "Sunday, 06-Nov-94 08:49:37 GMT",
-                Some(at(784_111_777)),
+                Some(784_111_777),
             ),
             (
                 2_840_140_800,
                 "Tuesday, 29-Feb-00 00:00:00 GMT",
-                Some(at(951_782_400)),
+                Some(951_782_400),
             ),
         ] {
             server.received = time(received);
+            let wait = read.map(|at| wait_between(received, at));
             assert_eq!(
                 retry_after(&mut server, header),
-                unavailable(read),
+                unavailable(wait),
                 "{received} {header}"
             );
         }

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
-    RetryAfter, Validators,
+    Validators,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::special;
@@ -148,13 +148,12 @@ pub(crate) fn spacing(host: &str) -> Duration {
 
 pub(crate) fn pause_after_refusal(
     host: &str,
-    retry_after: Option<RetryAfter>,
+    wait: Option<Duration>,
     schedule: Duration,
     now: Moment,
 ) -> Instant {
-    let wait = match retry_after {
-        Some(RetryAfter::Delay(delay)) => delay,
-        Some(RetryAfter::At(time)) => time.duration_since(now.wall).unwrap_or(Duration::ZERO),
+    let wait = match wait {
+        Some(wait) => wait,
         None if host.eq_ignore_ascii_case(RIPE) => until_midnight(now.wall),
         None => Duration::ZERO,
     };
@@ -172,36 +171,13 @@ fn until_midnight(wall: SystemTime) -> Duration {
     Duration::from_secs((SECONDS_PER_DAY - seconds % SECONDS_PER_DAY) % SECONDS_PER_DAY)
 }
 
-pub(crate) fn describe(error: &FetchError) -> String {
-    match error {
-        FetchError::Unreachable(reason) => format!("Couldn't reach the registry: {reason}"),
-        FetchError::RefusedRedirect | FetchError::LeftHttps(_) => {
-            "The registry sent Sniffer away from HTTPS".to_owned()
-        }
-        FetchError::Status { code, .. } => format!("The registry answered {code}"),
-        FetchError::TooLarge(ceiling) => {
-            format!(
-                "The registry's answer passed its ceiling of {} bytes",
-                ceiling.0
-            )
-        }
-        FetchError::Interrupted(reason) => {
-            format!("The registry's answer didn't finish: {reason}")
-        }
-        FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
-        FetchError::Stopped => "Sniffer stopped the request".to_owned(),
-        FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
-        FetchError::Unsaved(reason) => format!("Sniffer couldn't save the answer: {reason}"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, UNIX_EPOCH};
 
-    use super::{Job, base, describe, pause_after_refusal, rdap, spacing};
-    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, RetryAfter};
+    use super::{Job, base, pause_after_refusal, rdap, spacing};
+    use crate::http::{AddressError, Ceiling, HttpsAddress};
     use crate::service::Moment;
 
     fn address(text: &str) -> HttpsAddress {
@@ -277,29 +253,11 @@ mod tests {
     fn pauses_for_the_later_of_retry_after_and_the_retry_schedule() {
         let now = at(10 * 86_400 + 86_000);
         let minute = Duration::from_mins(1);
-        let pause =
-            |host, retry_after| pause_after_refusal(host, retry_after, minute, now) - now.instant;
+        let pause = |host, wait| pause_after_refusal(host, wait, minute, now) - now.instant;
         let hour = Duration::from_hours(1);
-        assert_eq!(pause("rdap.arin.net", Some(RetryAfter::Delay(hour))), hour);
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::At(now.wall + hour))),
-            hour
-        );
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::Delay(Duration::ZERO))),
-            minute
-        );
-        assert_eq!(
-            pause(
-                "rdap.arin.net",
-                Some(RetryAfter::At(SystemTime::UNIX_EPOCH))
-            ),
-            minute
-        );
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::Delay(Duration::MAX))),
-            minute
-        );
+        assert_eq!(pause("rdap.arin.net", Some(hour)), hour);
+        assert_eq!(pause("rdap.arin.net", Some(Duration::ZERO)), minute);
+        assert_eq!(pause("rdap.arin.net", Some(Duration::MAX)), minute);
         assert_eq!(pause("rdap.db.ripe.net", None), Duration::from_secs(400));
         assert_eq!(pause("rdap.apnic.net", None), minute);
     }
@@ -313,51 +271,5 @@ mod tests {
         assert_eq!(pause(10 * 86_400), Duration::ZERO);
         assert_eq!(pause(10 * 86_400 + 86_399), Duration::from_secs(1));
         assert_eq!(pause(10 * 86_400 + 86_000), Duration::from_secs(400));
-    }
-
-    #[test]
-    fn describes_each_failure_in_words() {
-        let failures = [
-            (
-                FetchError::Unreachable("timed out".to_owned()),
-                "Couldn't reach the registry: timed out",
-            ),
-            (
-                FetchError::RefusedRedirect,
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                FetchError::LeftHttps("https://example.net/".to_owned()),
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                FetchError::Status {
-                    code: 503,
-                    retry_after: None,
-                },
-                "The registry answered 503",
-            ),
-            (
-                FetchError::TooLarge(Ceiling(73_904)),
-                "The registry's answer passed its ceiling of 73904 bytes",
-            ),
-            (
-                FetchError::Interrupted("the server promised 10 bytes and sent 3".to_owned()),
-                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
-            ),
-            (FetchError::TimedOut, "The registry didn't answer in time"),
-            (FetchError::Stopped, "Sniffer stopped the request"),
-            (
-                FetchError::Lost,
-                "The lookup thread stopped before it answered",
-            ),
-            (
-                FetchError::Unsaved("the disk is full".to_owned()),
-                "Sniffer couldn't save the answer: the disk is full",
-            ),
-        ];
-        for (error, sentence) in failures {
-            assert_eq!(describe(&error), sentence, "{error:?}");
-        }
     }
 }

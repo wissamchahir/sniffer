@@ -260,7 +260,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
-    use crate::peers::{Peers, Traffic};
+    use crate::peers::{PEER_LIMIT, Peers, Traffic};
 
     const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
     static RECORDINGS_WRITTEN: AtomicUsize = AtomicUsize::new(0);
@@ -349,7 +349,7 @@ mod tests {
         let mut peers = Peers::default();
         for event in events {
             if let CaptureEvent::Datagram(datagram) = event {
-                peers.record(*datagram);
+                peers.record(*datagram, PEER_LIMIT);
             }
         }
         peers

@@ -1,16 +1,16 @@
 use std::iter;
 
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
+use sniffer_engine::capturing::{CaptureState, Capturing, Source};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::peers::PEER_LIMIT;
 
 use crate::table;
+use crate::wording;
 
 const DOWNLOAD: &str = "https://npcap.com/#download";
 const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
                        Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
-const NO_ADAPTER: &str = "No console adapter and no internet connection. \
-                          Turn on Mobile Hotspot or Internet Connection Sharing in Windows.";
 const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
 
@@ -113,29 +113,36 @@ impl Frame {
 
     fn summary(&self, peers: usize) -> String {
         let count = match peers {
-            1 => "1 peer".to_owned(),
             PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
-            count => format!("{count} peers"),
+            count => wording::counted(count, "peer", "peers"),
         };
         let before_console_sent = before_console_sent(
             self.packets_before_console_sent,
             self.addresses_before_console_sent,
         );
-        let left_out = match self.left_out {
-            0 => None,
-            1 => Some("1 packet to a new address left out".to_owned()),
-            packets => Some(format!("{packets} packets to new addresses left out")),
-        };
-        let unread_ipv6 = match self.unread_ipv6 {
-            0 => None,
-            1 => Some("1 IPv6 packet Sniffer can't read yet".to_owned()),
-            packets => Some(format!("{packets} IPv6 packets Sniffer can't read yet")),
-        };
-        let unread_teredo = match self.unread_teredo {
-            0 => None,
-            1 => Some("1 Teredo packet Sniffer can't read yet".to_owned()),
-            packets => Some(format!("{packets} Teredo packets Sniffer can't read yet")),
-        };
+        let left_out = (self.left_out > 0).then(|| {
+            let addresses = if self.left_out == 1 {
+                "a new address"
+            } else {
+                "new addresses"
+            };
+            format!(
+                "{} to {addresses} left out",
+                wording::counted(self.left_out, "packet", "packets")
+            )
+        });
+        let unread_ipv6 = (self.unread_ipv6 > 0).then(|| {
+            format!(
+                "{} Sniffer can't read yet",
+                wording::counted(self.unread_ipv6, "IPv6 packet", "IPv6 packets")
+            )
+        });
+        let unread_teredo = (self.unread_teredo > 0).then(|| {
+            format!(
+                "{} Sniffer can't read yet",
+                wording::counted(self.unread_teredo, "Teredo packet", "Teredo packets")
+            )
+        });
         iter::once(count)
             .chain(before_console_sent)
             .chain(left_out)
@@ -155,7 +162,10 @@ impl Frame {
             ) => Ok(&run.adapter),
             (CaptureState::Stopped, Source::Found(adapter)) => Ok(adapter),
             (CaptureState::Stopped, Source::Absent(absence)) => Err(match absence {
-                Absence::NoAdapter => NO_ADAPTER.to_owned(),
+                Absence::NoAdapter => format!(
+                    "{} Turn on Mobile Hotspot or Internet Connection Sharing in Windows.",
+                    wording::NO_ADAPTER
+                ),
                 Absence::NoAddress(id) => {
                     format!("The adapter {id} has no IPv4 address, so Sniffer can't capture on it.")
                 }
@@ -244,9 +254,10 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
         table::lines(iter::once(header.map(str::to_owned).to_vec()).chain(rows))
     };
     if automatic.is_none() {
-        lines.push(
-            "Automatic picks no adapter: no console adapter and no internet connection.".to_owned(),
-        );
+        lines.push(format!(
+            "Automatic picks no adapter. {}",
+            wording::NO_ADAPTER
+        ));
     }
     format!("{}\n", lines.join("\n"))
 }
@@ -273,17 +284,11 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
     if packets == 0 {
         return None;
     }
-    let counted_packets = match packets {
-        1 => "1 packet".to_owned(),
-        packets => format!("{packets} packets"),
-    };
-    let counted_addresses = match addresses {
-        1 => "1 address".to_owned(),
-        addresses => format!("{addresses} addresses"),
-    };
     let them = if addresses == 1 { "it" } else { "them" };
     Some(format!(
-        "{counted_packets} from {counted_addresses} before your console sent to {them}"
+        "{} from {} before your console sent to {them}",
+        wording::counted(packets, "packet", "packets"),
+        wording::counted(addresses, "address", "addresses")
     ))
 }
 
@@ -291,8 +296,9 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
 mod tests {
     use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, PEER_LIMIT, Source};
+    use sniffer_engine::capturing::{CaptureState, Source};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+    use sniffer_engine::peers::PEER_LIMIT;
 
     use std::net::Ipv4Addr;
 

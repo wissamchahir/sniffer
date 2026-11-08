@@ -1,16 +1,15 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::Ipv4Addr;
-use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::peers::Traffic;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
     Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
 };
 
 use crate::command::{Command, Failure, Host, options, unwritable, with_storage};
+use crate::wording;
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -73,26 +72,51 @@ fn text_of(options: &HashMap<&str, &str>) -> Option<String> {
     has_words(text).then(|| (*text).to_owned())
 }
 
-fn label(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+#[derive(Clone, Copy)]
+enum TextKind {
+    Label,
+    Note,
+}
+
+impl TextKind {
+    fn edit(self, peer: Ipv4Addr, text: Option<String>) -> Edit {
+        match self {
+            Self::Label => Edit::Label { peer, text },
+            Self::Note => Edit::Note { peer, text },
+        }
+    }
+
+    fn done(self, peer: Ipv4Addr, text: Option<&str>) -> String {
+        match (self, text) {
+            (Self::Label, Some(text)) => {
+                format!("Saved {peer}'s label, {}.", wording::shown(text))
+            }
+            (Self::Label, None) => format!("Cleared {peer}'s label."),
+            (Self::Note, Some(_)) => format!("Saved {peer}'s note."),
+            (Self::Note, None) => format!("Cleared {peer}'s note."),
+        }
+    }
+}
+
+fn text(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+    kind: TextKind,
+) -> Result<(), Failure> {
     let options = options(arguments, &["--peer", "--text"])?;
     let peer = address(&options)?;
     let text = text_of(&options);
-    let done = match &text {
-        Some(text) => format!("Saved {peer}'s label, {text}."),
-        None => format!("Cleared {peer}'s label."),
-    };
-    save(host, Edit::Label { peer, text }, output, &done)
+    let done = kind.done(peer, text.as_deref());
+    save(host, kind.edit(peer, text), output, &done)
+}
+
+fn label(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+    text(arguments, output, host, TextKind::Label)
 }
 
 fn note(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--peer", "--text"])?;
-    let peer = address(&options)?;
-    let text = text_of(&options);
-    let done = match &text {
-        Some(_) => format!("Saved {peer}'s note."),
-        None => format!("Cleared {peer}'s note."),
-    };
-    save(host, Edit::Note { peer, text }, output, &done)
+    text(arguments, output, host, TextKind::Note)
 }
 
 fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -166,15 +190,19 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
             "Label: {}",
             notes
                 .label
-                .map_or_else(|| "none".to_owned(), |label| shown(&label.text))
+                .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
         ));
         lines.push(format!(
             "Note: {}",
             notes
                 .note
-                .map_or_else(|| "none".to_owned(), |note| shown(&note.text))
+                .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
         ));
-        let lists: Vec<String> = notes.lists.iter().map(|list| shown(list)).collect();
+        let lists: Vec<String> = notes
+            .lists
+            .iter()
+            .map(|list| wording::shown(list))
+            .collect();
         lines.push(format!(
             "Lists: {}",
             if lists.is_empty() {
@@ -191,10 +219,10 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
                     format!(
                         "  Sniff {}, from {} to {}, sent {}, received {}",
                         join.sniff,
-                        utc(join.first),
-                        utc(join.last),
-                        counts(join.sent),
-                        counts(join.received)
+                        wording::utc(join.first),
+                        wording::utc(join.last),
+                        wording::traffic(join.sent),
+                        wording::traffic(join.received)
                     )
                 }));
             }
@@ -221,57 +249,15 @@ fn history(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-pub(crate) fn shown(text: &str) -> String {
-    text.escape_debug().to_string()
-}
-
 fn summary(found: &PeerHistory) -> String {
     format!(
-        "Seen in {} sniffs, {} joins, {} rejoins, first {}, last {}",
-        found.sniffs,
-        found.join_count,
-        found.rejoins(),
-        utc(found.first_seen),
-        utc(found.last_seen)
+        "Seen in {}, {}, {}, first {}, last {}",
+        wording::counted(found.sniffs, "sniff", "sniffs"),
+        wording::counted(found.join_count, "join", "joins"),
+        wording::counted(found.rejoins(), "rejoin", "rejoins"),
+        wording::utc(found.first_seen),
+        wording::utc(found.last_seen)
     )
-}
-
-fn counts(traffic: Traffic) -> String {
-    format!("{} packets, {} bytes", traffic.packets, traffic.bytes)
-}
-
-fn utc(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let days = seconds / 86_400;
-    let rest = seconds % 86_400;
-    let (year, month, day) = civil(days);
-    format!(
-        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
-}
-
-fn civil(days: u64) -> (u64, u64, u64) {
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day)
 }
 
 #[cfg(test)]
@@ -290,7 +276,6 @@ mod tests {
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, Reply, StoredRules};
 
-    use super::utc;
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
     use crate::command::{Failure, Host, with_engine};
@@ -538,13 +523,13 @@ mod tests {
             said(&scratch.run(&["history"])),
             (
                 0,
-                "74.125.250.129 Seen in 1 sniffs, 1 joins, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
+                "74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
                 ""
             )
         );
         let peer = scratch.run(&["peer", "--peer", "74.125.250.129"]);
         assert!(
-            peer.output.ends_with("  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 1 packets, 48 bytes, received 1 packets, 60 bytes\n"),
+            peer.output.ends_with("  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n"),
             "{}",
             peer.output
         );
@@ -788,23 +773,6 @@ mod tests {
     }
 
     #[test]
-    fn writes_times_in_utc_on_the_gregorian_calendar() {
-        let at = |seconds| utc(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
-        assert_eq!(at(0), "1970-01-01 00:00:00 UTC");
-        assert_eq!(at(951_782_400), "2000-02-29 00:00:00 UTC");
-        assert_eq!(at(1_709_251_199), "2024-02-29 23:59:59 UTC");
-        assert_eq!(at(1_762_527_385), "2025-11-07 14:56:25 UTC");
-        assert_eq!(at(4_107_542_399), "2100-02-28 23:59:59 UTC");
-        assert_eq!(at(4_107_542_400), "2100-03-01 00:00:00 UTC");
-        assert_eq!(at(13_574_606_400), "2400-02-29 12:00:00 UTC");
-        assert_eq!(at(13_606_185_600), "2401-03-01 00:00:00 UTC");
-        assert_eq!(
-            utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
-            "1970-01-01 00:00:00 UTC"
-        );
-    }
-
-    #[test]
     fn watch_ends_saying_why_when_its_output_closes() {
         let parts = || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
         let host = Host {
@@ -878,6 +846,27 @@ mod tests {
             (
                 0,
                 "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: Odd\\tList\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    #[test]
+    fn a_label_echoes_on_one_line_and_keeps_its_quotes() {
+        let scratch = Scratch::new("label-echo");
+        assert_eq!(
+            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "Bob's \"x\""])),
+            (0, "Saved 203.0.113.7's label, Bob's \"x\".\n", "")
+        );
+        assert_eq!(
+            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"])),
+            (0, "Saved 203.0.113.7's label, a\\nLabel: Fake.\n", "")
+        );
+        assert_eq!(
+            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            (
+                0,
+                "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: none\nNever seen.\n",
                 ""
             )
         );

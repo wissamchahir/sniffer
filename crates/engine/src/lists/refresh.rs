@@ -12,14 +12,13 @@ use super::catalogue::{Download, Downloadable, Entry, Expected, GROWTH, Kind, Li
 use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
-use super::schedule::{Month, date_name};
+use super::upkeep::{Month, Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
 use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
 use crate::location::{self, Database, Layout};
 use crate::special::SpecialBlocks;
 
 const CITIES: &str = "DBIP-City-Lite";
-const DATABASE: &str = ".mmdb";
 const NOT_FOUND: u16 = 404;
 const BUDGET: Duration = Duration::from_hours(1);
 
@@ -95,7 +94,7 @@ pub(crate) struct Held<'held> {
     pub(crate) validators: &'held Validators,
     pub(crate) records: usize,
     pub(crate) built: u64,
-    pub(crate) stamp: Option<&'held str>,
+    pub(crate) stamp: Option<&'held Stamp>,
 }
 
 pub(crate) enum Refreshed {
@@ -103,7 +102,7 @@ pub(crate) enum Refreshed {
     Changed {
         index: Index,
         validators: Validators,
-        stamp: Option<String>,
+        stamp: Option<Stamp>,
     },
 }
 
@@ -132,12 +131,12 @@ fn database(download: Vec<u8>, layout: Layout) -> Result<Index, ParseError> {
 pub(crate) fn load(
     entry: &Entry<'_>,
     shelf: &Shelf,
-    stamp: Option<&str>,
+    stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, String> {
     if matches!(entry.source, Source::BuiltIn) {
         return Ok(parse(&entry.kind, Vec::new()).ok());
     }
-    let Some(name) = stored_name(entry, stamp) else {
+    let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };
     let Some(download) = shelf
@@ -160,14 +159,9 @@ fn unreadable(entry: &Entry<'_>, reason: &str) -> String {
     )
 }
 
-pub(crate) fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
-    match (&entry.source, stamp) {
-        (Source::Checksummed { .. } | Source::Monthly { .. }, Some(stamp)) => {
-            FileName::new(&format!("{}-{stamp}{DATABASE}", entry.key))
-        }
-        (Source::Checksummed { .. } | Source::Monthly { .. }, None) => None,
-        _ => FileName::new(entry.key),
-    }
+fn dated(entry: &Entry<'_>, stamp: &Stamp) -> Result<FileName, Failure> {
+    file_name(entry, Some(stamp))
+        .ok_or_else(|| Failure::Unsaved(format!("{} has no file name", entry.key)))
 }
 
 fn admit(index: &Index, held: &Held<'_>) -> Result<(), Failure> {
@@ -293,7 +287,6 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         file: Download<'_>,
         checksum: Download<'_>,
     ) -> Result<Refreshed, Failure> {
-        let key = self.order.entry.key;
         let held = self.order.held;
         let mut bytes = Vec::new();
         let Some(validators) = self.fetch(
@@ -306,8 +299,8 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             return Ok(Refreshed::Unchanged);
         };
         let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
-        let stamp = date_name(self.order.now);
-        let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+        let stamp = Stamp::day(self.order.now);
+        let name = dated(self.order.entry, &stamp)?;
         let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
         self.fetch(
             &address(file.address)?,
@@ -335,17 +328,21 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         packed: Expected,
         unpacked: u64,
     ) -> Result<Refreshed, Failure> {
-        let key = self.order.entry.key;
         let this = Month::of(self.order.now);
         let held = self.order.held;
         let previous = this.previous();
-        let months = match held.stamp.and_then(Month::parse) {
-            Some(held) if held >= previous => vec![this],
-            _ => vec![this, previous],
+        let is_recent = held
+            .stamp
+            .and_then(Stamp::as_month)
+            .is_some_and(|held| held >= previous);
+        let months = if is_recent {
+            vec![this]
+        } else {
+            vec![this, previous]
         };
         for month in months {
-            let stamp = month.name();
-            let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+            let stamp = Stamp::Month(month);
+            let name = dated(self.order.entry, &stamp)?;
             let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
             let mut decoder = GzDecoder::new(Capped {
                 inner: staged,
@@ -502,6 +499,7 @@ mod tests {
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
     use crate::lists::index::Blocks;
+    use crate::lists::upkeep::{Month, Stamp};
     use crate::location::{Database, Layout};
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
@@ -603,6 +601,14 @@ mod tests {
             .expect("a catalogue entry")
     }
 
+    fn day(text: &str) -> Stamp {
+        Stamp::Day(text.to_owned())
+    }
+
+    fn month(text: &str) -> Stamp {
+        Stamp::Month(Month::parse(text).expect("a month"))
+    }
+
     fn answer(status: u16, body: &[u8]) -> Answer {
         Answer {
             status,
@@ -696,6 +702,7 @@ mod tests {
             let ranges = (0..records)
                 .map(|index| {
                     let address = u32::try_from(index).expect("a small index");
+                    let address = address.saturating_mul(2);
                     (address, address)
                 })
                 .collect();
@@ -747,7 +754,7 @@ mod tests {
         }
     }
 
-    fn kept(refreshed: Result<Refreshed, Failure>) -> Option<(Option<String>, Validators)> {
+    fn kept(refreshed: Result<Refreshed, Failure>) -> Option<(Option<Stamp>, Validators)> {
         match refreshed {
             Ok(Refreshed::Changed {
                 stamp, validators, ..
@@ -809,13 +816,13 @@ mod tests {
             .expect("the broken file syncs")
             .commit()
             .expect("the broken file commits");
-        let problem = load(origin, &shelf, Some("20200101"))
+        let problem = load(origin, &shelf, Some(&day("20200101")))
             .err()
             .expect("the broken file is named");
         assert!(problem.contains("saved origin-asn list"), "{problem}");
         assert!(problem.contains("GeoIP database"), "{problem}");
         assert!(
-            load(origin, &shelf, Some("20200102"))
+            load(origin, &shelf, Some(&day("20200102")))
                 .expect("a missing file is no problem")
                 .is_none()
         );
@@ -901,7 +908,7 @@ mod tests {
                 &calm,
                 Failure::Fetch(FetchError::Status {
                     code: 503,
-                    retry_after: None,
+                    wait: None,
                 }),
             ),
             (200, CLOUDFLARE, 4, &stopped, Failure::Stopped),
@@ -1133,20 +1140,22 @@ mod tests {
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
         let mut held = order(origin, 0, &stop, &validators);
-        held.held.stamp = Some("20261101");
+        let old = day("20261101");
+        held.held.stamp = Some(&old);
         assert!(refresh(&held, &mut http, &shelf).is_ok());
         let mut newer = order(origin, 0, &stop, &validators);
-        newer.held.stamp = Some("20261106");
+        let held_stamp = day("20261106");
+        newer.held.stamp = Some(&held_stamp);
         let (mut http, _) = serving(vec![
             ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
         let refreshed = refresh(&newer, &mut http, &shelf);
         let (stamp, kept) = kept(refreshed).expect("the database is kept");
-        assert_eq!(stamp.as_deref(), Some("20261107"));
+        assert_eq!(stamp, Some(day("20261107")));
         assert_eq!(kept.entity_tag.as_deref(), Some("\"seven\""));
         assert_eq!(
-            load(origin, &shelf, Some("20261107"))
+            load(origin, &shelf, Some(&day("20261107")))
                 .expect("the cache reads")
                 .map(|index| index.records()),
             Some(1)
@@ -1168,7 +1177,8 @@ mod tests {
         );
         let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
         let mut conditional = order(origin, 1, &stop, &kept);
-        conditional.held.stamp = Some("20261107");
+        let newest = day("20261107");
+        conditional.held.stamp = Some(&newest);
         assert!(matches!(
             refresh(&conditional, &mut http, &shelf),
             Ok(Refreshed::Unchanged)
@@ -1215,7 +1225,8 @@ mod tests {
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
         let mut held = order(origin, 1, &stop, &validators);
-        held.held.stamp = Some("20200101");
+        let old_stamp = day("20200101");
+        held.held.stamp = Some(&old_stamp);
         assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
         let names = shelf.names().expect("the shelf lists");
         assert!(names.contains(&old), "{names:?}");
@@ -1238,15 +1249,16 @@ mod tests {
         ]);
         let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
         let (stamp, _) = kept(refreshed).expect("last month's file is kept");
-        assert_eq!(stamp.as_deref(), Some("2026-10"));
+        assert_eq!(stamp, Some(month("2026-10")));
         assert_eq!(
-            load(cities, &shelf, Some("2026-10"))
+            load(cities, &shelf, Some(&month("2026-10")))
                 .expect("the cache reads")
                 .map(|index| index.records()),
             Some(1)
         );
         let mut held = order(cities, 1, &stop, &validators);
-        held.held.stamp = Some("2026-10");
+        let last = month("2026-10");
+        held.held.stamp = Some(&last);
         let (mut http, _) = serving(vec![
             ("2026-11", answer(404, b"")),
             ("2026-10", answer(200, &packed)),
@@ -1256,14 +1268,15 @@ mod tests {
             Some(Failure::NotPublished("2026-11".to_owned()))
         );
         let mut older = order(cities, 1, &stop, &validators);
-        older.held.stamp = Some("2026-09");
+        let older_stamp = month("2026-09");
+        older.held.stamp = Some(&older_stamp);
         let (mut http, _) = serving(vec![
             ("2026-11", answer(404, b"")),
             ("2026-10", answer(200, &packed)),
         ]);
         let (stamp, _) =
             kept(refresh(&older, &mut http, &shelf)).expect("last month's file is kept");
-        assert_eq!(stamp.as_deref(), Some("2026-10"));
+        assert_eq!(stamp, Some(month("2026-10")));
         let cut = packed.get(..packed.len() - 9).expect("a long file");
         let (mut http, _) = serving(vec![("2026-11", answer(200, cut))]);
         assert!(matches!(
@@ -1305,7 +1318,7 @@ mod tests {
         let busy = || {
             Failure::Fetch(FetchError::Status {
                 code: 503,
-                retry_after: None,
+                wait: None,
             })
         };
         for (key, answers) in [

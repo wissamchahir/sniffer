@@ -14,13 +14,12 @@ use crate::microseconds::Microseconds;
 use crate::recording::{Entry, ReadError, RunLifecycle, Runs, entries};
 use crate::session::Owner;
 
-const COMPANIES: [(u32, Owner); 6] = [
+const COMPANIES: [(u32, Owner); 5] = [
     (46_555, Owner::Company),
     (202_021, Owner::Company),
     (33_353, Owner::PartyHost),
     (25_562, Owner::PartyHost),
     (8075, Owner::PartyHost),
-    (8068, Owner::PartyHost),
 ];
 
 #[must_use]
@@ -563,7 +562,7 @@ pub(crate) mod tests {
                 Owner::PartyHost,
                 Owner::PartyHost,
                 Owner::PartyHost,
-                Owner::PartyHost,
+                Owner::Unlisted,
                 Owner::Unlisted
             ]
         );

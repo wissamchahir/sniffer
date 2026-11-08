@@ -2,7 +2,6 @@ use std::iter;
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
-use sniffer_engine::lists::details::Place;
 use sniffer_engine::lists::hiding::{Rule, Target};
 use sniffer_engine::lists::ip_types::{Classification, Matched};
 use sniffer_engine::location::{Location, Network};
@@ -14,6 +13,7 @@ use sniffer_engine::storage::RuleKey;
 
 use crate::frame::Frame;
 use crate::table;
+use crate::wording::{self, UNKNOWN};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
@@ -100,17 +100,17 @@ fn row(
     let mut cells = vec![
         location
             .country
-            .map_or_else(|| "Unknown".to_owned(), |country| country.code),
+            .map_or_else(|| UNKNOWN.to_owned(), |country| country.code),
     ];
     if layout == Layout::Watch {
-        cells.push(place_text(sighting.place.clone()));
+        cells.push(wording::place_text(sighting.place.clone()));
     }
     cells.extend([
         sighting.address.to_string(),
         location
             .network
             .as_ref()
-            .map_or_else(|| "Unknown".to_owned(), network),
+            .map_or_else(|| UNKNOWN.to_owned(), network),
         traffic(sighting.traffic.map(|traffic| traffic.sent)),
         traffic(sighting.traffic.map(|traffic| traffic.received)),
         since(sighting.traffic.map(|traffic| traffic.last_packet), now),
@@ -121,13 +121,13 @@ fn row(
             sighting
                 .organization
                 .as_deref()
-                .map_or_else(|| "Unknown".to_owned(), crate::storage::shown),
+                .map_or_else(|| UNKNOWN.to_owned(), wording::shown),
         );
         cells.push(
             sighting
                 .label
                 .as_deref()
-                .map_or_else(String::new, crate::storage::shown),
+                .map_or_else(String::new, wording::shown),
         );
     }
     cells.push(session_column(sighting, is_measured));
@@ -143,7 +143,7 @@ fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
     if hidden.is_empty() {
         return Vec::new();
     }
-    let mut lines = vec![format!("{} hidden", hidden.len())];
+    let mut lines = vec![wording::counted(hidden.len(), "hidden", "hidden")];
     lines.extend(hidden.into_iter().map(|(sighting, rule)| {
         format!(
             "{}, hidden by rule {}: {}",
@@ -225,8 +225,10 @@ fn label(kind: Kind, state: State, rejoins: u32) -> String {
     };
     let rejoins = match rejoins {
         0 => String::new(),
-        1 => ", 1 rejoin".to_owned(),
-        rejoins => format!(", {rejoins} rejoins"),
+        rejoins => format!(
+            ", {}",
+            wording::counted(u64::from(rejoins), "rejoin", "rejoins")
+        ),
     };
     format!("{kind}, {state}{rejoins}")
 }
@@ -236,8 +238,12 @@ fn typed(classification: Classification<'_>) -> String {
     let name = typing.ip_type.name();
     let matched = match typing.matched {
         Matched::List(owner) => format!(", {owner}"),
-        Matched::Company { name, network } => format!(", {name} AS{network}"),
-        Matched::Network { owner, network } => format!(", {owner} AS{network}"),
+        Matched::Company { name, network } => {
+            format!(", {name} {}", wording::as_number(network))
+        }
+        Matched::Network { owner, network } => {
+            format!(", {owner} {}", wording::as_number(network))
+        }
         Matched::HostName => ", reverse DNS".to_owned(),
         Matched::Registration => ", RDAP".to_owned(),
         Matched::Nothing => String::new(),
@@ -263,17 +269,6 @@ fn describe(target: &Target) -> String {
     RuleKey::of(target).to_string()
 }
 
-pub(crate) fn place_text(place: Option<Place>) -> String {
-    match place {
-        Some(Place { region, city }) => match (city, region) {
-            (Some(city), Some(region)) => format!("{city}, {region}"),
-            (Some(text), None) | (None, Some(text)) => text,
-            (None, None) => "Unknown".to_owned(),
-        },
-        None => "Unknown".to_owned(),
-    }
-}
-
 pub(crate) fn hostname_text(hostname: &Hostname) -> String {
     match hostname {
         Hostname::Verified(name) => format!("{name}, verified"),
@@ -283,41 +278,21 @@ pub(crate) fn hostname_text(hostname: &Hostname) -> String {
 
 fn network(network: &Network) -> String {
     if network.name.is_empty() {
-        format!("AS{}", network.number)
+        wording::as_number(network.number)
     } else {
-        format!("{} (AS{})", network.name, network.number)
+        format!("{} ({})", network.name, wording::as_number(network.number))
     }
 }
 
 fn traffic(traffic: Option<Traffic>) -> String {
-    let Some(traffic) = traffic else {
-        return "Unknown".to_owned();
-    };
-    let size = match traffic.bytes {
-        0..1_000 => format!("{} B", traffic.bytes),
-        1_000..1_000_000 => tenths(traffic.bytes, 1_000, "kB"),
-        1_000_000..1_000_000_000 => tenths(traffic.bytes, 1_000_000, "MB"),
-        _ => tenths(traffic.bytes, 1_000_000_000, "GB"),
-    };
-    match traffic.packets {
-        1 => format!("{size}, 1 packet"),
-        packets => format!("{size}, {packets} packets"),
-    }
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / 10);
-    format!("{}.{} {name}", tenths / 10, tenths % 10)
+    traffic.map_or_else(|| UNKNOWN.to_owned(), wording::traffic)
 }
 
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
-    let Some(last_packet) = last_packet else {
-        return "Unknown".to_owned();
-    };
-    let seconds = now
-        .duration_since(last_packet)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    format!("{seconds} s ago")
+    last_packet.map_or_else(
+        || UNKNOWN.to_owned(),
+        |last_packet| wording::ago(now, last_packet),
+    )
 }
 
 #[cfg(test)]
@@ -338,9 +313,7 @@ mod tests {
     use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
     use sniffer_engine::storage::Problem;
 
-    use super::{
-        Layout, describe, label, network, place_text, render, since, traffic, typed, typed_rows,
-    };
+    use super::{Layout, describe, label, network, render, since, traffic, typed, typed_rows};
     use crate::frame::Frame;
 
     fn now() -> SystemTime {
@@ -399,26 +372,6 @@ mod tests {
             unread_ipv6: 0,
             unread_teredo: 0,
         }
-    }
-
-    #[test]
-    fn names_a_place_by_its_city_and_region_or_unknown() {
-        assert_eq!(
-            [
-                place_text(Some(place(Some("Île-de-France"), Some("Paris")))),
-                place_text(Some(place(None, Some("Singapore (Bishan)")))),
-                place_text(Some(place(Some("Uusimaa"), None))),
-                place_text(Some(place(None, None))),
-            ],
-            [
-                "Paris, Île-de-France",
-                "Singapore (Bishan)",
-                "Uusimaa",
-                "Unknown"
-            ]
-            .map(str::to_owned)
-        );
-        assert_eq!(place_text(None), "Unknown");
     }
 
     #[test]
@@ -523,14 +476,14 @@ mod tests {
     #[test]
     fn writes_the_seconds_since_the_last_packet() {
         let ago = |seconds| since(Some(now()), now() + Duration::from_secs(seconds));
-        assert_eq!(ago(0), "0 s ago");
+        assert_eq!(ago(0), "0 seconds ago");
         assert_eq!(
             since(Some(now() + Duration::from_secs(2)), now()),
-            "0 s ago"
+            "0 seconds ago"
         );
-        assert_eq!(ago(1), "1 s ago");
-        assert_eq!(ago(95), "95 s ago");
-        assert_eq!(ago(7_300), "7300 s ago");
+        assert_eq!(ago(1), "1 second ago");
+        assert_eq!(ago(95), "1 minute ago");
+        assert_eq!(ago(7_300), "2 hours ago");
         assert_eq!(since(None, now()), "Unknown");
     }
 

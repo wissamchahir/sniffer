@@ -46,7 +46,8 @@ impl Lists {
         }
         self.found(|index| match index {
             Index::Makers(makers) => makers
-                .of([first, second, third])
+                .of(&[first, second, third])
+                .map(|maker| &**maker)
                 .filter(|maker| !NOT_MAKERS.contains(maker))
                 .map(str::to_owned),
             _ => None,

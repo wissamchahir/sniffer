@@ -50,7 +50,7 @@ A start also removes the kept answers whose `until` has passed.
 
 Both databases are SQLite, the copy that comes with Windows.
 Each file carries Sniffer's own SQLite application ID, and Sniffer refuses a SQLite file another program made instead of creating its tables inside it.
-A file Sniffer can't read is kept beside it with `.corrupt` added to its name, and a new one starts, with the problem shown in `watch`.
+A corrupt file, or one that isn't a SQLite database, is kept beside it with `.corrupt` added to its name, then `.corrupt2` and so on for each later one, and a new one starts, with the problem shown in `watch`.
 
 | File             | Mode             | Survives                                                                              |
 | ---------------- | ---------------- | ------------------------------------------------------------------------------------- |

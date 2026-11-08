@@ -156,8 +156,8 @@ impl Sniffer {
             move |publisher, mailbox| {
                 wire.join(
                     &feeds,
-                    Command::Subscribe(mailbox.sink(lookups::Event::Feed)),
-                    "the lookup feed joined it",
+                    Command::SubscribePeers(mailbox.sink(lookups::Event::Peer)),
+                    "the lookup peers joined it",
                 );
                 LookupService::new(publisher, lookup_system, mailbox)
             },
@@ -313,6 +313,7 @@ mod tests {
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
     struct PanickingPc(OnePc);
 
@@ -343,6 +344,21 @@ mod tests {
     }
 
     struct OnePc;
+
+    fn datagram(remote: Ipv4Addr) -> Datagram {
+        Datagram {
+            ports: crate::datagram::Ports {
+                local: 3074,
+                remote: 3074,
+            },
+            remote,
+            local: THIS_PC,
+            hardware: None,
+            direction: Direction::Sent,
+            bytes: 100,
+            time: SystemTime::UNIX_EPOCH,
+        }
+    }
 
     impl CaptureSystem for OnePc {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
@@ -376,18 +392,37 @@ mod tests {
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
         ) -> Result<(), String> {
-            events.deliver(CaptureEvent::Datagram(Datagram {
-                ports: crate::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote: GOOGLE,
-                local: THIS_PC,
-                hardware: None,
-                direction: Direction::Sent,
-                bytes: 100,
-                time: SystemTime::UNIX_EPOCH,
-            }));
+            events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
+            Ok(())
+        }
+    }
+
+    struct TwoPcs;
+
+    impl CaptureSystem for TwoPcs {
+        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            OnePc.detect_npcap()
+        }
+
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+            OnePc.list_adapters()
+        }
+
+        fn internet_address(&self) -> Option<IpAddr> {
+            OnePc.internet_address()
+        }
+
+        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+            OnePc.watch_addresses(changes)
+        }
+
+        fn open(
+            &self,
+            _adapter: &CaptureAdapter,
+            events: Sink<CaptureEvent>,
+        ) -> Result<(), String> {
+            events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
+            events.deliver(CaptureEvent::Datagram(datagram(CLOUDFLARE)));
             Ok(())
         }
     }
@@ -422,7 +457,7 @@ mod tests {
         pc.can_exchange = false;
         let sniffer = Sniffer::assemble(
             Parts {
-                capture: Box::new(OnePc),
+                capture: Box::new(TwoPcs),
                 folders: Err(FolderError("no folders in this test".to_owned())),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(pc),
@@ -438,9 +473,11 @@ mod tests {
         )));
         assert!(until(&sniffer.changes, Duration::from_secs(1), || {
             sniffer.lookups.read(|lookups| {
-                lookups
-                    .answers(GOOGLE)
-                    .is_some_and(|answers| answers.hostname == Lookup::Offline)
+                [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
+                    lookups
+                        .answers(address)
+                        .is_some_and(|answers| answers.hostname == Lookup::Offline)
+                })
             })
         }));
         assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
