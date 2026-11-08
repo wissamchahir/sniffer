@@ -9,7 +9,26 @@ use crate::block::AddressBlock;
 use crate::capture::Statistics;
 use crate::datagram::{Datagram, Direction, Ports};
 
-pub const FIRST_LINE: &str = "sniffer-recording 1";
+pub const FIRST_LINE: &str = "sniffer-recording 2";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    One,
+    Two,
+}
+
+impl Layout {
+    const NEWEST: Self = Self::Two;
+    const NUMBER: u64 = 2;
+
+    fn of(number: u64) -> Option<Self> {
+        match number {
+            1 => Some(Self::One),
+            2 => Some(Self::Two),
+            _ => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
@@ -58,15 +77,15 @@ pub const MARKERS: [&str; 6] = [
     Marker::PartyOff.word(),
 ];
 
-const ORIGINS: [(Origin, &str); 4] = [
-    (Origin::ThisPc, "this-pc"),
-    (Origin::Console(Sharing::MobileHotspot), "mobile-hotspot"),
-    (
-        Origin::Console(Sharing::InternetConnectionSharing),
-        "internet-connection-sharing",
-    ),
-    (Origin::Chosen, "chosen"),
-];
+fn origin_of(word: &str) -> Option<Origin> {
+    match word {
+        "this-pc" => Some(Origin::ThisPc),
+        "mobile-hotspot" => Some(Origin::Console(Sharing::MobileHotspot)),
+        "internet-connection-sharing" => Some(Origin::Console(Sharing::InternetConnectionSharing)),
+        "chosen" => Some(Origin::Chosen),
+        _ => None,
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note(String);
@@ -96,10 +115,12 @@ pub struct Opening {
 
 impl fmt::Display for Opening {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let origin = ORIGINS
-            .iter()
-            .find(|(origin, _)| *origin == self.origin)
-            .map_or("", |(_, word)| word);
+        let origin = match self.origin {
+            Origin::ThisPc => "this-pc",
+            Origin::Console(Sharing::MobileHotspot) => "mobile-hotspot",
+            Origin::Console(Sharing::InternetConnectionSharing) => "internet-connection-sharing",
+            Origin::Chosen => "chosen",
+        };
         write!(
             formatter,
             "{} {origin} {} {}",
@@ -172,8 +193,8 @@ impl fmt::Display for Time {
     }
 }
 
-impl fmt::Display for Entry {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Entry {
+    fn write(&self, formatter: &mut fmt::Formatter<'_>, layout: Layout) -> fmt::Result {
         match self {
             Self::Started { time, opening } => {
                 write!(formatter, "{} started {opening}", Time(*time))
@@ -188,14 +209,25 @@ impl fmt::Display for Entry {
                     Direction::Sent => "sent",
                     Direction::Received => "received",
                 };
-                write!(
-                    formatter,
-                    "{} {direction} {} {} {}",
-                    Time(datagram.time),
+                let (local, remote) = (
                     SocketAddrV4::new(datagram.local, datagram.ports.local),
                     SocketAddrV4::new(datagram.remote, datagram.ports.remote),
-                    datagram.bytes
-                )
+                );
+                match layout {
+                    Layout::One => write!(
+                        formatter,
+                        "{} {direction} {local} {remote} {}",
+                        Time(datagram.time),
+                        datagram.bytes
+                    ),
+                    Layout::Two => write!(
+                        formatter,
+                        "{} {direction} {local} {remote} {} {}",
+                        Time(datagram.time),
+                        datagram.bytes,
+                        Hardware(datagram.hardware)
+                    ),
+                }
             }
             Self::Note { time, note } => write!(formatter, "{} note {note}", Time(*time)),
             Self::Statistics {
@@ -214,6 +246,41 @@ impl fmt::Display for Entry {
     }
 }
 
+impl fmt::Display for Entry {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(formatter, Layout::NEWEST)
+    }
+}
+
+struct Hardware(Option<[u8; 6]>);
+
+impl fmt::Display for Hardware {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some([first, second, third, fourth, fifth, sixth]) = self.0 else {
+            return formatter.write_str("-");
+        };
+        write!(
+            formatter,
+            "{first:02X}:{second:02X}:{third:02X}:{fourth:02X}:{fifth:02X}:{sixth:02X}"
+        )
+    }
+}
+
+struct Written<'entry> {
+    entry: &'entry Entry,
+    layout: Layout,
+}
+
+impl fmt::Display for Written<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.entry.write(formatter, self.layout)
+    }
+}
+
+fn written(entry: &Entry, layout: Layout) -> String {
+    Written { entry, layout }.to_string()
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadableLine;
 
@@ -221,13 +288,13 @@ impl FromStr for Entry {
     type Err = UnreadableLine;
 
     fn from_str(line: &str) -> Result<Self, Self::Err> {
-        entry(line)
-            .filter(|entry| entry.to_string() == line)
+        parse(line, Layout::NEWEST)
+            .filter(|entry| written(entry, Layout::NEWEST) == line)
             .ok_or(UnreadableLine)
     }
 }
 
-fn entry(line: &str) -> Option<Entry> {
+fn parse(line: &str, layout: Layout) -> Option<Entry> {
     let (time, rest) = line.split_once(' ')?;
     let time = moment(time)?;
     let (kind, fields) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -248,8 +315,8 @@ fn entry(line: &str) -> Option<Entry> {
             time,
             run: fields.parse().ok()?,
         }),
-        "sent" => datagram(time, Direction::Sent, fields).map(Entry::Datagram),
-        "received" => datagram(time, Direction::Received, fields).map(Entry::Datagram),
+        "sent" => datagram(time, Direction::Sent, fields, layout).map(Entry::Datagram),
+        "received" => datagram(time, Direction::Received, fields, layout).map(Entry::Datagram),
         "note" => Some(Entry::Note {
             time,
             note: Note::new(fields)?,
@@ -290,17 +357,33 @@ fn opening(fields: &str) -> Option<Opening> {
         (words.next()?, words.next()?, words.next()?, words.next()?);
     Some(Opening {
         run: run.parse().ok()?,
-        origin: ORIGINS
-            .iter()
-            .find(|(_, word)| *word == origin)
-            .map(|(origin, _)| *origin)?,
+        origin: origin_of(origin)?,
         network: AddressBlock::try_from(network).ok()?,
         adapter: AdapterId::of(adapter),
     })
 }
 
-fn datagram(time: SystemTime, direction: Direction, fields: &str) -> Option<Datagram> {
-    let [local, remote, bytes] = exactly(fields)?;
+fn datagram(
+    time: SystemTime,
+    direction: Direction,
+    fields: &str,
+    layout: Layout,
+) -> Option<Datagram> {
+    let (local, remote, bytes, hardware) = match layout {
+        Layout::One => {
+            let [local, remote, bytes] = exactly(fields)?;
+            (local, remote, bytes, None)
+        }
+        Layout::Two => {
+            let [local, remote, bytes, address] = exactly(fields)?;
+            let hardware = if address == "-" {
+                None
+            } else {
+                Some(hardware(address)?)
+            };
+            (local, remote, bytes, hardware)
+        }
+    };
     let (local, remote) = (
         local.parse::<SocketAddrV4>().ok()?,
         remote.parse::<SocketAddrV4>().ok()?,
@@ -308,7 +391,7 @@ fn datagram(time: SystemTime, direction: Direction, fields: &str) -> Option<Data
     Some(Datagram {
         remote: *remote.ip(),
         local: *local.ip(),
-        hardware: None,
+        hardware,
         ports: Ports {
             local: local.port(),
             remote: remote.port(),
@@ -319,9 +402,29 @@ fn datagram(time: SystemTime, direction: Direction, fields: &str) -> Option<Data
     })
 }
 
+fn hardware(text: &str) -> Option<[u8; 6]> {
+    let pieces: [&str; 6] = text.split(':').collect::<Vec<_>>().try_into().ok()?;
+    let mut address = [0; 6];
+    for (place, piece) in address.iter_mut().zip(pieces) {
+        *place = hexadecimal(piece)?;
+    }
+    Some(address)
+}
+
+fn hexadecimal(text: &str) -> Option<u8> {
+    let is_hexadecimal = text.len() == 2
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'A'..=b'F'));
+    is_hexadecimal
+        .then(|| u8::from_str_radix(text, 16).ok())
+        .flatten()
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ReadError {
     NotARecording,
+    Newer { found: u64, known: u64 },
     Unreadable { line: usize },
     Cut { line: usize },
     Failed(String),
@@ -331,6 +434,10 @@ impl fmt::Display for ReadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotARecording => formatter.write_str("This file isn't a Sniffer recording."),
+            Self::Newer { found, known } => write!(
+                formatter,
+                "This recording is in version {found}, and this Sniffer reads up to version {known}."
+            ),
             Self::Unreadable { line } => {
                 write!(formatter, "Line {line} isn't a line Sniffer writes.")
             }
@@ -345,6 +452,7 @@ impl fmt::Display for ReadError {
 
 pub struct Entries<R> {
     input: R,
+    layout: Option<Layout>,
     line: usize,
     bytes: Vec<u8>,
     is_done: bool,
@@ -353,6 +461,7 @@ pub struct Entries<R> {
 pub fn entries<R: BufRead>(input: R) -> Entries<R> {
     Entries {
         input,
+        layout: None,
         line: 0,
         bytes: Vec::new(),
         is_done: false,
@@ -384,11 +493,34 @@ impl<R: BufRead> Entries<R> {
 
     fn first(&mut self) -> Option<ReadError> {
         match self.next_line() {
-            Some(Ok(Line::Whole(Some(FIRST_LINE)))) => None,
+            Some(Ok(Line::Whole(Some(line)))) => match version(line) {
+                Ok(layout) => {
+                    self.layout = Some(layout);
+                    None
+                }
+                Err(error) => Some(error),
+            },
             Some(Err(error)) => Some(error),
             Some(Ok(_)) | None => Some(ReadError::NotARecording),
         }
     }
+}
+
+fn version(line: &str) -> Result<Layout, ReadError> {
+    let number = line
+        .strip_prefix("sniffer-recording ")
+        .ok_or(ReadError::NotARecording)?;
+    let found: u64 = number.parse().map_err(|_| ReadError::NotARecording)?;
+    if found.to_string() != number {
+        return Err(ReadError::NotARecording);
+    }
+    if found > Layout::NUMBER {
+        return Err(ReadError::Newer {
+            found,
+            known: Layout::NUMBER,
+        });
+    }
+    Layout::of(found).ok_or(ReadError::NotARecording)
 }
 
 impl<R: BufRead> Iterator for Entries<R> {
@@ -404,11 +536,13 @@ impl<R: BufRead> Iterator for Entries<R> {
             self.is_done = true;
             return Some(Err(error));
         }
+        let layout = self.layout.unwrap_or(Layout::NEWEST);
         let line = self.line + 1;
         let item = match self.next_line()? {
-            Ok(Line::Whole(text)) => text
-                .and_then(|text| text.parse::<Entry>().ok())
+            Ok(Line::Whole(Some(text))) => parse(text, layout)
+                .filter(|entry| written(entry, layout) == text)
                 .ok_or(ReadError::Unreadable { line }),
+            Ok(Line::Whole(None)) => Err(ReadError::Unreadable { line }),
             Ok(Line::Cut) => Err(ReadError::Cut { line }),
             Err(error) => Err(error),
         };
@@ -514,11 +648,11 @@ mod tests {
     fn writes_the_lines_a_reader_of_the_format_expects() {
         assert_eq!(
             Entry::Datagram(datagram(Direction::Sent, 3478)).to_string(),
-            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48"
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -"
         );
         assert_eq!(
             Entry::Datagram(datagram(Direction::Received, 61_455)).to_string(),
-            "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:61455 48"
+            "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:61455 48 -"
         );
         assert_eq!(
             Entry::Started {
@@ -540,6 +674,83 @@ mod tests {
             .to_string(),
             "1793999541.000050 statistics 1 530002 0"
         );
+    }
+
+    fn with_hardware(mut datagram: Datagram, hardware: [u8; 6]) -> Datagram {
+        datagram.hardware = Some(hardware);
+        datagram
+    }
+
+    const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+
+    #[test]
+    fn keeps_a_packets_hardware_address() {
+        let sent = with_hardware(datagram(Direction::Sent, 3478), SONY);
+        assert_eq!(
+            Entry::Datagram(sent).to_string(),
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03"
+        );
+        assert_eq!(
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03"
+                .parse::<Entry>(),
+            Ok(Entry::Datagram(sent))
+        );
+    }
+
+    #[test]
+    fn reads_a_version_two_packet_with_its_hardware_address() {
+        assert_eq!(
+            read(
+                "sniffer-recording 2\n\
+                 1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03\n"
+            ),
+            [Ok(Entry::Datagram(with_hardware(
+                datagram(Direction::Sent, 3478),
+                SONY
+            )))]
+        );
+        assert_eq!(
+            read(
+                "sniffer-recording 2\n\
+                 1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\n"
+            ),
+            [Ok(Entry::Datagram(datagram(Direction::Sent, 3478)))]
+        );
+    }
+
+    #[test]
+    fn reads_a_version_one_packet_without_a_hardware_address() {
+        assert_eq!(
+            read(
+                "sniffer-recording 1\n\
+                 1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48\n"
+            ),
+            [Ok(Entry::Datagram(datagram(Direction::Sent, 3478)))]
+        );
+    }
+
+    #[test]
+    fn writes_and_reads_every_origin() {
+        for (origin, word) in [
+            (Origin::ThisPc, "this-pc"),
+            (Origin::Console(Sharing::MobileHotspot), "mobile-hotspot"),
+            (
+                Origin::Console(Sharing::InternetConnectionSharing),
+                "internet-connection-sharing",
+            ),
+            (Origin::Chosen, "chosen"),
+        ] {
+            let entry = Entry::Started {
+                time: at(1_793_999_534_000_000),
+                opening: opening(1, origin),
+            };
+            let line = entry.to_string();
+            assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
+            assert!(
+                line.contains(&format!(" started 1 {word} ")),
+                "{line} should say {word}"
+            );
+        }
     }
 
     #[test]
@@ -591,6 +802,11 @@ mod tests {
             "1793999534.137643 received 192.168.1.17:1 162.159.207.0:2 65536",
             "1793999534.137643 received 192.168.1.17:1 162.159.207.0:2",
             "1793999534.137643 received 192.168.1.17:1 162.159.207.0:2 48 49",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03:04",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6f:b9:01:02:03",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28-6F-B9-01-02-03",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:0G",
             "1793999534.137643 note ",
             "1793999534.137643 statistics 1 530002",
             "1793999534.137643 statistics 1 530002 x",
@@ -613,9 +829,9 @@ mod tests {
         }
     }
 
-    const RECORDING: &str = "sniffer-recording 1\n\
+    const RECORDING: &str = "sniffer-recording 2\n\
         1793999534.000000 started 1 this-pc 192.168.1.0/24 {8EAF1B11}\n\
-        1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48\r\n\
+        1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\r\n\
         1793999540.512000 note friend left\n";
 
     fn read(text: &str) -> Vec<Result<Entry, ReadError>> {
@@ -633,6 +849,7 @@ mod tests {
         );
         assert!(matches!(read.get(2), Some(Ok(Entry::Note { .. }))));
         assert_eq!(entries("sniffer-recording 1\n".as_bytes()).count(), 0);
+        assert_eq!(entries("sniffer-recording 2\n".as_bytes()).count(), 0);
     }
 
     #[test]
@@ -640,11 +857,26 @@ mod tests {
         for text in [
             "",
             "sniffer-recording 1",
-            "sniffer-recording 2\n1793999600.000000 ended\n",
+            "sniffer-recording 0\n1793999600.000000 ended\n",
+            "sniffer-recording 01\n1793999600.000000 ended\n",
+            "sniffer-recording\n1793999600.000000 ended\n",
+            "sniffer-recording two\n1793999600.000000 ended\n",
             "1793999600.000000 ended\n",
         ] {
             assert_eq!(read(text), [Err(ReadError::NotARecording)], "{text}");
         }
+    }
+
+    #[test]
+    fn names_a_recording_written_by_a_newer_sniffer() {
+        let read = read("sniffer-recording 3\n1793999600.000000 ended\n");
+        assert_eq!(
+            read.first()
+                .and_then(|result| result.as_ref().err())
+                .map(ToString::to_string)
+                .as_deref(),
+            Some("This recording is in version 3, and this Sniffer reads up to version 2.")
+        );
     }
 
     #[test]

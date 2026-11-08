@@ -518,7 +518,10 @@ pub(crate) mod tests {
         assert_eq!(facts(&unended).ending, Ending::Unended);
         assert_eq!(facts(&unended).observed, 2_000_000);
         assert_eq!(facts(&recording(&[])).first, None);
-        assert!(gather("sniffer-recording 2\n".as_bytes(), "x", &locate).is_err());
+        assert_eq!(
+            gather("sniffer-recording 3\n".as_bytes(), "x", &locate),
+            Err(crate::recording::ReadError::Newer { found: 3, known: 2 })
+        );
     }
 
     #[test]
