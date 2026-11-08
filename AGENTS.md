@@ -25,10 +25,10 @@ Run the tests with `cargo test`, as [docs/development/testing.md](docs/developme
 ## Code
 
 - No comments, doc comments included.
-- Names use whole words, never abbreviations.
+- Names use whole words, with no abbreviations beyond Rust's own, such as `len`, `str` and `err`.
 - A `bool` starts with `is_`, `has_`, `can_` or `should_`.
 - No `unwrap`, `expect`, `panic!` or indexing that can panic outside tests, so a hostile packet can't crash Sniffer.
-- Every line runs in a test, and no test only checks something trivial.
+- Every line runs in a test, measured once per milestone, and no test only checks something trivial.
 - Every test a report or commit names is in the diff, checked there, since a scripted edit can miss its target without an error.
 - Every check passes before a change is done.
 
