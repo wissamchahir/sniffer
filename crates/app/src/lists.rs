@@ -6,7 +6,6 @@ use std::net::Ipv4Addr;
 use std::time::{Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
@@ -163,17 +162,14 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
         let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
-        if !matches!(
-            started.snapshot.state,
-            CaptureState::Stopped | CaptureState::Failed { .. }
-        ) {
+        if !started.snapshot.state.is_over() {
             let deadline = Some(deadline_after(longest)?);
             let _ = waiting::until(
                 &sniffer.changes,
                 &sniffer.capture,
                 deadline,
                 host.is_interrupted,
-                |capturing| matches!(capturing.state(), CaptureState::Failed { .. }).then_some(()),
+                |capturing| capturing.state().failure().is_some().then_some(()),
             );
         }
         stopped(sniffer)?;
@@ -187,10 +183,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             Layout::Types,
         );
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
-        if matches!(
-            frame.snapshot.state,
-            CaptureState::Stopped | CaptureState::Failed { .. }
-        ) {
+        if frame.snapshot.state.is_over() {
             Err(Failure::Reported)
         } else {
             Ok(())
@@ -491,7 +484,7 @@ pub(crate) mod tests {
     use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{Waited, row, trial_within, wait, wait_loaded};
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
 
@@ -730,7 +723,7 @@ pub(crate) mod tests {
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
             lists: lists.clone(),
@@ -794,7 +787,7 @@ pub(crate) mod tests {
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
             lists: lists.clone(),
@@ -1010,7 +1003,7 @@ pub(crate) mod tests {
         let (opened_sender, opened) = mpsc::channel();
         let parts = move || {
             Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 opening_gate: Some(Arc::clone(&gate)),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
@@ -1737,7 +1730,7 @@ pub(crate) mod tests {
     fn types_stops_with_the_reason_its_capture_service_stopped() {
         let outcome = run_with(&["types", "--for", "3"], || {
             Pc {
-                panics_on_list: Some(1),
+                panics_on_list: Some(2),
                 ..Pc::with(
                     vec![wi_fi()],
                     Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),

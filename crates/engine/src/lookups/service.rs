@@ -557,7 +557,7 @@ impl Service for LookupService {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         let hostname = (self.link.can_download() && self.resolution.is_none())
             .then(|| {
                 self.hostnames
@@ -611,8 +611,8 @@ pub(crate) mod tests {
     };
     use crate::network::Network;
     use crate::retry;
-    use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, Wake, start};
+    use crate::service::tests::{settle_within, until};
+    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
     use crate::special::Registry;
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
@@ -868,11 +868,12 @@ pub(crate) mod tests {
         address: Ipv4Addr,
         is_done: impl Fn(&Answers) -> bool,
     ) -> bool {
-        until(&running.changes, Duration::from_secs(1), || {
-            running
-                .handle
-                .read(|lookups| lookups.answers(address).as_ref().is_some_and(&is_done))
-        })
+        settle_within(
+            &running.changes,
+            &running.handle,
+            Duration::from_secs(1),
+            |lookups| lookups.answers(address).as_ref().is_some_and(&is_done),
+        )
     }
 
     #[test]
@@ -995,14 +996,14 @@ pub(crate) mod tests {
         let fake = Fake::default();
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert_eq!(running.changes.wait(Duration::from_secs(1)), Wake::Changed);
+        assert!(running.changes.wait_for_wake(Duration::from_secs(1)));
         assert!(until(&running.changes, Duration::from_secs(1), || {
             running.handle.read(|lookups| lookups.has_link(Link::Up))
         }));
-        while running.changes.wait(Duration::ZERO) == Wake::Changed {}
+        while running.changes.wait_for_wake(Duration::ZERO) {}
         fake.set_reach(Reach::Internet);
         assert!(running.handle.flush());
-        assert_eq!(running.changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(!running.changes.wait_for_wake(Duration::ZERO));
     }
 
     #[test]

@@ -217,7 +217,7 @@ mod tests {
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use super::{render, request_within};
-    use crate::capture::tests::{Opening, Pc};
+    use crate::capture::tests::{IntoParts, Opening, Pc};
     use crate::command::Failure;
     use crate::command::Host;
     use crate::command::tests::{run_creating_with, run_with};

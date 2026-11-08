@@ -37,9 +37,7 @@ pub(crate) fn stop_listening() {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
-    use sniffer_engine::service::{Changes, Wake};
+    use sniffer_engine::service::Changes;
 
     use super::{is_requested, listen, request, reset, stop_listening};
 
@@ -52,12 +50,11 @@ mod tests {
         listen(&changes.doorbell());
         assert!(is_requested());
         request();
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Changed);
         reset();
         assert!(!is_requested());
         stop_listening();
         request();
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(is_requested());
         reset();
     }
 }

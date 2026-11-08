@@ -35,4 +35,6 @@ pub mod sightings;
 pub mod sniffer;
 pub mod special;
 pub mod storage;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod time;

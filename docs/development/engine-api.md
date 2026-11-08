@@ -53,16 +53,14 @@ Each service handles every command and event already queued in it, runs `end`, a
 
 ## Waiting for changes
 
-`Changes::wait(longest)` returns `Wake::Changed` when any service published, or `Wake::Quiet` after `longest`.
+`Changes::wait(longest)` returns after any service publishes or after `longest`, whichever comes first.
 
 ```rust
 use std::time::Duration;
-use sniffer_engine::service::Wake;
 
 loop {
-    if let Wake::Changed = sniffer.changes.wait(Duration::from_millis(250)) {
-        redraw(&sniffer);
-    }
+    sniffer.changes.wait(Duration::from_millis(250));
+    redraw(&sniffer);
 }
 ```
 
@@ -102,6 +100,9 @@ sniffer.capture.read(|capturing| {
 | `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
 | `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
 | `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                    |
+
+`CaptureState::run()` gives the run of an open, paused or failed capture, and `live_run()` gives only the open one.
+`CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, and `is_over()` is true for `Stopped` and `Failed`.
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
 A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.

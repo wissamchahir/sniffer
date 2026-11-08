@@ -555,44 +555,46 @@ pub(crate) fn peer(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Health, Join, Recorder, SAVE_INTERVAL, everyone, peer};
-    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
-    use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Run,
-    };
+    use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::database::tests::Scratch;
     use crate::datagram::{Datagram, Direction};
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::peers::Traffic;
     use crate::service::tests::until;
-    use crate::service::{Changes, Moment, Sink, start};
+    use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
     use crate::storage::files::{File, number};
+    use crate::test_support::{Opening, TestCapture};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 
-    pub(crate) struct OnePc(Vec<Datagram>, bool);
+    pub(crate) struct OnePc;
 
     impl OnePc {
-        pub(crate) fn quiet() -> Self {
-            Self(Vec::new(), false)
+        pub(crate) fn quiet() -> TestCapture {
+            TestCapture::opened()
         }
 
-        pub(crate) fn panicking() -> Self {
-            Self(Vec::new(), true)
+        pub(crate) fn panicking() -> TestCapture {
+            TestCapture {
+                opening: Opening::Panics,
+                ..TestCapture::opened()
+            }
         }
 
-        pub(crate) fn delivering(datagrams: Vec<Datagram>) -> Self {
-            Self(datagrams, false)
+        pub(crate) fn delivering(datagrams: Vec<Datagram>) -> TestCapture {
+            TestCapture::with(
+                vec![crate::test_support::wi_fi()],
+                Opening::Delivers(datagrams.into_iter().map(CaptureEvent::Datagram).collect()),
+            )
         }
     }
 
@@ -608,47 +610,6 @@ pub(crate) mod tests {
             direction,
             bytes,
             time: SystemTime::now(),
-        }
-    }
-
-    impl CaptureSystem for OnePc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            Ok(vec![Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            }])
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
-        }
-
-        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
-            None
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            assert!(!self.1, "this PC's capture panics");
-            for datagram in &self.0 {
-                events.deliver(CaptureEvent::Datagram(*datagram));
-            }
-            Ok(())
         }
     }
 

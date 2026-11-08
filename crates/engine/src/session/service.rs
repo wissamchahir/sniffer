@@ -110,7 +110,7 @@ impl Service for SessionService {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         let anchor = self.anchor?;
         self.session
             .read(Session::next_change)

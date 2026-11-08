@@ -258,7 +258,7 @@ pub(crate) fn follow(
         if wait.is_zero() {
             break Ok(());
         }
-        let _ = sniffer.changes.wait(wait);
+        sniffer.changes.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
@@ -269,28 +269,24 @@ pub(crate) fn follow(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::Write;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::Sender;
     use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
-    use sniffer_engine::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
+    use sniffer_engine::adapter::{Adapter, AdapterId, Choice, InterfaceAddress};
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capture::{CaptureEvent, Statistics};
-    use sniffer_engine::capturing::{
-        CaptureState, CaptureSystem, Command as CaptureCommand, Source,
-    };
+    use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
+    use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lookups::Unplugged;
-    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use sniffer_engine::service::Sink;
+    use sniffer_engine::npcap::NpcapProblem;
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::special::Registry;
 
     use super::{
         STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, stopped,
@@ -298,10 +294,6 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_with, run_without_engine};
     use crate::command::{Failure, Host};
 
-    pub(crate) const STANDARD: Npcap = Npcap {
-        version: NpcapVersion::MINIMUM,
-        access: CaptureAccess::StandardUser,
-    };
     pub(crate) const WI_FI_ID: &str = "{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
     const WI_FI_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const HOTSPOT_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -340,30 +332,7 @@ pub(crate) mod tests {
         false
     }
 
-    pub(crate) enum Opening {
-        Delivers(Vec<CaptureEvent>),
-        DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
-        Fails(String),
-        Lists(Vec<Adapter>),
-        ListsAfter(Duration, Vec<Adapter>),
-        Panics,
-    }
-
-    pub(crate) struct Pc {
-        pub(crate) npcap: Option<Result<Npcap, NpcapProblem>>,
-        pub(crate) adapters: Mutex<Result<Vec<Adapter>, String>>,
-        pub(crate) internet_address: Option<IpAddr>,
-        pub(crate) is_watching: bool,
-        pub(crate) opening: Opening,
-        pub(crate) watch: Mutex<Option<Sink<()>>>,
-        pub(crate) gate: Option<Mutex<Receiver<()>>>,
-        pub(crate) opening_gate: Option<Arc<Mutex<Receiver<()>>>>,
-        pub(crate) opening_reporter: Option<Mutex<Sender<()>>>,
-        pub(crate) touched: Arc<AtomicBool>,
-        pub(crate) folder: Folder,
-        pub(crate) lists: AtomicU32,
-        pub(crate) panics_on_list: Option<u32>,
-    }
+    pub(crate) use sniffer_engine::test_support::{Opening, TestCapture as Pc};
 
     pub(crate) struct Folder(PathBuf);
 
@@ -381,119 +350,19 @@ pub(crate) mod tests {
         }
     }
 
-    impl Pc {
-        pub(crate) fn with(adapters: Vec<Adapter>, opening: Opening) -> Self {
-            Self {
-                npcap: Some(Ok(STANDARD)),
-                adapters: Mutex::new(Ok(adapters)),
-                internet_address: Some(IpAddr::V4(WI_FI_ADDRESS)),
-                is_watching: true,
-                opening,
-                watch: Mutex::new(None),
-                gate: None,
-                opening_gate: None,
-                opening_reporter: None,
-                touched: Arc::new(AtomicBool::new(false)),
-                folder: Folder::unique(),
-                lists: AtomicU32::new(0),
-                panics_on_list: None,
-            }
-        }
+    pub(crate) trait IntoParts {
+        fn parts(self) -> Parts;
+    }
 
-        pub(crate) fn parts(self) -> Parts {
-            let folders = Ok(self.folder.folders());
+    impl IntoParts for Pc {
+        fn parts(self) -> Parts {
             Parts {
                 capture: Box::new(self),
-                folders,
+                folders: Ok(Folder::unique().folders()),
                 network: Arc::new(sniffer_engine::network::Unplugged),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(crate::lists::tests::Unplugged),
             }
-        }
-    }
-
-    impl CaptureSystem for Pc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            self.touched.store(true, Ordering::Relaxed);
-            if let Some(gate) = &self.gate {
-                let _ = gate.lock().expect("the gate").recv();
-            }
-            self.npcap.expect("this PC's Npcap check fails")
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            let call = self.lists.fetch_add(1, Ordering::Relaxed);
-            assert!(
-                self.panics_on_list != Some(call),
-                "the adapter list can't be read"
-            );
-            self.adapters.lock().expect("the adapters").clone()
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            self.internet_address
-        }
-
-        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
-            self.is_watching.then(|| {
-                *self.watch.lock().expect("the watch") = Some(changes);
-                Box::new(()) as Box<dyn Send>
-            })
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            if let Some(reporter) = &self.opening_reporter {
-                let _ = reporter.lock().expect("the opening reporter").send(());
-            }
-            if let Some(gate) = &self.opening_gate {
-                let _ = gate.lock().expect("the opening gate").recv();
-            }
-            match &self.opening {
-                Opening::Delivers(delivered) => {
-                    for event in delivered {
-                        events.deliver(event.clone());
-                    }
-                }
-                Opening::DeliversWhen(release, delivered) => {
-                    let release = Arc::clone(release);
-                    let delivered = delivered.clone();
-                    let events = events.clone();
-                    thread::spawn(move || {
-                        let _ = release.lock().expect("the release").recv();
-                        for event in &delivered {
-                            events.deliver(event.clone());
-                        }
-                    });
-                }
-                Opening::Fails(reason) => return Err(reason.clone()),
-                Opening::Lists(adapters) => {
-                    *self.adapters.lock().expect("the adapters") = Ok(adapters.clone());
-                    let watch = self.watch.lock().expect("the watch");
-                    watch.as_ref().expect("a watch").deliver(());
-                }
-                Opening::ListsAfter(delay, adapters) => {
-                    *self.adapters.lock().expect("the adapters") = Ok(adapters.clone());
-                    let watch = self
-                        .watch
-                        .lock()
-                        .expect("the watch")
-                        .as_ref()
-                        .expect("a watch")
-                        .clone();
-                    let delay = *delay;
-                    thread::spawn(move || {
-                        thread::sleep(delay);
-                        watch.deliver(());
-                    });
-                }
-                Opening::Panics => panic!("the capture can't open"),
-            }
-            Ok(())
         }
     }
 
@@ -560,12 +429,15 @@ pub(crate) mod tests {
         assert!(outcome.output.starts_with("Npcap is missing."));
     }
 
+    fn with_adapter_problem(problem: &str) -> Pc {
+        let pc = Pc::with(Vec::new(), Opening::Panics);
+        *pc.shared.adapters.lock().expect("the adapters") = Err(problem.to_owned());
+        pc
+    }
+
     #[test]
     fn fails_when_windows_cannot_list_the_adapters() {
-        let outcome = adapters(|| Pc {
-            adapters: Mutex::new(Err("PacketGetAdapterNames failed".to_owned())),
-            ..Pc::with(Vec::new(), Opening::Panics)
-        });
+        let outcome = adapters(|| with_adapter_problem("PacketGetAdapterNames failed"));
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
@@ -1079,10 +951,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_why_it_cannot_list_the_adapters() {
-        let outcome = watch(&[], || Pc {
-            adapters: Mutex::new(Err("PacketGetAdapterNames failed".to_owned())),
-            ..Pc::with(Vec::new(), Opening::Panics)
-        });
+        let outcome = watch(&[], || with_adapter_problem("PacketGetAdapterNames failed"));
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.output,
@@ -1140,7 +1009,9 @@ pub(crate) mod tests {
         let outcome = watch(&[], || {
             Pc::with(
                 vec![wi_fi()],
-                Opening::Fails("The adapter refused Npcap".to_owned()),
+                Opening::Fails(CaptureFailure::Npcap(
+                    "The adapter refused Npcap".to_owned(),
+                )),
             )
         });
         assert_eq!(outcome.code, 1);
@@ -1182,7 +1053,8 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Pc {
                 npcap: None,
-                gate: Some(Mutex::new(gate)),
+                should_panic_on_detection: true,
+                gate: Some(Arc::new(Mutex::new(gate))),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
@@ -1204,7 +1076,8 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Pc {
                 npcap: None,
-                gate: Some(Mutex::new(gate)),
+                should_panic_on_detection: true,
+                gate: Some(Arc::new(Mutex::new(gate))),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
@@ -1236,7 +1109,7 @@ pub(crate) mod tests {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
             Pc {
-                gate: Some(Mutex::new(gate)),
+                gate: Some(Arc::new(Mutex::new(gate))),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
@@ -1258,7 +1131,7 @@ pub(crate) mod tests {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
             Pc {
-                gate: Some(Mutex::new(gate)),
+                gate: Some(Arc::new(Mutex::new(gate))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }
             .parts(),
@@ -1325,7 +1198,7 @@ pub(crate) mod tests {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
             Pc {
-                gate: Some(Mutex::new(gate)),
+                gate: Some(Arc::new(Mutex::new(gate))),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),

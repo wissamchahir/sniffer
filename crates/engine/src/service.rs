@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::fmt;
+use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
@@ -38,7 +39,7 @@ pub trait Service: Send + Sized + 'static {
 
     fn event(&mut self, event: Self::Event, now: Moment);
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         None
     }
 
@@ -165,18 +166,18 @@ impl Lifecycle {
     }
 }
 
-struct Posts<S: Service> {
+pub struct Commands<S: Service> {
     letters: SyncSender<Letter<S>>,
-    commands: Sender<S::Command>,
+    outbox: Sender<S::Command>,
     lifecycle: Arc<Lifecycle>,
     pending: Arc<AtomicU64>,
 }
 
-impl<S: Service> Posts<S> {
-    fn command(&self, command: S::Command) -> bool {
+impl<S: Service> Commands<S> {
+    pub fn send(&self, command: S::Command) -> bool {
         self.pending.fetch_add(1, Ordering::Relaxed);
         let is_sent = self.lifecycle.accepts_letters()
-            && self.commands.send(command).is_ok()
+            && self.outbox.send(command).is_ok()
             && !matches!(
                 self.letters.try_send(Letter::Ring),
                 Err(TrySendError::Disconnected(_))
@@ -212,11 +213,11 @@ impl<S: Service> Posts<S> {
     }
 }
 
-impl<S: Service> Clone for Posts<S> {
+impl<S: Service> Clone for Commands<S> {
     fn clone(&self) -> Self {
         Self {
             letters: self.letters.clone(),
-            commands: self.commands.clone(),
+            outbox: self.outbox.clone(),
             lifecycle: Arc::clone(&self.lifecycle),
             pending: Arc::clone(&self.pending),
         }
@@ -274,11 +275,16 @@ pub(crate) fn start_on<S: Service>(
         pending: Arc::clone(&pending),
     };
     let shared = Arc::new(RwLock::new(Arc::new(initial)));
-    let service = build(
-        Publisher {
-            shared: Arc::clone(&shared),
-            doorbell: doorbell.clone(),
+    let publisher = Publisher::new(
+        View {
+            shared,
+            lifecycle: Arc::clone(&lifecycle),
         },
+        doorbell.clone(),
+    );
+    let view = publisher.view();
+    let service = build(
+        publisher,
         Mailbox {
             letters: inbox.sender.clone(),
             lifecycle: Arc::clone(&lifecycle),
@@ -286,9 +292,9 @@ pub(crate) fn start_on<S: Service>(
             left_behind: Arc::clone(&left_behind),
         },
     );
-    let posts = Posts {
+    let commands = Commands {
         letters: inbox.sender.clone(),
-        commands,
+        outbox: commands,
         lifecycle: Arc::clone(&lifecycle),
         pending: Arc::clone(&pending),
     };
@@ -299,8 +305,8 @@ pub(crate) fn start_on<S: Service>(
     thread
         .spawn(move || drive(service, &inbox, &running.lifecycle))
         .map(|thread| Handle {
-            posts,
-            view: View { shared, lifecycle },
+            commands,
+            view,
             thread: Some(thread),
             backlog,
             left_behind,
@@ -325,8 +331,8 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
                 service.command(command, Moment::now());
                 continue;
             }
-            let due = service.due();
             let now = Moment::now();
+            let due = service.due(now);
             let wait = due.map_or(Some(Duration::MAX), |due| {
                 due.checked_duration_since(now.instant)
                     .filter(|wait| !wait.is_zero())
@@ -401,36 +407,35 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>) {
 }
 
 pub struct Handle<S: Service> {
-    posts: Posts<S>,
+    commands: Commands<S>,
     view: View<S::State>,
     thread: Option<JoinHandle<()>>,
     backlog: Arc<AtomicU64>,
     left_behind: Arc<AtomicU64>,
 }
 
+impl<S: Service> Deref for Handle<S> {
+    type Target = View<S::State>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.view
+    }
+}
+
 impl<S: Service> Handle<S> {
     pub fn send(&self, command: S::Command) -> bool {
-        self.posts.command(command)
+        self.commands.send(command)
     }
 
     #[cfg(test)]
     #[must_use]
     pub fn flush(&self) -> bool {
         let (answered, reply) = mpsc::channel();
-        self.posts
+        self.commands
             .letters
             .try_send(Letter::Barrier(answered))
             .is_ok()
             && reply.recv_timeout(Duration::from_secs(10)).is_ok()
-    }
-
-    pub fn read<R>(&self, reader: impl FnOnce(&S::State) -> R) -> R {
-        self.view.read(reader)
-    }
-
-    #[must_use]
-    pub fn is_running(&self) -> bool {
-        self.view.is_live()
     }
 
     #[must_use]
@@ -445,7 +450,7 @@ impl<S: Service> Handle<S> {
 
     #[must_use]
     pub fn commands(&self) -> Commands<S> {
-        Commands(self.posts.clone())
+        self.commands.clone()
     }
 
     #[must_use]
@@ -472,12 +477,12 @@ impl<S: Service> Handle<S> {
     }
 
     pub fn stop(mut self) -> Result<(), Stopped> {
-        self.posts.stop();
+        self.commands.stop();
         self.joined()
     }
 
     pub fn finish(mut self) -> Result<(), Stopped> {
-        self.posts.finish();
+        self.commands.finish();
         self.joined()
     }
 
@@ -489,21 +494,7 @@ impl<S: Service> Handle<S> {
 
 impl<S: Service> Drop for Handle<S> {
     fn drop(&mut self) {
-        self.posts.stop();
-    }
-}
-
-pub struct Commands<S: Service>(Posts<S>);
-
-impl<S: Service> Clone for Commands<S> {
-    fn clone(&self) -> Self {
-        Self(self.0.clone())
-    }
-}
-
-impl<S: Service> Commands<S> {
-    pub fn send(&self, command: S::Command) -> bool {
-        self.0.command(command)
+        self.commands.stop();
     }
 }
 
@@ -622,12 +613,6 @@ pub struct Changes {
     deaths: Arc<AtomicU64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wake {
-    Changed,
-    Quiet,
-}
-
 impl Default for Changes {
     fn default() -> Self {
         let (doorbell, wakes) = mpsc::sync_channel(1);
@@ -648,12 +633,12 @@ impl Changes {
         }
     }
 
-    #[must_use]
-    pub fn wait(&self, longest: Duration) -> Wake {
-        match self.wakes.recv_timeout(longest) {
-            Ok(()) => Wake::Changed,
-            Err(_) => Wake::Quiet,
-        }
+    pub fn wait(&self, longest: Duration) {
+        let _ = self.wait_for_wake(longest);
+    }
+
+    pub(crate) fn wait_for_wake(&self, longest: Duration) -> bool {
+        self.wakes.recv_timeout(longest).is_ok()
     }
 }
 
@@ -670,14 +655,29 @@ impl Doorbell {
 }
 
 pub struct Publisher<T> {
-    shared: Arc<RwLock<Arc<T>>>,
+    view: View<T>,
     doorbell: Doorbell,
+}
+
+impl<T> Publisher<T> {
+    fn new(view: View<T>, doorbell: Doorbell) -> Self {
+        Self { view, doorbell }
+    }
+
+    #[must_use]
+    pub fn view(&self) -> View<T> {
+        self.view.clone()
+    }
 }
 
 impl<T: Clone> Publisher<T> {
     pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
         let result = change(Arc::make_mut(
-            &mut self.shared.write().unwrap_or_else(PoisonError::into_inner),
+            &mut self
+                .view
+                .shared
+                .write()
+                .unwrap_or_else(PoisonError::into_inner),
         ));
         self.doorbell.ring();
         result
@@ -695,7 +695,7 @@ impl<T: Clone> Publisher<T> {
     }
 
     pub fn read<R>(&self, reader: impl FnOnce(&T) -> R) -> R {
-        reader(&latest(&self.shared))
+        self.view.read(reader)
     }
 }
 
@@ -719,7 +719,7 @@ impl<T> View<T> {
     }
 
     #[must_use]
-    pub fn is_live(&self) -> bool {
+    pub fn is_running(&self) -> bool {
         !self.lifecycle.is_ended()
     }
 
@@ -748,11 +748,11 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, Sink,
-        StartError, View, Wake, cause_of, start, start_on,
+        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Phase, Publisher, Reply, Service,
+        Sink, StartError, View, cause_of, start, start_on,
     };
 
-    const PATIENCE: Duration = Duration::from_secs(1);
+    pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
 
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     struct Tally {
@@ -804,7 +804,7 @@ pub(crate) mod tests {
             self.tally.update(|tally| tally.heard.push(word));
         }
 
-        fn due(&self) -> Option<Instant> {
+        fn due(&self, _now: Moment) -> Option<Instant> {
             self.alarm
         }
 
@@ -828,19 +828,32 @@ pub(crate) mod tests {
     pub(crate) fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
         let deadline = Instant::now() + within;
         iter::repeat_with(|| {
-            let _ = changes.wait(deadline.saturating_duration_since(Instant::now()));
+            changes.wait(deadline.saturating_duration_since(Instant::now()));
             is_done()
         })
         .find(|&is_settled| is_settled || Instant::now() >= deadline)
             == Some(true)
     }
 
-    fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
-        until(changes, PATIENCE, || view.read(&is_done))
+    pub(crate) fn settle<T>(
+        changes: &Changes,
+        view: &View<T>,
+        is_done: impl Fn(&T) -> bool,
+    ) -> bool {
+        settle_within(changes, view, PATIENCE, is_done)
+    }
+
+    pub(crate) fn settle_within<T>(
+        changes: &Changes,
+        view: &View<T>,
+        within: Duration,
+        is_done: impl Fn(&T) -> bool,
+    ) -> bool {
+        until(changes, within, || view.read(&is_done))
     }
 
     fn ends<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
-        until(changes, within, || !view.is_live())
+        until(changes, within, || !view.is_running())
     }
 
     struct Plain {
@@ -891,10 +904,10 @@ pub(crate) mod tests {
             self.log.update(|log| log.push(word));
         }
 
-        fn due(&self) -> Option<Instant> {
+        fn due(&self, now: Moment) -> Option<Instant> {
             self.is_due
                 .replace(false)
-                .then(|| Instant::now().checked_sub(Duration::from_millis(1)))
+                .then(|| now.instant.checked_sub(Duration::from_millis(1)))
                 .flatten()
         }
     }
@@ -975,8 +988,8 @@ pub(crate) mod tests {
             self.log.update(|log| log.push(word));
         }
 
-        fn due(&self) -> Option<Instant> {
-            (self.should_wake_now || self.units > 0).then(Instant::now)
+        fn due(&self, now: Moment) -> Option<Instant> {
+            (self.should_wake_now || self.units > 0).then_some(now.instant)
         }
 
         fn wake(&mut self, _now: Moment) {
@@ -1042,7 +1055,7 @@ pub(crate) mod tests {
             self.log.update(|log| log.push(word));
         }
 
-        fn due(&self) -> Option<Instant> {
+        fn due(&self, _now: Moment) -> Option<Instant> {
             self.dues.fetch_add(1, Ordering::Relaxed);
             None
         }
@@ -1253,7 +1266,7 @@ pub(crate) mod tests {
         let (stopped, stopping) = mpsc::channel();
         thread::spawn(move || stopped.send(handle.stop().is_ok()));
         assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
-        assert!(!view.is_live());
+        assert!(!view.is_running());
         assert_eq!(numbers.try_iter().last(), Some(u32::MAX));
     }
 
@@ -1596,7 +1609,7 @@ pub(crate) mod tests {
         let (letters, inbox) = mpsc::sync_channel(1);
         drop(inbox);
         let lifecycle = Arc::new(Lifecycle {
-            phase: AtomicU8::new(super::Phase::Running as u8),
+            phase: AtomicU8::new(Phase::Running as u8),
             deaths: Arc::new(AtomicU64::new(0)),
             death: RwLock::new(None),
         });
@@ -1705,20 +1718,22 @@ pub(crate) mod tests {
     fn a_write_that_changes_nothing_does_not_ring() {
         let changes = Changes::default();
         let shared = Arc::new(RwLock::new(Arc::new(0u32)));
-        let mut publisher = Publisher {
-            shared,
-            doorbell: changes.doorbell(),
-        };
+        let lifecycle = Arc::new(Lifecycle {
+            phase: AtomicU8::new(Phase::Running as u8),
+            deaths: Arc::new(AtomicU64::new(0)),
+            death: RwLock::new(None),
+        });
+        let mut publisher = Publisher::new(View { shared, lifecycle }, changes.doorbell());
         assert_eq!(
             publisher.update_if(|value| *value == 0, |value| *value = 1),
             Some(())
         );
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Changed);
+        assert!(changes.wait_for_wake(Duration::ZERO));
         assert_eq!(
             publisher.update_if(|value| *value != 1, |value| *value = 1),
             None
         );
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(!changes.wait_for_wake(Duration::ZERO));
         assert_eq!(publisher.read(|value| *value), 1);
     }
 
@@ -1726,10 +1741,10 @@ pub(crate) mod tests {
     fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
         let changes = Changes::default();
         let doorbell = changes.doorbell();
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(!changes.wait_for_wake(Duration::ZERO));
         doorbell.ring();
         doorbell.ring();
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Changed);
-        assert_eq!(changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(changes.wait_for_wake(Duration::ZERO));
+        assert!(!changes.wait_for_wake(Duration::ZERO));
     }
 }

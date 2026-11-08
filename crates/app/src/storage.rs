@@ -279,7 +279,7 @@ mod tests {
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, Reply, StoredRules};
 
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
     use crate::command::{Failure, Host, with_engine};
 
@@ -684,7 +684,7 @@ mod tests {
             Err::<(), Failure>(Failure::Unable("the work failed.".to_owned()))
         });
         let view = view.into_inner().expect("the engine opened");
-        assert!(!view.is_live());
+        assert!(!view.is_running());
         assert_eq!(outcome, Err(Failure::Unable("the work failed.".to_owned())));
     }
 

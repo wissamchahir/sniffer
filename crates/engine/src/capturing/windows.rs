@@ -68,7 +68,7 @@ mod tests {
     use crate::adapter::{self, choose};
     use crate::capture::STATISTICS_INTERVAL;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
-    use crate::service::tests::until;
+    use crate::service::tests::settle_within;
     use crate::sniffer::{Parts, Sniffer};
     use crate::special::Registry;
 
@@ -77,7 +77,7 @@ mod tests {
     const PATIENCE: Duration = Duration::from_secs(5);
 
     fn settle(sniffer: &Sniffer, within: Duration, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        until(&sniffer.changes, within, || sniffer.capture.read(&is_done))
+        settle_within(&sniffer.changes, &sniffer.capture, within, is_done)
     }
 
     fn listed() -> Sniffer {

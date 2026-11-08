@@ -33,7 +33,7 @@ pub(crate) fn until<S: Service, T>(
     look: impl Fn(&S::State) -> Option<T>,
 ) -> Waited<T> {
     loop {
-        let _ = changes.wait(STATISTICS_INTERVAL);
+        changes.wait(STATISTICS_INTERVAL);
         if is_interrupted() {
             return Waited::Interrupted;
         }
@@ -84,7 +84,7 @@ mod tests {
     use sniffer_engine::sniffer::Sniffer;
 
     use super::{Waited, answer, until};
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Failure;
 
     fn is_never_interrupted() -> bool {
@@ -120,7 +120,8 @@ mod tests {
         let (release, gate) = mpsc::channel();
         let sniffer = sniffer(Pc {
             npcap: None,
-            gate: Some(std::sync::Mutex::new(gate)),
+            should_panic_on_detection: true,
+            gate: Some(std::sync::Arc::new(std::sync::Mutex::new(gate))),
             ..Pc::with(vec![wi_fi()], Opening::Panics)
         });
         drop(release);

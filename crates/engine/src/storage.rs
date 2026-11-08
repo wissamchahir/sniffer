@@ -410,7 +410,7 @@ impl Service for StorageService {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         self.storage.recorder.due()
     }
 
@@ -440,8 +440,8 @@ mod tests {
     use crate::folders::{FolderError, Folders};
     use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
-    use crate::service::tests::until;
-    use crate::service::{Changes, Sink, Wake, start};
+    use crate::service::tests::{settle_within, until};
+    use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Parts, Sniffer, StopError};
     use crate::storage::history::tests::{OnePc, datagram_at};
 
@@ -454,7 +454,10 @@ mod tests {
         )
     }
 
-    fn sniffer(folders: Result<Folders, FolderError>, pc: OnePc) -> Sniffer {
+    fn sniffer(
+        folders: Result<Folders, FolderError>,
+        pc: crate::test_support::TestCapture,
+    ) -> Sniffer {
         Sniffer::assemble(
             Parts {
                 network: std::sync::Arc::new(crate::network::Unplugged),
@@ -469,7 +472,7 @@ mod tests {
     }
 
     fn settle(sniffer: &Sniffer, within: Duration, is_done: impl Fn(&Stored) -> bool) -> bool {
-        until(&sniffer.changes, within, || sniffer.storage.read(&is_done))
+        settle_within(&sniffer.changes, &sniffer.storage, within, is_done)
     }
 
     fn label(text: &str) -> Edit {
@@ -1094,7 +1097,7 @@ mod tests {
             Some(Problem::Failed(_))
         )));
         assert!(events.deliver(Event::Feed(Feed::Resumed(run))));
-        assert_eq!(changes.wait(Duration::from_secs(1)), Wake::Changed);
+        assert!(changes.wait_for_wake(Duration::from_secs(1)));
         assert!(matches!(
             watching.read(|stored| stored.history.clone()),
             Some(Problem::Failed(_))
