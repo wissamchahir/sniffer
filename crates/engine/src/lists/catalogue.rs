@@ -3,6 +3,7 @@ use super::json::Part::{Any, Each, Key};
 use crate::http::Conditional;
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
+pub(crate) const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
 
 pub(crate) struct Entry<'list> {
@@ -82,16 +83,25 @@ pub(crate) enum Every {
     Never,
 }
 
+impl Expected {
+    pub(crate) fn ceiling(&self) -> u64 {
+        self.measured.saturating_mul(GROWTH)
+    }
+}
+
 impl Entry<'_> {
-    pub(crate) fn is_large(&self) -> bool {
-        let largest = match self.source {
+    fn largest_measured(&self) -> u64 {
+        match self.source {
             Source::BuiltIn => 0,
             Source::Feed(download) => download.expected.measured,
             Source::Page { page, file, .. } => page.expected.measured.max(file.measured),
             Source::Checksummed { file, .. } => file.expected.measured,
             Source::Monthly { packed, .. } => packed.measured,
-        };
-        largest > CAPTURE_LIMIT
+        }
+    }
+
+    pub(crate) fn is_large(&self) -> bool {
+        self.largest_measured().saturating_mul(GROWTH) > CAPTURE_LIMIT
     }
 }
 
@@ -733,7 +743,7 @@ mod tests {
     }
 
     #[test]
-    fn waits_for_the_capture_to_stop_only_for_lists_over_five_megabytes() {
+    fn waits_for_the_capture_to_stop_for_every_list_that_can_pass_five_megabytes() {
         let large: HashSet<&str> = CATALOGUE
             .iter()
             .filter(|entry| entry.is_large())
@@ -741,7 +751,16 @@ mod tests {
             .collect();
         assert_eq!(
             large,
-            HashSet::from(["ipverse", "origin-asn", "dbip-city-lite"])
+            HashSet::from([
+                "apnic",
+                "aws",
+                "azure",
+                "dbip-city-lite",
+                "ieee-oui",
+                "ipverse",
+                "origin-asn",
+                "user-country",
+            ])
         );
     }
 

@@ -2,16 +2,13 @@ use std::ffi::OsString;
 use std::os::windows::ffi::OsStringExt;
 use std::path::PathBuf;
 
-use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::UI::Shell::{
-    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, KNOWN_FOLDER_FLAG,
+    FOLDERID_LocalAppData, FOLDERID_RoamingAppData, KF_FLAG_DEFAULT, SHGetKnownFolderPath,
 };
-use windows::core::{GUID, HRESULT, PWSTR};
+use windows::core::GUID;
 
 use super::{FolderError, Folders};
-
-windows::core::link!("shell32.dll" "system" fn SHGetKnownFolderPath(folder: *const GUID, flags: KNOWN_FOLDER_FLAG, token: HANDLE, path: *mut PWSTR) -> HRESULT);
 
 impl Folders {
     pub fn locate() -> Result<Self, FolderError> {
@@ -23,14 +20,14 @@ impl Folders {
 }
 
 pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
-    let mut path = PWSTR::null();
-    let found =
-        unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, HANDLE::default(), &raw mut path) };
-    let located = found
-        .ok()
-        .map(|()| PathBuf::from(OsString::from_wide(unsafe { path.as_wide() })));
-    unsafe { CoTaskMemFree(Some(path.as_ptr().cast_const().cast())) };
-    located.map_err(|error| FolderError(error.message()))
+    match unsafe { SHGetKnownFolderPath(folder, KF_FLAG_DEFAULT, None) } {
+        Ok(path) => {
+            let located = PathBuf::from(OsString::from_wide(unsafe { path.as_wide() }));
+            unsafe { CoTaskMemFree(Some(path.as_ptr().cast_const().cast())) };
+            Ok(located)
+        }
+        Err(error) => Err(FolderError(error.message())),
+    }
 }
 
 #[cfg(test)]

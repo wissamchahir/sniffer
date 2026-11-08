@@ -6,6 +6,7 @@ A P2P sniffer in Rust for Windows 11, for PC and consoles.
 
 Sniffer shows who is in your game session, from your console's traffic passing through the PC.
 It is a command-line program, `sniffer.exe`, that lists each peer your console exchanges UDP with: its country, network, IP type and organization, its traffic each way, your label, the hide rule that hides it, and how long ago its last packet passed.
+It sees direct IPv4 UDP peers only: a session carried over IPv6 shows none of its players, and a relayed session shows the relay as one row and none of its players.
 
 - It only listens, and never sends, spoofs or redirects traffic.
 - It never looks up usernames.
@@ -67,9 +68,10 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
-Country  Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Hidden                           Session
-US       74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Rule 1, organization Google LLC  Unmeasured
-US       162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  No                               Unmeasured
+Device 192.168.1.17, Intel Corporate
+Country  City     Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Session
+US       Unknown  74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Unmeasured
+US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  Unmeasured
 ```
 
 What the beta can't do yet is in [limits.md](docs/reference/limits.md).

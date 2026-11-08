@@ -73,17 +73,28 @@ fn start_on(
 pub(super) mod tests {
     use std::ffi::{CStr, c_char, c_void};
     use std::fs::File;
-    use std::net::{Ipv4Addr, UdpSocket};
+    use std::mem::size_of;
+    use std::net::{IpAddr, Ipv4Addr, UdpSocket};
     use std::os::windows::io::IntoRawHandle;
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
     use std::ptr::NonNull;
-    use std::sync::mpsc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
     use super::{READ_TIMEOUT_MILLISECONDS, start, start_on};
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, STATISTICS_INTERVAL};
+    use crate::folders::Folders;
+    use crate::lookups::Unplugged;
+    use crate::recorder;
+    use crate::service::Handle;
+    use crate::session::numbers::tests::REPORT;
+    use crate::session::{EveryAddressUnlisted, Numbers};
+    use crate::sniffer::{Parts, Sniffer};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::GetCurrentProcess;
 
     const ERROR_BUFFER_BYTES: usize = 256;
 
@@ -172,7 +183,8 @@ pub(super) mod tests {
         );
     }
 
-    const CONSOLE: [u8; 4] = [192, 168, 137, 23];
+    const CONSOLE: [u8; 4] = [127, 0, 0, 1];
+    const LOOPBACK_PEER: [u8; 4] = [127, 0, 0, 2];
     const FIRST_PUBLIC_HOST: u32 = 0x5100_0000;
     const LOOPBACK_HEADER_BYTES: usize = 4;
 
@@ -265,14 +277,14 @@ pub(super) mod tests {
 
     #[derive(Clone, Copy)]
     enum Load {
-        Loopback { port: u16 },
+        Loopback,
         Memory { total: u32 },
     }
 
     struct Flood {
         load: Load,
         shape: Shape,
-        delivered: std::sync::Arc<std::sync::atomic::AtomicU64>,
+        delivered: Arc<AtomicU64>,
     }
 
     impl crate::capturing::CaptureSystem for Flood {
@@ -284,19 +296,19 @@ pub(super) mod tests {
             &self,
             _npcap: &crate::npcap::Npcap,
         ) -> Result<Vec<crate::adapter::Adapter>, String> {
-            let address = Ipv4Addr::new(192, 168, 137, 1);
+            let address = Ipv4Addr::LOCALHOST;
             Ok(vec![crate::adapter::Adapter {
                 name: "\\Device\\NPF_Loopback".to_owned(),
-                description: "Npcap Loopback Adapter".to_owned(),
+                description: "Adapter for loopback traffic capture".to_owned(),
                 addresses: vec![crate::adapter::InterfaceAddress {
                     address,
-                    network: AddressBlock::new(address, 24).expect("a block"),
+                    network: AddressBlock::new(address, 32).expect("a block"),
                 }],
             }])
         }
 
-        fn internet_address(&self) -> Option<std::net::IpAddr> {
-            None
+        fn internet_address(&self) -> Option<IpAddr> {
+            Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
         }
 
         fn watch_addresses(&self, _changes: crate::service::Sink<()>) -> Option<Box<dyn Send>> {
@@ -309,16 +321,16 @@ pub(super) mod tests {
             events: crate::service::Sink<CaptureEvent>,
         ) -> Result<(), String> {
             let network = adapter.network;
-            let delivered = std::sync::Arc::clone(&self.delivered);
+            let delivered = Arc::clone(&self.delivered);
             let mut send = move |event: CaptureEvent| {
                 if matches!(event, CaptureEvent::Datagram(_)) {
-                    delivered.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    delivered.fetch_add(1, Ordering::Relaxed);
                 }
                 events.deliver(event)
             };
             let shape = self.shape;
             match self.load {
-                Load::Loopback { port } => {
+                Load::Loopback => {
                     let live = pcap::Capture::from_device(adapter.name.as_str())
                         .and_then(|inactive| {
                             inactive
@@ -327,10 +339,7 @@ pub(super) mod tests {
                                 .timeout(READ_TIMEOUT_MILLISECONDS)
                                 .open()
                         })
-                        .and_then(|mut live| {
-                            live.filter(&format!("udp dst port {port}"), true)?;
-                            Ok(live)
-                        })
+                        .and_then(|capture| crate::capture::filtered(capture, network))
                         .map_err(|error| error.to_string())?;
                     let mut frames = Rewritten {
                         live,
@@ -363,27 +372,37 @@ pub(super) mod tests {
         }
     }
 
-    fn started(
-        load: Load,
-        shape: Shape,
-    ) -> (
-        crate::sniffer::Sniffer,
-        std::sync::Arc<std::sync::atomic::AtomicU64>,
-    ) {
-        let delivered = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let sniffer = crate::sniffer::Sniffer::assemble(crate::sniffer::Parts {
-            capture: Box::new(Flood {
-                load,
-                shape,
-                delivered: std::sync::Arc::clone(&delivered),
-            }),
-            folders: Err(crate::folders::FolderError(
-                "the flood measurement keeps no history".to_owned(),
-            )),
-            lookups: Box::new(crate::lookups::Unplugged),
-            lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("flood")),
-        })
-        .expect("the services start");
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn unique(name: &str) -> Self {
+            Self(std::env::temp_dir().join(format!("sniffer-flood-{}-{name}", std::process::id())))
+        }
+
+        fn folders(&self) -> Folders {
+            Folders::under(&self.0.join("Roaming"), &self.0.join("Local"))
+        }
+
+        fn recording(&self) -> PathBuf {
+            self.0.join("flood.recording")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {
+        Flood {
+            load,
+            shape,
+            delivered: Arc::clone(delivered),
+        }
+    }
+
+    fn ready(sniffer: &Sniffer) {
         assert!(crate::service::tests::until(
             &sniffer.changes,
             Duration::from_secs(5),
@@ -392,16 +411,118 @@ pub(super) mod tests {
                 .read(|capturing| capturing.npcap().is_some())
         ));
         assert!(sniffer.capture.send(crate::capturing::Command::Start));
+    }
+
+    fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
+        let delivered = Arc::new(AtomicU64::new(0));
+        let sniffer = Sniffer::assemble(Parts {
+            capture: Box::new(flood_system(load, shape, &delivered)),
+            folders: Err(crate::folders::FolderError(
+                "the ceiling measurement keeps no history".to_owned(),
+            )),
+            lookups: Box::new(Unplugged),
+            lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+        })
+        .expect("the services start");
+        ready(&sniffer);
         (sniffer, delivered)
     }
 
-    fn handled(capturing: &crate::capturing::Capturing) -> u64 {
+    fn full_engine(
+        load: Load,
+        shape: Shape,
+    ) -> (Sniffer, Arc<AtomicU64>, Handle<recorder::Recorder>, Scratch) {
+        let delivered = Arc::new(AtomicU64::new(0));
+        let scratch = Scratch::unique(&format!("{shape:?}"));
+        let mut sniffer = Sniffer::assemble(Parts {
+            capture: Box::new(flood_system(load, shape, &delivered)),
+            folders: Ok(scratch.folders()),
+            lookups: Box::new(Unplugged),
+            lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+        })
+        .expect("the services start");
+        sniffer
+            .measure(
+                Numbers::read(REPORT).expect("the report reads"),
+                Box::new(EveryAddressUnlisted),
+            )
+            .expect("the session starts");
+        let recording = File::create(scratch.recording()).expect("the recording file opens");
+        let recorder = recorder::start(&sniffer, Box::new(recording)).expect("the recorder starts");
+        ready(&sniffer);
+        (sniffer, delivered, recorder, scratch)
+    }
+
+    struct Backlogs {
+        capture: u64,
+        storage: u64,
+        lookups: u64,
+        lists: u64,
+        session: u64,
+        recorder: u64,
+    }
+
+    impl Backlogs {
+        fn of(sniffer: &Sniffer, recorder: &Handle<recorder::Recorder>) -> Self {
+            Self {
+                capture: sniffer.capture.backlog(),
+                storage: sniffer.storage.backlog(),
+                lookups: sniffer.lookups.backlog(),
+                lists: sniffer.lists.backlog(),
+                session: sniffer.session.as_ref().map_or(0, Handle::backlog),
+                recorder: recorder.backlog(),
+            }
+        }
+
+        fn largest(&self) -> u64 {
+            [
+                self.capture,
+                self.storage,
+                self.lookups,
+                self.lists,
+                self.session,
+                self.recorder,
+            ]
+            .into_iter()
+            .max()
+            .unwrap_or(0)
+        }
+
+        fn note(&mut self, latest: &Self) {
+            self.capture = self.capture.max(latest.capture);
+            self.storage = self.storage.max(latest.storage);
+            self.lookups = self.lookups.max(latest.lookups);
+            self.lists = self.lists.max(latest.lists);
+            self.session = self.session.max(latest.session);
+            self.recorder = self.recorder.max(latest.recorder);
+        }
+
+        fn write(&self, shape: Shape) {
+            println!(
+                "{shape:?} over loopback: largest backlogs, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
+                self.capture, self.storage, self.lookups, self.lists, self.session, self.recorder
+            );
+        }
+    }
+
+    fn working_set_bytes() -> usize {
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("the structure fits");
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+            .map_or(0, |()| counters.WorkingSetSize)
+    }
+
+    fn accepted(capturing: &crate::capturing::Capturing) -> u64 {
         capturing
             .peers()
             .iter()
             .map(|peer| peer.sent.packets + peer.received.packets)
-            .sum::<u64>()
-            + capturing.unanswered()
+            .sum()
+    }
+
+    fn handled(capturing: &crate::capturing::Capturing) -> u64 {
+        accepted(capturing)
+            + capturing.packets_before_console_sent().packets()
             + capturing.left_out()
     }
 
@@ -410,16 +531,10 @@ pub(super) mod tests {
     const DRAIN_SECONDS: u64 = 10;
 
     fn flood(shape: Shape) {
-        use std::sync::Arc;
-        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-        let receiver = UdpSocket::bind("127.0.0.1:0").expect("a receiving socket");
+        let receiver =
+            UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
         let target = receiver.local_addr().expect("its address");
-        let (sniffer, delivered) = started(
-            Load::Loopback {
-                port: target.port(),
-            },
-            shape,
-        );
+        let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
         assert!(crate::service::tests::until(
             &sniffer.changes,
             Duration::from_secs(5),
@@ -438,7 +553,8 @@ pub(super) mod tests {
                 let sent = Arc::clone(&sent);
                 let is_blasting = Arc::clone(&is_blasting);
                 std::thread::spawn(move || {
-                    let socket = UdpSocket::bind("127.0.0.1:0").expect("a sending socket");
+                    let socket =
+                        UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a sending socket");
                     while is_blasting.load(Ordering::Relaxed) {
                         if socket.send_to(&[0; 64], target).is_ok() {
                             sent.fetch_add(1, Ordering::Relaxed);
@@ -448,9 +564,12 @@ pub(super) mod tests {
             })
             .collect();
         println!(
-            "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the service, backlog, peers"
+            "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, peers, working set bytes"
         );
+        let mut largest = Backlogs::of(&sniffer, &recorder);
         let start = Instant::now();
+        let mut sent_at_blast_end = 0;
+        let mut dropped_at_blast_end = 0;
         for second in 1..=FLOOD_SECONDS + DRAIN_SECONDS {
             if second == FLOOD_SECONDS + 1 {
                 is_blasting.store(false, Ordering::Relaxed);
@@ -463,28 +582,58 @@ pub(super) mod tests {
                     crate::capturing::CaptureState::Capturing { statistics, .. } => *statistics,
                     _ => None,
                 };
-                (statistics, handled(capturing), capturing.peers().clone())
+                (statistics, handled(capturing), capturing.peers().count())
             });
             let read = delivered.load(Ordering::Relaxed);
             let statistics = statistics.unwrap_or_default();
+            let backlogs = Backlogs::of(&sniffer, &recorder);
+            largest.note(&backlogs);
+            if second == FLOOD_SECONDS + 1 {
+                sent_at_blast_end = sent.load(Ordering::Relaxed);
+                dropped_at_blast_end = statistics.dropped;
+            }
             println!(
-                "{second}, {}, {}, {}, {read}, {handled}, {}, {}",
+                "{second}, {}, {}, {}, {read}, {handled}, {}, {}, {}, {}, {}, {}, {}, {peers}, {}",
                 sent.load(Ordering::Relaxed),
                 statistics.received,
                 statistics.dropped,
-                read.saturating_sub(handled),
-                peers.count()
+                backlogs.capture,
+                backlogs.storage,
+                backlogs.lookups,
+                backlogs.lists,
+                backlogs.session,
+                backlogs.recorder,
+                backlogs.largest(),
+                working_set_bytes()
             );
         }
         for blaster in blasters {
             blaster.join().expect("the blaster ends");
         }
+        let read = delivered.load(Ordering::Relaxed);
+        assert!(read > 0, "{shape:?} read no datagram");
+        assert!(crate::service::tests::until(
+            &sniffer.changes,
+            Duration::from_secs(5),
+            || sniffer.capture.read(handled) == read
+                && recorder.read(|progress| progress.datagrams) == sniffer.capture.read(accepted)
+        ));
+        largest.write(shape);
+        println!(
+            "{shape:?} over loopback: {} sent a second, {} handled a second, {} kernel drops",
+            sent_at_blast_end / FLOOD_SECONDS,
+            read / FLOOD_SECONDS,
+            dropped_at_blast_end
+        );
+        assert!(recorder.stop());
+        assert!(sniffer.stop());
+        drop(scratch);
     }
 
     const CEILING_DATAGRAMS: u32 = 5_000_000;
 
     fn ceiling(shape: Shape) {
-        let (sniffer, delivered) = started(
+        let (sniffer, delivered) = capture_only(
             Load::Memory {
                 total: CEILING_DATAGRAMS,
             },
@@ -495,7 +644,7 @@ pub(super) mod tests {
         let mut read_in = None;
         let mut most_behind = 0;
         while sniffer.capture.read(handled) < total && start.elapsed() < Duration::from_secs(60) {
-            let read = delivered.load(std::sync::atomic::Ordering::Relaxed);
+            let read = delivered.load(Ordering::Relaxed);
             if read == total && read_in.is_none() {
                 read_in = Some(start.elapsed());
             }
@@ -513,7 +662,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    #[ignore = "a load measurement on Npcap's loopback adapter, run by hand on the PC with --ignored --nocapture"]
+    #[ignore = "a load measurement of the whole engine and the recorder on Npcap's loopback adapter, run by hand on the PC with --ignored --nocapture"]
     fn measures_throughput_and_kernel_drops_under_a_flood() {
         for shape in [Shape::Strangers, Shape::NewPeers, Shape::KnownPeers] {
             flood(shape);

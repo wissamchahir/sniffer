@@ -8,17 +8,17 @@ How to record a session is in [recording.md](../guides/recording.md).
 A recording is UTF-8 text, one entry per line, each ending in a line feed.
 Its first line is `sniffer-recording 1`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
 
-| Entry             | Line                                         | Fields                                                                                 |
-| ----------------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
-| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`    | The run's number, how Sniffer found the adapter, its network, and the adapter's ID     |
-| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`    | The same, for a run that follows the adapter coming back                               |
-| A run paused      | `TIME paused RUN`                            | The run's number                                                                       |
-| A run closed      | `TIME closed RUN`                            | The run's number                                                                       |
-| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES`     | Your device's address and port, the peer's address and port, and the IPv4 total length |
-| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES` | The same, for a packet from the peer                                                   |
-| A note            | `TIME note TEXT`                             | The line you typed                                                                     |
-| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`       | The packets Npcap's kernel received and dropped in that run so far                     |
-| The end           | `TIME ended`                                 | That the recording stopped cleanly                                                     |
+| Entry             | Line                                         | Fields                                                                                                             |
+| ----------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`    | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                 |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`    | The same, for a run that follows the adapter coming back                                                           |
+| A run paused      | `TIME paused RUN`                            | The run's number                                                                                                   |
+| A run closed      | `TIME closed RUN`                            | The run's number                                                                                                   |
+| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES`     | Your device's address and port, the peer's address and port, and the IPv4 total length                             |
+| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES` | The same, for a packet from the peer                                                                               |
+| A note            | `TIME note TEXT`                             | The line you typed                                                                                                 |
+| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`       | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far |
+| The end           | `TIME ended`                                 | That the recording stopped cleanly                                                                                 |
 
 `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
 The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.

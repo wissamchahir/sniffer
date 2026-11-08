@@ -1,12 +1,13 @@
 #[cfg(windows)]
 mod windows;
 
+use std::collections::HashSet;
 use std::fmt;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
 use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Peers;
@@ -16,6 +17,31 @@ use crate::service::{Cancel, Mailbox, Moment, Publisher, Service, Sink};
 pub use windows::WindowsCapture;
 
 pub const PEER_LIMIT: usize = 20_000;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PacketsBeforeConsoleSent {
+    packets: u64,
+    addresses: HashSet<Ipv4Addr>,
+}
+
+impl PacketsBeforeConsoleSent {
+    fn record(&mut self, address: Ipv4Addr) {
+        self.packets = self.packets.saturating_add(1);
+        if self.addresses.len() < PEER_LIMIT {
+            self.addresses.insert(address);
+        }
+    }
+
+    #[must_use]
+    pub fn packets(&self) -> u64 {
+        self.packets
+    }
+
+    #[must_use]
+    pub fn addresses(&self) -> usize {
+        self.addresses.len()
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunNumber(u64);
@@ -125,8 +151,10 @@ pub struct Capturing {
     state: CaptureState,
     peers: Peers,
     devices: Devices,
-    unanswered: u64,
+    packets_before_console_sent: PacketsBeforeConsoleSent,
     left_out: u64,
+    unread_ipv6: u64,
+    unread_teredo: u64,
     last_run: u64,
     list: u64,
 }
@@ -141,8 +169,10 @@ impl Default for Capturing {
             state: CaptureState::Stopped,
             peers: Peers::default(),
             devices: Devices::default(),
-            unanswered: 0,
+            packets_before_console_sent: PacketsBeforeConsoleSent::default(),
             left_out: 0,
+            unread_ipv6: 0,
+            unread_teredo: 0,
             last_run: 0,
             list: 0,
         }
@@ -171,13 +201,23 @@ impl Capturing {
     }
 
     #[must_use]
-    pub fn unanswered(&self) -> u64 {
-        self.unanswered
+    pub fn packets_before_console_sent(&self) -> &PacketsBeforeConsoleSent {
+        &self.packets_before_console_sent
     }
 
     #[must_use]
     pub fn left_out(&self) -> u64 {
         self.left_out
+    }
+
+    #[must_use]
+    pub fn unread_ipv6(&self) -> u64 {
+        self.unread_ipv6
+    }
+
+    #[must_use]
+    pub fn unread_teredo(&self) -> u64 {
+        self.unread_teredo
     }
 
     #[must_use]
@@ -294,8 +334,10 @@ impl Capturing {
         };
         self.peers = Peers::default();
         self.devices = Devices::default();
-        self.unanswered = 0;
+        self.packets_before_console_sent = PacketsBeforeConsoleSent::default();
         self.left_out = 0;
+        self.unread_ipv6 = 0;
+        self.unread_teredo = 0;
         self.list = self.list.saturating_add(1);
         self.state = CaptureState::Capturing {
             run: self.next_run(adapter),
@@ -344,7 +386,7 @@ impl Capturing {
             CaptureEvent::Datagram(datagram) => {
                 if self.peers.get(datagram.remote).is_none() {
                     if datagram.direction == Direction::Received {
-                        self.unanswered = self.unanswered.saturating_add(1);
+                        self.packets_before_console_sent.record(datagram.remote);
                         return false;
                     }
                     if self.peers.count() >= PEER_LIMIT {
@@ -355,6 +397,10 @@ impl Capturing {
                 self.peers.record(datagram);
                 self.devices.record(datagram);
             }
+            CaptureEvent::Unread(unread) => match unread {
+                Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),
+                Unread::Teredo => self.unread_teredo = self.unread_teredo.saturating_add(1),
+            },
             CaptureEvent::Statistics(latest) => *statistics = Some(latest),
             CaptureEvent::Idle => {}
             CaptureEvent::Ended(end) => {
@@ -563,9 +609,10 @@ impl Service for CaptureService {
             Event::Captured { run, event } => {
                 let datagram = match &event {
                     CaptureEvent::Datagram(datagram) => Some(*datagram),
-                    CaptureEvent::Statistics(_) | CaptureEvent::Idle | CaptureEvent::Ended(_) => {
-                        None
-                    }
+                    CaptureEvent::Unread(_)
+                    | CaptureEvent::Statistics(_)
+                    | CaptureEvent::Idle
+                    | CaptureEvent::Ended(_) => None,
                 };
                 let mut is_accepted = false;
                 self.apply(|capturing| is_accepted = capturing.captured(run, event));
@@ -592,7 +639,7 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::tests::until;
     use crate::service::{Changes, Doorbell, Sink, View, start};
@@ -749,16 +796,20 @@ mod tests {
     }
 
     #[test]
-    fn counts_a_flood_from_addresses_the_console_never_answered_without_keeping_them() {
+    fn counts_the_packets_and_addresses_from_before_the_console_sends() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        for _ in 0..3 {
+            assert!(!capturing.captured(RunNumber(1), datagram(Direction::Received)));
+        }
         for host in 0..1000_u32 {
             let stranger = Ipv4Addr::from(0x5100_0000 + host);
             assert!(!capturing.captured(RunNumber(1), from(stranger, Direction::Received)));
         }
-        assert_eq!(capturing.peers().count(), 1);
-        assert_eq!(capturing.unanswered(), 1000);
+        assert_eq!(capturing.peers().count(), 0);
+        let before = capturing.packets_before_console_sent();
+        assert_eq!((before.packets(), before.addresses()), (1003, 1001));
+        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
         assert!(capturing.captured(RunNumber(1), datagram(Direction::Received)));
         assert_eq!(
             capturing
@@ -767,8 +818,43 @@ mod tests {
                 .map(|peer| (peer.sent.packets, peer.received.packets)),
             Some((1, 1))
         );
+        let after = capturing.packets_before_console_sent();
+        assert_eq!((after.packets(), after.addresses()), (1003, 1001));
         capturing.start();
-        assert_eq!(capturing.unanswered(), 0);
+        let restarted = capturing.packets_before_console_sent();
+        assert_eq!((restarted.packets(), restarted.addresses()), (0, 0));
+    }
+
+    #[test]
+    fn bounds_the_addresses_it_counts_before_the_console_sends() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        let first = 0x5100_0000_u32;
+        let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
+        for host in 0..=limit {
+            assert!(!capturing.captured(
+                RunNumber(1),
+                from(Ipv4Addr::from(first + host), Direction::Received)
+            ));
+        }
+        let counted = capturing.packets_before_console_sent();
+        assert_eq!(
+            (counted.packets(), counted.addresses()),
+            (u64::from(limit) + 1, PEER_LIMIT)
+        );
+    }
+
+    #[test]
+    fn counts_what_it_cannot_read_and_starts_again_with_a_new_run() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Ipv6)));
+        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Teredo)));
+        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Teredo)));
+        assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (1, 2));
+        assert_eq!(capturing.peers().count(), 0);
+        capturing.start();
+        assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (0, 0));
     }
 
     #[test]
@@ -784,12 +870,20 @@ mod tests {
             );
         }
         assert_eq!(capturing.peers().count(), PEER_LIMIT);
-        assert_eq!((capturing.unanswered(), capturing.left_out()), (0, 1));
+        let empty = capturing.packets_before_console_sent();
+        assert_eq!(
+            (empty.packets(), empty.addresses(), capturing.left_out()),
+            (0, 0, 1)
+        );
         assert!(!capturing.captured(
             RunNumber(1),
             from(Ipv4Addr::from(first + limit + 1), Direction::Received)
         ));
-        assert_eq!((capturing.unanswered(), capturing.left_out()), (1, 1));
+        let counted = capturing.packets_before_console_sent();
+        assert_eq!(
+            (counted.packets(), counted.addresses(), capturing.left_out()),
+            (1, 1, 1)
+        );
         assert!(capturing.captured(
             RunNumber(1),
             from(Ipv4Addr::from(first), Direction::Received)
@@ -1495,7 +1589,12 @@ mod tests {
                 ..
             }))
         ));
-        assert_eq!(bench.handle.read(Capturing::unanswered), 1);
+        assert_eq!(
+            bench
+                .handle
+                .read(|capturing| capturing.packets_before_console_sent().packets()),
+            1
+        );
     }
 
     #[test]

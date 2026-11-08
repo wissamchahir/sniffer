@@ -137,7 +137,7 @@ So country, AS number, continent and Local work on a first run offline.
 - One background task checks at launch and every hour, and fetches only the lists that are due.
 - Nothing is fetched at every launch.
 - A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
-- While a capture runs, Sniffer fetches nothing over 5 MB, so a download never competes with the game.
+- While a capture runs, Sniffer downloads only a list whose size ceiling stays under 5 MB, so a download never competes with the game.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - ip-location-db comes only from its GitHub release, never from jsDelivr, whose copies stopped updating on 2026-06-17.
 - DB-IP City Lite comes from DB-IP itself, and Sniffer keeps last month's file until the new one is published.

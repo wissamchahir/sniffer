@@ -12,7 +12,7 @@ use sniffer_engine::recorder::{self, Command as RecorderCommand, Progress};
 use sniffer_engine::recording::{MARKERS, Note};
 
 use crate::capture::{follow, watching};
-use crate::command::{Command, Failure, Host, engine, options, unable_to_start, unwritable};
+use crate::command::{Command, Failure, Host, options, unable_to_start, unwritable, with_engine};
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -41,67 +41,68 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     let (choice, duration) = watching(&options(rest, &["--adapter", "--for"])?)?;
     let file = (host.create)(path)
         .map_err(|error| Failure::Unable(format!("Sniffer couldn't create {path}: {error}")))?;
-    let sniffer = engine(host)?;
-    let recorder = recorder::start(&sniffer, file).map_err(|error| unable_to_start(&error))?;
-    let notes = recorder.commands();
-    let typed = host
-        .typed
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
-    thread::spawn(move || {
-        typed
-            .into_iter()
-            .flat_map(BufRead::lines)
-            .map_while(Result::ok)
-            .filter_map(|line| Note::new(&line))
-            .map(|note| notes.send(RecorderCommand::Note(note)))
-            .take_while(|is_sent| *is_sent)
-            .for_each(drop);
-    });
-    let followed = follow(&sniffer, choice, duration, output, host, &mut || {
-        let progress = recorder.read(Progress::clone);
-        progress.failure.map_or_else(
-            || {
-                Ok(format!(
-                    "Recording to {path}: {} packets, {} notes.\nType a note and press Enter, marking what you do with one of: {}.\n",
-                    progress.datagrams,
-                    progress.notes,
-                    MARKERS.join(", ")
-                ))
-            },
-            |failure| Err(Failure::Unable(failure)),
-        )
-    });
-    let open = sniffer.capture.read(|capturing| match capturing.state() {
-        CaptureState::Capturing { run, .. } | CaptureState::Paused { run } => {
-            Some(u64::from(run.number))
+    with_engine(host, |sniffer| {
+        let recorder = recorder::start(sniffer, file).map_err(|error| unable_to_start(&error))?;
+        let notes = recorder.commands();
+        let typed = host
+            .typed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        thread::spawn(move || {
+            typed
+                .into_iter()
+                .flat_map(BufRead::lines)
+                .map_while(Result::ok)
+                .filter_map(|line| Note::new(&line))
+                .map(|note| notes.send(RecorderCommand::Note(note)))
+                .take_while(|is_sent| *is_sent)
+                .for_each(drop);
+        });
+        let followed = follow(sniffer, choice, duration, output, host, &mut || {
+            let progress = recorder.read(Progress::clone);
+            progress.failure.map_or_else(
+                || {
+                    Ok(format!(
+                        "Recording to {path}: {} packets, {} notes.\nType a note and press Enter, marking what you do with one of: {}.\n",
+                        progress.datagrams,
+                        progress.notes,
+                        MARKERS.join(", ")
+                    ))
+                },
+                |failure| Err(Failure::Unable(failure)),
+            )
+        });
+        let open = sniffer.capture.read(|capturing| match capturing.state() {
+            CaptureState::Capturing { run, .. } | CaptureState::Paused { run } => {
+                Some(u64::from(run.number))
+            }
+            CaptureState::Stopped | CaptureState::Failed { .. } => None,
+        });
+        sniffer.capture.send(CaptureCommand::Stop);
+        while let Some(run) = open
+            && recorder.read(|progress| {
+                progress.failure.is_none() && progress.closed.is_none_or(|closed| closed < run)
+            })
+            && recorder.is_running()
+            && sniffer.capture.is_running()
+        {
+            let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
         }
-        CaptureState::Stopped | CaptureState::Failed { .. } => None,
-    });
-    sniffer.capture.send(CaptureCommand::Stop);
-    while let Some(run) = open
-        && recorder.read(|progress| {
-            progress.failure.is_none() && progress.closed.is_none_or(|closed| closed < run)
-        })
-        && recorder.is_running()
-        && sniffer.capture.is_running()
-    {
-        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-    }
-    let saved = recorder.view();
-    let _ = recorder.stop();
-    followed?;
-    let progress = saved.read(Progress::clone);
-    if let Some(failure) = progress.failure {
-        return Err(Failure::Unable(failure));
-    }
-    writeln!(
-        output,
-        "\nSaved {} packets and {} notes to {path}.",
-        progress.datagrams, progress.notes
-    )
-    .map_err(|error| unwritable(&error))
+        let saved = recorder.view();
+        let _ = recorder.stop();
+        followed?;
+        let progress = saved.read(Progress::clone);
+        if let Some(failure) = progress.failure {
+            return Err(Failure::Unable(failure));
+        }
+        writeln!(
+            output,
+            "\nSaved {} packets and {} notes to {path}.",
+            progress.datagrams, progress.notes
+        )
+        .map_err(|error| unwritable(&error))
+    })
 }
 
 fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {

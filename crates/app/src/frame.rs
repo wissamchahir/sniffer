@@ -29,10 +29,13 @@ pub(crate) struct Frame {
     pub(crate) offer: Option<CaptureAdapter>,
     pub(crate) state: CaptureState,
     pub(crate) peers: Peers,
-    pub(crate) unanswered: u64,
+    pub(crate) packets_before_console_sent: u64,
+    pub(crate) addresses_before_console_sent: usize,
     pub(crate) left_out: u64,
+    pub(crate) unread_ipv6: u64,
+    pub(crate) unread_teredo: u64,
     pub(crate) sessions: Option<Sessions>,
-    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 5]>>,
+    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 4]>>,
     pub(crate) devices: Vec<Device>,
     pub(crate) makers: Option<Vec<Option<String>>>,
 }
@@ -51,8 +54,11 @@ impl Frame {
             offer: capturing.offer(),
             state: capturing.state().clone(),
             peers: capturing.peers().clone(),
-            unanswered: capturing.unanswered(),
+            packets_before_console_sent: capturing.packets_before_console_sent().packets(),
+            addresses_before_console_sent: capturing.packets_before_console_sent().addresses(),
             left_out: capturing.left_out(),
+            unread_ipv6: capturing.unread_ipv6(),
+            unread_teredo: capturing.unread_teredo(),
             sessions: None,
             joined: None,
             devices: capturing.devices().iter().copied().collect(),
@@ -118,30 +124,7 @@ impl Frame {
             lines.push(NOT_FOLLOWING.to_owned());
         }
         lines.push(state(&self.state));
-        let count = match self.peers.count() {
-            1 => "1 peer".to_owned(),
-            PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
-            count => format!("{count} peers"),
-        };
-        let unanswered = match self.unanswered {
-            0 => None,
-            1 => Some("1 packet from an address your console never answered".to_owned()),
-            packets => Some(format!(
-                "{packets} packets from addresses your console never answered"
-            )),
-        };
-        let left_out = match self.left_out {
-            0 => None,
-            1 => Some("1 packet to a new address left out".to_owned()),
-            packets => Some(format!("{packets} packets to new addresses left out")),
-        };
-        lines.push(
-            iter::once(count)
-                .chain(unanswered)
-                .chain(left_out)
-                .collect::<Vec<_>>()
-                .join(", "),
-        );
+        lines.push(self.summary());
         if let Some(makers) = &self.makers {
             lines.extend(
                 self.devices
@@ -176,8 +159,42 @@ impl Frame {
         format!("{}\n", lines.join("\n"))
     }
 
+    fn summary(&self) -> String {
+        let count = match self.peers.count() {
+            1 => "1 peer".to_owned(),
+            PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
+            count => format!("{count} peers"),
+        };
+        let before_console_sent = before_console_sent(
+            self.packets_before_console_sent,
+            self.addresses_before_console_sent,
+        );
+        let left_out = match self.left_out {
+            0 => None,
+            1 => Some("1 packet to a new address left out".to_owned()),
+            packets => Some(format!("{packets} packets to new addresses left out")),
+        };
+        let unread_ipv6 = match self.unread_ipv6 {
+            0 => None,
+            1 => Some("1 IPv6 packet Sniffer can't read yet".to_owned()),
+            packets => Some(format!("{packets} IPv6 packets Sniffer can't read yet")),
+        };
+        let unread_teredo = match self.unread_teredo {
+            0 => None,
+            1 => Some("1 Teredo packet Sniffer can't read yet".to_owned()),
+            packets => Some(format!("{packets} Teredo packets Sniffer can't read yet")),
+        };
+        iter::once(count)
+            .chain(before_console_sent)
+            .chain(left_out)
+            .chain(unread_ipv6)
+            .chain(unread_teredo)
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     fn header(&self) -> Vec<String> {
-        let joined = ["Type", "Organization", "Label", "Hidden"];
+        let joined = ["Type", "Organization", "Label"];
         let mut header: Vec<String> = vec!["Country".to_owned()];
         if self.joined.is_some() {
             header.push("City".to_owned());
@@ -337,6 +354,24 @@ fn network(network: &Network) -> String {
     }
 }
 
+fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
+    if packets == 0 {
+        return None;
+    }
+    let counted_packets = match packets {
+        1 => "1 packet".to_owned(),
+        packets => format!("{packets} packets"),
+    };
+    let counted_addresses = match addresses {
+        1 => "1 address".to_owned(),
+        addresses => format!("{addresses} addresses"),
+    };
+    let them = if addresses == 1 { "it" } else { "them" };
+    Some(format!(
+        "{counted_packets} from {counted_addresses} before your console sent to {them}"
+    ))
+}
+
 fn traffic(traffic: Traffic) -> String {
     let size = match traffic.bytes {
         0..1_000 => format!("{} B", traffic.bytes),
@@ -428,13 +463,14 @@ mod tests {
                 time: NOW,
             });
         }
-        frame.unanswered = 7;
+        frame.packets_before_console_sent = 7;
+        frame.addresses_before_console_sent = 2;
         frame.left_out = 3;
         let text = frame.render(NOW, |_| Location::default());
         assert_eq!(
             text.lines().find(|line| line.starts_with("20000 peers")),
             Some(
-                "20000 peers, the most Sniffer keeps, 7 packets from addresses your console never answered, 3 packets to new addresses left out"
+                "20000 peers, the most Sniffer keeps, 7 packets from 2 addresses before your console sent to them, 3 packets to new addresses left out"
             )
         );
         frame.left_out = 1;
@@ -442,6 +478,54 @@ mod tests {
             frame
                 .render(NOW, |_| Location::default())
                 .contains(", 1 packet to a new address left out\n")
+        );
+    }
+
+    #[test]
+    fn says_how_many_packets_came_from_how_many_addresses_before_the_console_sent() {
+        let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
+        frame.packets_before_console_sent = 7;
+        frame.addresses_before_console_sent = 2;
+        assert!(
+            frame
+                .render(NOW, |_| Location::default())
+                .contains(", 7 packets from 2 addresses before your console sent to them\n")
+        );
+        frame.packets_before_console_sent = 1;
+        frame.addresses_before_console_sent = 1;
+        assert!(
+            frame
+                .render(NOW, |_| Location::default())
+                .contains(", 1 packet from 1 address before your console sent to it\n")
+        );
+        frame.packets_before_console_sent = 0;
+        frame.addresses_before_console_sent = 0;
+        assert!(
+            !frame
+                .render(NOW, |_| Location::default())
+                .contains("before your console sent")
+        );
+    }
+
+    #[test]
+    fn says_how_many_packets_it_cannot_read_only_when_there_are_some() {
+        let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
+        frame.unread_ipv6 = 1;
+        frame.unread_teredo = 120;
+        let text = frame.render(NOW, |_| Location::default());
+        assert!(
+            text.contains(
+                "\n0 peers, 1 IPv6 packet Sniffer can't read yet, \
+                 120 Teredo packets Sniffer can't read yet\n"
+            ),
+            "{text}"
+        );
+        frame.unread_ipv6 = 120;
+        frame.unread_teredo = 0;
+        let text = frame.render(NOW, |_| Location::default());
+        assert!(
+            text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
+            "{text}"
         );
     }
 
@@ -455,8 +539,11 @@ mod tests {
             offer: None,
             state: CaptureState::Stopped,
             peers: Peers::default(),
-            unanswered: 0,
+            packets_before_console_sent: 0,
+            addresses_before_console_sent: 0,
             left_out: 0,
+            unread_ipv6: 0,
+            unread_teredo: 0,
             sessions: None,
             joined: None,
             devices: Vec::new(),

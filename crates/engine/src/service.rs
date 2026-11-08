@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
@@ -51,6 +51,24 @@ struct Inbox<S: Service> {
     letters: Receiver<Letter<S>>,
     commands: Receiver<S::Command>,
     sender: Sender<Letter<S>>,
+    backlog: Arc<AtomicU64>,
+}
+
+impl<S: Service> Inbox<S> {
+    fn take(&self, letter: Option<Letter<S>>) -> Option<Letter<S>> {
+        if matches!(letter.as_ref(), Some(Letter::Event(_))) {
+            self.backlog.fetch_sub(1, Ordering::Relaxed);
+        }
+        letter
+    }
+
+    fn receive(&self, wait: Duration) -> Option<Letter<S>> {
+        self.take(self.letters.recv_timeout(wait).ok())
+    }
+
+    fn try_receive(&self) -> Option<Letter<S>> {
+        self.take(self.letters.try_recv().ok())
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -140,10 +158,12 @@ fn start_on<S: Service>(
     });
     let (letters, letters_inbox) = mpsc::channel();
     let (commands, commands_inbox) = mpsc::channel();
+    let backlog = Arc::new(AtomicU64::new(0));
     let inbox = Inbox {
         letters: letters_inbox,
         commands: commands_inbox,
         sender: letters,
+        backlog: Arc::clone(&backlog),
     };
     let shared = Arc::new(RwLock::new(Arc::new(initial)));
     let service = build(
@@ -154,6 +174,7 @@ fn start_on<S: Service>(
         Mailbox {
             letters: inbox.sender.clone(),
             lifecycle: Arc::clone(&lifecycle),
+            backlog: Arc::clone(&backlog),
         },
     );
     let posts = Posts {
@@ -171,6 +192,7 @@ fn start_on<S: Service>(
             posts,
             view: View { shared, lifecycle },
             thread: Some(thread),
+            backlog,
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
@@ -189,11 +211,11 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
             due.checked_duration_since(Instant::now())
                 .filter(|wait| !wait.is_zero())
         });
-        let letter = wait.and_then(|wait| inbox.letters.recv_timeout(wait).ok());
+        let letter = wait.and_then(|wait| inbox.receive(wait));
         if letter.is_none() {
             service.wake(Moment::now());
         }
-        if let Some(Letter::Event(event)) = letter.or_else(|| inbox.letters.try_recv().ok()) {
+        if let Some(Letter::Event(event)) = letter.or_else(|| inbox.try_receive()) {
             service.event(event, Moment::now());
         }
     }
@@ -204,6 +226,7 @@ pub struct Handle<S: Service> {
     posts: Posts<S>,
     view: View<S::State>,
     thread: Option<JoinHandle<()>>,
+    backlog: Arc<AtomicU64>,
 }
 
 impl<S: Service> Handle<S> {
@@ -218,6 +241,11 @@ impl<S: Service> Handle<S> {
     #[must_use]
     pub fn is_running(&self) -> bool {
         self.view.is_live()
+    }
+
+    #[must_use]
+    pub fn backlog(&self) -> u64 {
+        self.backlog.load(Ordering::Relaxed)
     }
 
     #[must_use]
@@ -262,6 +290,7 @@ impl<S: Service> Commands<S> {
 pub struct Mailbox<S: Service> {
     letters: Sender<Letter<S>>,
     lifecycle: Arc<Lifecycle>,
+    backlog: Arc<AtomicU64>,
 }
 
 impl<S: Service> Mailbox<S> {
@@ -272,8 +301,17 @@ impl<S: Service> Mailbox<S> {
     ) -> Sink<T> {
         let letters = self.letters.clone();
         let lifecycle = Arc::clone(&self.lifecycle);
+        let backlog = Arc::clone(&self.backlog);
         Sink::new(move |item| {
-            lifecycle.accepts_letters() && letters.send(Letter::Event(wrap(item))).is_ok()
+            if !lifecycle.accepts_letters() {
+                return false;
+            }
+            backlog.fetch_add(1, Ordering::Relaxed);
+            let is_sent = letters.send(Letter::Event(wrap(item))).is_ok();
+            if !is_sent {
+                backlog.fetch_sub(1, Ordering::Relaxed);
+            }
+            is_sent
         })
     }
 }
@@ -401,12 +439,15 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 pub(crate) mod tests {
     use std::cell::Cell;
     use std::iter;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake, start, start_on,
+        Changes, Lifecycle, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake,
+        start, start_on,
     };
 
     const PATIENCE: Duration = Duration::from_secs(1);
@@ -974,6 +1015,69 @@ pub(crate) mod tests {
         drop(cancel);
         assert!(!sink.deliver("after"));
         assert_eq!(receiver.try_iter().collect::<Vec<_>>(), ["before"]);
+    }
+
+    #[test]
+    fn counts_the_letters_waiting_before_a_service_hears_them() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<Gated>| {
+                let _ = sinks.send(mailbox.sink(|number: u32| number));
+                Gated {
+                    started,
+                    gate,
+                    heard,
+                }
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        for number in 1..=3 {
+            assert!(sink.deliver(number));
+        }
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
+        assert_eq!(handle.backlog(), 2);
+        for _ in 1..=4 {
+            assert!(opener.send(()).is_ok());
+        }
+        let heard: Vec<u32> = (0..3)
+            .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+            .collect();
+        assert_eq!(heard, [1, 2, 3]);
+        assert_eq!(handle.backlog(), 0);
+    }
+
+    #[test]
+    fn a_command_does_not_count_as_a_waiting_event() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        assert!(handle.send(Order::Add(2)));
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 2));
+        assert_eq!(handle.backlog(), 0);
+    }
+
+    #[test]
+    fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
+        let (letters, inbox) = mpsc::channel();
+        drop(inbox);
+        let lifecycle = Arc::new(Lifecycle {
+            is_running: AtomicBool::new(true),
+            is_stopping: AtomicBool::new(false),
+        });
+        let backlog = Arc::new(AtomicU64::new(0));
+        let mailbox: Mailbox<Counter> = Mailbox {
+            letters,
+            lifecycle,
+            backlog: Arc::clone(&backlog),
+        };
+        assert!(!mailbox.sink(|word: String| word).deliver("lost".to_owned()));
+        assert_eq!(backlog.load(Ordering::Relaxed), 0);
     }
 
     #[test]

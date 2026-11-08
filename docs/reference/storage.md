@@ -8,8 +8,10 @@ Nothing here ever leaves the PC.
 | Data                                           | File                                    | If lost              |
 | ---------------------------------------------- | --------------------------------------- | -------------------- |
 | Labels, lists, notes, hide rules and settings  | `%APPDATA%\Sniffer\Sniffer.sqlite`      | Your own words, gone |
-| Peer history, one entry per peer per capture   | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
+| Peer history, one entry per join               | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
 | Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
+
+History keeps one entry per join, not one per peer per capture, and two joins of one peer can overlap in time.
 
 Sniffer finds both folders through Windows' known folders, not environment variables.
 It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.

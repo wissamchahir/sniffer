@@ -4,11 +4,11 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::peers::{Peers, Traffic};
+use sniffer_engine::peers::Traffic;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask};
 
-use crate::command::{Command, Failure, Host, engine, options, unwritable};
+use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -59,11 +59,11 @@ fn address(options: &HashMap<&str, &str>) -> Result<Ipv4Addr, Failure> {
 }
 
 fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Result<(), Failure> {
-    let sniffer = engine(host)?;
-    let saved = ask(&sniffer.storage, |reply| StorageCommand::Edit(edit, reply));
-    let _ = sniffer.stop();
-    saved.map_err(|problem| Failure::Unable(problem.to_string()))?;
-    writeln!(output, "{done}").map_err(|error| unwritable(&error))
+    with_engine(host, |sniffer| {
+        ask(&sniffer.storage, |reply| StorageCommand::Edit(edit, reply))
+            .map_err(|problem| Failure::Unable(problem.to_string()))?;
+        writeln!(output, "{done}").map_err(|error| unwritable(&error))
+    })
 }
 
 fn text_of(options: &HashMap<&str, &str>) -> Option<String> {
@@ -141,82 +141,83 @@ fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     save(host, Edit::Choose(choice), output, &done)
 }
 
-fn histories(sniffer: Sniffer, query: Query) -> Result<Vec<PeerHistory>, Failure> {
-    let found = ask(&sniffer.storage, |reply| {
+fn histories(sniffer: &Sniffer, query: Query) -> Result<Vec<PeerHistory>, Failure> {
+    ask(&sniffer.storage, |reply| {
         StorageCommand::History(query, reply)
-    });
-    let _ = sniffer.stop();
-    found.map_err(|problem| Failure::Unable(problem.to_string()))
+    })
+    .map_err(|problem| Failure::Unable(problem.to_string()))
 }
 
 fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--peer"])?;
     let peer = address(&options)?;
-    let sniffer = engine(host)?;
-    let (notes, unavailable) = sniffer.storage.read(|stored| {
-        (
-            stored.notebook.peer(peer).cloned().unwrap_or_default(),
-            stored.unavailable.clone(),
-        )
-    });
-    if let Some(problem) = unavailable {
-        let _ = sniffer.stop();
-        return Err(Failure::Unable(problem.to_string()));
-    }
-    let mut lines = vec![peer.to_string()];
-    lines.push(format!(
-        "Label: {}",
-        notes
-            .label
-            .map_or_else(|| "none".to_owned(), |label| shown(&label.text))
-    ));
-    lines.push(format!(
-        "Note: {}",
-        notes
-            .note
-            .map_or_else(|| "none".to_owned(), |note| shown(&note.text))
-    ));
-    let lists: Vec<String> = notes.lists.iter().map(|list| shown(list)).collect();
-    lines.push(format!(
-        "Lists: {}",
-        if lists.is_empty() {
-            "none".to_owned()
-        } else {
-            lists.join(", ")
+    let text = with_engine(host, |sniffer| {
+        let (notes, unavailable) = sniffer.storage.read(|stored| {
+            (
+                stored.notebook.peer(peer).cloned().unwrap_or_default(),
+                stored.unavailable.clone(),
+            )
+        });
+        if let Some(problem) = unavailable {
+            return Err(Failure::Unable(problem.to_string()));
         }
-    ));
-    match histories(sniffer, Query::Peer(peer))?.pop() {
-        None => lines.push("Never seen.".to_owned()),
-        Some(found) => {
-            lines.push(summary(&found));
-            lines.extend(found.joins.iter().map(|join| {
-                format!(
-                    "  Sniff {}, from {} to {}, sent {}, received {}",
-                    join.sniff,
-                    utc(join.first),
-                    utc(join.last),
-                    counts(join.sent),
-                    counts(join.received)
-                )
-            }));
+        let mut lines = vec![peer.to_string()];
+        lines.push(format!(
+            "Label: {}",
+            notes
+                .label
+                .map_or_else(|| "none".to_owned(), |label| shown(&label.text))
+        ));
+        lines.push(format!(
+            "Note: {}",
+            notes
+                .note
+                .map_or_else(|| "none".to_owned(), |note| shown(&note.text))
+        ));
+        let lists: Vec<String> = notes.lists.iter().map(|list| shown(list)).collect();
+        lines.push(format!(
+            "Lists: {}",
+            if lists.is_empty() {
+                "none".to_owned()
+            } else {
+                lists.join(", ")
+            }
+        ));
+        match histories(sniffer, Query::Peer(peer))?.pop() {
+            None => lines.push("Never seen.".to_owned()),
+            Some(found) => {
+                lines.push(summary(&found));
+                lines.extend(found.joins.iter().map(|join| {
+                    format!(
+                        "  Sniff {}, from {} to {}, sent {}, received {}",
+                        join.sniff,
+                        utc(join.first),
+                        utc(join.last),
+                        counts(join.sent),
+                        counts(join.received)
+                    )
+                }));
+            }
         }
-    }
-    writeln!(output, "{}", lines.join("\n")).map_err(|error| unwritable(&error))
+        Ok(lines.join("\n"))
+    })?;
+    writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
 fn history(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
-    let sniffer = engine(host)?;
-    let found = histories(sniffer, Query::Everyone)?;
-    let text = if found.is_empty() {
-        "Your history is empty.".to_owned()
-    } else {
-        found
-            .iter()
-            .map(|found| format!("{} {}", found.address, summary(found)))
-            .collect::<Vec<_>>()
-            .join("\n")
-    };
+    let text = with_engine(host, |sniffer| {
+        let found = histories(sniffer, Query::Everyone)?;
+        Ok(if found.is_empty() {
+            "Your history is empty.".to_owned()
+        } else {
+            found
+                .iter()
+                .map(|found| format!("{} {}", found.address, summary(found)))
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+    })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
@@ -239,7 +240,7 @@ fn counts(traffic: Traffic) -> String {
     format!("{} packets, {} bytes", traffic.packets, traffic.bytes)
 }
 
-pub(crate) fn lines(peers: &Peers, stored: &Stored) -> String {
+pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
     let problem = stored
         .unavailable
         .iter()
@@ -247,15 +248,11 @@ pub(crate) fn lines(peers: &Peers, stored: &Stored) -> String {
         .map(|problem| format!("Storage: {problem}\n"))
         .next()
         .unwrap_or_default();
-    let labels: String = peers
+    let labels: String = addresses
         .iter()
-        .filter_map(|peer| {
-            let label = stored.notebook.peer(peer.address)?.label.as_ref()?;
-            Some(format!(
-                "Label: {} is {}\n",
-                peer.address,
-                shown(&label.text)
-            ))
+        .filter_map(|address| {
+            let label = stored.notebook.peer(*address)?.label.as_ref()?;
+            Some(format!("Label: {address} is {}\n", shown(&label.text)))
         })
         .collect();
     problem + &labels
@@ -304,11 +301,14 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::folders::Folders;
+    use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::storage::{Problem, Reply};
 
     use super::utc;
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
+    use crate::command::{Failure, Host, with_engine};
 
     struct Scratch(PathBuf);
 
@@ -538,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn watch_shows_each_peers_label_and_the_kept_rule_that_hides_it() {
+    fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         let scratch = Scratch::new("joined");
         let google = "74.125.250.129";
         assert_eq!(
@@ -549,6 +549,12 @@ mod tests {
         );
         let hiding = scratch.run(&["types", "--for", "1", "--hide-address", "198.51.100.7"]);
         assert_eq!(hiding.code, 0, "{}", hiding.errors);
+        assert_eq!(
+            scratch
+                .run(&["label", "--peer", "198.51.100.7", "--text", "Hidden"])
+                .code,
+            0
+        );
         let event = |remote: &str| {
             CaptureEvent::Datagram(Datagram {
                 ports: sniffer_engine::datagram::Ports {
@@ -568,13 +574,25 @@ mod tests {
             vec![event(google), event("198.51.100.7")],
         );
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
         for line in [
-            "  Type                   Organization  Label   Hidden                        Session\n",
-            "  Unknown (provisional)  Unknown       Google  No                            Unmeasured\n",
-            "  Local, IANA            Unknown               Rule 1, address 198.51.100.7  Unmeasured\n",
+            "  Type                   Organization  Label   Session\n",
+            "  Unknown (provisional)  Unknown       Google  Unmeasured\n",
+            "1 hidden\n",
+            "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
         ] {
             assert!(watched.output.contains(line), "{}", watched.output);
         }
+        assert!(
+            !watched.output.contains("Label: 198.51.100.7"),
+            "{}",
+            watched.output
+        );
+        assert!(
+            !watched.output.contains("198.51.100.7     Unknown"),
+            "{}",
+            watched.output
+        );
     }
 
     #[test]
@@ -621,6 +639,49 @@ mod tests {
         ] {
             assert_eq!(scratch.run(wrong).code, 2);
         }
+    }
+
+    #[test]
+    fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
+        let scratch = Scratch::new("failing");
+        let folder = scratch.0.clone();
+        let parts = || Parts {
+            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+            folders: Ok(Folders::under(
+                &folder.join("Roaming"),
+                &folder.join("Local"),
+            )),
+        };
+        let host = Host {
+            parts: &parts,
+            clock: &crate::command::tests::now,
+            typed: &std::sync::Mutex::new(None),
+            create: &crate::recording::create,
+        };
+        let (started, is_started) = std::sync::mpsc::channel();
+        let view = std::cell::RefCell::new(None);
+        let outcome = with_engine(&host, |sniffer| {
+            *view.borrow_mut() = Some(sniffer.storage.view());
+            let busy = Reply::to(Sink::new(
+                move |_: Result<Vec<super::PeerHistory>, Problem>| {
+                    let _ = started.send(());
+                    std::thread::sleep(Duration::from_secs(1));
+                    true
+                },
+            ));
+            sniffer
+                .storage
+                .send(super::StorageCommand::History(super::Query::Everyone, busy));
+            is_started
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the storage thread takes the query");
+            Err::<(), Failure>(Failure::Unable("the work failed.".to_owned()))
+        });
+        let view = view.into_inner().expect("the engine opened");
+        assert!(!view.is_live());
+        assert_eq!(outcome, Err(Failure::Unable("the work failed.".to_owned())));
     }
 
     #[test]
@@ -680,7 +741,7 @@ mod tests {
     #[test]
     fn watch_ends_saying_why_when_its_output_closes() {
         let parts = || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
-        let host = crate::command::Host {
+        let host = Host {
             parts: &parts,
             clock: &crate::command::tests::now,
             typed: &std::sync::Mutex::new(None),

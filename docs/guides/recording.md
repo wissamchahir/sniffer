@@ -7,14 +7,14 @@ How Sniffer saves a console session to a file, so its peer rules can be measured
 `sniffer record FILE` captures exactly as `sniffer watch` does, with the same adapter and filter, and only listens.
 It saves every packet the capture keeps, one line each, and never a byte of its payload.
 
-| Saved                    | Holds                                                                                                 |
-| ------------------------ | ----------------------------------------------------------------------------------------------------- |
-| A packet                 | Its time, sent or received, your device's address and port, the peer's address and port, and its size |
-| A run started or resumed | Its number, how Sniffer found the adapter, the network, and the adapter's ID                          |
-| A run paused or closed   | Its number                                                                                            |
-| Kernel statistics        | The packets the kernel received and dropped, whenever they change                                     |
-| A note                   | A line you typed while recording, with the time you pressed Enter                                     |
-| The end                  | That the recording stopped cleanly                                                                    |
+| Saved                    | Holds                                                                                                                |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| A packet                 | Its time, sent or received, your device's address and port, the peer's address and port, and its size                |
+| A run started or resumed | Its number, how Sniffer found the adapter, the network, and the adapter's ID                                         |
+| A run paused or closed   | Its number                                                                                                           |
+| Kernel statistics        | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, whenever they change |
+| A note                   | A line you typed while recording, with the time you pressed Enter                                                    |
+| The end                  | That the recording stopped cleanly                                                                                   |
 
 Six notes mark what you are doing at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`.
 Sniffer never overwrites a file, and a recording holds your peers' public addresses, so keep it on the PC.
