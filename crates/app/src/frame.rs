@@ -3,7 +3,7 @@ use std::iter;
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
-use sniffer_engine::adapter::{Adapter, CaptureAdapter, Choice, Origin};
+use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
 use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
 use sniffer_engine::devices::Device;
 use sniffer_engine::location::{Location, Network};
@@ -23,8 +23,6 @@ const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
 
 pub(crate) struct Frame {
     pub(crate) npcap: Option<Result<Npcap, NpcapProblem>>,
-    pub(crate) choice: Choice,
-    pub(crate) is_choice_listed: bool,
     pub(crate) source: Source,
     pub(crate) is_following_adapters: bool,
     pub(crate) offer: Option<CaptureAdapter>,
@@ -45,11 +43,6 @@ impl Frame {
     pub(crate) fn of(capturing: &Capturing) -> Self {
         Self {
             npcap: capturing.npcap(),
-            choice: capturing.choice().clone(),
-            is_choice_listed: capturing
-                .adapters()
-                .iter()
-                .any(|adapter| Choice::Named(adapter.id()) == *capturing.choice()),
             source: capturing.source(),
             is_following_adapters: capturing.is_following_adapters(),
             offer: capturing.offer(),
@@ -65,14 +58,6 @@ impl Frame {
             devices: capturing.devices().iter().copied().collect(),
             makers: None,
         }
-    }
-
-    pub(crate) fn is_settled(&self) -> bool {
-        is_settled(self.npcap, &self.source)
-    }
-
-    pub(crate) fn can_capture(&self) -> bool {
-        can_capture(self.npcap, &self.source)
     }
 
     pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
@@ -216,14 +201,16 @@ impl Frame {
                 _,
             ) => Ok(&run.adapter),
             (CaptureState::Stopped, Source::Found(adapter)) => Ok(adapter),
-            (CaptureState::Stopped, Source::Absent) => Err(match &self.choice {
-                Choice::Automatic => NO_ADAPTER.to_owned(),
-                Choice::Named(id) if self.is_choice_listed => {
+            (CaptureState::Stopped, Source::Absent(absence)) => Err(match absence {
+                Absence::NoAdapter => NO_ADAPTER.to_owned(),
+                Absence::NoAddress(id) => {
                     format!("The adapter {id} has no IPv4 address, so Sniffer can't capture on it.")
                 }
-                Choice::Named(id) => format!(
-                    "No adapter has the ID {id}. Run sniffer adapters to see every adapter."
-                ),
+                Absence::UnknownAdapter(id) => {
+                    format!(
+                        "No adapter has the ID {id}. Run sniffer adapters to see every adapter."
+                    )
+                }
             }),
             (CaptureState::Stopped, Source::Unlisted(reason)) => Err(format!(
                 "Sniffer couldn't list the network adapters: {reason}"
@@ -233,14 +220,6 @@ impl Frame {
             }
         }
     }
-}
-
-pub(crate) fn is_settled(npcap: Option<Result<Npcap, NpcapProblem>>, source: &Source) -> bool {
-    npcap.is_some_and(|npcap| npcap.is_err() || *source != Source::Unchecked)
-}
-
-pub(crate) fn can_capture(npcap: Option<Result<Npcap, NpcapProblem>>, source: &Source) -> bool {
-    matches!(npcap, Some(Ok(_))) && matches!(source, Source::Found(_))
 }
 
 fn trouble(problem: NpcapProblem) -> String {
@@ -407,7 +386,7 @@ fn since(last_packet: SystemTime, now: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use sniffer_engine::adapter::{CaptureAdapter, Choice, Origin};
+    use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capturing::{CaptureState, PEER_LIMIT, Source};
     use sniffer_engine::datagram::{Datagram, Direction};
@@ -516,8 +495,6 @@ mod tests {
     fn stopped(npcap: Option<Result<Npcap, NpcapProblem>>, source: Source) -> Frame {
         Frame {
             npcap,
-            choice: Choice::Automatic,
-            is_choice_listed: false,
             source,
             is_following_adapters: true,
             offer: None,
@@ -565,7 +542,7 @@ mod tests {
 
     #[test]
     fn says_each_capture_start_asks_for_administrator_approval() {
-        let frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Absent);
+        let frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter));
         assert!(
             frame
                 .render(NOW, |_| Location::default())

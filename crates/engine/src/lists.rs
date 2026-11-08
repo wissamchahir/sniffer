@@ -1413,7 +1413,7 @@ pub(crate) mod tests {
                         && problem.contains("retrying when the network comes back")
                 })
         }));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1445,7 +1445,7 @@ pub(crate) mod tests {
             }),
             "{names:?}"
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 

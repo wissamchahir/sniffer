@@ -1096,7 +1096,7 @@ mod tests {
             watching.read(|stored| stored.history.clone()),
             Some(Problem::Failed(_))
         ));
-        assert!(watching.stop());
+        assert!(watching.stop().is_ok());
     }
 
     #[test]

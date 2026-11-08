@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::thread;
@@ -6,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
+use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand};
 use sniffer_engine::lists::hiding::RuleBook;
 use sniffer_engine::location;
 use sniffer_engine::sniffer::Sniffer;
@@ -48,10 +47,6 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn choice(options: &HashMap<&str, &str>, sniffer: &Sniffer) -> Choice {
-    chosen(options).unwrap_or_else(|| stored(sniffer))
-}
-
 fn stored(sniffer: &Sniffer) -> Choice {
     sniffer
         .storage
@@ -61,7 +56,7 @@ fn stored(sniffer: &Sniffer) -> Choice {
 fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    is_done: impl Fn(&Frame) -> bool,
+    is_done: impl Fn(&Capturing) -> bool,
 ) -> Result<Frame, Failure> {
     settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, is_done)
 }
@@ -70,7 +65,7 @@ fn settle_within(
     sniffer: &Sniffer,
     is_interrupted: &dyn Fn() -> bool,
     patience: Duration,
-    is_done: impl Fn(&Frame) -> bool,
+    is_done: impl Fn(&Capturing) -> bool,
 ) -> Result<Frame, Failure> {
     let Some(deadline) = Instant::now().checked_add(patience) else {
         return Err(Failure::Unable(unsettled(patience)));
@@ -81,8 +76,10 @@ fn settle_within(
         Some(deadline),
         is_interrupted,
         |capturing| {
-            let frame = Frame::of(capturing);
-            (frame.is_settled() && is_done(&frame)).then_some(frame)
+            if !capturing.is_settled() || !is_done(capturing) {
+                return None;
+            }
+            Some(Frame::of(capturing))
         },
     ) {
         waiting::Waited::Late => Err(Failure::Unable(unsettled(patience))),
@@ -93,13 +90,23 @@ fn settle_within(
 pub(crate) fn await_started(
     sniffer: &Sniffer,
     is_interrupted: &dyn Fn() -> bool,
-    choice: &Choice,
+    choice: Option<&Choice>,
 ) -> Result<Frame, Failure> {
-    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+    if let Some(choice) = choice {
+        sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+    }
     sniffer.capture.send(CaptureCommand::Start);
-    settle_within(sniffer, is_interrupted, STARTUP_PATIENCE, |frame| {
-        frame.choice == *choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
+    settle_within(sniffer, is_interrupted, STARTUP_PATIENCE, |capturing| {
+        choice.is_none_or(|choice| capturing.choice() == choice)
+            && (capturing.state() != &CaptureState::Stopped || !capturing.can_start())
     })
+}
+
+pub(crate) fn stopped(sniffer: &Sniffer) -> Result<(), Failure> {
+    match sniffer.died() {
+        Some(stopped) => Err(Failure::Unable(stopped.to_string())),
+        None => Ok(()),
+    }
 }
 
 fn unsettled(patience: Duration) -> String {
@@ -119,7 +126,7 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
                 frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
             )
         });
-        let is_listed = matches!(frame.source, Source::Found(_) | Source::Absent);
+        let is_listed = frame.source.is_listed();
         let text = if is_listed {
             listing
         } else {
@@ -137,12 +144,15 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
 fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter"])?;
     with_engine(host, |sniffer| {
-        let choice = choice(&options, sniffer);
-        sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
-        let frame = settle(sniffer, host, |frame| frame.choice == choice)?;
+        let asked = chosen(&options);
+        if let Some(choice) = &asked {
+            sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+        }
+        let choice = asked.unwrap_or_else(|| stored(sniffer));
+        let frame = settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
         write!(output, "{}", frame.render((host.clock)(), location::locate))
             .map_err(|error| unwritable(&error))?;
-        if frame.can_capture() {
+        if sniffer.capture.read(Capturing::can_start) {
             Ok(())
         } else {
             Err(Failure::Reported)
@@ -159,22 +169,26 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         .map(|report| session::measured(report))
         .transpose()?;
     with_session(host, session, |sniffer| {
-        follow(sniffer, choice, duration, output, host, &mut || {
-            Ok(String::new())
-        })
+        follow(
+            sniffer,
+            choice.as_ref(),
+            duration,
+            output,
+            host,
+            &mut || Ok(String::new()),
+        )
     })
 }
 
 pub(crate) fn follow(
     sniffer: &Sniffer,
-    choice: Option<Choice>,
+    choice: Option<&Choice>,
     duration: Option<Duration>,
     output: &mut dyn Write,
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, Failure>,
 ) -> Result<(), Failure> {
-    let choice = choice.unwrap_or_else(|| stored(sniffer));
-    await_started(sniffer, host.is_interrupted, &choice)?;
+    await_started(sniffer, host.is_interrupted, choice)?;
     let book = RuleBook::open(Box::new(
         StoredRules::open(&sniffer.storage)
             .map_err(|problem| Failure::Unable(problem.to_string()))?,
@@ -212,9 +226,7 @@ pub(crate) fn follow(
             }
             shown = Some(text);
         }
-        if let Some(stopped) = sniffer.died() {
-            break Err(Failure::Unable(stopped.to_string()));
-        }
+        stopped(sniffer)?;
         if matches!(
             frame.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
@@ -244,9 +256,9 @@ pub(crate) fn follow(
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
-    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::mpsc::Sender;
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::{Arc, Mutex};
     use std::thread;
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
@@ -264,9 +276,9 @@ pub(crate) mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{STARTUP_PATIENCE, STOPPED, await_started, settle_within};
-    use crate::command::Failure;
+    use super::{STARTUP_PATIENCE, await_started, follow, settle_within, stopped};
     use crate::command::tests::{Outcome, now, run_with, run_without_engine};
+    use crate::command::{Failure, Host};
 
     pub(crate) const STANDARD: Npcap = Npcap {
         version: NpcapVersion::MINIMUM,
@@ -324,9 +336,10 @@ pub(crate) mod tests {
         pub(crate) is_watching: bool,
         pub(crate) opening: Opening,
         pub(crate) watch: Mutex<Option<Sink<()>>>,
-        pub(crate) gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
+        pub(crate) gate: Option<Mutex<Receiver<()>>>,
+        pub(crate) opening_gate: Option<Arc<Mutex<Receiver<()>>>>,
         pub(crate) opening_reporter: Option<Mutex<Sender<()>>>,
-        pub(crate) touched: std::sync::Arc<AtomicBool>,
+        pub(crate) touched: Arc<AtomicBool>,
         pub(crate) folder: Folder,
     }
 
@@ -356,8 +369,9 @@ pub(crate) mod tests {
                 opening,
                 watch: Mutex::new(None),
                 gate: None,
+                opening_gate: None,
                 opening_reporter: None,
-                touched: std::sync::Arc::new(AtomicBool::new(false)),
+                touched: Arc::new(AtomicBool::new(false)),
                 folder: Folder::unique(),
             }
         }
@@ -368,7 +382,7 @@ pub(crate) mod tests {
                 capture: Box::new(self),
                 folders,
                 lookups: Box::new(Unplugged),
-                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Unplugged),
             }
         }
     }
@@ -404,6 +418,9 @@ pub(crate) mod tests {
         ) -> Result<(), String> {
             if let Some(reporter) = &self.opening_reporter {
                 let _ = reporter.lock().expect("the opening reporter").send(());
+            }
+            if let Some(gate) = &self.opening_gate {
+                let _ = gate.lock().expect("the opening gate").recv();
             }
             match &self.opening {
                 Opening::Delivers(delivered) => {
@@ -828,6 +845,46 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn follows_the_choice_the_engine_already_has() {
+        let sniffer = Sniffer::assemble(
+            Pc::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        assert!(
+            sniffer
+                .capture
+                .send(CaptureCommand::Choose(Choice::Named(AdapterId::of(
+                    WI_FI_ID
+                ))))
+        );
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Vec::new();
+        let outcome = follow(
+            &sniffer,
+            None,
+            Some(Duration::ZERO),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+        );
+        assert_eq!(outcome, Ok(()));
+        let output = String::from_utf8(output).expect("the output is text");
+        assert!(
+            output.contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice"),
+            "{output}"
+        );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
     fn captures_on_the_adapter_named_by_its_windows_id_in_any_case() {
         let outcome = watch(
             &["--adapter", &WI_FI_ID.to_lowercase(), "--for", "0"],
@@ -1011,6 +1068,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reports_the_service_that_died_with_its_cause() {
+        let (release, gate) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc {
+                npcap: None,
+                gate: Some(Mutex::new(gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        drop(release);
+        let waited = crate::waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            Some(Instant::now() + STARTUP_PATIENCE),
+            &is_never_interrupted,
+            |_| None::<()>,
+        );
+        assert!(
+            matches!(waited, crate::waiting::Waited::Stopped(Some(_))),
+            "{waited:?}"
+        );
+        assert_eq!(
+            stopped(&sniffer).err(),
+            Some(Failure::Unable(
+                "Sniffer's capturing service stopped: this PC's Npcap check fails".to_owned()
+            ))
+        );
+    }
+
+    #[test]
     fn stops_waiting_when_the_capture_service_never_settles() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
@@ -1071,10 +1161,9 @@ pub(crate) mod tests {
             thread::sleep(Duration::from_millis(100));
             release.send(()).expect("the second Npcap check continues");
         });
-        let frame = await_started(&sniffer, &is_never_interrupted, &Choice::Automatic)
+        let frame = await_started(&sniffer, &is_never_interrupted, Some(&Choice::Automatic))
             .expect("the capture starts");
         assert!(releaser.join().is_ok());
-        assert_eq!(frame.choice, Choice::Automatic);
         assert!(matches!(frame.state, CaptureState::Capturing { .. }));
         assert!(sniffer.stop().is_ok());
     }

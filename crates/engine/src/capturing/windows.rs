@@ -59,7 +59,7 @@ mod tests {
 
     use crate::adapter::{self, choose};
     use crate::capture::STATISTICS_INTERVAL;
-    use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command, Source};
+    use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
 
@@ -74,7 +74,7 @@ mod tests {
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
         assert!(settle(&sniffer, PATIENCE, |capturing| {
-            capturing.source() != Source::Unchecked
+            capturing.is_settled()
         }));
         sniffer
     }

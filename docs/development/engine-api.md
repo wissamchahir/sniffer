@@ -81,19 +81,22 @@ sniffer.capture.read(|capturing| {
     let automatic = capturing.automatic();      // Option<CaptureAdapter>, Automatic's pick
     let choice = capturing.choice();            // &Choice, Automatic or Named(AdapterId)
     let source = capturing.source();            // Source: what the capture would use now, and why
+    let can_start = capturing.can_start();      // whether Command::Start would start a run now
+    let is_settled = capturing.is_settled();    // whether Npcap and the adapters are known
     let is_following = capturing.is_following_adapters();
     let peers = capturing.peers();              // &Peers, everyone seen in this session
 });
 ```
 
-| Type                      | Values                                                                                                                                                                                                                                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                           |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                             |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                                                   |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                                  |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                                 |
-| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
+| Type                      | Values                                                                                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                             |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                               |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                     |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                    |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
+| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
+| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                    |
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
 A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.
@@ -117,15 +120,15 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                             | What it does                                                                                                                   |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
-| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
-| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink      |
-| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
-| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
-| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
-| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live         |
+| Command                             | What it does                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless `can_start()` is true            |
+| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                |
+| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink |
+| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                            |
+| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                         |
+| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                   |
+| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live    |
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};
@@ -291,6 +294,7 @@ let left_out = sniffer.capture.read(Capturing::left_out);
 The recorder creates the file exclusively, writes the first line and flushes it before it takes any packet, and removes the file when the recorder cannot start, so a failed start leaves no name taken and a kill after the start leaves a readable file.
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
+It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
 A read error ends the notes and publishes `Sniffer couldn't read a note: REASON`.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.

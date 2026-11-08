@@ -772,19 +772,20 @@ mod tests {
     #[test]
     fn shows_a_storage_problem_the_engine_set_aside() {
         let mut stored = Stored::default();
-        assert_eq!(super::lines(&[], &stored), "");
+        assert_eq!(lines(&[], &stored), "");
         stored.warnings.push(Problem::Corrupt {
             file: "Sniffer.sqlite".to_owned(),
             kept_as: "Sniffer.sqlite.corrupt".to_owned(),
         });
         assert_eq!(
-            super::lines(&[], &stored),
+            lines(&[], &stored),
             "Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
         );
         stored.unavailable = Some(Problem::Held);
         assert_eq!(
-            super::lines(&[], &stored),
-            "Storage: Another Sniffer is using your storage. Close it and try again.\n"
+            lines(&[], &stored),
+            "Storage: Another Sniffer is using your storage. Close it and try again.\n\
+             Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
         );
     }
 

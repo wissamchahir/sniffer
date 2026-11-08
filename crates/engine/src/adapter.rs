@@ -241,13 +241,22 @@ pub fn choose(adapters: &[Adapter], internet_address: Option<IpAddr>) -> Option<
     console(adapters).or_else(|| this_pc(adapters, internet_address?))
 }
 
-#[must_use]
-pub fn chosen(adapters: &[Adapter], id: &AdapterId) -> Option<CaptureAdapter> {
-    let adapter = adapters.iter().find(|adapter| adapter.id() == *id)?;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Absence {
+    NoAdapter,
+    UnknownAdapter(AdapterId),
+    NoAddress(AdapterId),
+}
+
+pub fn chosen(adapters: &[Adapter], id: &AdapterId) -> Result<CaptureAdapter, Absence> {
+    let Some(adapter) = adapters.iter().find(|adapter| adapter.id() == *id) else {
+        return Err(Absence::UnknownAdapter(id.clone()));
+    };
     let interface = adapter
         .usable_address()
-        .or_else(|| adapter.addresses.first().copied())?;
-    Some(adapter.capture(interface, Origin::Chosen))
+        .or_else(|| adapter.addresses.first().copied())
+        .ok_or_else(|| Absence::NoAddress(id.clone()))?;
+    Ok(adapter.capture(interface, Origin::Chosen))
 }
 
 #[must_use]
@@ -262,7 +271,7 @@ pub fn find(
             .filter_map(console_adapter)
             .find(|found| found.origin == adapter.origin),
         Origin::ThisPc => this_pc(adapters, internet_address?),
-        Origin::Chosen => chosen(adapters, &adapter.id()),
+        Origin::Chosen => chosen(adapters, &adapter.id()).ok(),
     }
 }
 
@@ -302,8 +311,8 @@ mod tests {
     #[cfg(windows)]
     use super::list;
     use super::{
-        Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, ReportedAddress,
-        Sharing, choose, chosen, find,
+        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin,
+        ReportedAddress, Sharing, choose, chosen, find,
     };
     use crate::block::AddressBlock;
 
@@ -588,7 +597,10 @@ mod tests {
             AddressBlock::try_from("169.254.105.0/24").expect("a block")
         );
         assert_eq!(named.id(), idle_hotspot);
-        assert_eq!(chosen(&adapters, &AdapterId::of("{NOT-THERE}")), None);
+        assert_eq!(
+            chosen(&adapters, &AdapterId::of("{NOT-THERE}")),
+            Err(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}")))
+        );
         assert_eq!(
             find(&adapters, &named, None).map(|found| found.name),
             Some(named.name)
@@ -597,7 +609,10 @@ mod tests {
         for adapter in &mut without_address {
             adapter.addresses.clear();
         }
-        assert_eq!(chosen(&without_address, &idle_hotspot), None);
+        assert_eq!(
+            chosen(&without_address, &idle_hotspot),
+            Err(Absence::NoAddress(idle_hotspot))
+        );
     }
 
     #[test]

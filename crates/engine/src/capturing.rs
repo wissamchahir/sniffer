@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
-use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
+use crate::adapter::{
+    Absence, Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
+};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::Devices;
@@ -84,8 +86,15 @@ pub enum CaptureState {
 pub enum Source {
     Unchecked,
     Found(CaptureAdapter),
-    Absent,
+    Absent(Absence),
     Unlisted(String),
+}
+
+impl Source {
+    #[must_use]
+    pub fn is_listed(&self) -> bool {
+        matches!(self, Self::Found(_) | Self::Absent(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -292,15 +301,36 @@ impl Capturing {
         match &self.environment {
             Environment::Listed { listing, .. } => match &self.choice {
                 Choice::Automatic => choose(&listing.adapters, listing.internet_address)
-                    .map_or(Source::Absent, Source::Found),
-                Choice::Named(id) => {
-                    chosen(&listing.adapters, id).map_or(Source::Absent, Source::Found)
-                }
+                    .map_or(Source::Absent(Absence::NoAdapter), Source::Found),
+                Choice::Named(id) => match chosen(&listing.adapters, id) {
+                    Ok(adapter) => Source::Found(adapter),
+                    Err(absence) => Source::Absent(absence),
+                },
             },
             Environment::Unlisted { reason, .. } => Source::Unlisted(reason.clone()),
             Environment::Unchecked | Environment::Broken(_) | Environment::Detected(_) => {
                 Source::Unchecked
             }
+        }
+    }
+
+    #[must_use]
+    pub fn can_start(&self) -> bool {
+        self.startable().is_some()
+    }
+
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        !matches!(
+            &self.environment,
+            Environment::Unchecked | Environment::Detected(_)
+        )
+    }
+
+    fn startable(&self) -> Option<CaptureAdapter> {
+        match self.source() {
+            Source::Found(adapter) => Some(adapter),
+            Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
         }
     }
 
@@ -357,7 +387,7 @@ impl Capturing {
     }
 
     fn start(&mut self) -> Vec<Transition> {
-        let Source::Found(adapter) = self.source() else {
+        let Some(adapter) = self.startable() else {
             return Vec::new();
         };
         let mut transitions = self.close();
@@ -560,9 +590,19 @@ pub struct CaptureService {
     system: Box<dyn CaptureSystem>,
     mailbox: Mailbox<Self>,
     watch: Option<Box<dyn Send>>,
-    open_run: Option<(RunNumber, Cancel)>,
+    open_run: Option<OpenRun>,
     subscribers: Vec<Sink<Feed>>,
     history: Option<Sink<Feed>>,
+}
+
+struct OpenRun {
+    number: RunNumber,
+    _cancel: Cancel,
+}
+
+enum Opening {
+    Opened,
+    Refused(Vec<Transition>),
 }
 
 impl CaptureService {
@@ -616,13 +656,15 @@ impl CaptureService {
 
     fn apply(&mut self, change: impl FnOnce(&mut Capturing) -> Vec<Transition>) {
         let mut transitions = self.capturing.update(change);
-        while let Some(mut more) = self.settle_once() {
-            transitions.append(&mut more);
+        while let Some(opening) = self.settle_once() {
+            if let Opening::Refused(mut more) = opening {
+                transitions.append(&mut more);
+            }
         }
         let live = self
             .capturing
             .read(|capturing| capturing.live_run().map(|run| run.number));
-        if self.open_run.as_ref().map(|(number, _)| *number) != live {
+        if self.open_run.as_ref().map(|open| open.number) != live {
             self.open_run = None;
         }
         for transition in &transitions {
@@ -630,8 +672,8 @@ impl CaptureService {
         }
     }
 
-    fn settle_once(&mut self) -> Option<Vec<Transition>> {
-        let open = self.open_run.as_ref().map(|(number, _)| *number);
+    fn settle_once(&mut self) -> Option<Opening> {
+        let open = self.open_run.as_ref().map(|open| open.number);
         let unopened = self.capturing.read(|capturing| {
             capturing
                 .live_run()
@@ -641,24 +683,27 @@ impl CaptureService {
         unopened.map(|run| self.open(&run))
     }
 
-    fn open(&mut self, run: &Run) -> Vec<Transition> {
+    fn open(&mut self, run: &Run) -> Opening {
         let number = run.number;
         let (events, cancel) = self
             .mailbox
             .sink(move |event| Event::Captured { run: number, event })
             .cancellable();
-        self.open_run = Some((number, cancel));
+        self.open_run = Some(OpenRun {
+            number,
+            _cancel: cancel,
+        });
         let Some(reason) = self.system.open(&run.adapter, events).err() else {
-            return Vec::new();
+            return Opening::Opened;
         };
         let listing = self.listing();
-        self.capturing.update(|capturing| {
+        Opening::Refused(self.capturing.update(|capturing| {
             capturing.end(
                 number,
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
                 listing,
             )
-        })
+        }))
     }
 
     fn feed(&mut self, item: &Feed) {
@@ -770,7 +815,7 @@ mod tests {
         Feed, Listing, PEER_LIMIT, Run, RunNumber, Source, Transition,
     };
     use crate::adapter::{
-        Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
+        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
     };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
@@ -783,6 +828,7 @@ mod tests {
     const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
     const OTHER_HOTSPOT: &str = "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}";
     const PLAYER: [u8; 4] = [74, 125, 250, 129];
+    const BLUETOOTH: &str = "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}";
     const PATIENCE: Duration = Duration::from_secs(1);
 
     fn npcap() -> Npcap {
@@ -882,18 +928,75 @@ mod tests {
     }
 
     #[test]
-    fn starts_nothing_without_npcap_or_an_adapter() {
+    fn answers_whether_it_can_start_and_why_not() {
         let mut missing = ready(pc(HOME, SHARED, IDLE));
         missing.environment = Environment::Broken(NpcapProblem::Missing);
-        missing.start();
-        assert_eq!(missing.state(), &CaptureState::Stopped);
+        cannot_start(&mut missing, &Source::Unchecked);
+
         let mut unchecked = Capturing::default();
-        unchecked.start();
-        assert_eq!(unchecked.state(), &CaptureState::Stopped);
+        cannot_start(&mut unchecked, &Source::Unchecked);
+
         let mut nothing = ready(Vec::new());
-        nothing.start();
-        assert_eq!(nothing.state(), &CaptureState::Stopped);
-        assert_eq!(nothing.source(), Source::Absent);
+        cannot_start(&mut nothing, &Source::Absent(Absence::NoAdapter));
+
+        let mut unknown = ready(pc(HOME, SHARED, IDLE));
+        unknown.choice = named("{NOT-THERE}");
+        cannot_start(
+            &mut unknown,
+            &Source::Absent(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}"))),
+        );
+
+        let bluetooth = Adapter {
+            name: BLUETOOTH.to_owned(),
+            description: "Bluetooth Device (Personal Area Network)".to_owned(),
+            addresses: Vec::new(),
+        };
+        let mut without_address = ready(vec![bluetooth]);
+        without_address.choice = named(BLUETOOTH);
+        cannot_start(
+            &mut without_address,
+            &Source::Absent(Absence::NoAddress(AdapterId::of(BLUETOOTH))),
+        );
+
+        let mut able = ready(pc(HOME, SHARED, IDLE));
+        assert!(able.can_start());
+        assert!(matches!(
+            able.start().as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(1),
+                    ..
+                },
+                is_new_list: true
+            }]
+        ));
+        assert!(matches!(able.state(), CaptureState::Capturing { .. }));
+    }
+
+    fn cannot_start(capturing: &mut Capturing, source: &Source) {
+        assert_eq!(capturing.source(), *source);
+        assert!(!capturing.can_start());
+        assert_eq!(capturing.start(), Vec::new());
+        assert_eq!(capturing.state(), &CaptureState::Stopped);
+    }
+
+    #[test]
+    fn settles_once_npcap_and_the_adapters_are_known() {
+        assert!(!Capturing::default().is_settled());
+        let detected = Capturing {
+            environment: Environment::Detected(npcap()),
+            ..Capturing::default()
+        };
+        assert!(!detected.is_settled());
+        let broken = Capturing {
+            environment: Environment::Broken(NpcapProblem::Missing),
+            ..Capturing::default()
+        };
+        assert!(broken.is_settled());
+        let mut unlisted = ready(Vec::new());
+        unlisted.listed(Err("access denied".to_owned()));
+        assert!(unlisted.is_settled());
+        assert!(ready(Vec::new()).is_settled());
     }
 
     #[test]
@@ -1229,7 +1332,10 @@ mod tests {
     fn a_named_adapter_that_is_not_there_starts_nothing() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.choice = named("{NOT-THERE}");
-        assert_eq!(capturing.source(), Source::Absent);
+        assert_eq!(
+            capturing.source(),
+            Source::Absent(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}")))
+        );
         capturing.start();
         assert_eq!(capturing.state(), &CaptureState::Stopped);
     }
@@ -1771,7 +1877,9 @@ mod tests {
         assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
         bench.with(|machine| machine.detection = Some(Ok(npcap())));
         assert!(bench.handle.send(Command::CheckNpcap));
-        assert!(bench.settle(|capturing| capturing.source() == Source::Absent));
+        assert!(
+            bench.settle(|capturing| { capturing.source() == Source::Absent(Absence::NoAdapter) })
+        );
     }
 
     #[test]

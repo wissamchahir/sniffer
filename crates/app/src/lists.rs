@@ -14,10 +14,11 @@ use sniffer_engine::lists::ip_types::{Classification, Lookups, Matched};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
 use sniffer_engine::location;
 use sniffer_engine::peers::Peers;
+use sniffer_engine::service::Stopped;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{RuleKey, RuleKind, Stored, StoredRules};
 
-use crate::capture::{STOPPED, await_started};
+use crate::capture::{await_started, stopped};
 use crate::command::{
     Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
 };
@@ -134,7 +135,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         .map_err(Failure::Unable)?;
         wait_loaded(sniffer, host)?;
         approve(&mut book, approvals, confirmed)?;
-        let started = await_started(sniffer, host.is_interrupted, &choice)?;
+        let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
         if !matches!(
             started.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
@@ -148,12 +149,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 |capturing| matches!(capturing.state(), CaptureState::Failed { .. }).then_some(()),
             );
         }
-        if let Some(stopped) = sniffer.died() {
-            return Err(Failure::Unable(stopped.to_string()));
-        }
-        if !sniffer.capture.is_running() {
-            return Err(Failure::Unable(STOPPED.to_owned()));
-        }
+        stopped(sniffer)?;
         let frame = sniffer.capture.read(Frame::of);
         let sorted = sorted(sniffer, &book, &frame.peers);
         let mut rows = sorted.shown.iter().fold(String::new(), |mut rows, peer| {
@@ -457,14 +453,15 @@ fn typed(classification: Classification<'_>) -> String {
 #[derive(Debug, PartialEq, Eq)]
 enum Waited {
     Done,
-    Stopped,
+    Stopped(Option<Stopped>),
     TimedOut,
 }
 
 impl Waited {
     fn ready(self, stopped: &str) -> Result<(), Failure> {
         match self {
-            Self::Stopped => Err(Failure::Unable(stopped.to_owned())),
+            Self::Stopped(Some(stopped)) => Err(Failure::Unable(stopped.to_string())),
+            Self::Stopped(None) => Err(Failure::Unable(stopped.to_owned())),
             Self::Done | Self::TimedOut => Ok(()),
         }
     }
@@ -484,7 +481,7 @@ fn wait(
         |lists| is_done(lists).then_some(()),
     ) {
         waiting::Waited::Ready(()) => Ok(Waited::Done),
-        waiting::Waited::Stopped => Ok(Waited::Stopped),
+        waiting::Waited::Stopped(died) => Ok(Waited::Stopped(died)),
         waiting::Waited::Late => Ok(Waited::TimedOut),
         waiting::Waited::Interrupted => Err(Failure::Reported),
     }
@@ -612,7 +609,7 @@ pub(crate) mod tests {
     use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::Target;
 
-    use super::{describe, place_text, row, span, typed, wait};
+    use super::{Waited, describe, place_text, row, span, typed, wait};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -1129,6 +1126,34 @@ pub(crate) mod tests {
         let outcome = run_with(&["types", "--for", "1"], || {
             Pc::with(vec![wi_fi()], Opening::Panics).parts()
         });
+        assert_eq!(
+            (outcome.code, outcome.errors.as_str()),
+            (
+                1,
+                "Sniffer's capturing service stopped: the capture can't open\n"
+            )
+        );
+    }
+
+    #[test]
+    fn says_when_the_capture_stops_after_it_starts() {
+        let (release, gate) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(gate));
+        let (opened_sender, opened) = mpsc::channel();
+        let parts = move || {
+            Pc {
+                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_gate: Some(Arc::clone(&gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts()
+        };
+        let runner = thread::spawn(move || run_with(&["types", "--for", "1"], parts));
+        opened
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the capture starts");
+        release.send(()).expect("the capture continues");
+        let outcome = runner.join().expect("the command ends");
         assert_eq!(
             (outcome.code, outcome.errors.as_str()),
             (
@@ -1695,6 +1720,16 @@ pub(crate) mod tests {
         assert!(sniffer.stop().is_ok());
     }
 
+    #[test]
+    fn a_stop_without_a_cause_reports_the_fallback_sentence() {
+        assert_eq!(
+            Waited::Stopped(None).ready("the lists service stopped"),
+            Err(crate::command::Failure::Unable(
+                "the lists service stopped".to_owned()
+            ))
+        );
+    }
+
     fn is_always_interrupted() -> bool {
         true
     }
@@ -1713,7 +1748,10 @@ pub(crate) mod tests {
             });
             assert_eq!(outcome.code, 1, "{}", outcome.errors);
             assert_eq!(outcome.output, "");
-            assert_eq!(outcome.errors, "Sniffer's lists service stopped.\n");
+            assert_eq!(
+                outcome.errors,
+                "Sniffer's lists service stopped: the lists service died\n"
+            );
         }
         assert!(Died.exchange().is_err());
         assert_eq!(Died.sha256(b"abc"), None);
