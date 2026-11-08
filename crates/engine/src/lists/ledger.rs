@@ -2,22 +2,13 @@ use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::schedule::Retry;
+use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::Validators;
 
 const NAME: &str = "ledger.tsv";
 const LOCK: &str = "ledger.lock";
 const VERSION: &str = "ledger 1";
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Memory {
-    pub(crate) confirmed: Option<SystemTime>,
-    pub(crate) validators: Validators,
-    pub(crate) retry: Option<Retry>,
-    pub(crate) error: Option<String>,
-    pub(crate) stamp: Option<String>,
-}
 
 pub(crate) struct Ledger {
     name: FileName,
@@ -111,6 +102,7 @@ pub(crate) fn encode<'memory>(
             (!not_before.is_empty()).then(|| (retry.streak.to_string(), not_before))
         });
         let (streak, not_before) = retry.unwrap_or_default();
+        let stamp = memory.stamp.as_ref().map(Stamp::name);
         let _ = writeln!(
             ledger,
             "{key}\t{}\t{}\t{}\t{streak}\t{not_before}\t{}\t{}",
@@ -124,7 +116,7 @@ pub(crate) fn encode<'memory>(
                     .unwrap_or_default()
             ),
             error.unwrap_or_default(),
-            escape(memory.stamp.as_deref().unwrap_or_default()),
+            escape(stamp.as_deref().unwrap_or_default()),
         );
     }
     ledger.into_bytes()
@@ -174,7 +166,10 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
     let streak = fields.next().and_then(|field| field.parse().ok());
     let not_before = fields.next().and_then(time);
     let error = fields.next().and_then(raw);
-    let stamp = fields.next().and_then(|field| text(field, is_escaped));
+    let stamp = fields
+        .next()
+        .and_then(|field| text(field, is_escaped))
+        .and_then(|text| Stamp::parse(&text));
     Some((
         key.to_owned(),
         Memory {
@@ -264,11 +259,11 @@ mod tests {
     use std::process;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use super::{Ledger, Memory, decode, encode};
+    use super::{Ledger, decode, encode};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::Validators;
-    use crate::lists::schedule::Retry;
+    use crate::lists::upkeep::{Memory, Retry, Stamp};
 
     const NOW: u64 = 1_794_052_800;
 
@@ -288,7 +283,7 @@ mod tests {
                 streak: 1,
             }),
             error: Some("Mullvad answered 503".to_owned()),
-            stamp: Some("20261107".to_owned()),
+            stamp: Some(Stamp::Day("20261107".to_owned())),
         }
     }
 
@@ -325,7 +320,7 @@ mod tests {
         assert_eq!(key, "mullvad");
         assert_eq!(memory.confirmed, Some(at(NOW)));
         assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"seven\""));
-        assert_eq!(memory.stamp.as_deref(), Some("20261107"));
+        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
     }
 
     #[test]
@@ -336,7 +331,7 @@ mod tests {
         assert_eq!(key, "aws");
         assert_eq!(memory.confirmed, Some(at(NOW)));
         assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"tag\""));
-        assert_eq!(memory.stamp.as_deref(), Some("20261107"));
+        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
     }
 
     #[test]
@@ -355,7 +350,7 @@ mod tests {
         );
         assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"tag\""));
         assert_eq!(memory.error.as_deref(), Some("an error"));
-        assert_eq!(memory.stamp.as_deref(), Some("20261107"));
+        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
     }
 
     #[test]
@@ -373,7 +368,7 @@ mod tests {
                 last_modified: Some("Fri, 06 Nov\n2026".to_owned()),
             },
             error: Some("line one\r\nline\ttwo".to_owned()),
-            stamp: Some("2026\\q\\".to_owned()),
+            stamp: Some(Stamp::Day("20261107".to_owned())),
             ..remembered()
         };
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
@@ -393,7 +388,7 @@ mod tests {
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
         assert_eq!(memory.validators.entity_tag.as_deref(), Some("\\q\\"));
-        assert_eq!(memory.stamp.as_deref(), Some("20261107"));
+        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
     }
 
     #[test]

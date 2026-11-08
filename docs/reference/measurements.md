@@ -31,10 +31,11 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 | Number          | Measured so far                                                              |
 | --------------- | ---------------------------------------------------------------------------- |
 | Packets to show | 26 packets, from one recording of this PC's own traffic                      |
-| Party hosts     | AS8075 and AS8068, both Microsoft                                            |
+| Party hosts     | AS8075, Microsoft's network                                                  |
 | Every other one | Not yet, since it needs a console recording of a real game session           |
 
-The party host networks are chosen, since the analyser's company list names them and no source does.
+Microsoft's party host network is AS8075, which Microsoft's peering page names as its global network for Microsoft online services and Azure, checked on 2026-11-08.
+PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure, so the analyser counts AS8075 as a party host.
 
 ## Lists
 
@@ -54,7 +55,6 @@ The party host networks are chosen, since the analyser's company list names them
 | Number                                                           | Value                                         | From                                                                                                                                   |
 | ---------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | The RDAP bootstrap file's ceiling                                | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                                                                           |
-| An RDAP bootstrap replacement                                    | At least half the prefixes of the file in use | Chosen, so a truncated file can't shrink the registry list                                                                             |
 | An RDAP answer's ceiling                                         | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                                                                            |
 | Time between two LACNIC requests                                 | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                                                    |
 | RIPE's pause after it answers 429                                | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                                                                         |

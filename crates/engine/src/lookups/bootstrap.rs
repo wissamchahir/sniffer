@@ -72,11 +72,6 @@ impl Bootstrap {
             .max_by_key(|(block, _)| block.prefix_length())
             .map(|(_, refusal)| *refusal)
     }
-
-    #[must_use]
-    pub fn can_replace(&self, last: &Self) -> bool {
-        self.prefixes.len().saturating_mul(2) >= last.prefixes.len()
-    }
 }
 
 #[cfg(test)]
@@ -214,10 +209,6 @@ pub(crate) mod tests {
 
     #[test]
     fn counts_a_prefix_listed_twice_once() {
-        let last = Bootstrap::read(&file(&[(
-            &["1.0.0.0/8", "2.0.0.0/8", "3.0.0.0/8"],
-            &["https://rdap.example.net/"],
-        )]));
         let repeated = Bootstrap::read(&file(&[
             (
                 &["8.0.0.0/8", "8.0.0.0/8"],
@@ -229,29 +220,5 @@ pub(crate) mod tests {
             base(repeated.as_ref(), [8, 8, 8, 8]),
             Some("https://rdap.arin.net/registry/")
         );
-        assert_eq!(
-            repeated.zip(last).map(|(new, last)| new.can_replace(&last)),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn refuses_a_copy_with_under_half_the_prefixes_of_the_last_good_one() {
-        let four = Bootstrap::read(&file(&[(
-            &["1.0.0.0/8", "2.0.0.0/8", "3.0.0.0/8", "4.0.0.0/8"],
-            &["https://rdap.example.net/"],
-        )]));
-        let two = Bootstrap::read(&file(&[(
-            &["1.0.0.0/8", "2.0.0.0/8"],
-            &["https://rdap.example.net/"],
-        )]));
-        let one = Bootstrap::read(&file(&[(&["1.0.0.0/8"], &["https://rdap.example.net/"])]));
-        let can_replace = |new: &Option<Bootstrap>| {
-            new.as_ref()
-                .zip(four.as_ref())
-                .map(|(new, last)| new.can_replace(last))
-        };
-        assert_eq!(can_replace(&two), Some(true));
-        assert_eq!(can_replace(&one), Some(false));
     }
 }
