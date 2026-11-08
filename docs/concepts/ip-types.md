@@ -3,7 +3,7 @@
 Sniffer checks each peer from the top of the table down and keeps the first type that matches.
 Next to the type, it names whose list matched, like NordVPN, AWS or Starlink.
 The type is marked stale when a list it relied on is stale.
-The lists behind each type are in [ip-data.md](ip-data.md).
+The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 
 | Order | Type        | Means                                                        |
 | ----- | ----------- | ------------------------------------------------------------ |
@@ -24,7 +24,7 @@ Mobile comes before registered hosting networks, because those lists wrongly cou
 
 ### Local
 
-The address is in an IANA special-purpose range that isn't globally reachable.
+The address is multicast, or the most specific IANA special-purpose range it falls in isn't globally reachable.
 
 ### Game server
 
@@ -72,7 +72,7 @@ The address is on a cloud or hosting company's own list, like AWS or Azure.
 The peer's reverse DNS name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
 Either way, a reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
-Until a peer's reverse DNS and RDAP answers arrive, its type is provisional, and it shows what the answers so far point to.
+Until a peer's reverse DNS answer settles it, or both answers arrive, its type is provisional, and it shows what the answers so far point to.
 
 ### Hosting, from registered networks
 

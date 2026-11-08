@@ -969,6 +969,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn warns_before_hiding_a_game_server_block_or_organization_until_confirmed() {
+        for (rule, confirmation, warning) in [
+            (
+                ["--hide-block", "104.255.104.0/24"],
+                "block:104.255.104.0/24",
+                "--hide-block 104.255.104.0/24 would hide Game server networks: Rockstar AS46555.",
+            ),
+            (
+                ["--hide-organization", "Rockstar"],
+                "organization:Rockstar",
+                "--hide-organization Rockstar would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
+            ),
+        ] {
+            let mut arguments = vec!["types", "--for", "0"];
+            arguments.extend(rule);
+            let warned = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            assert_eq!(warned.code, 2);
+            assert!(
+                warned.errors.starts_with(warning)
+                    && warned
+                        .errors
+                        .contains(&format!("add {confirmation} to --confirm.")),
+                "{}",
+                warned.errors
+            );
+            arguments.extend(["--confirm", confirmation]);
+            let confirmed = run_with(&arguments, served("hide-game-networks"));
+            assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
+            assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
+        }
+    }
+
+    #[test]
     fn describes_each_rule_it_names() {
         for (target, text) in [
             (
@@ -1080,7 +1113,7 @@ pub(crate) mod tests {
         assert!(
             outcome
                 .output
-                .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0.")
+                .contains("DB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.")
         );
     }
 

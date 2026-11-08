@@ -4,7 +4,10 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
-use maxminddb::{Reader, geoip2};
+use ipnetwork::{IpNetwork, Ipv4Network};
+use maxminddb::{Reader, WithinOptions, geoip2};
+
+use crate::block::AddressBlock;
 
 const BUILT_IN_COUNTRIES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/user-country-ipv4.mmdb"));
@@ -171,6 +174,16 @@ impl Atlas {
                 .and_then(|database| network(&database.reader, address)),
         }
     }
+
+    pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<u32> {
+        let cidr = Ipv4Network::new(block.first_address(), block.prefix_length())
+            .ok()
+            .map(IpNetwork::V4);
+        self.database(Layout::Networks)
+            .zip(cidr)
+            .map(|(database, cidr)| networks_in(&database.reader, cidr))
+            .unwrap_or_default()
+    }
 }
 
 fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Country> {
@@ -184,6 +197,22 @@ fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Count
         code: code.to_owned(),
         continent: CONTINENTS.get(code).copied(),
     })
+}
+
+fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<u32> {
+    reader
+        .within(cidr, WithinOptions::default())
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(|result| {
+            result
+                .ok()?
+                .decode::<geoip2::Asn<'_>>()
+                .ok()??
+                .autonomous_system_number
+        })
+        .collect()
 }
 
 fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Network> {
@@ -227,6 +256,7 @@ mod tests {
         Atlas, BUILT_IN_NETWORKS, BUILT_IN_REGIONS, Continent, Country, Database, Layout, Location,
         Network, continents, locate,
     };
+    use crate::block::AddressBlock;
 
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
     const FIXTURE_NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
@@ -284,6 +314,18 @@ mod tests {
     fn names_the_networks_of_game_companies() {
         assert_eq!(located([104, 255, 104, 1]).2, Some(46_555));
         assert_eq!(located([185, 56, 64, 1]).2, Some(202_021));
+    }
+
+    #[test]
+    fn lists_the_networks_inside_a_block() {
+        let atlas = Atlas::built_in();
+        let inside = |text| {
+            AddressBlock::try_from(text)
+                .map(|block| atlas.networks_within(block))
+                .expect("a block")
+        };
+        assert_eq!(inside("104.255.104.0/24"), [46_555]);
+        assert_eq!(inside("192.0.2.0/24"), []);
     }
 
     #[test]

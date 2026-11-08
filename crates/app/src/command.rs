@@ -3,6 +3,7 @@ use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
 use std::time::SystemTime;
 
+use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
@@ -33,12 +34,20 @@ const GROUPS: &[&[Command<'static>]] = &[
     lists::COMMANDS,
 ];
 
-const COMMANDS: &[Command<'static>] = &[Command {
-    name: "help",
-    usage: "sniffer help",
-    summary: "Lists every command with its usage",
-    run: help,
-}];
+const COMMANDS: &[Command<'static>] = &[
+    Command {
+        name: "help",
+        usage: "sniffer help",
+        summary: "Lists every command with its usage",
+        run: help,
+    },
+    Command {
+        name: "about",
+        usage: "sniffer about",
+        summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
+        run: about,
+    },
+];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -140,6 +149,20 @@ pub(crate) fn options<'given>(
 fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
     writeln!(output, "{}", listing()).map_err(|error| unwritable(&error))
+}
+
+fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
+    options(arguments, &[])?;
+    let credits: Vec<String> = credits()
+        .into_iter()
+        .map(|(owner, credit)| format!("{owner}:\n{}", credit.trim_end()))
+        .collect();
+    let text = format!(
+        "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        credits.join("\n\n")
+    );
+    writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
 #[cfg(test)]
@@ -246,6 +269,26 @@ pub(crate) mod tests {
                 command.name
             );
         }
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn about_names_the_license_and_credits_each_list_that_asks() {
+        let outcome = run_without_engine(&["about"]);
+        assert_eq!(outcome.code, 0);
+        assert!(outcome.output.starts_with(&format!(
+            "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n",
+            env!("CARGO_PKG_VERSION")
+        )));
+        assert!(
+            outcome.output.contains(
+                "\nDB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.\n"
+            )
+        );
+        assert!(outcome.output.contains(
+            "\nAPNIC:\nUsers per network by APNIC, https://stats.labs.apnic.net/aspop/. Re-use with attribution permitted.\n"
+        ));
+        assert!(outcome.output.contains("\nbrianhama:\nMIT License\n"));
         assert_eq!(outcome.errors, "");
     }
 

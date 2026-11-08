@@ -13,10 +13,10 @@ How each list gets onto the PC and stays current is in [Updates](#updates).
 
 ### Game server
 
-| Owner                                         | Source                                                                                    | Refreshed |
-| --------------------------------------------- | ----------------------------------------------------------------------------------------- | --------- |
-| Valve                                         | [Steam relay list](https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730)    | Daily     |
-| Rockstar, Sony, Valve, Blizzard, Riot, Bungie | Their networks, listed in [ip-types.md](ip-types.md), through ip-location-db `origin-asn` | Daily     |
+| Owner                                         | Source                                                                                                | Refreshed |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------- | --------- |
+| Valve                                         | [Steam relay list](https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730)                | Daily     |
+| Rockstar, Sony, Valve, Blizzard, Riot, Bungie | Their networks, listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn` | Daily     |
 
 Sniffer matches these companies by network number, so new address blocks count without a change to Sniffer.
 
@@ -48,20 +48,20 @@ Sniffer matches these companies by network number, so new address blocks count w
 
 Sniffer also matches networks registered to hosting companies, through these lists.
 
-| Owner     | Source                                                          | Refreshed    |
-| --------- | --------------------------------------------------------------- | ------------ |
-| ipverse   | [AS categories](https://github.com/ipverse/as-metadata)         | Every 7 days |
-| brianhama | [Hosting networks](https://github.com/brianhama/bad-asn-list)   | Every 7 days |
+| Owner     | Source                                                                                               | Refreshed    |
+| --------- | ---------------------------------------------------------------------------------------------------- | ------------ |
+| ipverse   | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json)                | Every 7 days |
+| brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days |
 
 The ipverse file is about 70 MB, so it is fetched only outside a capture, and Sniffer keeps only its hosting and ISP networks.
 The Azure link is a download page, and Sniffer takes the dated file named in it, which changes every week.
 
 ### Mobile
 
-| Owner                        | Source                                       | Refreshed     |
-| ---------------------------- | -------------------------------------------- | ------------- |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer |
-| Each network                 | Reverse DNS                                  | Once per peer |
+| Owner                        | Source                                       | Refreshed                                                                      |
+| ---------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours                     |
+| Each network                 | Reverse DNS                                  | Once per peer, retried after a failure, then kept as long as its record allows |
 
 ### Satellite
 
@@ -69,28 +69,30 @@ The Azure link is a download page, and Sniffer takes the dated file named in it,
 | -------- | -------------------------------------------------------- | --------- |
 | Starlink | [Address feed](https://geoip.starlinkisp.net/feed.csv)   | Daily     |
 
-Sniffer also matches the satellite networks listed in [ip-types.md](ip-types.md), through ip-location-db `origin-asn`.
+Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
 ### ISP
 
-| Owner   | Source                                                                                   | Refreshed    |
-| ------- | ---------------------------------------------------------------------------------------- | ------------ |
-| APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                             | Every 7 days |
-| ipverse | [AS categories](https://github.com/ipverse/as-metadata), for networks APNIC doesn't list | Every 7 days |
+| Owner   | Source                                                                                                                 | Refreshed    |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- | ------------ |
+| APNIC   | [Users per network](https://stats.labs.apnic.net/aspop/?f=c)                                                           | Every 7 days |
+| ipverse | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json), for networks APNIC doesn't list | Every 7 days |
 
 ## For peer details
 
 ### Country, ISP and AS number
 
-| Owner          | Source                                                                                                    | Refreshed           |
-| -------------- | --------------------------------------------------------------------------------------------------------- | ------------------- |
-| ip-location-db | [`user-country-ipv4` and `origin-asn-ipv4`](https://github.com/sapics/ip-location-db/releases/tag/latest) | Built in, and daily |
+| Owner          | Source                                                                                                                                                                                                                          | Refreshed           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| ip-location-db | [`user-country-ipv4`](https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb) and [`origin-asn-ipv4`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn-ipv4.mmdb) | Built in, and daily |
 
 ### Region and city
 
-| Owner | Source                                                             | Refreshed |
-| ----- | ------------------------------------------------------------------ | --------- |
-| DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite)         | Monthly   |
+| Owner | Source                                                                            | Refreshed |
+| ----- | --------------------------------------------------------------------------------- | --------- |
+| DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite), a new file each month | Monthly   |
+
+No command shows a peer's region or city.
 
 ### Continent
 
@@ -104,27 +106,29 @@ Sniffer also matches the satellite networks listed in [ip-types.md](ip-types.md)
 | ----- | ----------------------------------------------------------- | ------------- |
 | IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv)  | Every 30 days |
 
+No command shows a device's maker, since no captured packet carries a device's hardware address.
+
 ### Organization, address block and abuse contact
 
-| Owner                        | Source                                       | Refreshed     |
-| ---------------------------- | -------------------------------------------- | ------------- |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer |
+| Owner                        | Source                                       | Refreshed                                                  |
+| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------- |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours |
 
 ### Hostname
 
-| Owner        | Source      | Refreshed     |
-| ------------ | ----------- | ------------- |
-| Each network | Reverse DNS | Once per peer |
+| Owner        | Source      | Refreshed                                                                      |
+| ------------ | ----------- | ------------------------------------------------------------------------------ |
+| Each network | Reverse DNS | Once per peer, retried after a failure, then kept as long as its record allows |
 
 ## Updates
 
 ### Built in or downloaded
 
-| Data                                                  | How it arrives                                   |
-| ----------------------------------------------------- | ------------------------------------------------ |
-| IANA special ranges, UN M49, Cloudflare WARP range    | Built into the .exe                              |
-| DB-IP City Lite                                       | Downloaded on first run, about 60 MB             |
-| Every other list                                      | Downloaded on first run, then refreshed          |
+| Data                                                                                      | How it arrives                                                             |
+| ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| IANA special ranges, ip-location-db's country and AS files, UN M49, Cloudflare WARP range | Built into the .exe                                                        |
+| DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
+| Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
 So country, AS number, continent and Local work on a first run offline.
 
@@ -141,10 +145,10 @@ So country, AS number, continent and Local work on a first run offline.
 ### When a list fails
 
 - A failed or bad download changes nothing, and Sniffer keeps using the last good copy.
-- Each list shows its age, like "Updated 3 hours ago".
+- `sniffer lists` shows each list's age, like "Updated 3 hours ago".
 - Sniffer retries after 1 minute, doubling up to 6 hours.
 - A list never downloaded yet shows "Not downloaded yet".
-- A list counts as stale after three missed refreshes, and its matches show a stale mark.
+- A list counts as stale after three missed refreshes, and `sniffer type` marks its matches stale.
 - RDAP and reverse DNS for a peer show "Not looked up, offline" and run when the network returns.
 
 ### Checks before a list is used

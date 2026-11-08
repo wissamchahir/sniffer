@@ -577,7 +577,9 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
             unpacked: 126_873_350,
         },
         every: Every::Month,
-        credit: Some("IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0."),
+        credit: Some(
+            "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
+        ),
     },
     Entry {
         key: "ieee-oui",

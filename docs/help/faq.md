@@ -1,0 +1,50 @@
+# Questions
+
+Short answers, each with the doc that has the rest.
+
+## Does Sniffer need administrator rights?
+
+No. It runs as a standard user, and a capture asks for administrator approval only when Npcap is installed to let only administrators capture, as [requirements.md](../reference/requirements.md) says.
+
+## Does it run on Windows 10?
+
+Sniffer supports only Windows 11, x64 or ARM64.
+
+## Does it change my network?
+
+No. It only listens, and never sends, spoofs or redirects a packet.
+It never turns Mobile Hotspot or Internet Connection Sharing on or off, and never changes an adapter, the firewall or a driver.
+
+## Can it block or kick a player?
+
+No. Hiding a peer only changes what Sniffer shows, as [hiding-peers.md](../guides/hiding-peers.md) says.
+
+## Does it show players' names?
+
+No. Sniffer never looks up usernames, and shows each peer's address, country, network, organization and hostname instead.
+
+## Does anything I save leave the PC?
+
+No. Your labels, lists, notes and history stay on the PC, and only the list downloads, RDAP and reverse DNS leave it, as [privacy.md](../concepts/privacy.md) says.
+
+## Which consoles does it work with?
+
+Any console that can use the PC's internet, through Mobile Hotspot over Wi-Fi or Internet Connection Sharing over a cable, since Sniffer captures the adapter the console joins, whatever the console.
+How to set that up is in [console-sharing.md](../getting-started/console-sharing.md).
+
+## Why does every peer say Unmeasured?
+
+A peer's kind and state rest on times and counts that only a recording of a real console session can measure, and none is measured yet, as [limits.md](../reference/limits.md) says.
+
+## Why don't I see IPv6 peers?
+
+Sniffer captures IPv4 only.
+
+## Why does a phone or a VPN show as ISP or Hosting?
+
+Some carriers' records don't say mobile, and some VPNs have no public server list, as [ip-types.md](../concepts/ip-types.md) says.
+
+## Why does the first run download so much?
+
+On its first run, Sniffer downloads every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, DB-IP's 60 MB file included, and a list over 5 MB waits until no capture runs.
+After that, each list refreshes only when it is due.

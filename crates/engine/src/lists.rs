@@ -190,6 +190,14 @@ impl Lists {
     }
 }
 
+#[must_use]
+pub fn credits<'list>() -> Vec<(&'list str, &'list str)> {
+    CATALOGUE
+        .iter()
+        .filter_map(|entry| entry.credit.map(|credit| (entry.owner, credit)))
+        .collect()
+}
+
 fn is_built_in(entry: &Entry<'_>) -> bool {
     matches!(entry.source, Source::BuiltIn)
         || matches!(entry.kind, Kind::Special | Kind::Countries | Kind::Networks)
@@ -749,7 +757,7 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
-        ListsSystem, Shelved, next_retry,
+        ListsSystem, Shelved, credits, next_retry,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
@@ -766,6 +774,21 @@ pub(crate) mod tests {
     use crate::service::tests::until;
     use crate::service::{Changes, Handle, Sink, start};
     use crate::special::Registry;
+
+    #[test]
+    fn credits_exactly_the_lists_whose_license_asks_for_it() {
+        let credits = credits();
+        assert!(credits.iter().any(|&(owner, credit)| owner == "DB-IP"
+            && credit.starts_with("IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0")));
+        assert!(credits.iter().any(|&(owner, credit)| owner == "APNIC"
+            && credit.ends_with("Re-use with attribution permitted.")));
+        assert!(
+            credits
+                .iter()
+                .any(|&(owner, credit)| owner == "brianhama" && credit.starts_with("MIT License"))
+        );
+        assert_eq!(credits.len(), 3);
+    }
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const PATIENCE: Duration = Duration::from_secs(10);
