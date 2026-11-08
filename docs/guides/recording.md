@@ -24,7 +24,7 @@ Sniffer never overwrites a file, and a recording holds your peers' public addres
 One evening's recording at the console can measure every number the peer rules need, in these steps, with GTA Online on a PS5 as the example.
 
 1. Share the PC's internet with the console, and check that `sniffer adapters` marks the console's adapter as Automatic's pick.
-2. Make a folder of your own outside OneDrive, since a recording holds strangers' public addresses.
+2. Make a folder of your own outside OneDrive, since a recording holds strangers' public addresses and your devices' hardware addresses.
 3. Try it once with `--for 10`, and check that it ends with `Saved N packets and M notes to FILE.`
 4. Start one recording for the whole evening, such as `sniffer record ps5-evening-1.recording`, and type each note the moment it happens.
 
@@ -65,6 +65,7 @@ sniffer-recording 2
 ```
 
 The last field of a packet line is the hardware address of the device that sent the frame, or `-` when the frame had none.
+A note longer than 16,351 bytes is cut there, so every line fits the format's longest line.
 
 Packet times come from Npcap's clock, and notes and runs from the PC's clock, which can drift apart by however much Windows adjusts its clock during a recording.
 A recording cut short by a crash is read up to its last whole line.
