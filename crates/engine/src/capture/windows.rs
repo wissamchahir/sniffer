@@ -449,7 +449,7 @@ pub(super) mod tests {
         (sniffer, delivered, recorder, scratch)
     }
 
-    struct Backlogs {
+    struct Queues {
         capture: u64,
         storage: u64,
         lookups: u64,
@@ -458,8 +458,8 @@ pub(super) mod tests {
         recorder: u64,
     }
 
-    impl Backlogs {
-        fn of(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
+    impl Queues {
+        fn backlogs(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
                 capture: sniffer.capture.backlog(),
                 storage: sniffer.storage.backlog(),
@@ -467,6 +467,17 @@ pub(super) mod tests {
                 lists: sniffer.lists.backlog(),
                 session: sniffer.session().map_or(0, Handle::backlog),
                 recorder: recorder.backlog(),
+            }
+        }
+
+        fn left_behind(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
+            Self {
+                capture: sniffer.capture.left_behind(),
+                storage: sniffer.storage.left_behind(),
+                lookups: sniffer.lookups.left_behind(),
+                lists: sniffer.lists.left_behind(),
+                session: sniffer.session().map_or(0, Handle::left_behind),
+                recorder: recorder.left_behind(),
             }
         }
 
@@ -493,9 +504,9 @@ pub(super) mod tests {
             self.recorder = self.recorder.max(latest.recorder);
         }
 
-        fn write(&self, shape: Shape) {
+        fn write(&self, label: &str, shape: Shape) {
             println!(
-                "{shape:?} over loopback: largest backlogs, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
+                "{shape:?} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
                 self.capture, self.storage, self.lookups, self.lists, self.session, self.recorder
             );
         }
@@ -526,6 +537,33 @@ pub(super) mod tests {
     const FLOOD_SECONDS: u64 = 10;
     const DRAIN_SECONDS: u64 = 10;
 
+    fn start_blasters(
+        target: std::net::SocketAddr,
+    ) -> (
+        Arc<AtomicU64>,
+        Arc<AtomicBool>,
+        Vec<std::thread::JoinHandle<()>>,
+    ) {
+        let sent = Arc::new(AtomicU64::new(0));
+        let is_blasting = Arc::new(AtomicBool::new(true));
+        let blasters = (0..BLASTERS)
+            .map(|_| {
+                let sent = Arc::clone(&sent);
+                let is_blasting = Arc::clone(&is_blasting);
+                std::thread::spawn(move || {
+                    let socket =
+                        UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a sending socket");
+                    while is_blasting.load(Ordering::Relaxed) {
+                        if socket.send_to(&[0; 64], target).is_ok() {
+                            sent.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                })
+            })
+            .collect();
+        (sent, is_blasting, blasters)
+    }
+
     fn flood(shape: Shape) {
         let receiver =
             UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
@@ -542,27 +580,12 @@ pub(super) mod tests {
                 }
             ))
         ));
-        let sent = Arc::new(AtomicU64::new(0));
-        let is_blasting = Arc::new(AtomicBool::new(true));
-        let blasters: Vec<_> = (0..BLASTERS)
-            .map(|_| {
-                let sent = Arc::clone(&sent);
-                let is_blasting = Arc::clone(&is_blasting);
-                std::thread::spawn(move || {
-                    let socket =
-                        UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a sending socket");
-                    while is_blasting.load(Ordering::Relaxed) {
-                        if socket.send_to(&[0; 64], target).is_ok() {
-                            sent.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                })
-            })
-            .collect();
+        let (sent, is_blasting, blasters) = start_blasters(target);
         println!(
-            "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, peers, working set bytes"
+            "{shape:?} over loopback: second, sent, kernel received, kernel dropped, read by the capture thread, handled by the peer table, capture backlog, storage backlog, lookups backlog, lists backlog, session backlog, recorder backlog, largest backlog, capture left behind, storage left behind, lookups left behind, lists left behind, session left behind, recorder left behind, peers, working set bytes"
         );
-        let mut largest = Backlogs::of(&sniffer, &recorder);
+        let mut largest = Queues::backlogs(&sniffer, &recorder);
+        let mut left = Queues::left_behind(&sniffer, &recorder);
         let start = Instant::now();
         let mut sent_at_blast_end = 0;
         let mut dropped_at_blast_end = 0;
@@ -582,14 +605,16 @@ pub(super) mod tests {
             });
             let read = delivered.load(Ordering::Relaxed);
             let statistics = statistics.unwrap_or_default();
-            let backlogs = Backlogs::of(&sniffer, &recorder);
+            let backlogs = Queues::backlogs(&sniffer, &recorder);
+            let left_behind = Queues::left_behind(&sniffer, &recorder);
             largest.note(&backlogs);
+            left.note(&left_behind);
             if second == FLOOD_SECONDS + 1 {
                 sent_at_blast_end = sent.load(Ordering::Relaxed);
                 dropped_at_blast_end = statistics.dropped;
             }
             println!(
-                "{second}, {}, {}, {}, {read}, {handled}, {}, {}, {}, {}, {}, {}, {}, {peers}, {}",
+                "{second}, {}, {}, {}, {read}, {handled}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {peers}, {}",
                 sent.load(Ordering::Relaxed),
                 statistics.received,
                 statistics.dropped,
@@ -600,6 +625,12 @@ pub(super) mod tests {
                 backlogs.session,
                 backlogs.recorder,
                 backlogs.largest(),
+                left_behind.capture,
+                left_behind.storage,
+                left_behind.lookups,
+                left_behind.lists,
+                left_behind.session,
+                left_behind.recorder,
                 working_set_bytes()
             );
         }
@@ -614,7 +645,8 @@ pub(super) mod tests {
             || sniffer.capture.read(handled) == read
                 && recorder.progress().datagrams == sniffer.capture.read(accepted)
         ));
-        largest.write(shape);
+        largest.write("largest backlog", shape);
+        left.write("left behind", shape);
         println!(
             "{shape:?} over loopback: {} sent a second, {} handled a second, {} kernel drops",
             sent_at_blast_end / FLOOD_SECONDS,

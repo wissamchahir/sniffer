@@ -40,10 +40,28 @@ Measured on the PC on 2026-11-08 at commit `b881449`, with Windows 11, 8 logical
 Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap's loopback adapter for 10 seconds each, and the run reported every second until 10 seconds after the blast.
 Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
 Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
-The backlog is the number of events waiting in a service's queue, and the peer table, storage, lookups, lists and the recorder all returned to zero within the 10 seconds after the blast.
-The session model did not keep up with the known-peer shape, so Sniffer did not keep up with that traffic, and its queue held 1,073,595 events ten seconds after the senders stopped.
+The backlog is the number of letters waiting in a service's queue, and the peer table, storage, lookups, lists and the recorder all returned to zero within the 10 seconds after the blast.
+The session model did not keep up with the known-peer shape, so Sniffer did not keep up with that traffic, and its queue held 1,073,595 letters ten seconds after the senders stopped.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.
-Sniffer hands each packet to every service through a queue with no bound, so an overload shows as that service's backlog and as memory growing, not as kernel drops; the table reports both.
+
+Each service's queue holds at most 32,768 letters.
+The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
+A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history.
+
+Measured on the PC on 2026-11-08 at commit `4c5be52` with the same test, across its three shapes:
+
+| Service    | Largest backlog | Letters left behind |
+| ---------- | --------------- | ------------------- |
+| Peer table | 458             | 0                   |
+| Storage    | 0               | 0                   |
+| Lookups    | 405             | 0                   |
+| Lists      | 0               | 0                   |
+| Session    | 32,768          | 766,347             |
+| Recorder   | 255             | 0                   |
+
+The session's queue held the ceiling and left 766,347 letters behind in the known-peer shape, while every other queue drained; that shape sent 83,496 packets a second and the kernel dropped none.
+
+Sniffer hands each packet to every service through a queue of at most 32,768 letters, so an overload shows as that service's backlog and as a count of the letters it left behind, like the kernel's drop count; a service that keeps up leaves none behind.
 Npcap's drop count covers only its own buffer and resource limits, so `kernel drops 0` does not mean no packet was lost before it.
 
 ## Sessions
