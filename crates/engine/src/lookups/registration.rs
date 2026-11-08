@@ -6,6 +6,8 @@ use crate::json::Json;
 use crate::lists::ip_types;
 
 const COUNTRY_LETTERS: usize = 2;
+const VCARD_PROPERTIES_INDEX: usize = 1;
+const VCARD_VALUE_INDEX: usize = 3;
 const INVISIBLE: [(char, char); 21] = [
     ('\u{ad}', '\u{ad}'),
     ('\u{600}', '\u{605}'),
@@ -126,12 +128,12 @@ fn property<'answer>(entity: &'answer Json, name: &str) -> Option<&'answer str> 
     entity
         .member("vcardArray")?
         .items()
-        .get(1)?
+        .get(VCARD_PROPERTIES_INDEX)?
         .items()
         .iter()
         .find(|field| field.items().first().and_then(Json::text) == Some(name))?
         .items()
-        .get(3)?
+        .get(VCARD_VALUE_INDEX)?
         .text()
 }
 

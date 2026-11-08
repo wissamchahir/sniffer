@@ -230,21 +230,21 @@ impl Lists {
                 matched: Matched::Nothing,
                 is_stale: self.is_network_list_stale(),
             });
-        let is_mobile = either(is_named_mobile, is_registered_mobile);
+        let is_mobile = is_named_mobile.or(is_registered_mobile);
         let mobile = Typing {
             ip_type: IpType::Mobile,
-            matched: if is_named_mobile == Some(true) {
+            matched: if is_named_mobile == Evidence::Yes {
                 Matched::HostName
             } else {
                 Matched::Registration
             },
             is_stale: false,
         };
-        match both(is_named_fixed.map(|is_fixed| !is_fixed), is_mobile) {
-            Some(true) => Classification::Known(mobile),
-            Some(false) => Classification::Known(otherwise),
-            None if is_mobile == Some(true) => Classification::Provisional(mobile),
-            None => Classification::Provisional(otherwise),
+        match is_named_fixed.not().and(is_mobile) {
+            Evidence::Yes => Classification::Known(mobile),
+            Evidence::No => Classification::Known(otherwise),
+            Evidence::Pending if is_mobile == Evidence::Yes => Classification::Provisional(mobile),
+            Evidence::Pending => Classification::Provisional(otherwise),
         }
     }
 
@@ -373,24 +373,51 @@ fn ip_type(role: Role) -> IpType {
     }
 }
 
-fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Option<bool> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Evidence {
+    Pending,
+    No,
+    Yes,
+}
+
+impl Evidence {
+    fn not(self) -> Self {
+        match self {
+            Self::Yes => Self::No,
+            Self::No => Self::Yes,
+            Self::Pending => Self::Pending,
+        }
+    }
+
+    fn and(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Yes, Self::Yes) => Self::Yes,
+            (Self::No, _) | (_, Self::No) => Self::No,
+            _ => Self::Pending,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Yes, _) | (_, Self::Yes) => Self::Yes,
+            (Self::No, Self::No) => Self::No,
+            _ => Self::Pending,
+        }
+    }
+}
+
+fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidence {
     match answer {
-        Answer::Waiting | Answer::Offline => None,
-        Answer::Nothing => Some(false),
-        Answer::Found(found) => Some(says(found)),
+        Answer::Waiting | Answer::Offline => Evidence::Pending,
+        Answer::Nothing => Evidence::No,
+        Answer::Found(found) => {
+            if says(found) {
+                Evidence::Yes
+            } else {
+                Evidence::No
+            }
+        }
     }
-}
-
-fn either(left: Option<bool>, right: Option<bool>) -> Option<bool> {
-    match (left, right) {
-        (Some(true), _) | (_, Some(true)) => Some(true),
-        (Some(false), Some(false)) => Some(false),
-        _ => None,
-    }
-}
-
-fn both(left: Option<bool>, right: Option<bool>) -> Option<bool> {
-    either(left.map(|is_true| !is_true), right.map(|is_true| !is_true)).map(|is_true| !is_true)
 }
 
 fn names_a_fixed_line(host_name: &str) -> bool {
@@ -428,7 +455,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
+        Answer, Classification, Evidence, HostName, IpType, Lookups, Matched, Registered, Typing,
         names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
     };
     use crate::lists::catalogue::CATALOGUE;
@@ -681,6 +708,56 @@ mod tests {
             without_apnic.classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), &SILENT),
             known(IpType::Unknown, Matched::Nothing)
         );
+    }
+
+    #[test]
+    fn answers_yes_no_or_pending_without_contradicting_itself() {
+        for (left, right, is_and, is_or) in [
+            (Evidence::Yes, Evidence::Yes, Evidence::Yes, Evidence::Yes),
+            (Evidence::Yes, Evidence::No, Evidence::No, Evidence::Yes),
+            (
+                Evidence::Yes,
+                Evidence::Pending,
+                Evidence::Pending,
+                Evidence::Yes,
+            ),
+            (Evidence::No, Evidence::Yes, Evidence::No, Evidence::Yes),
+            (Evidence::No, Evidence::No, Evidence::No, Evidence::No),
+            (
+                Evidence::No,
+                Evidence::Pending,
+                Evidence::No,
+                Evidence::Pending,
+            ),
+            (
+                Evidence::Pending,
+                Evidence::Yes,
+                Evidence::Pending,
+                Evidence::Yes,
+            ),
+            (
+                Evidence::Pending,
+                Evidence::No,
+                Evidence::No,
+                Evidence::Pending,
+            ),
+            (
+                Evidence::Pending,
+                Evidence::Pending,
+                Evidence::Pending,
+                Evidence::Pending,
+            ),
+        ] {
+            assert_eq!(left.and(right), is_and, "{left:?} and {right:?}");
+            assert_eq!(left.or(right), is_or, "{left:?} or {right:?}");
+        }
+        for (evidence, is_not) in [
+            (Evidence::Yes, Evidence::No),
+            (Evidence::No, Evidence::Yes),
+            (Evidence::Pending, Evidence::Pending),
+        ] {
+            assert_eq!(evidence.not(), is_not, "{evidence:?}");
+        }
     }
 
     #[test]

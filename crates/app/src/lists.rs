@@ -62,7 +62,7 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
-            HttpsAddress::parse(from).map_err(|_| {
+            HttpsAddress::parse_list(from).map_err(|_| {
                 Failure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
             })?,
         )),
@@ -76,20 +76,51 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
         wait(sniffer, host, deadline, Lists::is_idle)?.ready(LISTS_STOPPED)?;
-        if let Some((key, from)) = &asked {
-            let (reply, _) = Reply::channel(TrialAnswer::Stopped);
-            sniffer.lists.send(ListsCommand::Try {
-                key: key.clone(),
-                from: from.clone(),
-                reply,
-            });
-            wait(sniffer, host, deadline, |lists| lists.trial().is_some())?.ready(LISTS_STOPPED)?;
-        }
-        Ok(sniffer
-            .lists
-            .read(|lists| render(lists, (host.clock)(), asked.as_ref())))
+        let trial = match &asked {
+            Some((key, from)) => trial_within(sniffer, host, key, from, deadline)?,
+            None => None,
+        };
+        Ok(sniffer.lists.read(|lists| {
+            let trial = if asked.is_some() {
+                trial.as_ref()
+            } else {
+                lists.trial()
+            };
+            render(lists, (host.clock)(), trial, asked.as_ref())
+        }))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
+}
+
+fn trial_within(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    key: &str,
+    from: &HttpsAddress,
+    deadline: Option<Instant>,
+) -> Result<Option<Trial>, Failure> {
+    let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
+    sniffer.lists.send(ListsCommand::Try {
+        key: key.to_owned(),
+        from: from.clone(),
+        reply,
+    });
+    match waiting::answer(&answer, deadline, host.is_interrupted) {
+        waiting::Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
+        waiting::Waited::Ready(TrialAnswer::Stopped) | waiting::Waited::Stopped(_) => {
+            waiting::until(
+                &sniffer.changes,
+                &sniffer.lists,
+                deadline,
+                host.is_interrupted,
+                |_| None::<()>,
+            )
+            .ready(LISTS_STOPPED)
+            .map(|()| None)
+        }
+        waiting::Waited::Late => Ok(None),
+        waiting::Waited::Interrupted => Err(Failure::Reported),
+    }
 }
 
 fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -362,7 +393,12 @@ pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Fail
     Ok(())
 }
 
-fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>) -> String {
+fn render(
+    lists: &Lists,
+    now: SystemTime,
+    trial: Option<&Trial>,
+    asked: Option<&(String, HttpsAddress)>,
+) -> String {
     let statuses = lists.statuses();
     let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
         .chain(statuses.iter().map(|status| row(status, now)))
@@ -375,7 +411,7 @@ fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>
     if let Some(problem) = lists.problem() {
         let _ = write!(text, "\n{problem}\n");
     }
-    match (lists.trial(), asked) {
+    match (trial, asked) {
         (Some(trial), _) => {
             let _ = write!(text, "\n{}\n", tried(trial));
         }
@@ -442,8 +478,8 @@ pub(crate) mod tests {
 
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::http::{Exchange, Headers, Incoming, Outgoing};
-    use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
+    use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
     use sniffer_engine::lookups::{LookupSystem, Question, Reply};
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
@@ -454,7 +490,7 @@ pub(crate) mod tests {
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::time::SECONDS_PER_DAY;
 
-    use super::{Waited, row, wait, wait_loaded};
+    use super::{Waited, row, trial_within, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -470,7 +506,7 @@ pub(crate) mod tests {
     pub(crate) struct Unplugged;
 
     impl ListsSystem for Unplugged {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -488,7 +524,7 @@ pub(crate) mod tests {
     struct Died;
 
     impl ListsSystem for Died {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -506,7 +542,7 @@ pub(crate) mod tests {
     struct LoadedThenDied;
 
     impl ListsSystem for LoadedThenDied {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -521,10 +557,28 @@ pub(crate) mod tests {
         }
     }
 
+    struct TrialDying;
+
+    impl ListsSystem for TrialDying {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+            None
+        }
+    }
+
+    impl Network for TrialDying {
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            panic!("the lists service died during a trial")
+        }
+
+        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            None
+        }
+    }
+
     struct Served;
 
     impl ListsSystem for Served {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -641,7 +695,7 @@ pub(crate) mod tests {
     }
 
     impl ListsSystem for Held {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             None
         }
     }
@@ -1403,6 +1457,136 @@ pub(crate) mod tests {
             "{}",
             outcome.output
         );
+    }
+
+    #[test]
+    fn a_trial_stops_with_the_reason_its_lists_service_stopped() {
+        assert!(TrialDying.sha256(b"abc").is_none());
+        let outcome = run_with(
+            &[
+                "lists",
+                "--try",
+                "cloudflare",
+                "--from",
+                "https://example.com/",
+            ],
+            || Parts {
+                folders: Err(sniffer_engine::folders::FolderError(
+                    "this test keeps no lists".to_owned(),
+                )),
+                network: Arc::new(TrialDying),
+                lists: Arc::new(TrialDying),
+                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+            },
+        );
+        assert_eq!(outcome.code, 1, "{}", outcome.errors);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer's lists service stopped: the lists service died during a trial\n"
+        );
+    }
+
+    #[test]
+    fn a_lists_wait_that_runs_late_says_it_timed_out() {
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(Unplugged),
+                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        assert_eq!(
+            wait(&sniffer, &host, Some(Instant::now()), |_| false),
+            Ok(Waited::TimedOut)
+        );
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn an_interrupt_ends_the_wait_for_a_trial_answer() {
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lists: Arc::new(Unplugged),
+                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_always_interrupted,
+        };
+        assert_eq!(
+            trial_within(
+                &sniffer,
+                &host,
+                "cloudflare",
+                &HttpsAddress::parse("https://example.com/").expect("an HTTPS address"),
+                None
+            ),
+            Err(crate::command::Failure::Reported)
+        );
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn a_trial_does_not_read_an_earlier_trials_answer() {
+        let root = fresh("trial-own");
+        let sniffer = Sniffer::assemble(
+            Parts {
+                folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+                network: Arc::new(Served),
+                lists: Arc::new(Served),
+                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let (reply, answer) =
+            sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
+        assert!(sniffer.lists.send(sniffer_engine::lists::Command::Try {
+            key: "cloudflare".to_owned(),
+            from:
+                HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
+            reply,
+        }));
+        assert!(matches!(
+            answer.recv_timeout(Duration::from_secs(5)),
+            Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
+        ));
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        assert_eq!(
+            trial_within(
+                &sniffer,
+                &host,
+                "cloudflare",
+                &HttpsAddress::parse("https://example.com/slow").expect("an HTTPS address"),
+                Some(Instant::now() + Duration::from_millis(50))
+            ),
+            Ok(None)
+        );
+        let _ = sniffer.stop();
     }
 
     #[test]

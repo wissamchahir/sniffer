@@ -5,17 +5,19 @@ use std::time::{Duration, SystemTime};
 
 use flate2::write::GzDecoder;
 
+use super::SHA_256_BYTES;
 use super::catalogue::{Download, Downloadable, Entry, Expected, GROWTH, Kind, Link, Source};
 use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::upkeep::{Month, Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
-use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
+use crate::http::{
+    Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, NOT_FOUND, Request, Validators,
+};
 use crate::location::{Cities, Database, Layout};
 use crate::replacement::is_at_least_half;
 use crate::special::SpecialBlocks;
-const NOT_FOUND: u16 = 404;
 const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) enum Index {
@@ -58,7 +60,7 @@ pub(crate) struct Order<'order> {
     pub(crate) held: Held<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
-    pub(crate) digest: &'order dyn Fn(&[u8]) -> Option<[u8; 32]>,
+    pub(crate) digest: &'order dyn Fn(&[u8]) -> Option<[u8; SHA_256_BYTES]>,
 }
 
 #[derive(Clone, Copy)]
@@ -417,7 +419,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 }
 
 fn address(text: &str) -> Result<HttpsAddress, Failure> {
-    HttpsAddress::parse(text).map_err(|_| Failure::Address(text.to_owned()))
+    HttpsAddress::parse_list(text).map_err(|_| Failure::Address(text.to_owned()))
 }
 
 fn named(text: &str) -> Result<FileName, Failure> {
@@ -463,7 +465,9 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    use super::{Capped, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
+    use super::{
+        Capped, Held, Index, Order, Refresh, Refreshed, SHA_256_BYTES, admit, load, parse,
+    };
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{
@@ -611,16 +615,16 @@ mod tests {
         clippy::unnecessary_wraps,
         reason = "an order takes the system's digest, which can fail"
     )]
-    fn digest(bytes: &[u8]) -> Option<[u8; 32]> {
-        let mut digest = [0; 32];
+    fn digest(bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+        let mut digest = [0; SHA_256_BYTES];
         for (index, byte) in bytes.iter().enumerate() {
-            digest[index % 32] ^=
+            digest[index % SHA_256_BYTES] ^=
                 byte.wrapping_add(u8::try_from(index % 251).expect("a small index"));
         }
         Some(digest)
     }
 
-    fn refusing_digest(_bytes: &[u8]) -> Option<[u8; 32]> {
+    fn refusing_digest(_bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
         None
     }
 

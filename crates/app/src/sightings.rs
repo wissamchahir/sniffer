@@ -14,6 +14,8 @@ use crate::frame::Frame;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
+const ADDRESS_WIDTH: usize = 15;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Layout {
     Watch,
@@ -96,11 +98,10 @@ fn row(
     is_measured: bool,
 ) -> Vec<String> {
     let location = locations.locate(sighting.address);
-    let mut cells = vec![
-        location
-            .country
-            .map_or_else(|| UNKNOWN.to_owned(), |country| country.code),
-    ];
+    let mut cells = vec![location.country.map_or_else(
+        || UNKNOWN.to_owned(),
+        |country| wording::shown(&country.code),
+    )];
     if layout == Layout::Watch {
         cells.push(wording::place_text(sighting.place.clone()));
     }
@@ -148,7 +149,7 @@ fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
             "{}, hidden by rule {}: {}",
             typed_row(sighting),
             rule.id.0,
-            describe(&rule.target)
+            wording::shown(&describe(&rule.target))
         )
     }));
     lines
@@ -172,7 +173,7 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
             (sighting.organization.is_some() || hostname.is_some()).then(|| {
                 let parts: Vec<String> = [
                     Some(sighting.address.to_string()),
-                    sighting.organization.clone(),
+                    sighting.organization.as_deref().map(wording::shown),
                     hostname,
                 ]
                 .into_iter()
@@ -192,7 +193,7 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
 
 fn typed_row(sighting: &Sighting<'_>) -> String {
     format!(
-        "{:15}  {}",
+        "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
         typed(sighting.classification)
     )
@@ -236,12 +237,16 @@ fn typed(classification: Classification<'_>) -> String {
     let typing = classification.typing();
     let name = typing.ip_type.name();
     let matched = match typing.matched {
-        Matched::List(owner) => format!(", {owner}"),
+        Matched::List(owner) => format!(", {}", wording::shown(owner)),
         Matched::Company { name, network } => {
-            format!(", {name} {}", wording::as_number(network))
+            format!(", {} {}", wording::shown(name), wording::as_number(network))
         }
         Matched::Network { owner, network } => {
-            format!(", {owner} {}", wording::as_number(network))
+            format!(
+                ", {} {}",
+                wording::shown(owner),
+                wording::as_number(network)
+            )
         }
         Matched::HostName => ", reverse DNS".to_owned(),
         Matched::Registration => ", RDAP".to_owned(),
@@ -270,8 +275,8 @@ fn describe(target: &Target) -> String {
 
 pub(crate) fn hostname_text(hostname: &Hostname) -> String {
     match hostname {
-        Hostname::Verified(name) => format!("{name}, verified"),
-        Hostname::Unverified(name) => format!("{name}, not verified"),
+        Hostname::Verified(name) => format!("{}, verified", wording::shown(name)),
+        Hostname::Unverified(name) => format!("{}, not verified", wording::shown(name)),
     }
 }
 
@@ -279,7 +284,11 @@ fn network(network: &Network) -> String {
     if network.name.is_empty() {
         wording::as_number(network.number)
     } else {
-        format!("{} ({})", network.name, wording::as_number(network.number))
+        format!(
+            "{} ({})",
+            wording::shown(&network.name),
+            wording::as_number(network.number)
+        )
     }
 }
 
@@ -602,6 +611,75 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("Lookups\n  8.8.8.8  GOGL\n"), "{text}");
+    }
+
+    #[test]
+    fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
+        let mut row = sighting([8, 8, 8, 8], Some("GOGL\nStorage: fake"));
+        row.hostname = Some(Hostname::Verified("dns.google\nStorage: fake".to_owned()));
+        let sightings = Sightings {
+            rows: vec![row],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            Layout::Watch,
+        );
+        assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
+        assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
+        assert!(!text.contains("\nStorage: fake"), "{text}");
+    }
+
+    #[test]
+    fn keeps_a_lists_text_on_one_line() {
+        let mut row = sighting([8, 8, 8, 8], Some("GOGL"));
+        row.hostname = None;
+        row.place = Some(place(Some("Uusimaa\nStorage: fake"), Some("Helsinki")));
+        row.classification = Classification::Known(Typing {
+            ip_type: IpType::Hosting,
+            matched: Matched::Network {
+                owner: "APNIC\nStorage: fake",
+                network: 3_320,
+            },
+            is_stale: false,
+        });
+        let rule = Rule {
+            id: RuleId(1),
+            target: Target::Organization("Org\nStorage: fake".to_owned()),
+            note: None,
+            is_on: true,
+        };
+        let mut hidden = sighting([1, 1, 1, 1], None);
+        hidden.hidden_by = Some(&rule);
+        let sightings = Sightings {
+            rows: vec![row, hidden],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            Layout::Watch,
+        );
+        for expected in [
+            "Helsinki, Uusimaa\\nStorage: fake",
+            "APNIC\\nStorage: fake AS3320",
+            "organization Org\\nStorage: fake",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        assert_eq!(
+            network(&Network {
+                number: 15_169,
+                name: "Google\nStorage: fake".to_owned(),
+            }),
+            "Google\\nStorage: fake (AS15169)"
+        );
+        assert!(!text.contains("\nStorage: fake"), "{text}");
     }
 
     #[test]

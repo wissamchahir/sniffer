@@ -804,7 +804,7 @@ mod tests {
                 Source::Monthly { prefix, suffix, .. } => vec![format!("{prefix}2026-11{suffix}")],
             };
             for address in addresses {
-                assert!(HttpsAddress::parse(&address).is_ok(), "{address}");
+                assert!(HttpsAddress::parse_list(&address).is_ok(), "{address}");
             }
         }
     }

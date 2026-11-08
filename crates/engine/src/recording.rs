@@ -981,6 +981,35 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_started_line_after_a_pause() {
+        let mut runs = Runs::new();
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(0),
+                opening: opening(RunNumber::of(1), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Started))
+        );
+        assert_eq!(
+            runs.track(&Entry::Paused {
+                time: at(1),
+                run: RunNumber::of(1),
+            }),
+            Ok(Some(RunLifecycle::Paused))
+        );
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(2),
+                opening: opening(RunNumber::of(2), Origin::ThisPc),
+            }),
+            Err(ReadError::Run {
+                named: RunNumber::of(2),
+                open: Some(RunNumber::of(1))
+            })
+        );
+    }
+
+    #[test]
     fn refuses_a_run_line_that_names_another_run() {
         let mut runs = Runs::new();
         assert_eq!(
@@ -1428,6 +1457,14 @@ mod tests {
         let mut text = format!("{RECORDING}1793999541.000000 note café").into_bytes();
         text.pop();
         let read: Vec<_> = entries(text.as_slice()).collect();
+        assert_eq!(read.last(), Some(&Err(ReadError::Cut { line: 5 })));
+    }
+
+    #[test]
+    fn reads_a_line_of_the_longest_length_without_a_line_feed_as_cut() {
+        let mut text = RECORDING.to_owned();
+        text.push_str(&"a".repeat(LONGEST_LINE));
+        let read: Vec<_> = entries(text.as_bytes()).collect();
         assert_eq!(read.last(), Some(&Err(ReadError::Cut { line: 5 })));
     }
 

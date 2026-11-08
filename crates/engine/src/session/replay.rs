@@ -152,14 +152,17 @@ mod tests {
                 | Entry::Ended { .. } => {}
             }
         }
-        assert_eq!(replayed, live);
+        let states = |session: &Session| -> Vec<(Kind, State)> {
+            session
+                .peers()
+                .map(|peer| (peer.kind, peer.state))
+                .collect()
+        };
+        assert_eq!(states(&replayed), states(&live));
+        assert_eq!(replayed.phase(), live.phase());
         assert_eq!(replayed.phase(), Phase::Closed);
-        let states: Vec<(Kind, State)> = replayed
-            .peers()
-            .map(|peer| (peer.kind, peer.state))
-            .collect();
         assert_eq!(
-            states,
+            states(&replayed),
             [
                 (Kind::Player, State::Quiet),
                 (Kind::Player, State::Quiet),

@@ -2,15 +2,19 @@ use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
 
 use crate::capture::{STATISTICS_INTERVAL, Statistics};
-use crate::capturing::{self, CaptureService, CaptureState, Capturing, Feed, Run, RunNumber};
+use crate::capturing::{
+    self, CaptureService, CaptureState, Capturing, Feed, Run, RunNumber, Subscription,
+};
 use crate::recording::{Entry, Note, Opening, first_line};
 use crate::service::{
-    self, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError, Stopped, View,
+    self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
+    Stopped, View,
 };
 use crate::sniffer::Sniffer;
 
@@ -107,6 +111,7 @@ pub struct Recorder {
     capture: View<Capturing>,
     statistics: Option<(RunNumber, Statistics)>,
     next_save: Option<Instant>,
+    is_joined: Arc<AtomicBool>,
 }
 
 pub struct Recording {
@@ -123,33 +128,51 @@ pub fn start(
         path: path.to_owned(),
         reason: error.to_string(),
     })?;
-    let recorder = attach(sniffer, output).map_err(RecordingError::Start)?;
-    Ok(Recording {
-        recorder,
-        capture: sniffer.capture.commands(),
-    })
+    let capture = sniffer.capture.commands();
+    let view = sniffer.capture.view();
+    let recorder =
+        attach(&capture, view, &sniffer.changes, output).map_err(RecordingError::Start)?;
+    Ok(Recording { recorder, capture })
 }
 
-fn attach(sniffer: &Sniffer, output: Output) -> Result<Handle<Recorder>, StartError> {
-    service::start(
-        Progress::default(),
-        &sniffer.changes.doorbell(),
-        |progress, mailbox| Recorder::new(progress, &mailbox, output, &sniffer.capture),
-    )
-}
-
-#[cfg(test)]
-fn attach_on(
-    thread: thread::Builder,
-    sniffer: &Sniffer,
+fn attach(
+    capture: &Commands<CaptureService>,
+    view: View<Capturing>,
+    changes: &Changes,
     output: Output,
 ) -> Result<Handle<Recorder>, StartError> {
-    service::start_on(
+    attach_on(
+        thread::Builder::new().name(Recorder::THREAD.to_owned()),
+        capture,
+        view,
+        changes,
+        output,
+    )
+}
+
+fn attach_on(
+    thread: thread::Builder,
+    capture: &Commands<CaptureService>,
+    view: View<Capturing>,
+    changes: &Changes,
+    output: Output,
+) -> Result<Handle<Recorder>, StartError> {
+    let is_joined = Arc::new(AtomicBool::new(false));
+    let joined = Arc::clone(&is_joined);
+    let handle = service::start_on(
         thread,
         Progress::default(),
-        &sniffer.changes.doorbell(),
-        |progress, mailbox| Recorder::new(progress, &mailbox, output, &sniffer.capture),
-    )
+        &changes.doorbell(),
+        move |progress, mailbox| Recorder::new(progress, &mailbox, output, capture, view, &joined),
+    )?;
+    if is_joined.load(Ordering::Acquire) {
+        return Ok(handle);
+    }
+    let _ = handle.stop();
+    Err(StartError {
+        thread: Recorder::THREAD.to_owned(),
+        reason: "the capture feed refused it".to_owned(),
+    })
 }
 
 impl Recording {
@@ -213,16 +236,22 @@ impl Recorder {
         progress: Publisher<Progress>,
         mailbox: &Mailbox<Self>,
         output: Output,
-        capture: &Handle<CaptureService>,
+        capture: &Commands<CaptureService>,
+        view: View<Capturing>,
+        is_joined: &Arc<AtomicBool>,
     ) -> Self {
-        capture.send(capturing::Command::Subscribe(mailbox.sink(Event::Heard)));
+        is_joined.store(
+            capture.subscribe(Subscription::Feed(mailbox.sink(Event::Heard))),
+            Ordering::Release,
+        );
         Self {
             progress,
             written: Progress::default(),
             output: Some(output),
-            capture: capture.view(),
+            capture: view,
             statistics: None,
             next_save: None,
+            is_joined: Arc::clone(is_joined),
         }
     }
 
@@ -309,7 +338,9 @@ impl Service for Recorder {
     fn begin(&mut self, now: Moment) {
         self.write(&first_line());
         self.flush();
-        if let Some(output) = self.output.as_mut() {
+        if self.is_joined.load(Ordering::Acquire)
+            && let Some(output) = self.output.as_mut()
+        {
             output.keep();
         }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
@@ -699,7 +730,13 @@ mod tests {
 
     fn with_output(sniffer: &Sniffer, output: Output) -> Recording {
         Recording {
-            recorder: attach(sniffer, output).expect("the recorder starts"),
+            recorder: attach(
+                &sniffer.capture.commands(),
+                sniffer.capture.view(),
+                &sniffer.changes,
+                output,
+            )
+            .expect("the recorder starts"),
             capture: sniffer.capture.commands(),
         }
     }
@@ -1000,15 +1037,37 @@ mod tests {
         let path = Scratch::new();
         let output = Output::create(path.path(), create).expect("the file is created");
         assert!(path.0.exists());
-        let refused = attach_on(thread::Builder::new().stack_size(1 << 50), &sniffer, output)
-            .err()
-            .expect("the thread cannot start");
+        let refused = attach_on(
+            thread::Builder::new().stack_size(1 << 50),
+            &sniffer.capture.commands(),
+            sniffer.capture.view(),
+            &sniffer.changes,
+            output,
+        )
+        .err()
+        .expect("the thread cannot start");
         assert_eq!(refused.thread, "recorder");
         assert!(
             RecordingError::Start(refused)
                 .to_string()
                 .starts_with("Sniffer couldn't start its recorder thread: ")
         );
+        assert!(!path.0.exists());
+    }
+
+    #[test]
+    fn refuses_a_recording_when_the_capture_feed_is_gone() {
+        let sniffer = engine(&Pc::with(Vec::new()));
+        let capture = sniffer.capture.commands();
+        let view = sniffer.capture.view();
+        assert!(sniffer.capture.stop().is_ok());
+        let path = Scratch::new();
+        let output = Output::create(path.path(), create).expect("the file is created");
+        let refused = attach(&capture, view, &sniffer.changes, output)
+            .err()
+            .expect("the capture feed is gone");
+        assert_eq!(refused.thread, "recorder");
+        assert!(refused.reason.contains("capture"), "{}", refused.reason);
         assert!(!path.0.exists());
     }
 

@@ -49,9 +49,10 @@ use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
+pub const SHA_256_BYTES: usize = 32;
 
 pub trait ListsSystem: Send + Sync + 'static {
-    fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]>;
+    fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]>;
 }
 
 pub enum Command {
@@ -959,13 +960,13 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
-        Sources, Trial, TrialAnswer, credits, ledger, retiring,
+        SHA_256_BYTES, Sources, Trial, TrialAnswer, credits, ledger, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::cache::FileName;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed};
+    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
@@ -1083,10 +1084,10 @@ pub(crate) mod tests {
         }
     }
 
-    fn digest(bytes: &[u8]) -> [u8; 32] {
-        let mut digest = [0; 32];
+    fn digest(bytes: &[u8]) -> [u8; SHA_256_BYTES] {
+        let mut digest = [0; SHA_256_BYTES];
         for (index, byte) in bytes.iter().enumerate() {
-            digest[index % 32] ^= *byte;
+            digest[index % SHA_256_BYTES] ^= *byte;
         }
         digest
     }
@@ -1100,7 +1101,7 @@ pub(crate) mod tests {
     }
 
     impl ListsSystem for Pc {
-        fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
+        fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
             Some(digest(bytes))
         }
     }
@@ -1308,8 +1309,13 @@ pub(crate) mod tests {
             "{newest:?}"
         );
         assert!(pc.ring(Reach::Internet));
-        thread::sleep(Duration::from_millis(60));
+        assert!(again.handle.flush());
         assert_eq!(pc.asked().len(), asked.len() + newest.len());
+        assert!(
+            again
+                .handle
+                .read(|lists| lists.statuses().iter().all(|status| !status.is_fetching))
+        );
         assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
@@ -1362,10 +1368,10 @@ pub(crate) mod tests {
         };
         let refresher = Refresher::start_with(&pc, unsubscribed(), None, Duration::from_hours(1));
         assert!(refresher.settle(Lists::is_idle));
-        thread::sleep(Duration::from_millis(50));
+        assert!(refresher.handle.flush());
         while refresher.changes.wait(Duration::ZERO) == Wake::Changed {}
         assert!(pc.ring(Reach::Internet));
-        thread::sleep(Duration::from_millis(50));
+        assert!(refresher.handle.flush());
         assert_eq!(refresher.changes.wait(Duration::ZERO), Wake::Quiet);
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
@@ -1713,7 +1719,7 @@ pub(crate) mod tests {
         let refresher = Refresher::start(
             &pc,
             Box::new(move |sink| {
-                commands.send(Command::Subscribe(sink));
+                assert!(commands.subscribe(Subscription::Feed(sink)));
             }),
             None,
         );

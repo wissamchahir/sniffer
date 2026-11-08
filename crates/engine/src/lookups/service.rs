@@ -14,7 +14,7 @@ use super::{
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::FetchError;
+use crate::http::{FetchError, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::network::Network;
 use crate::retry;
@@ -326,10 +326,14 @@ impl LookupService {
                     None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
                 }
             }
-            Err(FetchError::Status { code: 404, .. }) => {
+            Err(FetchError::Status {
+                code: NOT_FOUND, ..
+            }) => {
                 self.keep_registration(address, Settled::Nothing, now);
             }
-            Err(FetchError::Status { code, wait }) if code == 429 || wait.is_some() => {
+            Err(FetchError::Status { code, wait })
+                if code == TOO_MANY_REQUESTS || wait.is_some() =>
+            {
                 let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
                 *refusals = refusals.saturating_add(1);
                 let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
@@ -594,7 +598,6 @@ pub(crate) mod tests {
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::thread;
     use std::time::{Duration, SystemTime};
 
     use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, not_before};
@@ -629,6 +632,7 @@ pub(crate) mod tests {
         pub(crate) panics_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
+        pub(crate) fetched_at: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
         pub(crate) has_broken_http: bool,
         pub(crate) shelf_root: Option<PathBuf>,
         pub(crate) shelf_problem: Option<String>,
@@ -654,6 +658,11 @@ pub(crate) mod tests {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(address.clone());
+            self.fake
+                .fetched_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((address.clone(), std::time::Instant::now()));
             let (status, body, retry_after) = self
                 .pages
                 .lock()
@@ -992,7 +1001,7 @@ pub(crate) mod tests {
         }));
         while running.changes.wait(Duration::ZERO) == Wake::Changed {}
         fake.set_reach(Reach::Internet);
-        thread::sleep(Duration::from_millis(50));
+        assert!(running.handle.flush());
         assert_eq!(running.changes.wait(Duration::ZERO), Wake::Quiet);
     }
 
@@ -1287,7 +1296,6 @@ pub(crate) mod tests {
         assert!(running.handle.send(Command::look_up(second)));
         assert!(settle(&running, first, |answers| answers.registration
             == Lookup::Nothing));
-        let started = std::time::Instant::now();
         assert!(until(&running.changes, Duration::from_secs(10), || {
             running.handle.read(|lookups| {
                 lookups
@@ -1295,7 +1303,20 @@ pub(crate) mod tests {
                     .is_some_and(|answers| answers.registration == Lookup::Nothing)
             })
         }));
-        assert!(started.elapsed() >= Duration::from_secs(5));
+        let asked_at = |name: &str| {
+            fake.fetched_at
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .find(|(address, _)| address.ends_with(name))
+                .map(|(_, at)| *at)
+                .expect("the registry was asked")
+        };
+        let gap = asked_at("ip/200.160.2.3")
+            .checked_duration_since(asked_at("ip/200.3.14.10"))
+            .expect("the second lookup came after the first");
+        let spacing = crate::lookups::registry::spacing("rdap.lacnic.net");
+        assert!(gap >= spacing, "{gap:?}");
     }
 
     #[test]

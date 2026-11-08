@@ -1055,7 +1055,7 @@ pub(crate) mod tests {
             &datagram(FRIEND, Direction::Sent, 10, 1),
             clock.at(1),
         );
-        history.execute("DROP TABLE joins;").expect("a broken file");
+        refuse_joins(&history);
         assert!(recorder.save(&history, clock.at(6)).is_err());
         assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
         feed(
@@ -1068,9 +1068,7 @@ pub(crate) mod tests {
             clock.at(7),
         );
         assert!(is_failing(&recorder));
-        history
-            .execute("CREATE TABLE joins(number INTEGER PRIMARY KEY, sniff INTEGER NOT NULL, address INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, packets_sent INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, packets_received INTEGER NOT NULL, bytes_received INTEGER NOT NULL) STRICT;")
-            .expect("the table again");
+        make_room(&history);
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);
         history.execute("DROP TABLE peers;").expect("a broken file");

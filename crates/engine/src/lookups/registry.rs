@@ -9,7 +9,6 @@ use crate::http::{
     Validators,
 };
 use crate::service::{Moment, Reply, Sink};
-use crate::special;
 use crate::time::SECONDS_PER_DAY;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -59,35 +58,11 @@ impl Job {
 }
 
 pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
-    let address = HttpsAddress::parse(text)?;
-    if carries_a_public_address(text) {
-        return Err(AddressError::CarriesAPublicAddress);
-    }
-    Ok(address)
+    HttpsAddress::parse_list(text)
 }
 
 pub(crate) fn rdap(base: &HttpsAddress, address: Ipv4Addr) -> Option<HttpsAddress> {
     (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
-}
-
-fn carries_a_public_address(text: &str) -> bool {
-    text.split(|character: char| !character.is_ascii_digit() && character != '.')
-        .any(|run| {
-            run.split('.')
-                .collect::<Vec<_>>()
-                .array_windows()
-                .filter_map(dotted_quad)
-                .any(special::is_public)
-        })
-}
-
-fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
-    Some(Ipv4Addr::new(
-        first.parse().ok()?,
-        second.parse().ok()?,
-        third.parse().ok()?,
-        fourth.parse().ok()?,
-    ))
 }
 
 pub struct Fetch {
