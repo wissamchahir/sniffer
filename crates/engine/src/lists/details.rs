@@ -1,41 +1,17 @@
-use std::net::{IpAddr, Ipv4Addr};
-
-use maxminddb::geoip2;
+use std::net::Ipv4Addr;
 
 use super::Lists;
 use super::refresh::Index;
+use crate::location::Place;
 
 const LOCALLY_ADMINISTERED: u8 = 0b10;
 const MULTICAST: u8 = 0b1;
 const NOT_MAKERS: [&str; 2] = ["IEEE Registration Authority", "Private"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Place {
-    pub region: Option<String>,
-    pub city: Option<String>,
-}
-
 impl Lists {
     #[must_use]
     pub fn place(&self, address: Ipv4Addr) -> Option<Place> {
-        let (reader, ..) = self.found(|index| match index {
-            Index::Cities(cities) => Some(&cities.reader),
-            _ => None,
-        })?;
-        let record = reader
-            .lookup(IpAddr::V4(address))
-            .ok()?
-            .decode::<geoip2::City<'_>>()
-            .ok()??;
-        let place = Place {
-            region: record
-                .subdivisions
-                .first()
-                .and_then(|subdivision| subdivision.names.english)
-                .map(str::to_owned),
-            city: record.city.names.english.map(str::to_owned),
-        };
-        (place.region.is_some() || place.city.is_some()).then_some(place)
+        self.locations().place(address)
     }
 
     #[must_use]
@@ -61,10 +37,11 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::sync::Arc;
 
-    use super::Place;
+    use super::Lists;
+    use crate::lists::Shelved;
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::refresh::parse;
-    use crate::lists::{Lists, Shelved};
+    use crate::location::Place;
 
     const FIXTURE_CITIES: &[u8] = include_bytes!("test-cities.mmdb");
     const CITY_ONLY: &[u8] = include_bytes!("test-cities-city-only.mmdb");

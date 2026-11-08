@@ -11,10 +11,60 @@ use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Ports};
 use crate::microseconds::Microseconds;
 
-pub const FIRST_LINE: &str = "sniffer-recording 2";
+const TITLE: &str = "sniffer-recording";
 
 const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
+
+#[must_use]
+pub fn first_line() -> String {
+    format!("{TITLE} {}", Layout::NUMBER)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Keyword {
+    Started,
+    Resumed,
+    Paused,
+    Closed,
+    Sent,
+    Received,
+    Note,
+    Statistics,
+    Ended,
+}
+
+impl Keyword {
+    const ALL: [Self; 9] = [
+        Self::Started,
+        Self::Resumed,
+        Self::Paused,
+        Self::Closed,
+        Self::Sent,
+        Self::Received,
+        Self::Note,
+        Self::Statistics,
+        Self::Ended,
+    ];
+
+    const fn word<'word>(self) -> &'word str {
+        match self {
+            Self::Started => "started",
+            Self::Resumed => "resumed",
+            Self::Paused => "paused",
+            Self::Closed => "closed",
+            Self::Sent => "sent",
+            Self::Received => "received",
+            Self::Note => "note",
+            Self::Statistics => "statistics",
+            Self::Ended => "ended",
+        }
+    }
+
+    fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|keyword| keyword.word() == word)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layout {
@@ -224,20 +274,15 @@ impl Entry {
     }
 
     fn write(&self, formatter: &mut fmt::Formatter<'_>, layout: Layout) -> fmt::Result {
+        let keyword = self.keyword().word();
         match self {
-            Self::Started { time, opening } => {
-                write!(formatter, "{} started {opening}", Time(*time))
+            Self::Started { time, opening } | Self::Resumed { time, opening } => {
+                write!(formatter, "{} {keyword} {opening}", Time(*time))
             }
-            Self::Resumed { time, opening } => {
-                write!(formatter, "{} resumed {opening}", Time(*time))
+            Self::Paused { time, run } | Self::Closed { time, run } => {
+                write!(formatter, "{} {keyword} {run}", Time(*time))
             }
-            Self::Paused { time, run } => write!(formatter, "{} paused {run}", Time(*time)),
-            Self::Closed { time, run } => write!(formatter, "{} closed {run}", Time(*time)),
             Self::Datagram(datagram) => {
-                let direction = match datagram.direction {
-                    Direction::Sent => "sent",
-                    Direction::Received => "received",
-                };
                 let (local, remote) = (
                     SocketAddrV4::new(datagram.local, datagram.ports.local),
                     SocketAddrV4::new(datagram.remote, datagram.ports.remote),
@@ -245,32 +290,48 @@ impl Entry {
                 match layout {
                     Layout::One => write!(
                         formatter,
-                        "{} {direction} {local} {remote} {}",
+                        "{} {keyword} {local} {remote} {}",
                         Time(datagram.time),
                         datagram.bytes
                     ),
                     Layout::Two => write!(
                         formatter,
-                        "{} {direction} {local} {remote} {} {}",
+                        "{} {keyword} {local} {remote} {} {}",
                         Time(datagram.time),
                         datagram.bytes,
                         Hardware(datagram.hardware)
                     ),
                 }
             }
-            Self::Note { time, note } => write!(formatter, "{} note {note}", Time(*time)),
+            Self::Note { time, note } => write!(formatter, "{} {keyword} {note}", Time(*time)),
             Self::Statistics {
                 time,
                 run,
                 statistics,
             } => write!(
                 formatter,
-                "{} statistics {run} {} {}",
+                "{} {keyword} {run} {} {}",
                 Time(*time),
                 statistics.received,
                 statistics.dropped
             ),
-            Self::Ended { time } => write!(formatter, "{} ended", Time(*time)),
+            Self::Ended { time } => write!(formatter, "{} {keyword}", Time(*time)),
+        }
+    }
+
+    const fn keyword(&self) -> Keyword {
+        match self {
+            Self::Started { .. } => Keyword::Started,
+            Self::Resumed { .. } => Keyword::Resumed,
+            Self::Paused { .. } => Keyword::Paused,
+            Self::Closed { .. } => Keyword::Closed,
+            Self::Datagram(datagram) => match datagram.direction {
+                Direction::Sent => Keyword::Sent,
+                Direction::Received => Keyword::Received,
+            },
+            Self::Note { .. } => Keyword::Note,
+            Self::Statistics { .. } => Keyword::Statistics,
+            Self::Ended { .. } => Keyword::Ended,
         }
     }
 }
@@ -409,30 +470,33 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
     let (time, rest) = line.split_once(' ')?;
     let time = moment(time)?;
     let (kind, fields) = rest.split_once(' ').unwrap_or((rest, ""));
-    match kind {
-        "started" => Some(Entry::Started {
+    let keyword = Keyword::named(kind)?;
+    match keyword {
+        Keyword::Started => Some(Entry::Started {
             time,
             opening: opening(fields)?,
         }),
-        "resumed" => Some(Entry::Resumed {
+        Keyword::Resumed => Some(Entry::Resumed {
             time,
             opening: opening(fields)?,
         }),
-        "paused" => Some(Entry::Paused {
+        Keyword::Paused => Some(Entry::Paused {
             time,
             run: fields.parse().ok()?,
         }),
-        "closed" => Some(Entry::Closed {
+        Keyword::Closed => Some(Entry::Closed {
             time,
             run: fields.parse().ok()?,
         }),
-        "sent" => datagram(time, Direction::Sent, fields, layout).map(Entry::Datagram),
-        "received" => datagram(time, Direction::Received, fields, layout).map(Entry::Datagram),
-        "note" => Some(Entry::Note {
+        Keyword::Sent => datagram(time, Direction::Sent, fields, layout).map(Entry::Datagram),
+        Keyword::Received => {
+            datagram(time, Direction::Received, fields, layout).map(Entry::Datagram)
+        }
+        Keyword::Note => Some(Entry::Note {
             time,
             note: Note::new(fields)?,
         }),
-        "statistics" => {
+        Keyword::Statistics => {
             let [run, received, dropped] = exactly(fields)?;
             Some(Entry::Statistics {
                 time,
@@ -443,8 +507,7 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
                 },
             })
         }
-        "ended" => fields.is_empty().then_some(Entry::Ended { time }),
-        _ => None,
+        Keyword::Ended => fields.is_empty().then_some(Entry::Ended { time }),
     }
 }
 
@@ -656,7 +719,8 @@ impl<R: BufRead> Entries<R> {
 
 fn version(line: &str) -> Result<Layout, ReadError> {
     let number = line
-        .strip_prefix("sniffer-recording ")
+        .strip_prefix(TITLE)
+        .and_then(|rest| rest.strip_prefix(' '))
         .ok_or(ReadError::NotARecording)?;
     let found: u64 = number.parse().map_err(|_| ReadError::NotARecording)?;
     if found.to_string() != number {
@@ -709,8 +773,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Entry, FIRST_LINE, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
-        Runs, UnreadableLine, entries,
+        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle, Runs,
+        UnreadableLine, entries, first_line,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -749,55 +813,107 @@ mod tests {
     #[test]
     fn writes_each_kind_of_entry_on_one_line_and_reads_it_back() {
         let entries = [
-            Entry::Started {
-                time: at(1_793_999_534_000_000),
-                opening: opening(RunNumber::of(1), Origin::ThisPc),
-            },
-            Entry::Resumed {
-                time: at(1_793_999_534_000_001),
-                opening: opening(RunNumber::of(2), Origin::Console(Sharing::MobileHotspot)),
-            },
-            Entry::Started {
-                time: at(1_793_999_534_000_002),
-                opening: opening(
-                    RunNumber::of(3),
-                    Origin::Console(Sharing::InternetConnectionSharing),
-                ),
-            },
-            Entry::Resumed {
-                time: at(1_793_999_534_000_003),
-                opening: opening(RunNumber::of(4), Origin::Chosen),
-            },
-            Entry::Paused {
-                time: at(1_793_999_535_000_000),
-                run: RunNumber::of(4),
-            },
-            Entry::Closed {
-                time: at(1_793_999_536_000_000),
-                run: RunNumber::of(4),
-            },
-            Entry::Datagram(datagram(Direction::Sent, 3478)),
-            Entry::Datagram(datagram(Direction::Received, 61_455)),
-            Entry::Note {
-                time: at(1_793_999_540_512_000),
-                note: Note::new("friend left").expect("a note"),
-            },
-            Entry::Statistics {
-                time: at(1_793_999_541_000_000),
-                run: RunNumber::of(4),
-                statistics: Statistics {
-                    received: 530_002,
-                    dropped: 3,
+            (
+                Entry::Started {
+                    time: at(1_793_999_534_000_000),
+                    opening: opening(RunNumber::of(1), Origin::ThisPc),
                 },
-            },
-            Entry::Ended {
-                time: at(1_793_999_600_000_000),
-            },
+                "started",
+            ),
+            (
+                Entry::Resumed {
+                    time: at(1_793_999_534_000_001),
+                    opening: opening(RunNumber::of(2), Origin::Console(Sharing::MobileHotspot)),
+                },
+                "resumed",
+            ),
+            (
+                Entry::Started {
+                    time: at(1_793_999_534_000_002),
+                    opening: opening(
+                        RunNumber::of(3),
+                        Origin::Console(Sharing::InternetConnectionSharing),
+                    ),
+                },
+                "started",
+            ),
+            (
+                Entry::Resumed {
+                    time: at(1_793_999_534_000_003),
+                    opening: opening(RunNumber::of(4), Origin::Chosen),
+                },
+                "resumed",
+            ),
+            (
+                Entry::Paused {
+                    time: at(1_793_999_535_000_000),
+                    run: RunNumber::of(4),
+                },
+                "paused",
+            ),
+            (
+                Entry::Closed {
+                    time: at(1_793_999_536_000_000),
+                    run: RunNumber::of(4),
+                },
+                "closed",
+            ),
+            (Entry::Datagram(datagram(Direction::Sent, 3478)), "sent"),
+            (
+                Entry::Datagram(datagram(Direction::Received, 61_455)),
+                "received",
+            ),
+            (
+                Entry::Note {
+                    time: at(1_793_999_540_512_000),
+                    note: Note::new("friend left").expect("a note"),
+                },
+                "note",
+            ),
+            (
+                Entry::Statistics {
+                    time: at(1_793_999_541_000_000),
+                    run: RunNumber::of(4),
+                    statistics: Statistics {
+                        received: 530_002,
+                        dropped: 3,
+                    },
+                },
+                "statistics",
+            ),
+            (
+                Entry::Ended {
+                    time: at(1_793_999_600_000_000),
+                },
+                "ended",
+            ),
         ];
-        for entry in entries {
+        for (entry, word) in entries {
             let line = entry.to_string();
             assert!(!line.contains(['\n', '\r']), "{line}");
+            assert_eq!(line.split(' ').nth(1), Some(word), "{line}");
             assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
+        }
+    }
+
+    #[test]
+    fn keeps_every_keyword_it_writes_in_the_format() {
+        assert_eq!(
+            Keyword::ALL.map(Keyword::word),
+            [
+                "started",
+                "resumed",
+                "paused",
+                "closed",
+                "sent",
+                "received",
+                "note",
+                "statistics",
+                "ended"
+            ]
+        );
+        for keyword in Keyword::ALL {
+            assert_eq!(Keyword::named(keyword.word()), Some(keyword));
         }
     }
 
@@ -1234,7 +1350,7 @@ mod tests {
             remaining: offered,
             read: Arc::clone(&read),
         };
-        let text = format!("{FIRST_LINE}\n");
+        let text = format!("{}\n", first_line());
         let entries: Vec<_> = entries(io::BufReader::with_capacity(
             1,
             io::Cursor::new(text).chain(long),
@@ -1258,7 +1374,7 @@ mod tests {
         let adapter = "A".repeat(LONGEST_LINE + 1 - prefix.len());
         let line = format!("{prefix}{adapter}\n");
         assert_eq!(line.trim_end_matches('\n').len(), LONGEST_LINE + 1);
-        let read = read(&format!("{FIRST_LINE}\n{line}"));
+        let read = read(&format!("{}\n{line}", first_line()));
         assert_eq!(read, [Err(ReadError::TooLong { line: 2 })]);
     }
 
@@ -1268,7 +1384,7 @@ mod tests {
         let adapter = "A".repeat(LONGEST_LINE - prefix.len());
         let line = format!("{prefix}{adapter}\r\n");
         assert_eq!(line.trim_end_matches("\r\n").len(), LONGEST_LINE);
-        let read = read(&format!("{FIRST_LINE}\n{line}"));
+        let read = read(&format!("{}\n{line}", first_line()));
         assert!(matches!(read.first(), Some(Ok(Entry::Started { .. }))));
     }
 

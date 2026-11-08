@@ -2,8 +2,9 @@ use std::fmt::Write;
 use std::net::Ipv6Addr;
 use std::str;
 
+use super::AS_PREFIX;
 use super::catalogue::deepest_path;
-use super::csv::fields;
+use super::csv::records;
 use super::index::{Blocks, Categories, Category, Makers, Networks, Shares, range};
 use crate::json::{Part, Scalar, Step, texts_at, visit};
 
@@ -144,21 +145,20 @@ pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {
 }
 
 pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> {
-    let mut lines = text(download)?.lines().enumerate();
-    if lines
+    let mut rows = records(text(download)?);
+    if rows
         .next()
-        .is_none_or(|(_, header)| fields(header).first().map(String::as_str) != Some("ASN"))
+        .is_none_or(|header| header.fields.first().map(String::as_str) != Some("ASN"))
     {
         return Err(ParseError("the list has no ASN column".to_owned()));
     }
-    lines
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            fields(line)
+    rows.filter(|row| !row.is_blank())
+        .map(|row| {
+            row.fields
                 .first()
                 .and_then(|network| network_number(network.trim()))
                 .map(|network| (network, ()))
-                .ok_or_else(|| ParseError(format!("line {} holds no AS number", index + 1)))
+                .ok_or_else(|| ParseError(format!("line {} holds no AS number", row.line)))
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Networks::keeping_the_first)
@@ -166,26 +166,29 @@ pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> 
 
 pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
     let report = String::from_utf8_lossy(download);
-    let mut lines = report.lines().enumerate();
-    let (network_column, share_column) = lines
+    let mut rows = records(&report);
+    let (network_column, share_column) = rows
         .by_ref()
-        .find_map(|(_, line)| {
-            let header = fields(line);
+        .find_map(|row| {
+            let header = row.fields;
             Some((
                 header.iter().position(|name| name == "AS")?,
                 header.iter().position(|name| name == "% of Country")?,
             ))
         })
         .ok_or_else(|| ParseError("the report has no AS and % of Country columns".to_owned()))?;
-    lines
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            let row = fields(line);
-            row.get(network_column)
-                .and_then(|network| network_number(network.strip_prefix("AS")?))
-                .zip(row.get(share_column).and_then(|share| hundredths(share)))
+    rows.filter(|row| !row.is_blank())
+        .map(|row| {
+            row.fields
+                .get(network_column)
+                .and_then(|network| network_number(network.strip_prefix(AS_PREFIX)?))
+                .zip(
+                    row.fields
+                        .get(share_column)
+                        .and_then(|share| hundredths(share)),
+                )
                 .ok_or_else(|| {
-                    ParseError(format!("line {} holds no AS number and share", index + 1))
+                    ParseError(format!("line {} holds no AS number and share", row.line))
                 })
         })
         .collect::<Result<Vec<_>, _>>()
@@ -216,25 +219,25 @@ fn hundredths(share: &str) -> Option<u32> {
 
 pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
     let registry = String::from_utf8_lossy(download);
-    let mut lines = registry.lines().enumerate();
-    let header = lines
-        .next()
-        .map(|(_, line)| fields(line))
-        .unwrap_or_default();
+    let mut rows = records(&registry);
+    let header = rows.next().map(|row| row.fields).unwrap_or_default();
     let column = |name: &str| header.iter().position(|field| field == name);
     let (assignment, organization) = column("Assignment")
         .zip(column("Organization Name"))
         .ok_or_else(|| {
             ParseError("the registry has no Assignment and Organization Name columns".to_owned())
         })?;
-    lines
-        .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| {
-            let row = fields(line);
-            row.get(assignment)
+    rows.filter(|row| !row.is_blank())
+        .map(|row| {
+            row.fields
+                .get(assignment)
                 .and_then(|digits| prefix(digits))
-                .zip(row.get(organization).map(|maker| maker.trim().into()))
-                .ok_or_else(|| ParseError(format!("line {} holds no assignment", index + 1)))
+                .zip(
+                    row.fields
+                        .get(organization)
+                        .map(|maker| maker.trim().into()),
+                )
+                .ok_or_else(|| ParseError(format!("line {} holds no assignment", row.line)))
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Makers::keeping_the_first)
@@ -428,6 +431,17 @@ mod tests {
             super::makers(b"Registry,Assignment,Organization Name\nMA-L,28-6F-B9,Nokia\n"),
             Err(ParseError("line 2 holds no assignment".to_owned()))
         );
+    }
+
+    #[test]
+    fn reads_a_maker_whose_address_spans_lines() {
+        let registry = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,001122,\"Split, Inc.\",\"First line\r\nSecond line\"\r\n";
+        let makers = makers(registry).expect("a registry with a quoted line break");
+        assert_eq!(
+            makers.of(&[0x00, 0x11, 0x22]).map(|maker| &**maker),
+            Some("Split, Inc.")
+        );
+        assert_eq!(makers.records(), 1);
     }
 
     #[test]

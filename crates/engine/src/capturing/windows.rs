@@ -1,11 +1,12 @@
 use std::net::IpAddr;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter};
 use crate::capture::{self, CaptureEvent};
 use crate::npcap::{self, Loaded, Npcap, NpcapProblem};
 use crate::service::Sink;
+use crate::special::Registry;
 
 const NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 
@@ -40,7 +41,12 @@ impl CaptureSystem for WindowsCapture {
         .map(|watch| Box::new(watch) as Box<dyn Send>)
     }
 
-    fn open(&self, adapter: &CaptureAdapter, events: Sink<CaptureEvent>) -> Result<(), String> {
+    fn open(
+        &self,
+        adapter: &CaptureAdapter,
+        events: Sink<CaptureEvent>,
+        special: Arc<Registry>,
+    ) -> Result<(), String> {
         let Some(loaded) = self.loaded.get() else {
             return Err(NOT_LOADED.to_owned());
         };
@@ -48,6 +54,7 @@ impl CaptureSystem for WindowsCapture {
             loaded,
             adapter.name.clone(),
             adapter.network,
+            special,
             move |event| events.deliver(event),
         )
     }
@@ -55,6 +62,7 @@ impl CaptureSystem for WindowsCapture {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
     use std::time::Duration;
 
     use crate::adapter::{self, choose};
@@ -62,6 +70,7 @@ mod tests {
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
+    use crate::special::Registry;
 
     use super::WindowsCapture;
 
@@ -95,7 +104,11 @@ mod tests {
             origin: adapter::Origin::ThisPc,
         };
         let events = crate::service::Sink::new(|_| true);
-        assert!(capture.open(&adapter, events).is_err());
+        assert!(
+            capture
+                .open(&adapter, events, Arc::new(Registry::built_in()))
+                .is_err()
+        );
     }
 
     #[test]

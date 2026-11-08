@@ -37,6 +37,10 @@ pub enum Choice {
     Named(AdapterId),
 }
 
+impl Choice {
+    pub const AUTOMATIC_WORD: &str = "automatic";
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InterfaceAddress {
     pub address: Ipv4Addr,

@@ -7,6 +7,15 @@ use crate::microseconds::{DECIMALS, Microseconds, millionths, whole};
 pub(crate) const HEADING: &str = "## Session numbers";
 pub(crate) const RECORDING: &str = "Recording";
 pub(crate) const NOT_MEASURED: &str = "not measured, ";
+pub(crate) const ITEM_PREFIX: &str = "- ";
+pub(crate) const VALUE_SEPARATOR: &str = ": ";
+pub(crate) const EVIDENCE_SEPARATOR: &str = ", ";
+pub(crate) const FROM_PREFIX: &str = "from ";
+pub(crate) const SECONDS_SUFFIX: &str = " s";
+pub(crate) const TIMES_SUFFIX: &str = " times";
+pub(crate) const PACKETS_SUFFIX: &str = " packets";
+pub(crate) const PEERS_SUFFIX: &str = " peers";
+pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Number {
@@ -222,8 +231,8 @@ impl<'report> Lines<'report> {
     fn add(&mut self, line: &'report str) -> Result<(), Refusal> {
         let unreadable = || Refusal::Unreadable(line.to_owned());
         let (name, rest) = line
-            .strip_prefix("- ")
-            .and_then(|item| item.split_once(": "))
+            .strip_prefix(ITEM_PREFIX)
+            .and_then(|item| item.split_once(VALUE_SEPARATOR))
             .ok_or_else(unreadable)?;
         let is_new = if name == RECORDING {
             self.recording.replace(rest).is_none()
@@ -243,14 +252,15 @@ impl<'report> Lines<'report> {
 
     fn recording(&self) -> Result<Recording, Refusal> {
         let line = self.recording.ok_or(Refusal::NoRecording)?;
-        let unreadable = || Refusal::Unreadable(format!("- {RECORDING}: {line}"));
-        let mut parts = line.rsplitn(3, ", ");
+        let unreadable =
+            || Refusal::Unreadable(format!("{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{line}"));
+        let mut parts = line.rsplitn(3, EVIDENCE_SEPARATOR);
         let (Some(packets), Some(length), Some(name)) = (parts.next(), parts.next(), parts.next())
         else {
             return Err(unreadable());
         };
         let length = seconds(length);
-        let packets = amount(packets, "packets");
+        let packets = amount(packets, PACKETS_SUFFIX);
         match (name.trim().is_empty(), length, packets) {
             (false, Some(length), Some(packets)) => Ok(Recording {
                 name: name.to_owned(),
@@ -267,7 +277,8 @@ impl<'report> Lines<'report> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Result<Option<Measured<T>>, Refusal> {
         let line = *self.numbers.get(&number).ok_or(Refusal::Missing(number))?;
-        let unreadable = || Refusal::Unreadable(format!("- {number}: {line}"));
+        let unreadable =
+            || Refusal::Unreadable(format!("{ITEM_PREFIX}{number}{VALUE_SEPARATOR}{line}"));
         if let Some(why) = line.strip_prefix(NOT_MEASURED) {
             if why.trim().is_empty() {
                 return Err(unreadable());
@@ -281,13 +292,13 @@ impl<'report> Lines<'report> {
                 Ok(None)
             };
         }
-        let (shown, evidence) = line.split_once(", ").ok_or_else(unreadable)?;
+        let (shown, evidence) = line.split_once(EVIDENCE_SEPARATOR).ok_or_else(unreadable)?;
         let (samples, _) = evidence
-            .strip_prefix("from ")
+            .strip_prefix(FROM_PREFIX)
             .and_then(|rest| rest.split_once(' '))
             .filter(|(_, counted)| {
                 counted
-                    .split_once(", ")
+                    .split_once(EVIDENCE_SEPARATOR)
                     .is_some_and(|(what, how)| !what.trim().is_empty() && !how.trim().is_empty())
             })
             .ok_or_else(unreadable)?;
@@ -320,20 +331,17 @@ fn number_is_required(number: Number) -> bool {
 }
 
 fn seconds(text: &str) -> Option<Duration> {
-    text.strip_suffix(" s")
+    text.strip_suffix(SECONDS_SUFFIX)
         .and_then(|text| text.parse().ok())
         .map(Microseconds::as_duration)
 }
 
 fn amount<T: TryFrom<u64>>(text: &str, unit: &str) -> Option<T> {
-    text.strip_suffix(unit)?
-        .strip_suffix(' ')
-        .and_then(whole)
-        .and_then(|amount| T::try_from(amount).ok())
+    whole(text.strip_suffix(unit)?).and_then(|amount| T::try_from(amount).ok())
 }
 
 fn times(text: &str) -> Option<Ratio> {
-    text.strip_suffix(" times")
+    text.strip_suffix(TIMES_SUFFIX)
         .and_then(millionths)
         .map(|millionths| Ratio { millionths })
 }
@@ -345,13 +353,14 @@ impl Numbers {
         let quiet_after = lines.required(Number::QuietAfter, seconds)?;
         let left_after = lines.required(Number::LeftAfter, seconds)?;
         let packets_to_show =
-            lines.required(Number::PacketsToShow, |text| amount(text, "packets"))?;
+            lines.required(Number::PacketsToShow, |text| amount(text, PACKETS_SUFFIX))?;
         let stream_gap = lines.required(Number::StreamGap, seconds)?;
         let stream_lasts = lines.required(Number::StreamLasts, seconds)?;
         let together_within = lines.required(Number::TogetherWithin, seconds)?;
-        let together_count = lines.required(Number::TogetherCount, |text| amount(text, "peers"))?;
-        let smallest = lines.measured(Number::VoiceSmallest, |text| amount(text, "bytes"))?;
-        let largest = lines.measured(Number::VoiceLargest, |text| amount(text, "bytes"))?;
+        let together_count =
+            lines.required(Number::TogetherCount, |text| amount(text, PEERS_SUFFIX))?;
+        let smallest = lines.measured(Number::VoiceSmallest, |text| amount(text, BYTES_SUFFIX))?;
+        let largest = lines.measured(Number::VoiceLargest, |text| amount(text, BYTES_SUFFIX))?;
         let relaying_above = lines.measured(Number::RelayingAbove, times)?;
         let voice = match (smallest, largest) {
             (Some(smallest), Some(largest)) => Some(Voice { smallest, largest }),

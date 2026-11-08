@@ -10,6 +10,7 @@ use crate::http::{
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::special;
+use crate::time::SECONDS_PER_DAY;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
 const BOOTSTRAP_CEILING: Ceiling = Ceiling(22_516);
@@ -17,7 +18,6 @@ const ANSWER_CEILING: Ceiling = Ceiling(73_904);
 const LACNIC: &str = "rdap.lacnic.net";
 const LACNIC_SPACING: Duration = Duration::from_secs(6);
 const RIPE: &str = "rdap.db.ripe.net";
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +168,8 @@ fn until_midnight(wall: SystemTime) -> Duration {
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_secs();
-    Duration::from_secs((SECONDS_PER_DAY - seconds % SECONDS_PER_DAY) % SECONDS_PER_DAY)
+    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
+    Duration::from_secs((seconds_per_day - seconds % seconds_per_day) % seconds_per_day)
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@ use std::io::Write;
 use std::net::Ipv4Addr;
 use std::time::Instant;
 
-use sniffer_engine::lists::details::Place;
+use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{
     Answers, Command as LookupCommand, LookUpAnswer, LookUpRefusal, Lookup, Pending, Registration,
 };
@@ -121,8 +121,12 @@ pub(crate) fn settle(
     host: &Host<'_>,
     addresses: impl IntoIterator<Item = Ipv4Addr>,
 ) -> Result<(), Failure> {
+    let lists = sniffer.lists.read(Clone::clone);
     let mut waiting = Vec::new();
-    for address in addresses {
+    for address in addresses
+        .into_iter()
+        .filter(|address| lists.is_public(*address))
+    {
         if matches!(request(sniffer, host, address)?, Request::Waiting) {
             waiting.push(address);
         }
@@ -198,9 +202,9 @@ mod tests {
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::Lists;
-    use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use sniffer_engine::lists::ip_types::{Answer, HostName, Registered};
+    use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
         Answers, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
         Reply,
@@ -508,12 +512,16 @@ mod tests {
         let observed = Lists::default().observe(GOOGLE, &Named(registered));
         assert_eq!(observed.organization.as_deref(), Some("GOGL"));
         let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
+        let locations = sniffer_engine::location::Locations::built_in();
         for organization in ["Rockstar", "gogl"] {
-            let approved =
-                match RuleBook::propose(Target::Organization(organization.to_owned()), None) {
-                    Proposal::Clear(approved) => approved,
-                    Proposal::Warn(warned) => warned.confirm(),
-                };
+            let approved = match RuleBook::propose(
+                Target::Organization(organization.to_owned()),
+                None,
+                &locations,
+            ) {
+                Proposal::Clear(approved) => approved,
+                Proposal::Warn(warned) => warned.confirm(),
+            };
             book.add(approved).expect("a rule");
         }
         let sorted = book.sort([observed]);

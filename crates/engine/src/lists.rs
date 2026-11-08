@@ -19,10 +19,14 @@ mod upkeep;
 #[cfg(windows)]
 mod windows;
 
+pub const AS_PREFIX: &str = "AS";
+pub const AS_PREFIX_LOWERCASE: &str = "as";
+
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,9 +43,9 @@ use crate::capturing::Feed;
 use crate::connectivity::{Link, Reach};
 use crate::folders::Folders;
 use crate::http::{Exchange, FetchError, Http, HttpsAddress};
-use crate::location::{self, Atlas, Layout};
+use crate::location::Locations;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
-use crate::special::{self, Registry};
+use crate::special::Registry;
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
 const SHELF: &str = "lists";
@@ -193,19 +197,62 @@ impl Shelved {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Lists {
     shelved: Vec<Shelved>,
+    built_in: Locations,
     is_idle: bool,
     problem: Option<String>,
     trial: Option<Trial>,
-    globals: Globals,
+}
+
+impl Default for Lists {
+    fn default() -> Self {
+        Self {
+            shelved: Vec::new(),
+            built_in: Locations::built_in(),
+            is_idle: false,
+            problem: None,
+            trial: None,
+        }
+    }
 }
 
 impl Lists {
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.is_idle
+    }
+
+    #[must_use]
+    pub fn locations(&self) -> Locations {
+        let mut locations = self.built_in.clone();
+        for (entry, shelved) in CATALOGUE.iter().zip(&self.shelved) {
+            let Some(index) = shelved.index() else {
+                continue;
+            };
+            match (&entry.kind, index) {
+                (Kind::Countries, Index::Database(database)) => {
+                    locations.set_countries(Arc::clone(database));
+                }
+                (Kind::Networks, Index::Database(database)) => {
+                    locations.set_networks(Arc::clone(database));
+                }
+                (Kind::Cities, Index::Cities(cities)) => {
+                    locations.set_cities(Arc::clone(cities));
+                }
+                (Kind::Special, Index::Special(blocks)) => {
+                    locations.set_special(blocks.clone());
+                }
+                _ => {}
+            }
+        }
+        locations
+    }
+
+    #[must_use]
+    pub fn is_public(&self, address: Ipv4Addr) -> bool {
+        self.locations().is_public(address)
     }
 
     fn found<'lists, T>(
@@ -288,21 +335,6 @@ fn age(entry: &Entry<'_>, shelved: &Shelved) -> Age {
     Age::NotDownloadedYet
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Globals {
-    pub(crate) atlas: &'static Atlas,
-    pub(crate) registry: &'static Registry,
-}
-
-impl Default for Globals {
-    fn default() -> Self {
-        Self {
-            atlas: location::atlas(),
-            registry: special::registry(),
-        }
-    }
-}
-
 struct Place {
     shelf: Shelf,
     ledger: Ledger,
@@ -327,7 +359,7 @@ pub struct ListsService {
     lists: Publisher<Lists>,
     system: Arc<dyn ListsSystem>,
     mailbox: Mailbox<Self>,
-    globals: Globals,
+    special: Arc<Registry>,
     place: Option<Place>,
     watch: Option<Box<dyn Send>>,
     watch_problem: Option<String>,
@@ -348,13 +380,14 @@ impl ListsService {
         system: Arc<dyn ListsSystem>,
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+        special: Arc<Registry>,
     ) -> Self {
         Self::with(
             lists,
             system,
             mailbox,
             subscribe,
-            Globals::default(),
+            special,
             CHECK_EVERY,
             None,
         )
@@ -365,7 +398,7 @@ impl ListsService {
         system: Arc<dyn ListsSystem>,
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
-        globals: Globals,
+        special: Arc<Registry>,
         check_every: Duration,
         stack: Option<usize>,
     ) -> Self {
@@ -379,7 +412,7 @@ impl ListsService {
             lists,
             system,
             mailbox,
-            globals,
+            special,
             place: None,
             watch: None,
             watch_problem: None,
@@ -456,9 +489,8 @@ impl ListsService {
                 }
             })
             .collect();
-        let globals = self.globals;
+        let special = Arc::clone(&self.special);
         self.lists.update(|published| {
-            published.globals = globals;
             published.shelved = CATALOGUE
                 .iter()
                 .zip(lists)
@@ -468,7 +500,8 @@ impl ListsService {
                         ..Upkeep::default()
                     });
                     if let Some(index) = index {
-                        shelved.hold(install(globals, &entry.kind, index));
+                        install_special(&special, &index);
+                        shelved.hold(Arc::new(index));
                     }
                     let is_stale = shelved.memory().is_stale(entry.every, now.wall);
                     shelved.upkeep_mut().is_stale = is_stale;
@@ -612,11 +645,11 @@ impl ListsService {
             .lists
             .read(|lists| lists.shelved.get(list)?.memory().stamp.clone());
         let retiring = retiring(entry, held.as_ref(), &result);
-        let globals = self.globals;
+        let special = Arc::clone(&self.special);
         self.lists.update(|lists| {
             lists.is_idle = false;
             if let Some(shelved) = lists.shelved.get_mut(list) {
-                record(shelved, entry, result, globals, now.wall);
+                record(shelved, entry, result, &special, now.wall);
             }
         });
         if self.remember()
@@ -874,7 +907,7 @@ fn record(
     shelved: &mut Shelved,
     entry: &Entry<'_>,
     result: Result<Refreshed, Failure>,
-    globals: Globals,
+    special: &Registry,
     now: SystemTime,
 ) {
     shelved.upkeep_mut().is_fetching = false;
@@ -885,7 +918,8 @@ fn record(
             validators,
             stamp,
         }) => {
-            shelved.hold(install(globals, &entry.kind, index));
+            install_special(special, &index);
+            shelved.hold(Arc::new(index));
             let memory = shelved.memory_mut();
             memory.validators = validators;
             memory.stamp = stamp;
@@ -898,25 +932,9 @@ fn record(
     shelved.upkeep_mut().is_stale = is_stale;
 }
 
-fn install(globals: Globals, kind: &Kind<'_>, index: Index) -> Arc<Index> {
-    match (kind, index) {
-        (_, Index::Special(blocks)) => {
-            globals.registry.install(&blocks);
-            Arc::new(Index::Special(blocks))
-        }
-        (Kind::Countries, Index::Database(database)) => {
-            globals
-                .atlas
-                .install(Layout::Countries, Arc::clone(&database));
-            Arc::new(Index::Database(database))
-        }
-        (_, Index::Database(database)) => {
-            globals
-                .atlas
-                .install(Layout::Networks, Arc::clone(&database));
-            Arc::new(Index::Database(database))
-        }
-        (_, index) => Arc::new(index),
+fn install_special(special: &Registry, index: &Index) {
+    if let Index::Special(blocks) = index {
+        special.install(blocks);
     }
 }
 
@@ -932,8 +950,8 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use super::{
-        Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
-        ListsSystem, Trial, TrialAnswer, credits, ledger, retiring,
+        Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
+        Trial, TrialAnswer, credits, ledger, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
@@ -945,7 +963,6 @@ pub(crate) mod tests {
     use crate::folders::Folders;
     use crate::http::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators};
     use crate::lists::upkeep::{Memory, Stamp};
-    use crate::location::Atlas;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::tests::until;
     use crate::service::{Changes, Handle, Reply, Sink, Wake, start};
@@ -1188,10 +1205,7 @@ pub(crate) mod tests {
             check_every: Duration,
         ) -> Self {
             let changes = Changes::default();
-            let globals = Globals {
-                atlas: Box::leak(Box::new(Atlas::built_in())),
-                registry: Box::leak(Box::new(Registry::built_in())),
-            };
+            let special = Arc::new(Registry::built_in());
             let system: Arc<dyn ListsSystem> = Arc::new(pc.clone());
             let handle = start(
                 Lists::default(),
@@ -1202,7 +1216,7 @@ pub(crate) mod tests {
                         system,
                         mailbox,
                         subscribe,
-                        globals,
+                        special,
                         check_every,
                         stack,
                     )
@@ -1527,7 +1541,7 @@ pub(crate) mod tests {
             ..Pc::new("escaped-problem")
         };
         let refresher = Refresher::start(&pc, unsubscribed(), None);
-        assert!(refresher.settle(Lists::is_idle));
+        assert!(refresher.settle(|lists| lists.problem().is_some()));
         let problem = refresher
             .handle
             .read(|lists| lists.problem().map(str::to_owned))
@@ -1613,6 +1627,7 @@ pub(crate) mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             events.deliver(CaptureEvent::Datagram(Datagram {
                 ports: crate::datagram::Ports {
@@ -1636,7 +1651,14 @@ pub(crate) mod tests {
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc), mailbox),
+            |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(OnePc),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            },
         )
         .expect("the capture starts");
         assert!(capture.send(Command::start()));

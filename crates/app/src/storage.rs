@@ -8,7 +8,10 @@ use sniffer_engine::storage::{
     Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
 };
 
-use crate::command::{Command, Failure, Host, options, unwritable, with_storage};
+use crate::command::{
+    ADAPTER_FLAG, ADD_FLAG, Command, Failure, Host, PEER_FLAG, REMOVE_FLAG, TEXT_FLAG, options,
+    unwritable, with_storage,
+};
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
@@ -52,11 +55,11 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
 
 fn address(options: &HashMap<&str, &str>) -> Result<Ipv4Addr, Failure> {
     let given = options
-        .get("--peer")
-        .ok_or_else(|| Failure::Usage("--peer is needed.".to_owned()))?;
+        .get(PEER_FLAG)
+        .ok_or_else(|| Failure::Usage(format!("{PEER_FLAG} is needed.")))?;
     given
         .parse()
-        .map_err(|_| Failure::Usage(format!("--peer takes an IPv4 address, not {given}.")))
+        .map_err(|_| Failure::Usage(format!("{PEER_FLAG} takes an IPv4 address, not {given}.")))
 }
 
 fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Result<(), Failure> {
@@ -68,7 +71,7 @@ fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Resu
 }
 
 fn text_of(options: &HashMap<&str, &str>) -> Option<String> {
-    let text = options.get("--text")?;
+    let text = options.get(TEXT_FLAG)?;
     has_words(text).then(|| (*text).to_owned())
 }
 
@@ -104,7 +107,7 @@ fn text(
     host: &Host<'_>,
     kind: TextKind,
 ) -> Result<(), Failure> {
-    let options = options(arguments, &["--peer", "--text"])?;
+    let options = options(arguments, &[PEER_FLAG, TEXT_FLAG])?;
     let peer = address(&options)?;
     let text = text_of(&options);
     let done = kind.done(peer, text.as_deref());
@@ -120,9 +123,9 @@ fn note(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
 }
 
 fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--peer", "--add", "--remove"])?;
+    let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG])?;
     let peer = address(&options)?;
-    let (edit, done) = match (options.get("--add"), options.get("--remove")) {
+    let (edit, done) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
         (Some(list), None) => (
             Edit::AddToList {
                 list: (*list).to_owned(),
@@ -138,21 +141,21 @@ fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
             format!("Took {peer} off {list}."),
         ),
         _ => {
-            return Err(Failure::Usage(
-                "Give --add or --remove, not both.".to_owned(),
-            ));
+            return Err(Failure::Usage(format!(
+                "Give {ADD_FLAG} or {REMOVE_FLAG}, not both."
+            )));
         }
     };
     save(host, edit, output, &done)
 }
 
 fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--adapter"])?;
+    let options = options(arguments, &[ADAPTER_FLAG])?;
     let given = options
-        .get("--adapter")
+        .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
-        .ok_or_else(|| Failure::Usage("--adapter is needed.".to_owned()))?;
-    let (choice, done) = if given.eq_ignore_ascii_case("automatic") {
+        .ok_or_else(|| Failure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
+    let (choice, done) = if given.eq_ignore_ascii_case(Choice::AUTOMATIC_WORD) {
         (
             Choice::Automatic,
             "Sniffer will capture on Automatic's adapter.".to_owned(),
@@ -173,7 +176,7 @@ fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Fa
 }
 
 fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--peer"])?;
+    let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
     let text = with_storage(host, |storage| {
         let (notes, unavailable) = storage.storage.read(|stored| {

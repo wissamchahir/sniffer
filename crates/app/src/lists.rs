@@ -10,14 +10,15 @@ use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
-use sniffer_engine::location;
+use sniffer_engine::location::Locations;
 use sniffer_engine::service::{Reply, Stopped};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
-    Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
+    ADAPTER_FLAG, CONFIRM_FLAG, Command, FOR_FLAG, FROM_FLAG, Failure, Host, TRY_FLAG, chosen,
+    deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
@@ -56,17 +57,21 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
 ];
 
 fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--for", "--try", "--from"])?;
+    let options = options(arguments, &[FOR_FLAG, TRY_FLAG, FROM_FLAG])?;
     let longest = seconds(&options)?;
-    let asked = match (options.get("--try"), options.get("--from")) {
+    let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
             HttpsAddress::parse(from).map_err(|_| {
-                Failure::Usage(format!("--from takes an HTTPS address, not {from}."))
+                Failure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
             })?,
         )),
         (None, None) => None,
-        _ => return Err(Failure::Usage("--try and --from go together.".to_owned())),
+        _ => {
+            return Err(Failure::Usage(format!(
+                "{TRY_FLAG} and {FROM_FLAG} go together."
+            )));
+        }
     };
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
@@ -109,11 +114,11 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
 }
 
 fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let mut names = vec!["--adapter", "--for", "--confirm"];
+    let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
     names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
     let options = options(arguments, &names)?;
     let longest = seconds(&options)?
-        .ok_or_else(|| Failure::Usage("--for is needed, in seconds.".to_owned()))?;
+        .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
     let approvals = approvals(arguments, &options, &confirmed)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
@@ -124,10 +129,11 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         ))
         .map_err(Failure::Unable)?;
         wait_loaded(sniffer, host)?;
-        approve(&mut book, approvals, confirmed)?;
+        let locations = sniffer.lists.read(Lists::locations);
+        approve(&mut book, approvals, confirmed, &locations)?;
         let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
         if !matches!(
-            started.state,
+            started.snapshot.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
         ) {
             let deadline = Some(deadline_after(longest)?);
@@ -146,12 +152,12 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             &frame,
             &sightings,
             (host.clock)(),
-            location::locate,
+            &locations,
             Layout::Types,
         );
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if matches!(
-            frame.state,
+            frame.snapshot.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
         ) {
             Err(Failure::Reported)
@@ -239,7 +245,7 @@ fn approvals(
             .any(|approval| RuleKey::from_entry(rule).as_ref() == Some(&approval.key))
     }) {
         Some(stray) => Err(Failure::Usage(format!(
-            "--confirm {stray} confirms no rule that warns."
+            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(approvals),
     }
@@ -247,7 +253,7 @@ fn approvals(
 
 fn confirmed<'options>(options: &'options HashMap<&str, &str>) -> Vec<&'options str> {
     options
-        .get("--confirm")
+        .get(CONFIRM_FLAG)
         .map(|confirmed| confirmed.split(',').collect())
         .unwrap_or_default()
 }
@@ -256,10 +262,11 @@ fn approve(
     book: &mut RuleBook,
     approvals: Vec<Approval>,
     confirmed: Vec<&str>,
+    locations: &Locations,
 ) -> Result<(), Failure> {
     let mut confirmed = confirmed;
     for approval in approvals {
-        let approved = match RuleBook::propose(approval.target.clone(), None) {
+        let approved = match RuleBook::propose(approval.target.clone(), None, locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned)
                 if confirmed.iter().any(|confirmed| {
@@ -302,7 +309,7 @@ fn approve(
     }
     match confirmed.first() {
         Some(stray) => Err(Failure::Usage(format!(
-            "--confirm {stray} confirms no rule that warns."
+            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(()),
     }
@@ -444,6 +451,7 @@ pub(crate) mod tests {
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{Waited, row, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
@@ -1627,7 +1635,7 @@ pub(crate) mod tests {
             key: "aws",
             owner: "AWS",
             records: Some(10_743),
-            age: Age::Updated(now() - Duration::from_secs(3 * 24 * 60 * 60 + 5)),
+            age: Age::Updated(now() - Duration::from_secs(3 * SECONDS_PER_DAY.unsigned_abs() + 5)),
             is_stale: true,
             is_fetching: true,
             error: None,

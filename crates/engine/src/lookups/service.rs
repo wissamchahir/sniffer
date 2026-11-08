@@ -2,6 +2,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 
 use super::hostname::{Progress, Reply, Resolution};
@@ -14,10 +15,9 @@ use super::{
 use crate::connectivity::Link;
 use crate::http::FetchError;
 use crate::json;
+use crate::retry;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
-
-const FIRST_RETRY: Duration = Duration::from_mins(1);
-const LONGEST_RETRY: Duration = Duration::from_hours(6);
+use crate::special::Registry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookUpRefusal {
@@ -60,6 +60,7 @@ pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
     mailbox: Mailbox<Self>,
+    special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     link: Link,
     hostnames: VecDeque<Waiting>,
@@ -84,11 +85,13 @@ impl LookupService {
         lookups: Publisher<Lookups>,
         system: Box<dyn LookupSystem>,
         mailbox: Mailbox<Self>,
+        special: Arc<Registry>,
     ) -> Self {
         Self {
             lookups,
             system,
             mailbox,
+            special,
             watch: None,
             link: Link::Unsure,
             hostnames: VecDeque::new(),
@@ -109,7 +112,10 @@ impl LookupService {
     }
 
     fn want(&mut self, address: Ipv4Addr, now: Moment) -> LookUpAnswer {
-        match self.lookups.read(|lookups| lookups.admission(address)) {
+        match self
+            .lookups
+            .read(|lookups| lookups.admission(address, &self.special))
+        {
             Admission::NotPublic => {
                 return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
             }
@@ -147,6 +153,7 @@ impl LookupService {
                     registration,
                     hostname,
                 },
+                &self.special,
             );
             lookups.set_problem(problem);
         });
@@ -276,7 +283,7 @@ impl LookupService {
         };
         self.bootstrap_not_before = Some(not_before(
             now.instant,
-            retry_after(self.bootstrap_failures),
+            retry::delay(self.bootstrap_failures),
             wait,
         ));
         let reason = match outcome {
@@ -317,7 +324,7 @@ impl LookupService {
             Err(FetchError::Status { code, wait }) if code == 429 || wait.is_some() => {
                 let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
                 *refusals = refusals.saturating_add(1);
-                let until = pause_after_refusal(host, wait, retry_after(*refusals), now);
+                let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
                 let paused = self.paused.entry(host.to_owned()).or_insert(until);
                 *paused = (*paused).max(until);
                 self.registrations.push_front(Waiting {
@@ -359,7 +366,7 @@ impl LookupService {
     fn registration_failed(&mut self, address: Ipv4Addr, reason: LookupFailure, now: Moment) {
         let failures = self.registration_failures.entry(address).or_insert(0);
         *failures = failures.saturating_add(1);
-        let delay = retry_after(*failures);
+        let delay = retry::delay(*failures);
         self.registrations.push_back(Waiting {
             address,
             not_before: now.instant + delay,
@@ -437,7 +444,7 @@ impl LookupService {
             Progress::Failed { peer, reason } => {
                 let failures = self.failures.entry(peer).or_insert(0);
                 *failures = failures.saturating_add(1);
-                let delay = retry_after(*failures);
+                let delay = retry::delay(*failures);
                 self.hostnames.push_back(Waiting {
                     address: peer,
                     not_before: now.instant + delay,
@@ -470,13 +477,6 @@ impl LookupService {
         self.resolve_next(now);
         self.fetch_next(now);
     }
-}
-
-fn retry_after(failures: u32) -> Duration {
-    let doublings = failures.saturating_sub(1).min(u32::BITS - 1);
-    FIRST_RETRY
-        .saturating_mul(1 << doublings)
-        .min(LONGEST_RETRY)
 }
 
 fn not_before(now: Instant, ours: Duration, asked: Option<Duration>) -> Instant {
@@ -586,9 +586,7 @@ pub(crate) mod tests {
     use std::thread;
     use std::time::{Duration, SystemTime};
 
-    use super::{
-        Command, Event, LookUpAnswer, LookUpRefusal, LookupService, not_before, retry_after,
-    };
+    use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, not_before};
     use crate::cache::{FileName, Shelf};
     use crate::connectivity::Reach;
     use crate::folders::Folders;
@@ -598,8 +596,10 @@ pub(crate) mod tests {
         Answers, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question, Reply,
         Unplugged,
     };
+    use crate::retry;
     use crate::service::tests::until;
     use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, Wake, start};
+    use crate::special::Registry;
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 2);
@@ -811,7 +811,7 @@ pub(crate) mod tests {
             move |publisher, mailbox| {
                 *kept.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(mailbox.sink(Event::Peer));
-                LookupService::new(publisher, system, mailbox)
+                LookupService::new(publisher, system, mailbox, Arc::new(Registry::built_in()))
             },
         )
         .expect("the lookups service starts");
@@ -1408,7 +1408,7 @@ pub(crate) mod tests {
     #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {
         let minutes: Vec<u64> = [1, 2, 3, 9, 10, 40]
-            .map(|failures| retry_after(failures).as_secs() / 60)
+            .map(|failures| retry::delay(failures).as_secs() / 60)
             .to_vec();
         assert_eq!(minutes, [1, 2, 4, 256, 360, 360]);
     }

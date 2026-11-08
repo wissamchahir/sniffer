@@ -9,15 +9,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 #[cfg(windows)]
 pub use windows::WinHttp;
 
+use crate::time;
+
 const SCHEME: &str = "https://";
 const HTTPS_PORT: u16 = 443;
 const OK: u16 = 200;
 const NOT_MODIFIED: u16 = 304;
-const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
-const DAYS_PER_YEAR: i64 = 365;
 const FIRST_YEAR: i64 = 1900;
 const LAST_YEAR: i64 = 9999;
-const UNIX_EPOCH_YEAR: i64 = 1970;
 const TWO_DIGIT_YEAR_REACH: i64 = 50;
 const MONTHS: [(&str, i64); 12] = [
     ("Jan", 31),
@@ -561,7 +560,7 @@ fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> {
         return None;
     }
     let midnight = seconds_since_epoch(year, month, day, 0);
-    if usize::try_from(midnight.div_euclid(SECONDS_PER_DAY).rem_euclid(7)).ok()? != weekday {
+    if usize::try_from(midnight.div_euclid(time::SECONDS_PER_DAY).rem_euclid(7)).ok()? != weekday {
         return None;
     }
     let seconds = midnight + clock;
@@ -615,18 +614,9 @@ fn days_in_month(year: i64, month: usize) -> Option<i64> {
         .map(|(name, days)| days + i64::from(*name == "Feb" && is_leap(year)))
 }
 
-fn days_before_year(year: i64) -> i64 {
-    let years = year - 1;
-    DAYS_PER_YEAR * years + years / 4 - years / 100 + years / 400
-}
-
 fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
-    let days_before_month: i64 = (0..month)
-        .filter_map(|earlier| days_in_month(year, earlier))
-        .sum();
-    let days =
-        days_before_year(year) - days_before_year(UNIX_EPOCH_YEAR) + days_before_month + day - 1;
-    days * SECONDS_PER_DAY + clock
+    let month = i64::try_from(month).unwrap_or_default() + 1;
+    time::days_of_date(year, month, day) * time::SECONDS_PER_DAY + clock
 }
 
 #[cfg(test)]

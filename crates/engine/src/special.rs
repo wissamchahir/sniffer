@@ -1,12 +1,10 @@
 use std::net::Ipv4Addr;
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::block::AddressBlock;
-use crate::lists::csv::fields;
+use crate::lists::csv::records;
 
 const BUILT_IN_REGISTRY: &str = include_str!("special/iana-ipv4-special-registry-1.csv");
-
-static REGISTRY: LazyLock<Registry> = LazyLock::new(Registry::built_in);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
@@ -16,38 +14,53 @@ struct SpecialBlock {
 
 #[must_use]
 pub fn is_public(address: Ipv4Addr) -> bool {
-    REGISTRY.is_public(address)
+    SpecialBlocks::built_in().is_public(address)
 }
 
-pub(crate) fn registry() -> &'static Registry {
-    &REGISTRY
-}
-
-pub(crate) struct SpecialBlocks(Vec<SpecialBlock>);
+#[derive(Clone)]
+pub(crate) struct SpecialBlocks(Arc<Vec<SpecialBlock>>);
 
 impl SpecialBlocks {
+    pub(crate) fn built_in() -> Self {
+        Self(Arc::new(
+            parse_registry(BUILT_IN_REGISTRY).unwrap_or_default(),
+        ))
+    }
+
     pub(crate) fn parse(registry: &str) -> Option<Self> {
-        parse_registry(registry).map(Self)
+        parse_registry(registry).map(|blocks| Self(Arc::new(blocks)))
     }
 
     pub(crate) fn records(&self) -> usize {
         self.0.len()
     }
+
+    pub(crate) fn is_public(&self, address: Ipv4Addr) -> bool {
+        !AddressBlock::MULTICAST.contains(address)
+            && self
+                .0
+                .iter()
+                .filter(|special| special.block.contains(address))
+                .max_by_key(|special| special.block.prefix_length())
+                .is_none_or(|special| special.is_globally_reachable)
+    }
 }
 
-pub(crate) struct Registry(RwLock<Option<Arc<Vec<SpecialBlock>>>>);
+pub struct Registry(RwLock<Option<SpecialBlocks>>);
 
 impl Registry {
-    pub(crate) fn built_in() -> Self {
-        Self::from_text(BUILT_IN_REGISTRY)
+    #[must_use]
+    pub fn built_in() -> Self {
+        Self(RwLock::new(Some(SpecialBlocks::built_in())))
     }
 
+    #[cfg(test)]
     fn from_text(text: &str) -> Self {
-        Self(RwLock::new(parse_registry(text).map(Arc::new)))
+        Self(RwLock::new(SpecialBlocks::parse(text)))
     }
 
     pub(crate) fn install(&self, blocks: &SpecialBlocks) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(blocks.0.clone()));
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(blocks.clone());
     }
 
     pub(crate) fn is_public(&self, address: Ipv4Addr) -> bool {
@@ -56,31 +69,22 @@ impl Registry {
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let Some(specials) = specials else {
-            return false;
-        };
-        !AddressBlock::MULTICAST.contains(address)
-            && specials
-                .iter()
-                .filter(|special| special.block.contains(address))
-                .max_by_key(|special| special.block.prefix_length())
-                .is_none_or(|special| special.is_globally_reachable)
+        specials.is_some_and(|specials| specials.is_public(address))
     }
 }
 
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
-    let mut lines = registry.lines();
-    let header = fields(lines.next()?);
+    let mut rows = records(registry);
+    let header = rows.next()?.fields;
     let block_column = header.iter().position(|name| name == "Address Block")?;
     let reachable_column = header
         .iter()
         .position(|name| name == "Globally Reachable")?;
     let mut specials = Vec::new();
-    for line in lines {
-        let row = fields(line);
+    for row in rows {
         let is_globally_reachable =
-            row.get(reachable_column)?.split_whitespace().next() == Some("True");
-        for cell in row.get(block_column)?.split(',') {
+            row.fields.get(reachable_column)?.split_whitespace().next() == Some("True");
+        for cell in row.fields.get(block_column)?.split(',') {
             let block = AddressBlock::try_from(cell.split_whitespace().next()?).ok()?;
             specials.push(SpecialBlock {
                 block,
@@ -103,6 +107,7 @@ mod tests {
     #[test]
     fn answers_from_a_refreshed_registry_once_it_is_installed() {
         let registry = Registry::built_in();
+        let other = Registry::built_in();
         let google = Ipv4Addr::new(8, 8, 8, 8);
         assert!(registry.is_public(google));
         let refreshed = SpecialBlocks::parse(
@@ -113,6 +118,7 @@ mod tests {
         registry.install(&refreshed);
         assert!(!registry.is_public(google));
         assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
+        assert!(other.is_public(google));
         assert!(is_public(google));
         assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n").is_none());
     }
@@ -185,6 +191,31 @@ mod tests {
             specials
                 .iter()
                 .all(|special| !special.is_globally_reachable)
+        );
+    }
+
+    #[test]
+    fn reads_a_registry_whose_quoted_cell_spans_lines() {
+        let specials = parse_registry(
+            "Address Block,Globally Reachable,Reference\n\
+             192.31.196.0/24,True,\"[RFC 1,\r\nRFC 2]\"\n\
+             10.0.0.0/8,False,N/A\n",
+        )
+        .expect("a registry with a quoted line break");
+        assert_eq!(specials.len(), 2);
+        assert_eq!(
+            specials.first().map(|special| special.block),
+            Some(AddressBlock::try_from("192.31.196.0/24").expect("a block"))
+        );
+        assert!(
+            specials
+                .first()
+                .is_some_and(|special| special.is_globally_reachable)
+        );
+        assert!(
+            specials
+                .get(1)
+                .is_some_and(|special| !special.is_globally_reachable)
         );
     }
 

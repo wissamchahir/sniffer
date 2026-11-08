@@ -3,9 +3,9 @@ use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use crate::devices::Device;
-use crate::lists::details::Place;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
+use crate::location::Place;
 use crate::lookups::{Answered, Hostname, Lookup};
 use crate::peers::{Peer, Traffic};
 use crate::session::{Kind, State};

@@ -4,10 +4,11 @@ use super::catalogue::{CATALOGUE, Entry, Kind, Role};
 use super::index::Category;
 use super::refresh::Index;
 use super::{Lists, Shelved};
+use crate::company::{ROCKSTAR_NETWORKS, SONY_NETWORKS};
 
 const GAME_NETWORKS: [(&str, &[u32]); 6] = [
-    ("Rockstar", &[46_555, 202_021]),
-    ("Sony", &[33_353, 25_562]),
+    ("Rockstar", ROCKSTAR_NETWORKS),
+    ("Sony", SONY_NETWORKS),
     ("Valve", &[32_590]),
     ("Blizzard", &[57_976]),
     ("Riot", &[6_507]),
@@ -23,8 +24,8 @@ const SATELLITE_NETWORKS: [(&str, &[u32]); 8] = [
     ("Yahsat", &[206_283]),
     ("Hispasat", &[197_991]),
 ];
-const HOSTING_SHARE_BELOW: u32 = 100;
-const FLAGGED_HOSTING_SHARE_UP_TO: u32 = 300;
+const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
+const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;
 const MOBILE_PARTS: [&str; 3] = ["mobile", "wireless", "mbb"];
 const MOBILE_DOMAINS: [&str; 4] = [
     "myvzw.com",
@@ -185,7 +186,7 @@ impl Lists {
     }
 
     pub(crate) fn network(&self, address: Ipv4Addr) -> Option<u32> {
-        self.globals.atlas.network_number(address)
+        self.locations().network_number(address)
     }
 
     pub(crate) fn classify_on(
@@ -255,7 +256,7 @@ impl Lists {
     }
 
     fn local(&self, address: Ipv4Addr) -> Option<Typing<'static>> {
-        (!self.globals.registry.is_public(address)).then(|| {
+        (!self.locations().is_public(address)).then(|| {
             let held = self.held(|kind| matches!(kind, Kind::Special));
             Typing {
                 ip_type: IpType::Local,
@@ -327,8 +328,10 @@ impl Lists {
         };
         match (category, share) {
             (Some((Category::Hosting, entry, shelved)), Some((highest, _, share_shelved)))
-                if highest.unwrap_or(0) < HOSTING_SHARE_BELOW
-                    || (is_flagged && highest.unwrap_or(0) <= FLAGGED_HOSTING_SHARE_UP_TO) =>
+                if highest.unwrap_or(0) < HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
+                    || (is_flagged
+                        && highest.unwrap_or(0)
+                            <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT) =>
             {
                 let is_stale = is_network_list_stale
                     || shelved.is_stale()
@@ -431,11 +434,12 @@ mod tests {
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::index::{self, Blocks, Categories, Category, Networks, Shares};
     use crate::lists::refresh::Index;
-    use crate::lists::{Globals, Lists, Shelved};
-    use crate::location::{Atlas, Database, Layout};
-    use crate::special::Registry;
+    use crate::lists::{Lists, Shelved};
+    use crate::location::{Database, Layout};
+    use crate::special::SpecialBlocks;
 
     const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
+    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
     const SOME_HOSTING: u32 = 3_000;
     const HOSTING_UNDER_THE_CAP: u32 = 3_001;
     const HOSTING_AT_THE_CAP: u32 = 3_002;
@@ -853,25 +857,74 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_network_of_an_address_in_the_atlas() {
-        let atlas = Atlas::built_in();
+    fn finds_the_network_of_an_address_in_the_network_list_it_holds() {
         let database =
             Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
-        atlas.install(Layout::Networks, Arc::new(database));
-        let mut lists = shelves(
-            vec![(
-                "ipverse",
-                Index::Categories(Categories::keeping_the_first(vec![(64_500, Category::Isp)])),
-            )],
+        let lists = shelves(
+            vec![
+                ("origin-asn", Index::Database(Arc::new(database))),
+                (
+                    "ipverse",
+                    Index::Categories(Categories::keeping_the_first(vec![(64_500, Category::Isp)])),
+                ),
+            ],
             &[],
         );
-        lists.globals = Globals {
-            atlas: Box::leak(Box::new(atlas)),
-            registry: Box::leak(Box::new(Registry::built_in())),
-        };
         assert_eq!(
             lists.classify(Ipv4Addr::new(1, 2, 3, 4), &SILENT),
             known(IpType::Isp, by("ipverse", 64_500))
+        );
+    }
+
+    #[test]
+    fn finds_the_country_of_an_address_in_the_country_list_it_holds() {
+        let database = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
+            .expect("the fixture opens");
+        let lists = shelves(
+            vec![("user-country", Index::Database(Arc::new(database)))],
+            &[],
+        );
+        assert_eq!(
+            lists
+                .locations()
+                .locate(Ipv4Addr::new(1, 2, 3, 4))
+                .country
+                .map(|country| country.code),
+            Some("FI".to_owned())
+        );
+    }
+
+    #[test]
+    fn decides_local_from_the_special_list_it_holds() {
+        let special = |reachable| {
+            Some(Index::Special(
+                SpecialBlocks::parse(&format!(
+                    "Address Block,Globally Reachable\n8.8.8.0/24,{reachable}\n"
+                ))
+                .expect("a registry"),
+            ))
+        };
+        let first = shelves(
+            vec![
+                ("iana", special("False").expect("a list")),
+                ("steam", blocks(&["8.8.8.0/24"])),
+            ],
+            &[],
+        );
+        let second = shelves(
+            vec![
+                ("iana", special("True").expect("a list")),
+                ("steam", blocks(&["8.8.8.0/24"])),
+            ],
+            &[],
+        );
+        assert_eq!(
+            first.classify(Ipv4Addr::new(8, 8, 8, 8), &SILENT),
+            known(IpType::Local, Matched::List("IANA"))
+        );
+        assert_eq!(
+            second.classify(Ipv4Addr::new(8, 8, 8, 8), &SILENT),
+            known(IpType::GameServer, Matched::List("Valve"))
         );
     }
 

@@ -493,7 +493,9 @@ mod tests {
             Target::Organization("Example Mobile".to_owned()),
             Target::Type(IpType::GameServer),
         ];
-        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned())) {
+        let locations = crate::location::Locations::built_in();
+        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned()), &locations)
+        {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         };

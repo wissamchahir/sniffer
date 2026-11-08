@@ -6,7 +6,7 @@ use etherparse::{
 };
 
 use crate::block::AddressBlock;
-use crate::special;
+use crate::special::Registry;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
@@ -115,7 +115,13 @@ pub struct Datagram {
 
 impl Datagram {
     #[must_use]
-    pub fn read(frame: &[u8], link: Link, network: AddressBlock, time: SystemTime) -> Option<Self> {
+    pub fn read(
+        frame: &[u8],
+        link: Link,
+        network: AddressBlock,
+        time: SystemTime,
+        special: &Registry,
+    ) -> Option<Self> {
         let packet = match link {
             Link::Ethernet => SlicedPacket::from_ethernet(frame),
             Link::Ip => SlicedPacket::from_ip(frame),
@@ -150,7 +156,7 @@ impl Datagram {
                 (false, true) => (source, destination, Direction::Received),
                 (true, true) | (false, false) => return None,
             };
-        special::is_public(remote).then_some(Self {
+        special.is_public(remote).then_some(Self {
             remote,
             local,
             hardware,
@@ -191,7 +197,7 @@ pub(crate) mod tests {
 
     use super::{Datagram, Direction, Link, Ports, Unread};
     use crate::block::AddressBlock;
-    use crate::special;
+    use crate::special::{self, Registry};
 
     #[derive(Clone, Copy, Debug)]
     pub(crate) enum Piece {
@@ -359,7 +365,8 @@ pub(crate) mod tests {
 
         #[test]
         fn locates_any_address_with_a_two_letter_country_or_none(address in any::<u32>()) {
-            let location = crate::location::locate(Ipv4Addr::from(address));
+            let locations = crate::location::Locations::built_in();
+            let location = locations.locate(Ipv4Addr::from(address));
             prop_assert!(location.country.is_none_or(|country| country.code.len() == 2
                 && country.code.bytes().all(|letter| letter.is_ascii_uppercase())));
         }
@@ -370,7 +377,8 @@ pub(crate) mod tests {
 
         #[test]
         fn reads_every_generated_frame_as_the_model_says(spec in spec(Ipv4Addr::from(CONSOLE))) {
-            let read = Datagram::read(&frame_of(&spec), Link::Ethernet, network(), time())
+            let special = Registry::built_in();
+            let read = Datagram::read(&frame_of(&spec), Link::Ethernet, network(), time(), &special)
                 .map(|datagram| (datagram.remote, datagram.direction, datagram.bytes));
             prop_assert_eq!(read, expected(&spec, network()));
         }
@@ -394,9 +402,10 @@ pub(crate) mod tests {
             }
             let link = if is_ethernet { Link::Ethernet } else { Link::Ip };
             let network = AddressBlock::new(Ipv4Addr::from(first), prefix_length).expect("a block");
-            let read = Datagram::read(&frame, link, network, time());
+            let special = Registry::built_in();
+            let read = Datagram::read(&frame, link, network, time(), &special);
             prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
-            let raw = Datagram::read(frame.get(14..).unwrap_or_default(), Link::Ip, network, time());
+            let raw = Datagram::read(frame.get(14..).unwrap_or_default(), Link::Ip, network, time(), &special);
             prop_assert!(raw.is_none_or(|datagram| network.contains(datagram.local)));
         }
     }
@@ -424,7 +433,8 @@ pub(crate) mod tests {
     }
 
     fn read(frame: &[u8]) -> Option<Datagram> {
-        Datagram::read(frame, Link::Ethernet, network(), time())
+        let special = Registry::built_in();
+        Datagram::read(frame, Link::Ethernet, network(), time(), &special)
     }
 
     pub(crate) const CONSOLE_V6: [u8; 16] = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
@@ -582,8 +592,10 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");
+        let special = Registry::built_in();
         assert_eq!(
-            Datagram::read(&packet, Link::Ip, network(), time()).map(|datagram| datagram.hardware),
+            Datagram::read(&packet, Link::Ip, network(), time(), &special)
+                .map(|datagram| datagram.hardware),
             Some(None)
         );
     }
@@ -760,12 +772,14 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");
+        let special = Registry::built_in();
         assert_eq!(
-            Datagram::read(&packet, Link::Ip, network(), time()).map(|datagram| datagram.bytes),
+            Datagram::read(&packet, Link::Ip, network(), time(), &special)
+                .map(|datagram| datagram.bytes),
             Some(48)
         );
         assert_eq!(
-            Datagram::read(&packet, Link::Ethernet, network(), time()),
+            Datagram::read(&packet, Link::Ethernet, network(), time(), &special),
             None
         );
     }

@@ -1,10 +1,9 @@
 use std::iter;
-use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use sniffer_engine::lists::hiding::{Rule, Target};
 use sniffer_engine::lists::ip_types::{Classification, Matched};
-use sniffer_engine::location::{Location, Network};
+use sniffer_engine::location::{Locations, Network};
 use sniffer_engine::lookups::Hostname;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::session::{Kind, State};
@@ -25,7 +24,7 @@ pub(crate) fn render(
     frame: &Frame,
     sightings: &Sightings<'_>,
     now: SystemTime,
-    locate: impl Fn(Ipv4Addr) -> Location,
+    locations: &Locations,
     layout: Layout,
 ) -> String {
     let mut lines = frame.lines(sightings.rows.len());
@@ -46,7 +45,7 @@ pub(crate) fn render(
             iter::once(header(layout)).chain(
                 shown
                     .iter()
-                    .map(|sighting| row(sighting, now, &locate, layout, sightings.is_measured)),
+                    .map(|sighting| row(sighting, now, locations, layout, sightings.is_measured)),
             ),
         ));
     }
@@ -92,11 +91,11 @@ fn header(layout: Layout) -> Vec<String> {
 fn row(
     sighting: &Sighting<'_>,
     now: SystemTime,
-    locate: &impl Fn(Ipv4Addr) -> Location,
+    locations: &Locations,
     layout: Layout,
     is_measured: bool,
 ) -> Vec<String> {
-    let location = locate(sighting.address);
+    let location = locations.locate(sighting.address);
     let mut cells = vec![
         location
             .country
@@ -300,12 +299,12 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::capturing::{CaptureState, Source};
+    use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
     use sniffer_engine::devices::Device;
-    use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::{Rule, RuleId, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
-    use sniffer_engine::location::{Location, Network};
+    use sniffer_engine::location::Place;
+    use sniffer_engine::location::{Locations, Network};
     use sniffer_engine::lookups::Hostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
@@ -357,20 +356,22 @@ mod tests {
 
     fn frame() -> Frame {
         Frame {
-            npcap: Some(Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })),
-            source: Source::Unchecked,
-            is_following_adapters: true,
-            offer: None,
-            state: CaptureState::Stopped,
-            peer_count: 0,
-            packets_before_console_sent: 0,
-            addresses_before_console_sent: 0,
-            left_out: 0,
-            unread_ipv6: 0,
-            unread_teredo: 0,
+            snapshot: Snapshot {
+                npcap: Some(Ok(Npcap {
+                    version: NpcapVersion::MINIMUM,
+                    access: CaptureAccess::StandardUser,
+                })),
+                source: Source::Unchecked,
+                is_following_adapters: true,
+                offer: None,
+                state: CaptureState::Stopped,
+                peer_count: 0,
+                packets_before_console_sent: 0,
+                addresses_before_console_sent: 0,
+                left_out: 0,
+                unread_ipv6: 0,
+                unread_teredo: 0,
+            },
         }
     }
 
@@ -552,7 +553,7 @@ mod tests {
             &frame(),
             &sightings,
             now(),
-            |_| Location::default(),
+            &Locations::default(),
             Layout::Watch,
         );
         for expected in [
@@ -590,7 +591,7 @@ mod tests {
             &frame(),
             &sightings,
             now(),
-            |_| Location::default(),
+            &Locations::default(),
             Layout::Watch,
         );
         assert!(
@@ -614,9 +615,43 @@ mod tests {
             &frame(),
             &sightings,
             now(),
-            |_| Location::default(),
+            &Locations::default(),
             Layout::Watch,
         );
         assert!(text.contains("New\n"), "{text}");
+    }
+
+    #[test]
+    fn shows_a_peers_country_and_network_from_the_locations_it_is_given() {
+        let sightings = Sightings {
+            rows: vec![sighting([74, 125, 250, 129], Some("Google LLC"))],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::built_in(),
+            Layout::Watch,
+        );
+        let row = text
+            .lines()
+            .find(|line| line.contains("74.125.250.129"))
+            .expect("a peer row");
+        assert!(row.starts_with("US"), "{row}");
+        assert!(row.contains("Google LLC (AS15169)"), "{row}");
+        let unknown = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            Layout::Watch,
+        );
+        let row = unknown
+            .lines()
+            .find(|line| line.contains("74.125.250.129"))
+            .expect("a peer row");
+        assert!(row.starts_with("Unknown"), "{row}");
+        assert!(!row.contains("AS15169"), "{row}");
     }
 }

@@ -8,9 +8,9 @@ use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
+use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::storage::columns::{address, millis, number, time};
 
-const AUTOMATIC: &str = "automatic";
 const ADAPTER: &str = "adapter";
 const DEVICE: &str = "\\DEVICE\\NPF_";
 
@@ -270,7 +270,7 @@ impl RuleKey {
         let (kind, pattern) = match target {
             Target::Address(address) => (RuleKind::Address, address.to_string()),
             Target::Block(block) => (RuleKind::Block, block.to_string()),
-            Target::Network(network) => (RuleKind::Network, format!("AS{network}")),
+            Target::Network(network) => (RuleKind::Network, format!("{AS_PREFIX}{network}")),
             Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
             Target::Type(ip_type) => (RuleKind::Type, ip_type.key().to_owned()),
         };
@@ -286,8 +286,8 @@ impl RuleKey {
                 .map(Target::Block),
             RuleKind::Network => self
                 .pattern
-                .strip_prefix("AS")
-                .or_else(|| self.pattern.strip_prefix("as"))
+                .strip_prefix(AS_PREFIX)
+                .or_else(|| self.pattern.strip_prefix(AS_PREFIX_LOWERCASE))
                 .unwrap_or(&self.pattern)
                 .parse()
                 .ok()
@@ -409,9 +409,10 @@ impl Notebook {
         )?;
         skipped += settings.skipped;
         if let Some(id) = settings.rows.last() {
-            notebook.choice = match id.as_str() {
-                AUTOMATIC => Choice::Automatic,
-                id => Choice::Named(AdapterId::of(id)),
+            notebook.choice = if id.as_str() == Choice::AUTOMATIC_WORD {
+                Choice::Automatic
+            } else {
+                Choice::Named(AdapterId::of(id))
             };
         }
         Ok(Loaded { notebook, skipped })
@@ -658,7 +659,7 @@ fn delete_rule(database: &Database, key: &RuleKey) -> Result<Change, EditError> 
 
 fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
     let id = match choice {
-        Choice::Automatic => AUTOMATIC.to_owned(),
+        Choice::Automatic => Choice::AUTOMATIC_WORD.to_owned(),
         Choice::Named(id) => format!("{DEVICE}{id}"),
     };
     database
@@ -882,6 +883,7 @@ mod tests {
             notebook.choice(),
             &Choice::Named(AdapterId::of("\\Device\\NPF_\\Device\\NPF_{X}"))
         );
+        assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
         assert_eq!(loaded(&database).choice(), &Choice::Automatic);
         assert_eq!(
@@ -1041,6 +1043,10 @@ mod tests {
             let key = RuleKey::of(&target);
             assert_eq!(key.target(), Some(target));
         }
+        assert_eq!(
+            RuleKey::of(&Target::Network(46_555)).entry(),
+            "network:AS46555"
+        );
         for ip_type in IpType::ALL {
             let target = Target::Type(ip_type);
             let key = RuleKey::of(&target);

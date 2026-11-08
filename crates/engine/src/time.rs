@@ -1,0 +1,65 @@
+const DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH: i64 = 719_468;
+const DAYS_PER_ERA: i64 = 146_097;
+const YEARS_PER_ERA: i64 = 400;
+const DAYS_PER_YEAR: i64 = 365;
+const MONTHS_PER_YEAR: i64 = 12;
+
+pub const SECONDS_PER_DAY: i64 = 86_400;
+
+#[must_use]
+pub fn date_of_days(days_since_epoch: i64) -> (i64, i64, i64) {
+    let days = days_since_epoch.saturating_add(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH);
+    let era = days.div_euclid(DAYS_PER_ERA);
+    let day_of_era = days.rem_euclid(DAYS_PER_ERA);
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_from_march = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
+    let month = if month_from_march < 10 {
+        month_from_march + 3
+    } else {
+        month_from_march - 9
+    };
+    (
+        year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2),
+        month,
+        day,
+    )
+}
+
+#[must_use]
+pub fn days_of_date(year: i64, month: i64, day: i64) -> i64 {
+    let shifted_year = year - i64::from(month <= 2);
+    let era = shifted_year.div_euclid(YEARS_PER_ERA);
+    let year_of_era = shifted_year - era * YEARS_PER_ERA;
+    let month_from_march = (month + 9) % MONTHS_PER_YEAR;
+    let day_of_year = (153 * month_from_march + 2) / 5 + day - 1;
+    let day_of_era =
+        year_of_era * DAYS_PER_YEAR + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * DAYS_PER_ERA + day_of_era - DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{date_of_days, days_of_date};
+
+    #[test]
+    fn each_day_rounds_back_to_its_own_date() {
+        for days in [-25_000, -1, 0, 1, 19_782, 19_783] {
+            let (year, month, day) = date_of_days(days);
+            assert_eq!(days_of_date(year, month, day), days, "{days}");
+        }
+    }
+
+    #[test]
+    fn names_the_epoch_a_leap_day_and_a_day_from_march() {
+        assert_eq!(date_of_days(0), (1970, 1, 1));
+        assert_eq!(days_of_date(1970, 1, 1), 0);
+        assert_eq!(date_of_days(19_782), (2024, 2, 29));
+        assert_eq!(days_of_date(2024, 2, 29), 19_782);
+        assert_eq!(date_of_days(19_783), (2024, 3, 1));
+        assert_eq!(days_of_date(2024, 3, 1), 19_783);
+        assert_eq!(date_of_days(-1), (1969, 12, 31));
+    }
+}

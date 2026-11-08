@@ -9,6 +9,7 @@ use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{Changes, Commands, Handle, Mailbox, Service, StartError, Stopped, start};
 use crate::session::{Numbers, Owners, Session, SessionService};
+use crate::special::Registry;
 use crate::storage::{Event, Problem, StorageService, Stored};
 
 #[derive(Default)]
@@ -107,6 +108,18 @@ impl fmt::Display for StopError {
     }
 }
 
+fn start_capture(
+    changes: &Changes,
+    system: Box<dyn CaptureSystem>,
+    special: Arc<Registry>,
+) -> Result<Handle<CaptureService>, StartError> {
+    start(
+        Capturing::default(),
+        &changes.doorbell(),
+        move |publisher, mailbox| CaptureService::new(publisher, system, mailbox, special),
+    )
+}
+
 impl Sniffer {
     pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
         let Parts {
@@ -117,12 +130,8 @@ impl Sniffer {
         } = parts;
         let changes = Changes::default();
         let wiring = Arc::new(Wiring::default());
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| CaptureService::new(publisher, capture_system, mailbox),
-        );
-        let capture = capture?;
+        let special = Arc::new(Registry::built_in());
+        let capture = start_capture(&changes, capture_system, Arc::clone(&special))?;
         let feed = capture.commands();
         let mut events = None;
         let slot = &mut events;
@@ -150,6 +159,7 @@ impl Sniffer {
         wiring.check()?;
         let feeds = capture.commands();
         let wire = Arc::clone(&wiring);
+        let lookup_special = Arc::clone(&special);
         let lookups = start(
             Lookups::default(),
             &changes.doorbell(),
@@ -159,13 +169,14 @@ impl Sniffer {
                     Command::SubscribePeers(mailbox.sink(lookups::Event::Peer)),
                     "the lookup peers joined it",
                 );
-                LookupService::new(publisher, lookup_system, mailbox)
+                LookupService::new(publisher, lookup_system, mailbox, lookup_special)
             },
         );
         let lookups = lookups?;
         wiring.check()?;
         let commands = capture.commands();
         let wire = Arc::clone(&wiring);
+        let lists_special = Arc::clone(&special);
         let lists = start(
             Lists::default(),
             &changes.doorbell(),
@@ -181,6 +192,7 @@ impl Sniffer {
                             "the list feed joined it",
                         );
                     }),
+                    lists_special,
                 )
             },
         );
@@ -303,12 +315,14 @@ mod tests {
     use crate::lists::Lists;
     use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
     use crate::lists::tests::Pc;
+    use crate::location::Locations;
     use crate::lookups::{Lookup, Unplugged};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::peers::Traffic;
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::service::{Changes, StartError, start};
+    use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
@@ -338,6 +352,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             _events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             panic!("the capture service gave up");
         }
@@ -391,6 +406,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
             Ok(())
@@ -420,6 +436,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
             events.deliver(CaptureEvent::Datagram(datagram(CLOUDFLARE)));
@@ -561,9 +578,17 @@ mod tests {
             Some(crate::storage::Problem::NoFolders(_))
         ));
         let mut book = book;
-        let warned = confirm(RuleBook::propose(Target::Network(46_555), None));
+        let warned = confirm(RuleBook::propose(
+            Target::Network(46_555),
+            None,
+            &Locations::built_in(),
+        ));
         book.add(warned).expect("the warned rule is added");
-        let approved = confirm(RuleBook::propose(Target::Address(GOOGLE), None));
+        let approved = confirm(RuleBook::propose(
+            Target::Address(GOOGLE),
+            None,
+            &Locations::built_in(),
+        ));
         book.add(approved).expect("the rule is added");
         let sightings = sniffer.sightings(&book);
         assert_eq!(
@@ -583,7 +608,14 @@ mod tests {
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc), mailbox),
+            |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(OnePc),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            },
         )
         .expect("the capture service starts");
         let commands = capture.commands();

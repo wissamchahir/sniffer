@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use super::Lists;
 use super::ip_types::{self, Answer, Classification, IpType, Lookups};
 use crate::block::AddressBlock;
-use crate::location::{self, Atlas};
+use crate::location::Locations;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -150,15 +150,11 @@ impl RuleBook {
     }
 
     #[must_use]
-    pub fn propose(target: Target, note: Option<String>) -> Proposal {
-        Self::propose_with(target, note, location::atlas())
-    }
-
-    pub(crate) fn propose_with(target: Target, note: Option<String>, atlas: &Atlas) -> Proposal {
+    pub fn propose(target: Target, note: Option<String>, locations: &Locations) -> Proposal {
         let approved = Approved { target, note };
         let inside: Vec<u32> = match &approved.target {
-            Target::Block(block) => atlas.networks_within(*block),
-            Target::Address(address) => atlas.network_number(*address).into_iter().collect(),
+            Target::Block(block) => locations.networks_within(*block),
+            Target::Address(address) => locations.network_number(*address).into_iter().collect(),
             _ => Vec::new(),
         };
         let networks: Vec<(String, u32)> = ip_types::game_networks()
@@ -254,7 +250,7 @@ mod tests {
     use crate::lists::ip_types::{
         Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
     };
-    use crate::location::{Atlas, Database, Layout};
+    use crate::location::{Database, Layout, Locations};
 
     const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
 
@@ -292,7 +288,7 @@ mod tests {
     }
 
     fn approved(target: Target) -> Approved {
-        match RuleBook::propose(target, Some("noise".to_owned())) {
+        match RuleBook::propose(target, Some("noise".to_owned()), &Locations::built_in()) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         }
@@ -430,7 +426,8 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_network() {
-        let warning = |target| match RuleBook::propose(target, None) {
+        let locations = Locations::built_in();
+        let warning = |target| match RuleBook::propose(target, None, &locations) {
             Proposal::Warn(warned) => Some(warned),
             Proposal::Clear(_) => None,
         };
@@ -456,7 +453,8 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
-        let warning = |target| match RuleBook::propose(target, None) {
+        let locations = Locations::built_in();
+        let warning = |target| match RuleBook::propose(target, None, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };
@@ -470,25 +468,26 @@ mod tests {
     }
 
     #[test]
-    fn decides_a_block_from_the_atlas_it_is_given() {
-        let atlas = Atlas::built_in();
+    fn decides_a_block_from_the_locations_it_is_given() {
+        let mut locations = Locations::built_in();
         let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
             .expect("the fixture is an ASN database");
-        atlas.install(Layout::Networks, Arc::new(networks));
+        locations.set_networks(Arc::new(networks));
         let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
         assert!(matches!(
-            RuleBook::propose_with(Target::Block(relay), None, &atlas),
+            RuleBook::propose(Target::Block(relay), None, &locations),
             Proposal::Clear(_)
         ));
         assert!(matches!(
-            RuleBook::propose(Target::Block(relay), None),
+            RuleBook::propose(Target::Block(relay), None, &Locations::built_in()),
             Proposal::Warn(_)
         ));
     }
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_address() {
-        let warning = |target| match RuleBook::propose(target, None) {
+        let locations = Locations::built_in();
+        let warning = |target| match RuleBook::propose(target, None, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };
@@ -501,7 +500,8 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
-        let warning = |target| match RuleBook::propose(target, None) {
+        let locations = Locations::built_in();
+        let warning = |target| match RuleBook::propose(target, None, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };
