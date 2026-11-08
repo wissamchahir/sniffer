@@ -27,6 +27,15 @@ Sniffer counts those packets and the distinct addresses they came from, up to th
 At 20,000 peers the table held 1,998,864 bytes, and 3,946,656 bytes with one snapshot, measured on the PC on 2026-11-08 at commit `b881449` with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
 That test fails above 2,098,807 bytes, 5% over the measured value.
 
+## Snapshots
+
+A window reads the peer table without blocking the capture, so a packet that arrives while the window holds the table copies the table once, and the packets after it change the new table in place.
+On the PC on 2026-11-08 one copy of a full table of 20,000 peers took a median 469 µs over five runs, in 295 to 687 µs, and one read that copies that table into a list took a median 1.83 ms, in 0.99 to 3.64 ms, measured at `Add a snapshot copy benchmark` with `cargo test --workspace --locked --release snapshot_benchmark -- --ignored --nocapture`.
+The recorder takes a snapshot once per statistics tick and `sniffer watch` once per frame, so while recording the copy costs about half a millisecond a second.
+A reader in a tight loop made 7 to 12 snapshots during 10 to 22 ms of packet handling, which took 14 to 27 ms instead.
+A reader that held the table instead of copying it would make a packet wait for the read, which took 0.99 to 3.64 ms, longer than the copy.
+So the copy stays, and it is fine at the rate the shipped readers take snapshots.
+
 ## Throughput and kernel drops
 
 Measured on the PC on 2026-11-08 at `Fix the session model to keep up with a busy lobby`, with Windows 11, 8 logical cores and Npcap 1.88, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
