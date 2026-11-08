@@ -34,7 +34,7 @@ mod tests {
     use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
-    use crate::recording::{self, Entry, FIRST_LINE, Note, Opening, ReadError};
+    use crate::recording::{self, Entry, Note, Opening, ReadError};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::{
         EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
@@ -81,7 +81,7 @@ mod tests {
     }
 
     fn written_and_read(entries: &[Entry]) -> Vec<Entry> {
-        let text: String = std::iter::once(FIRST_LINE.to_owned())
+        let text: String = std::iter::once(recording::first_line())
             .chain(entries.iter().map(ToString::to_string))
             .map(|line| line + "\n")
             .collect();
@@ -192,8 +192,11 @@ mod tests {
 
     #[test]
     fn replays_the_pcs_own_traffic_and_refuses_the_numbers_it_could_not_measure() {
-        let facts = analysis::gather(Cursor::new(THIS_PC), "this-pc.recording", &location::locate)
-            .expect("the recording is analysed");
+        let locations = location::Locations::built_in();
+        let facts = analysis::gather(Cursor::new(THIS_PC), "this-pc.recording", &|address| {
+            locations.locate(address)
+        })
+        .expect("the recording is analysed");
         let section = numbers::section(&facts);
         let why = section
             .lines()

@@ -5,7 +5,10 @@ use crate::datagram::Direction;
 use crate::microseconds::Microseconds;
 use crate::recording::Marker;
 use crate::session::Number;
-use crate::session::numbers::{HEADING, NOT_MEASURED, RECORDING};
+use crate::session::numbers::{
+    BYTES_SUFFIX, EVIDENCE_SEPARATOR, FROM_PREFIX, HEADING, ITEM_PREFIX, NOT_MEASURED,
+    PACKETS_SUFFIX, PEERS_SUFFIX, RECORDING, SECONDS_SUFFIX, VALUE_SEPARATOR,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -69,11 +72,15 @@ impl fmt::Display for Value {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Seconds(microseconds) => {
-                write!(formatter, "{} s", Microseconds::of(*microseconds))
+                write!(
+                    formatter,
+                    "{}{SECONDS_SUFFIX}",
+                    Microseconds::of(*microseconds)
+                )
             }
-            Self::Packets(count) => write!(formatter, "{count} packets"),
-            Self::Peers(count) => write!(formatter, "{count} peers"),
-            Self::Bytes(count) => write!(formatter, "{count} bytes"),
+            Self::Packets(count) => write!(formatter, "{count}{PACKETS_SUFFIX}"),
+            Self::Peers(count) => write!(formatter, "{count}{PEERS_SUFFIX}"),
+            Self::Bytes(count) => write!(formatter, "{count}{BYTES_SUFFIX}"),
         }
     }
 }
@@ -528,7 +535,7 @@ pub fn section(facts: &Facts) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "{HEADING}\n\n- {RECORDING}: {}, {} s, {} packets",
+        "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
         public_name(&facts.name),
         Microseconds::of(facts.observed),
         facts.packets
@@ -541,10 +548,15 @@ pub fn section(facts: &Facts) -> String {
                 counted,
             } => writeln!(
                 text,
-                "- {name}: {measured}, from {count} {counted}, {}",
+                "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {counted}{EVIDENCE_SEPARATOR}{}",
                 how(name)
             ),
-            Outcome::NotMeasured(why) => writeln!(text, "- {name}: {NOT_MEASURED}{why}"),
+            Outcome::NotMeasured(why) => {
+                writeln!(
+                    text,
+                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{why}"
+                )
+            }
         };
     }
     text

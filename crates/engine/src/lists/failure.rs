@@ -30,6 +30,9 @@ impl Failure {
     fn plain(&self) -> String {
         match self {
             Self::Address(address) => format!("{address} is no HTTPS address"),
+            Self::Fetch(FetchError::Stack(reason)) => {
+                format!("Sniffer couldn't open Windows' HTTP stack: {reason}")
+            }
             Self::Fetch(FetchError::Unreachable(reason)) => {
                 format!("the server can't be reached: {reason}")
             }
@@ -90,6 +93,10 @@ mod tests {
             (
                 Failure::Address("ftp://x".to_owned()),
                 "ftp://x is no HTTPS address",
+            ),
+            (
+                Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
             ),
             (
                 Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),

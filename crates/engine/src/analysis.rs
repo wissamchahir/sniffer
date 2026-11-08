@@ -8,18 +8,17 @@ use std::time::SystemTime;
 
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
+use crate::company::{MICROSOFT_NETWORKS, ROCKSTAR_NETWORKS, SONY_NETWORKS};
 use crate::datagram::{Datagram, Direction};
 use crate::location::Location;
 use crate::microseconds::Microseconds;
 use crate::recording::{Entry, ReadError, RunLifecycle, Runs, entries};
 use crate::session::Owner;
 
-const COMPANIES: [(u32, Owner); 5] = [
-    (46_555, Owner::Company),
-    (202_021, Owner::Company),
-    (33_353, Owner::PartyHost),
-    (25_562, Owner::PartyHost),
-    (8075, Owner::PartyHost),
+const COMPANIES: [(&[u32], Owner); 3] = [
+    (ROCKSTAR_NETWORKS, Owner::Company),
+    (SONY_NETWORKS, Owner::PartyHost),
+    (MICROSOFT_NETWORKS, Owner::PartyHost),
 ];
 
 #[must_use]
@@ -30,7 +29,7 @@ pub fn owner(location: &Location) -> Owner {
         .and_then(|network| {
             COMPANIES
                 .iter()
-                .find(|(number, _)| *number == network.number)
+                .find(|(networks, _)| networks.contains(&network.number))
         })
         .map_or(Owner::Unlisted, |(_, owner)| *owner)
 }

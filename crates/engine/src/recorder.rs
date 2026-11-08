@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use crate::capture::{STATISTICS_INTERVAL, Statistics};
 use crate::capturing::{self, CaptureService, CaptureState, Capturing, Feed, Run, RunNumber};
-use crate::recording::{Entry, FIRST_LINE, Note, Opening};
+use crate::recording::{Entry, Note, Opening, first_line};
 use crate::service::{
     self, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError, Stopped, View,
 };
@@ -307,7 +307,7 @@ impl Service for Recorder {
     const THREAD: &str = "recorder";
 
     fn begin(&mut self, now: Moment) {
-        self.write(&FIRST_LINE);
+        self.write(&first_line());
         self.flush();
         if let Some(output) = self.output.as_mut() {
             output.keep();
@@ -406,10 +406,11 @@ mod tests {
     use crate::capturing::{CaptureState, CaptureSystem, Command as CaptureCommand, RunNumber};
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::recording::{Entry, FIRST_LINE, entries};
+    use crate::recording::{Entry, entries, first_line};
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
+    use crate::special::Registry;
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
@@ -518,6 +519,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             if let Some(reason) = lock(&self.refusal).clone() {
                 return Err(reason);
@@ -670,6 +672,7 @@ mod tests {
     fn engine(pc: &Pc) -> Sniffer {
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -750,7 +753,7 @@ mod tests {
             saved.get(1..3),
             Some(&[Entry::Datagram(datagram(48)), Entry::Datagram(datagram(60))][..])
         );
-        assert!(file.text().starts_with(&format!("{FIRST_LINE}\n")));
+        assert!(file.text().starts_with(&format!("{}\n", first_line())));
     }
 
     #[test]
@@ -1027,7 +1030,7 @@ mod tests {
         assert!(waited < STATISTICS_INTERVAL, "{waited:?}");
         assert_eq!(
             String::from_utf8(lock(&bytes).clone()).expect("text"),
-            format!("{FIRST_LINE}\n")
+            format!("{}\n", first_line())
         );
         assert_eq!(recording.progress().failure, None);
         let _ = opener.send(());
@@ -1036,11 +1039,8 @@ mod tests {
 
     #[test]
     fn reports_a_recording_it_cannot_write_and_writes_nothing_after() {
-        let first_line = format!("{FIRST_LINE}\n");
-        for (room, note) in [
-            (0, "friend left"),
-            (first_line.len(), &*"long ".repeat(2000)),
-        ] {
+        let header = format!("{}\n", first_line());
+        for (room, note) in [(0, "friend left"), (header.len(), &*"long ".repeat(2000))] {
             let sniffer = engine(&Pc::with(Vec::new()));
             let full = Full::with_room(room);
             let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
@@ -1050,8 +1050,7 @@ mod tests {
                     .failure
                     .is_some()));
             } else {
-                assert!(until(&sniffer.changes, PATIENCE, || full.file.text()
-                    == first_line));
+                assert!(until(&sniffer.changes, PATIENCE, || full.file.text() == header));
             }
             recording.take_notes(Box::new(Cursor::new(format!("{note}\n"))));
             assert!(until(&sniffer.changes, PATIENCE, || recording

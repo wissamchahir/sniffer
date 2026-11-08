@@ -4,14 +4,11 @@ use super::catalogue::{Downloadable, Entry, Every, Source};
 use super::failure::Failure;
 use crate::cache::FileName;
 use crate::http::{FetchError, Validators};
+use crate::retry;
+use crate::time::{SECONDS_PER_DAY, date_of_days};
 
-const FIRST_RETRY: Duration = Duration::from_secs(60);
-const LAST_RETRY: Duration = Duration::from_hours(6);
 const MISSED_FOR_STALE: u32 = 3;
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
 const LONGEST_MONTH_IN_DAYS: u64 = 31;
-const DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH: i64 = 719_468;
-const DAYS_PER_ERA: i64 = 146_097;
 const DATABASE: &str = ".mmdb";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,28 +233,9 @@ fn civil(time: SystemTime) -> (i64, i64, i64) {
     let days = time
         .duration_since(UNIX_EPOCH)
         .ok()
-        .and_then(|since| i64::try_from(since.as_secs() / SECONDS_PER_DAY).ok())
-        .unwrap_or(0)
-        + DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH;
-    let era = days.div_euclid(DAYS_PER_ERA);
-    let day_of_era = days.rem_euclid(DAYS_PER_ERA);
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_from_march = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_from_march + 2) / 5 + 1;
-    let month = if month_from_march < 10 {
-        month_from_march + 3
-    } else {
-        month_from_march - 9
-    };
-    (year_of_era + era * 400 + i64::from(month <= 2), month, day)
-}
-
-pub(crate) fn backoff(streak: u32) -> Duration {
-    FIRST_RETRY
-        .saturating_mul(2_u32.saturating_pow(streak.saturating_sub(1)))
-        .min(LAST_RETRY)
+        .and_then(|since| i64::try_from(since.as_secs() / SECONDS_PER_DAY.unsigned_abs()).ok())
+        .unwrap_or(0);
+    date_of_days(days)
 }
 
 pub(crate) fn retry(
@@ -267,7 +245,7 @@ pub(crate) fn retry(
     now: SystemTime,
 ) -> Retry {
     let streak = previous.map_or(1, |retry| retry.streak.saturating_add(1));
-    let ours = later(now, backoff(streak));
+    let ours = later(now, retry::delay(streak));
     let longest = later(now, interval(every));
     let theirs = told.map_or(ours, |delay| later(now, delay.min(interval(every))));
     Retry {
@@ -281,7 +259,7 @@ fn interval(every: Every) -> Duration {
         Every::Days(days) => days,
         Every::Month | Every::Never => LONGEST_MONTH_IN_DAYS,
     };
-    Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY))
+    Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY.unsigned_abs()))
 }
 
 fn later(now: SystemTime, delay: Duration) -> SystemTime {
@@ -293,13 +271,13 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Memory, Month, Retry, Stamp, backoff, can_start, file_name, is_day, next_to_start,
-        next_wake, retry,
+        Memory, Month, Retry, Stamp, can_start, file_name, is_day, next_to_start, next_wake, retry,
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
     use crate::lists::catalogue::{CATALOGUE, Entry, Every, Kind, Source};
     use crate::lists::failure::Failure;
+    use crate::retry as retry_policy;
 
     const NOW: u64 = 1_794_052_800;
     const HOUR: u64 = 60 * 60;
@@ -336,14 +314,16 @@ mod tests {
 
     #[test]
     fn backs_off_from_a_minute_doubling_to_six_hours() {
-        let waits: Vec<u64> = (1..=11).map(|streak| backoff(streak).as_secs()).collect();
+        let waits: Vec<u64> = (1..=11)
+            .map(|streak| retry_policy::delay(streak).as_secs())
+            .collect();
         assert_eq!(
             waits,
             [
                 60, 120, 240, 480, 960, 1920, 3840, 7680, 15_360, 21_600, 21_600
             ]
         );
-        assert_eq!(backoff(u32::MAX).as_secs(), 21_600);
+        assert_eq!(retry_policy::delay(u32::MAX).as_secs(), 21_600);
     }
 
     #[test]

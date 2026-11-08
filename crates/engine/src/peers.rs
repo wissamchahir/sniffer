@@ -187,7 +187,7 @@ impl Roster {
     }
 
     #[cfg(test)]
-    fn holding(limit: usize) -> Self {
+    pub(crate) fn holding(limit: usize) -> Self {
         Self {
             limit,
             ..Self::default()

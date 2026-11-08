@@ -1,8 +1,8 @@
 use std::iter;
 
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{CaptureState, Capturing, Source};
-use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use sniffer_engine::capturing::{CaptureState, Capturing, Snapshot, Source};
+use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::PEER_LIMIT;
 
 use crate::table;
@@ -15,41 +15,22 @@ const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
 
 pub(crate) struct Frame {
-    pub(crate) npcap: Option<Result<Npcap, NpcapProblem>>,
-    pub(crate) source: Source,
-    pub(crate) is_following_adapters: bool,
-    pub(crate) offer: Option<CaptureAdapter>,
-    pub(crate) state: CaptureState,
-    pub(crate) peer_count: usize,
-    pub(crate) packets_before_console_sent: u64,
-    pub(crate) addresses_before_console_sent: usize,
-    pub(crate) left_out: u64,
-    pub(crate) unread_ipv6: u64,
-    pub(crate) unread_teredo: u64,
+    pub(crate) snapshot: Snapshot,
 }
 
 impl Frame {
     pub(crate) fn of(capturing: &Capturing) -> Self {
         Self {
-            npcap: capturing.npcap(),
-            source: capturing.source(),
-            is_following_adapters: capturing.is_following_adapters(),
-            offer: capturing.offer(),
-            state: capturing.state().clone(),
-            peer_count: capturing.peers().count(),
-            packets_before_console_sent: capturing.packets_before_console_sent().packets(),
-            addresses_before_console_sent: capturing.packets_before_console_sent().addresses(),
-            left_out: capturing.left_out(),
-            unread_ipv6: capturing.unread_ipv6(),
-            unread_teredo: capturing.unread_teredo(),
+            snapshot: capturing.snapshot(),
         }
     }
 
     pub(crate) fn is_over(&self) -> bool {
-        match &self.state {
+        match &self.snapshot.state {
             CaptureState::Failed { .. } => true,
             CaptureState::Stopped => {
-                !matches!(self.npcap, Some(Ok(_))) || !matches!(self.source, Source::Found(_))
+                !matches!(self.snapshot.npcap, Some(Ok(_)))
+                    || !matches!(self.snapshot.source, Source::Found(_))
             }
             CaptureState::Capturing { .. } | CaptureState::Paused { .. } => false,
         }
@@ -60,7 +41,7 @@ impl Frame {
     }
 
     pub(crate) fn lines(&self, peers: usize) -> Vec<String> {
-        let npcap = match self.npcap {
+        let npcap = match self.snapshot.npcap {
             None => return vec!["Sniffer is checking Npcap.".to_owned()],
             Some(Err(problem)) => return vec![trouble(problem)],
             Some(Ok(npcap)) => npcap,
@@ -82,33 +63,33 @@ impl Frame {
                     adapter.origin,
                     adapter.network
                 ));
-                if adapter.origin == Origin::ThisPc && self.offer.is_none() {
+                if adapter.origin == Origin::ThisPc && self.snapshot.offer.is_none() {
                     lines.push(THIS_PC.to_owned());
                 }
             }
             Err(reason) => lines.push(reason),
         }
-        if let Some(console) = &self.offer {
+        if let Some(console) = &self.snapshot.offer {
             lines.push(format!(
                 "{} appeared for a console, with {}. Run sniffer watch again to capture it.",
                 name(console),
                 console.origin
             ));
         }
-        if !self.is_following_adapters {
+        if !self.snapshot.is_following_adapters {
             lines.push(NOT_FOLLOWING.to_owned());
         }
-        lines.push(state(&self.state));
+        lines.push(state(&self.snapshot.state));
         lines.push(self.summary(peers));
         lines
     }
 
     pub(crate) fn is_npcap_ready(&self) -> bool {
-        matches!(self.npcap, Some(Ok(_)))
+        matches!(self.snapshot.npcap, Some(Ok(_)))
     }
 
     pub(crate) fn peer_count(&self) -> usize {
-        self.peer_count
+        self.snapshot.peer_count
     }
 
     fn summary(&self, peers: usize) -> String {
@@ -117,30 +98,34 @@ impl Frame {
             count => wording::counted(count, "peer", "peers"),
         };
         let before_console_sent = before_console_sent(
-            self.packets_before_console_sent,
-            self.addresses_before_console_sent,
+            self.snapshot.packets_before_console_sent,
+            self.snapshot.addresses_before_console_sent,
         );
-        let left_out = (self.left_out > 0).then(|| {
-            let addresses = if self.left_out == 1 {
+        let left_out = (self.snapshot.left_out > 0).then(|| {
+            let addresses = if self.snapshot.left_out == 1 {
                 "a new address"
             } else {
                 "new addresses"
             };
             format!(
                 "{} to {addresses} left out",
-                wording::counted(self.left_out, "packet", "packets")
+                wording::counted(self.snapshot.left_out, "packet", "packets")
             )
         });
-        let unread_ipv6 = (self.unread_ipv6 > 0).then(|| {
+        let unread_ipv6 = (self.snapshot.unread_ipv6 > 0).then(|| {
             format!(
                 "{} Sniffer can't read yet",
-                wording::counted(self.unread_ipv6, "IPv6 packet", "IPv6 packets")
+                wording::counted(self.snapshot.unread_ipv6, "IPv6 packet", "IPv6 packets")
             )
         });
-        let unread_teredo = (self.unread_teredo > 0).then(|| {
+        let unread_teredo = (self.snapshot.unread_teredo > 0).then(|| {
             format!(
                 "{} Sniffer can't read yet",
-                wording::counted(self.unread_teredo, "Teredo packet", "Teredo packets")
+                wording::counted(
+                    self.snapshot.unread_teredo,
+                    "Teredo packet",
+                    "Teredo packets"
+                )
             )
         });
         iter::once(count)
@@ -153,7 +138,7 @@ impl Frame {
     }
 
     fn adapter(&self) -> Result<&CaptureAdapter, String> {
-        match (&self.state, &self.source) {
+        match (&self.snapshot.state, &self.snapshot.source) {
             (
                 CaptureState::Capturing { run, .. }
                 | CaptureState::Paused { run }
@@ -296,7 +281,7 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
 mod tests {
     use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, Source};
+    use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
     use sniffer_engine::peers::PEER_LIMIT;
 
@@ -313,9 +298,9 @@ mod tests {
             })),
             Source::Unchecked,
         );
-        frame.packets_before_console_sent = 7;
-        frame.addresses_before_console_sent = 2;
-        frame.left_out = 3;
+        frame.snapshot.packets_before_console_sent = 7;
+        frame.snapshot.addresses_before_console_sent = 2;
+        frame.snapshot.left_out = 3;
         let text = frame.render(PEER_LIMIT);
         assert_eq!(
             text.lines().find(|line| line.starts_with("20000 peers")),
@@ -323,7 +308,7 @@ mod tests {
                 "20000 peers, the most Sniffer keeps, 7 packets from 2 addresses before your console sent to them, 3 packets to new addresses left out"
             )
         );
-        frame.left_out = 1;
+        frame.snapshot.left_out = 1;
         assert!(
             frame
                 .render(PEER_LIMIT)
@@ -334,30 +319,30 @@ mod tests {
     #[test]
     fn says_how_many_packets_came_from_how_many_addresses_before_the_console_sent() {
         let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
-        frame.packets_before_console_sent = 7;
-        frame.addresses_before_console_sent = 2;
+        frame.snapshot.packets_before_console_sent = 7;
+        frame.snapshot.addresses_before_console_sent = 2;
         assert!(
             frame
                 .render(0)
                 .contains(", 7 packets from 2 addresses before your console sent to them\n")
         );
-        frame.packets_before_console_sent = 1;
-        frame.addresses_before_console_sent = 1;
+        frame.snapshot.packets_before_console_sent = 1;
+        frame.snapshot.addresses_before_console_sent = 1;
         assert!(
             frame
                 .render(0)
                 .contains(", 1 packet from 1 address before your console sent to it\n")
         );
-        frame.packets_before_console_sent = 0;
-        frame.addresses_before_console_sent = 0;
+        frame.snapshot.packets_before_console_sent = 0;
+        frame.snapshot.addresses_before_console_sent = 0;
         assert!(!frame.render(0).contains("before your console sent"));
     }
 
     #[test]
     fn says_how_many_packets_it_cannot_read_only_when_there_are_some() {
         let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
-        frame.unread_ipv6 = 1;
-        frame.unread_teredo = 120;
+        frame.snapshot.unread_ipv6 = 1;
+        frame.snapshot.unread_teredo = 120;
         let text = frame.render(0);
         assert!(
             text.contains(
@@ -366,8 +351,8 @@ mod tests {
             ),
             "{text}"
         );
-        frame.unread_ipv6 = 120;
-        frame.unread_teredo = 0;
+        frame.snapshot.unread_ipv6 = 120;
+        frame.snapshot.unread_teredo = 0;
         let text = frame.render(0);
         assert!(
             text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
@@ -377,17 +362,19 @@ mod tests {
 
     fn stopped(npcap: Option<Result<Npcap, NpcapProblem>>, source: Source) -> Frame {
         Frame {
-            npcap,
-            source,
-            is_following_adapters: true,
-            offer: None,
-            state: CaptureState::Stopped,
-            peer_count: 0,
-            packets_before_console_sent: 0,
-            addresses_before_console_sent: 0,
-            left_out: 0,
-            unread_ipv6: 0,
-            unread_teredo: 0,
+            snapshot: Snapshot {
+                npcap,
+                source,
+                is_following_adapters: true,
+                offer: None,
+                state: CaptureState::Stopped,
+                peer_count: 0,
+                packets_before_console_sent: 0,
+                addresses_before_console_sent: 0,
+                left_out: 0,
+                unread_ipv6: 0,
+                unread_teredo: 0,
+            },
         }
     }
 

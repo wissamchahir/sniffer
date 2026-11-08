@@ -42,7 +42,8 @@ Each service handles every command and event already queued in it, runs `end`, a
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its cause.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
-`Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its five fields, `capture`, `folders`, `network`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
@@ -75,6 +76,7 @@ loop {
 
 ```rust
 sniffer.capture.read(|capturing| {
+    let snapshot = capturing.snapshot();        // Snapshot: the values below that a frame shows, in one read
     let npcap = capturing.npcap();              // None until checked, then Ok(Npcap) or Err(NpcapProblem)
     let state = capturing.state();              // &CaptureState
     let adapters = capturing.adapters();        // &[Adapter], every adapter Npcap can capture on
@@ -88,11 +90,14 @@ sniffer.capture.read(|capturing| {
 });
 ```
 
+`Capturing::snapshot()` gathers the frame's values from one read, so the frame never copies the capture state through the getters.
+
 | Type                      | Values                                                                                                                                                                                                                                                            |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                             |
 | `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                               |
 | `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                     |
+| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read                                       |
 | `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                    |
 | `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
 | `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
@@ -192,21 +197,27 @@ let rows: Vec<_> = sniffer.capture.read(|capturing| {
 
 ## Where a peer is
 
-`location::locate(Ipv4Addr) -> Location` reads the built-in ip-location-db data, no network involved.
+`location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
+`Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
+A published `lists::Lists` answers from the `Locations` built from the lists it holds, so one snapshot gives one answer.
+`location::Locations::locate(Ipv4Addr) -> Location` reads that snapshot, `Locations::place` reads its city database, and `Locations::is_public` reads its special blocks.
 
 | Type                  | Fields                                                            |
 | --------------------- | ----------------------------------------------------------------- |
 | `location::Location`  | `country: Option<Country>`, `network: Option<Network>`            |
 | `location::Country`   | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
 | `location::Network`   | `number`, the AS number; `name`                                   |
+| `location::Place`     | `region: Option<String>`, `city: Option<String>`                  |
 | `location::Continent` | `Africa`, `Americas`, `Asia`, `Europe`, `Oceania`, with `Display` |
 
 ```rust
-let location = sniffer_engine::location::locate(peer.address);
+let location = sniffer.lists.read(|lists| lists.locations().locate(peer.address));
 let country = location.country.map(|country| country.code).unwrap_or_default();
+let is_public = sniffer.lists.read(|lists| lists.is_public(peer.address));
 ```
 
-`special::is_public(Ipv4Addr)` says whether an address is a public one, from IANA's special-purpose registry.
+`special::is_public(Ipv4Addr)` says whether an address is a public one, from the built-in IANA special-purpose registry.
+It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the special list that snapshot holds.
 
 ## Connectivity
 
@@ -453,7 +464,8 @@ use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::storage::StoredRules;
 
 let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)?))?;
-match RuleBook::propose(Target::Block(block), Some("my router's neighbours".to_owned())) {
+let locations = sniffer.lists.read(|lists| lists.locations());
+match RuleBook::propose(Target::Block(block), Some("my router's neighbours".to_owned()), &locations) {
     Proposal::Clear(approved) => { book.add(approved)?; }
     Proposal::Warn(warned) => { /* say a Game server network carries relays and players; then */ book.add(warned.confirm())?; }
 }
@@ -461,12 +473,12 @@ let observed: Vec<_> = peers.iter().map(|peer| sniffer.lists.read(|lists| lists.
 let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden with the rule that hid each
 ```
 
-| Type               | Values                                                                                                       |
-| ------------------ | ------------------------------------------------------------------------------------------------------------ |
-| `hiding::Target`   | `Address(Ipv4Addr)`, `Block(AddressBlock)`, `Network(u32)`, `Organization(String)`, `Type(IpType)`           |
-| `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                      |
-| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
-| `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                       |
+| Type               | Values                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `hiding::Target`   | `Address(Ipv4Addr)`, `Block(AddressBlock)`, `Network(u32)`, `Organization(String)`, `Type(IpType)`                                    |
+| `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                                               |
+| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, note, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
+| `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                                                |
 
 ## One read of a peer
 

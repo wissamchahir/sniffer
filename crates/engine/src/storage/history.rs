@@ -556,6 +556,7 @@ pub(crate) fn peer(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Health, Join, Recorder, SAVE_INTERVAL, everyone, peer};
@@ -572,6 +573,7 @@ pub(crate) mod tests {
     use crate::peers::Traffic;
     use crate::service::tests::until;
     use crate::service::{Changes, Moment, Sink, start};
+    use crate::special::Registry;
     use crate::storage::files::{File, number};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
@@ -640,6 +642,7 @@ pub(crate) mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             assert!(!self.1, "this PC's capture panics");
             for datagram in &self.0 {
@@ -654,7 +657,14 @@ pub(crate) mod tests {
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc::quiet()), mailbox),
+            |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(OnePc::quiet()),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            },
         )
         .expect("the capture starts");
         assert!(until(&changes, Duration::from_secs(1), || capture

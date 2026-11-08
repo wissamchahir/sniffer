@@ -1,8 +1,11 @@
+use std::sync::Arc;
+
 use super::{
     CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, guarded, run,
 };
 use crate::block::AddressBlock;
 use crate::npcap::Loaded;
+use crate::special::Registry;
 
 const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
 
@@ -20,6 +23,7 @@ pub fn start(
     loaded: &Loaded,
     adapter: String,
     network: AddressBlock,
+    special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     start_on(
@@ -27,6 +31,7 @@ pub fn start(
         std::thread::Builder::new().name("capture".to_owned()),
         adapter,
         network,
+        special,
         send,
     )
 }
@@ -36,6 +41,7 @@ fn start_on(
     thread: std::thread::Builder,
     adapter: String,
     network: AddressBlock,
+    special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     thread
@@ -47,9 +53,13 @@ fn start_on(
                     .map_or_else(
                         |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
                         |mut live| {
-                            run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
-                                reporter.send(event)
-                            })
+                            run(
+                                &mut live,
+                                network,
+                                &special,
+                                STATISTICS_INTERVAL,
+                                &mut |event| reporter.send(event),
+                            )
                         },
                     )
             });
@@ -84,6 +94,7 @@ pub(super) mod tests {
     use crate::session::numbers::tests::REPORT;
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::sniffer::{Parts, SessionParts, Sniffer};
+    use crate::special::Registry;
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -117,6 +128,7 @@ pub(super) mod tests {
             &loaded,
             "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
             AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            Arc::new(Registry::built_in()),
             move |event| sender.send(event).is_ok(),
         )
         .expect("the capture thread starts");
@@ -138,9 +150,13 @@ pub(super) mod tests {
         let adapters = list(&loaded).expect("the system lists its adapters");
         let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
         let (sender, receiver) = mpsc::channel();
-        start(&loaded, adapter.name, adapter.network, move |event| {
-            sender.send(event).is_ok()
-        })
+        start(
+            &loaded,
+            adapter.name,
+            adapter.network,
+            Arc::new(Registry::built_in()),
+            move |event| sender.send(event).is_ok(),
+        )
         .expect("the capture thread starts");
         let probe = UdpSocket::bind("0.0.0.0:0").expect("a socket");
         let deadline = Instant::now() + STATISTICS_INTERVAL * 5;
@@ -168,6 +184,7 @@ pub(super) mod tests {
             &loaded,
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            Arc::new(Registry::built_in()),
             move |event| sender.send(event).is_ok(),
         )
         .expect("the capture thread starts");
@@ -316,6 +333,7 @@ pub(super) mod tests {
             &self,
             adapter: &crate::adapter::CaptureAdapter,
             events: crate::service::Sink<CaptureEvent>,
+            special: Arc<Registry>,
         ) -> Result<(), String> {
             let network = adapter.network;
             let delivered = Arc::clone(&self.delivered);
@@ -338,7 +356,13 @@ pub(super) mod tests {
                         shape,
                     };
                     std::thread::spawn(move || {
-                        crate::capture::run(&mut frames, network, STATISTICS_INTERVAL, &mut send)
+                        crate::capture::run(
+                            &mut frames,
+                            network,
+                            &special,
+                            STATISTICS_INTERVAL,
+                            &mut send,
+                        )
                     });
                 }
                 Load::Memory { total } => {
@@ -354,7 +378,13 @@ pub(super) mod tests {
                         shape,
                     };
                     std::thread::spawn(move || {
-                        crate::capture::run(&mut frames, network, STATISTICS_INTERVAL, &mut send)
+                        crate::capture::run(
+                            &mut frames,
+                            network,
+                            &special,
+                            STATISTICS_INTERVAL,
+                            &mut send,
+                        )
                     });
                 }
             }
@@ -407,6 +437,7 @@ pub(super) mod tests {
         let delivered = Arc::new(AtomicU64::new(0));
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Err(crate::folders::FolderError(
                     "the ceiling measurement keeps no history".to_owned(),
@@ -429,6 +460,7 @@ pub(super) mod tests {
         let scratch = Scratch::unique(&format!("{shape:?}"));
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Ok(scratch.folders()),
                 lookups: Box::new(Unplugged),
@@ -715,6 +747,7 @@ pub(super) mod tests {
             std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            Arc::new(Registry::built_in()),
             |_| true,
         );
         assert!(

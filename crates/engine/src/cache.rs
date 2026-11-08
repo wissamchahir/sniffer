@@ -12,6 +12,8 @@ use crate::folders::Folders;
 use windows::{remove_entry, replace};
 
 const CACHE: &str = "Cache";
+pub const LISTS_SHELF: &str = "lists";
+pub const LOOKUPS_SHELF: &str = "lookups";
 const PARTIAL: &str = ".partial";
 const LONGEST_FILE_NAME: usize = 255;
 static STAGES: AtomicU64 = AtomicU64::new(0);

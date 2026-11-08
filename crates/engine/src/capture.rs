@@ -12,6 +12,8 @@ use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
 use crate::datagram::Link;
 use crate::datagram::{Datagram, LEFT_OUT_PORTS, Unread};
+#[cfg(any(windows, test))]
+use crate::special::Registry;
 
 #[cfg(windows)]
 pub use windows::start;
@@ -196,6 +198,7 @@ pub fn filter(network: AddressBlock) -> String {
 pub(crate) fn run(
     frames: &mut impl Frames,
     network: AddressBlock,
+    special: &Registry,
     statistics_interval: Duration,
     send: &mut impl FnMut(CaptureEvent) -> bool,
 ) -> CaptureEnd {
@@ -207,7 +210,7 @@ pub(crate) fn run(
     loop {
         match frames.next_frame() {
             Next::Frame { time, bytes } => {
-                let reading = Datagram::read(bytes, link, network, time)
+                let reading = Datagram::read(bytes, link, network, time, special)
                     .map(CaptureEvent::Datagram)
                     .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread));
                 if let Some(reading) = reading
@@ -261,6 +264,7 @@ mod tests {
     use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
+    use crate::special::Registry;
 
     const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
     static RECORDINGS_WRITTEN: AtomicUsize = AtomicUsize::new(0);
@@ -336,12 +340,22 @@ mod tests {
         AddressBlock::try_from("192.168.1.0/24").expect("a block")
     }
 
+    fn special() -> Registry {
+        Registry::built_in()
+    }
+
     fn replay(capture: &mut impl Frames) -> (Vec<CaptureEvent>, CaptureEnd) {
         let mut events = Vec::new();
-        let end = run(capture, this_pc(), Duration::MAX, &mut |event| {
-            events.push(event);
-            true
-        });
+        let end = run(
+            capture,
+            this_pc(),
+            &special(),
+            Duration::MAX,
+            &mut |event| {
+                events.push(event);
+                true
+            },
+        );
         (events, end)
     }
 
@@ -600,10 +614,16 @@ mod tests {
             statistics: Some(statistics),
         };
         let mut events = Vec::new();
-        let end = run(&mut script, this_pc(), Duration::ZERO, &mut |event| {
-            events.push(event);
-            true
-        });
+        let end = run(
+            &mut script,
+            this_pc(),
+            &special(),
+            Duration::ZERO,
+            &mut |event| {
+                events.push(event);
+                true
+            },
+        );
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(
             events,
@@ -624,10 +644,16 @@ mod tests {
             statistics: None,
         };
         let mut sends = 0;
-        let end = run(&mut script, this_pc(), Duration::ZERO, &mut |_| {
-            sends += 1;
-            false
-        });
+        let end = run(
+            &mut script,
+            this_pc(),
+            &special(),
+            Duration::ZERO,
+            &mut |_| {
+                sends += 1;
+                false
+            },
+        );
         assert_eq!((end, sends), (CaptureEnd::Stopped, 1));
     }
 
@@ -642,14 +668,24 @@ mod tests {
             statistics: Some(Statistics::default()),
         };
         assert_eq!(
-            run(&mut script, this_pc(), Duration::ZERO, &mut |_| false),
+            run(
+                &mut script,
+                this_pc(),
+                &special(),
+                Duration::ZERO,
+                &mut |_| false
+            ),
             CaptureEnd::Stopped
         );
         let recording = Recording::write(0);
         assert_eq!(
-            run(&mut recording.open(), this_pc(), Duration::MAX, &mut |_| {
-                false
-            }),
+            run(
+                &mut recording.open(),
+                this_pc(),
+                &special(),
+                Duration::MAX,
+                &mut |_| false,
+            ),
             CaptureEnd::Stopped
         );
     }
@@ -693,6 +729,7 @@ mod tests {
         run(
             &mut recording.open(),
             this_pc(),
+            &special(),
             Duration::ZERO,
             &mut |event| {
                 events.push(event);
@@ -833,7 +870,13 @@ mod tests {
             statistics: Some(Statistics::default()),
         };
         assert_eq!(
-            run(&mut script, this_pc(), Duration::ZERO, &mut |_| true),
+            run(
+                &mut script,
+                this_pc(),
+                &special(),
+                Duration::ZERO,
+                &mut |_| true
+            ),
             CaptureEnd::Failed(CaptureFailure::UnreadableLink(113))
         );
     }

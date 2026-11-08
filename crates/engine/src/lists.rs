@@ -19,10 +19,14 @@ mod upkeep;
 #[cfg(windows)]
 mod windows;
 
+pub const AS_PREFIX: &str = "AS";
+pub const AS_PREFIX_LOWERCASE: &str = "as";
+
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,26 +38,20 @@ use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Held, Index, Order, Refresh, Refreshed};
 use self::upkeep::{Memory, Stamp, file_name, next_to_start, next_wake};
-use crate::cache::{FileName, Shelf};
+use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::capturing::Feed;
-use crate::connectivity::{Link, Reach};
-use crate::folders::Folders;
-use crate::http::{Exchange, FetchError, Http, HttpsAddress};
-use crate::location::{self, Atlas, Layout};
+use crate::connectivity::Link;
+use crate::folders::{FolderError, Folders};
+use crate::http::{FetchError, Http, HttpsAddress};
+use crate::location::Locations;
+use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
-use crate::special::{self, Registry};
+use crate::special::Registry;
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
-const SHELF: &str = "lists";
 
 pub trait ListsSystem: Send + Sync + 'static {
-    fn folders(&self) -> Result<Folders, String>;
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
-
     fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]>;
-
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
 }
 
 pub enum Command {
@@ -193,19 +191,62 @@ impl Shelved {
     }
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Lists {
     shelved: Vec<Shelved>,
+    built_in: Locations,
     is_idle: bool,
     problem: Option<String>,
     trial: Option<Trial>,
-    globals: Globals,
+}
+
+impl Default for Lists {
+    fn default() -> Self {
+        Self {
+            shelved: Vec::new(),
+            built_in: Locations::built_in(),
+            is_idle: false,
+            problem: None,
+            trial: None,
+        }
+    }
 }
 
 impl Lists {
     #[must_use]
     pub fn is_idle(&self) -> bool {
         self.is_idle
+    }
+
+    #[must_use]
+    pub fn locations(&self) -> Locations {
+        let mut locations = self.built_in.clone();
+        for (entry, shelved) in CATALOGUE.iter().zip(&self.shelved) {
+            let Some(index) = shelved.index() else {
+                continue;
+            };
+            match (&entry.kind, index) {
+                (Kind::Countries, Index::Database(database)) => {
+                    locations.set_countries(Arc::clone(database));
+                }
+                (Kind::Networks, Index::Database(database)) => {
+                    locations.set_networks(Arc::clone(database));
+                }
+                (Kind::Cities, Index::Cities(cities)) => {
+                    locations.set_cities(Arc::clone(cities));
+                }
+                (Kind::Special, Index::Special(blocks)) => {
+                    locations.set_special(blocks.clone());
+                }
+                _ => {}
+            }
+        }
+        locations
+    }
+
+    #[must_use]
+    pub fn is_public(&self, address: Ipv4Addr) -> bool {
+        self.locations().is_public(address)
     }
 
     fn found<'lists, T>(
@@ -288,21 +329,6 @@ fn age(entry: &Entry<'_>, shelved: &Shelved) -> Age {
     Age::NotDownloadedYet
 }
 
-#[derive(Clone, Copy)]
-pub(crate) struct Globals {
-    pub(crate) atlas: &'static Atlas,
-    pub(crate) registry: &'static Registry,
-}
-
-impl Default for Globals {
-    fn default() -> Self {
-        Self {
-            atlas: location::atlas(),
-            registry: special::registry(),
-        }
-    }
-}
-
 struct Place {
     shelf: Shelf,
     ledger: Ledger,
@@ -310,9 +336,8 @@ struct Place {
 
 impl Place {
     fn open(folders: &Folders) -> Result<Self, String> {
-        let owner = FileName::new(SHELF).ok_or("Sniffer's cache files have no names")?;
+        let shelf = folders.cache(LISTS_SHELF).map_err(|error| error.0)?;
         let ledger = Ledger::new().ok_or("Sniffer's cache files have no names")?;
-        let shelf = Shelf::open(folders, &owner);
         shelf.sweep();
         Ok(Self { shelf, ledger })
     }
@@ -326,8 +351,10 @@ struct Running {
 pub struct ListsService {
     lists: Publisher<Lists>,
     system: Arc<dyn ListsSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
     mailbox: Mailbox<Self>,
-    globals: Globals,
+    special: Arc<Registry>,
     place: Option<Place>,
     watch: Option<Box<dyn Send>>,
     watch_problem: Option<String>,
@@ -341,20 +368,27 @@ pub struct ListsService {
     next_trial: u64,
 }
 
+pub struct Sources {
+    pub system: Arc<dyn ListsSystem>,
+    pub network: Arc<dyn Network>,
+    pub folders: Result<Folders, FolderError>,
+}
+
 impl ListsService {
     #[must_use]
     pub fn new(
         lists: Publisher<Lists>,
-        system: Arc<dyn ListsSystem>,
+        sources: Sources,
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
+        special: Arc<Registry>,
     ) -> Self {
         Self::with(
             lists,
-            system,
+            sources,
             mailbox,
             subscribe,
-            Globals::default(),
+            special,
             CHECK_EVERY,
             None,
         )
@@ -362,13 +396,18 @@ impl ListsService {
 
     pub(crate) fn with(
         lists: Publisher<Lists>,
-        system: Arc<dyn ListsSystem>,
+        sources: Sources,
         mailbox: Mailbox<Self>,
         subscribe: Box<dyn FnOnce(Sink<Feed>) + Send>,
-        globals: Globals,
+        special: Arc<Registry>,
         check_every: Duration,
         stack: Option<usize>,
     ) -> Self {
+        let Sources {
+            system,
+            network,
+            folders,
+        } = sources;
         let capture = mailbox.sink(|is_capturing| Event(Happening::Capture(is_capturing)));
         subscribe(Sink::new(move |feed| match feed {
             Feed::Started(_) | Feed::Resumed(_) => capture.deliver(true),
@@ -378,8 +417,10 @@ impl ListsService {
         Self {
             lists,
             system,
+            network,
+            folders,
             mailbox,
-            globals,
+            special,
             place: None,
             watch: None,
             watch_problem: None,
@@ -456,9 +497,8 @@ impl ListsService {
                 }
             })
             .collect();
-        let globals = self.globals;
+        let special = Arc::clone(&self.special);
         self.lists.update(|published| {
-            published.globals = globals;
             published.shelved = CATALOGUE
                 .iter()
                 .zip(lists)
@@ -468,7 +508,8 @@ impl ListsService {
                         ..Upkeep::default()
                     });
                     if let Some(index) = index {
-                        shelved.hold(install(globals, &entry.kind, index));
+                        install_special(&special, &index);
+                        shelved.hold(Arc::new(index));
                     }
                     let is_stale = shelved.memory().is_stale(entry.every, now.wall);
                     shelved.upkeep_mut().is_stale = is_stale;
@@ -551,13 +592,13 @@ impl ListsService {
             })
         });
         let system = Arc::clone(&self.system);
-        let exchange = match self.system.exchange() {
+        let exchange = match self.network.exchange() {
             Ok(exchange) => exchange,
             Err(reason) => {
                 return self.accept(
                     list,
                     entry,
-                    Err(Failure::Fetch(FetchError::Unreachable(reason))),
+                    Err(Failure::Fetch(FetchError::Stack(reason))),
                     now,
                 );
             }
@@ -612,11 +653,11 @@ impl ListsService {
             .lists
             .read(|lists| lists.shelved.get(list)?.memory().stamp.clone());
         let retiring = retiring(entry, held.as_ref(), &result);
-        let globals = self.globals;
+        let special = Arc::clone(&self.special);
         self.lists.update(|lists| {
             lists.is_idle = false;
             if let Some(shelved) = lists.shelved.get_mut(list) {
-                record(shelved, entry, result, globals, now.wall);
+                record(shelved, entry, result, &special, now.wall);
             }
         });
         if self.remember()
@@ -685,7 +726,7 @@ impl Service for ListsService {
 
     fn begin(&mut self, now: Moment) {
         self.next_check = now.instant + self.check_every;
-        self.watch = self.system.watch_reach(
+        self.watch = self.network.watch_reach(
             self.mailbox
                 .sink(|reach| Event(Happening::Link(Link::from_reach(reach)))),
         );
@@ -697,10 +738,10 @@ impl Service for ListsService {
                     .to_owned(),
             );
         }
-        let place = self
-            .system
-            .folders()
-            .and_then(|folders| Place::open(&folders));
+        let place = match &self.folders {
+            Ok(folders) => Place::open(folders),
+            Err(error) => Err(error.0.clone()),
+        };
         match place {
             Ok(mut place) => {
                 self.load(&mut place, now);
@@ -733,7 +774,7 @@ impl Service for ListsService {
                 .find(|(entry, _)| entry.key == key)
                 .map(|(entry, shelved)| (entry, shelved.clone()))
         });
-        let exchange = self.system.exchange();
+        let exchange = self.network.exchange();
         let trial_from = from.text().to_owned();
         let spawn_failure_key = key.clone();
         let spawn_failure_from = from.text().to_owned();
@@ -744,7 +785,7 @@ impl Service for ListsService {
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| match (held, exchange) {
                 (None, _) => Err(format!("no list is named {key}")),
                 (Some(_), Err(reason)) => {
-                    Err(Failure::Fetch(FetchError::Unreachable(reason)).to_string())
+                    Err(Failure::Fetch(FetchError::Stack(reason)).to_string())
                 }
                 (Some((entry, shelved)), Ok(exchange)) => {
                     let held = Held {
@@ -874,7 +915,7 @@ fn record(
     shelved: &mut Shelved,
     entry: &Entry<'_>,
     result: Result<Refreshed, Failure>,
-    globals: Globals,
+    special: &Registry,
     now: SystemTime,
 ) {
     shelved.upkeep_mut().is_fetching = false;
@@ -885,7 +926,8 @@ fn record(
             validators,
             stamp,
         }) => {
-            shelved.hold(install(globals, &entry.kind, index));
+            install_special(special, &index);
+            shelved.hold(Arc::new(index));
             let memory = shelved.memory_mut();
             memory.validators = validators;
             memory.stamp = stamp;
@@ -898,25 +940,9 @@ fn record(
     shelved.upkeep_mut().is_stale = is_stale;
 }
 
-fn install(globals: Globals, kind: &Kind<'_>, index: Index) -> Arc<Index> {
-    match (kind, index) {
-        (_, Index::Special(blocks)) => {
-            globals.registry.install(&blocks);
-            Arc::new(Index::Special(blocks))
-        }
-        (Kind::Countries, Index::Database(database)) => {
-            globals
-                .atlas
-                .install(Layout::Countries, Arc::clone(&database));
-            Arc::new(Index::Database(database))
-        }
-        (_, Index::Database(database)) => {
-            globals
-                .atlas
-                .install(Layout::Networks, Arc::clone(&database));
-            Arc::new(Index::Database(database))
-        }
-        (_, index) => Arc::new(index),
+fn install_special(special: &Registry, index: &Index) {
+    if let Index::Special(blocks) = index {
+        special.install(blocks);
     }
 }
 
@@ -932,8 +958,8 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use super::{
-        Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
-        ListsSystem, Trial, TrialAnswer, credits, ledger, retiring,
+        Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
+        Sources, Trial, TrialAnswer, credits, ledger, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
@@ -942,10 +968,10 @@ pub(crate) mod tests {
     use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed};
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
-    use crate::folders::Folders;
+    use crate::folders::{FolderError, Folders};
     use crate::http::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators};
     use crate::lists::upkeep::{Memory, Stamp};
-    use crate::location::Atlas;
+    use crate::network::Network;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::tests::until;
     use crate::service::{Changes, Handle, Reply, Sink, Wake, start};
@@ -1039,6 +1065,22 @@ pub(crate) mod tests {
                 .join("Cache")
                 .join("lists")
         }
+
+        fn folders(&self) -> Result<Folders, FolderError> {
+            if let Some(problem) = &self.folders_problem {
+                return Err(FolderError(problem.clone()));
+            }
+            if self.has_folders {
+                Ok(Folders::under(
+                    &self.root.join("Roaming"),
+                    &self.root.join("Local"),
+                ))
+            } else {
+                Err(FolderError(
+                    "Windows knows no local application data folder".to_owned(),
+                ))
+            }
+        }
     }
 
     fn digest(bytes: &[u8]) -> [u8; 32] {
@@ -1058,30 +1100,18 @@ pub(crate) mod tests {
     }
 
     impl ListsSystem for Pc {
-        fn folders(&self) -> Result<Folders, String> {
-            if let Some(problem) = &self.folders_problem {
-                return Err(problem.clone());
-            }
-            if self.has_folders {
-                Ok(Folders::under(
-                    &self.root.join("Roaming"),
-                    &self.root.join("Local"),
-                ))
-            } else {
-                Err("Windows knows no local application data folder".to_owned())
-            }
+        fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
+            Some(digest(bytes))
         }
+    }
 
+    impl Network for Pc {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             if self.can_exchange {
                 Ok(Box::new(Server(self.clone())))
             } else {
                 Err("WinHTTP didn't open".to_owned())
             }
-        }
-
-        fn sha256(&self, bytes: &[u8]) -> Option<[u8; 32]> {
-            Some(digest(bytes))
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -1188,21 +1218,24 @@ pub(crate) mod tests {
             check_every: Duration,
         ) -> Self {
             let changes = Changes::default();
-            let globals = Globals {
-                atlas: Box::leak(Box::new(Atlas::built_in())),
-                registry: Box::leak(Box::new(Registry::built_in())),
-            };
+            let special = Arc::new(Registry::built_in());
             let system: Arc<dyn ListsSystem> = Arc::new(pc.clone());
+            let network: Arc<dyn Network> = Arc::new(pc.clone());
+            let folders = pc.folders();
             let handle = start(
                 Lists::default(),
                 &changes.doorbell(),
                 move |publisher, mailbox| {
                     ListsService::with(
                         publisher,
-                        system,
+                        Sources {
+                            system,
+                            network,
+                            folders,
+                        },
                         mailbox,
                         subscribe,
-                        globals,
+                        special,
                         check_every,
                         stack,
                     )
@@ -1425,6 +1458,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_when_sniffers_own_http_stack_will_not_open() {
+        let mut pc = Pc::new("stack-will-not-open");
+        pc.can_exchange = false;
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| {
+            lists.is_idle()
+                && lists.statuses().iter().any(|status| {
+                    status.error.as_deref()
+                        == Some("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open")
+                })
+        }));
+        assert_eq!(
+            tried(&refresher, "cloudflare", "https://example.com/one"),
+            Err("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open".to_owned())
+        );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
     fn says_what_keeps_it_from_refreshing() {
         let mut pc = Pc::new("problems");
         pc.has_folders = false;
@@ -1443,7 +1496,7 @@ pub(crate) mod tests {
             lists.is_idle()
                 && lists.statuses().iter().any(|status| {
                     status.error.as_deref()
-                        == Some("the server can't be reached: WinHTTP didn't open")
+                        == Some("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open")
                 })
         }));
         assert!(offline.handle.stop().is_ok());
@@ -1613,6 +1666,7 @@ pub(crate) mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             events.deliver(CaptureEvent::Datagram(Datagram {
                 ports: crate::datagram::Ports {
@@ -1636,7 +1690,14 @@ pub(crate) mod tests {
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc), mailbox),
+            |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(OnePc),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            },
         )
         .expect("the capture starts");
         assert!(capture.send(Command::start()));
@@ -2023,7 +2084,7 @@ pub(crate) mod tests {
         assert!(unreachable.settle(Lists::is_idle));
         assert_eq!(
             tried(&unreachable, "cloudflare", "https://example.com/one"),
-            Err("the server can't be reached: WinHTTP didn't open".to_owned())
+            Err("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open".to_owned())
         );
         assert!(unreachable.handle.stop().is_ok());
         let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));

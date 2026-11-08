@@ -457,6 +457,7 @@ mod tests {
     fn sniffer(folders: Result<Folders, FolderError>, pc: OnePc) -> Sniffer {
         Sniffer::assemble(
             Parts {
+                network: std::sync::Arc::new(crate::network::Unplugged),
                 lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("storage")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 capture: Box::new(pc),
@@ -493,7 +494,9 @@ mod tests {
             Target::Organization("Example Mobile".to_owned()),
             Target::Type(IpType::GameServer),
         ];
-        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned())) {
+        let locations = crate::location::Locations::built_in();
+        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned()), &locations)
+        {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         };

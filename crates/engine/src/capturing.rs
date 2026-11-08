@@ -5,6 +5,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 use std::num::ParseIntError;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use crate::adapter::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
@@ -16,6 +17,7 @@ use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::recording::RunLifecycle;
 use crate::service::{Cancel, Mailbox, Moment, Publisher, Reply, Service, Sink};
+use crate::special::Registry;
 
 #[cfg(windows)]
 pub use windows::WindowsCapture;
@@ -247,7 +249,39 @@ impl Default for Capturing {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub npcap: Option<Result<Npcap, NpcapProblem>>,
+    pub source: Source,
+    pub is_following_adapters: bool,
+    pub offer: Option<CaptureAdapter>,
+    pub state: CaptureState,
+    pub peer_count: usize,
+    pub packets_before_console_sent: u64,
+    pub addresses_before_console_sent: usize,
+    pub left_out: u64,
+    pub unread_ipv6: u64,
+    pub unread_teredo: u64,
+}
+
 impl Capturing {
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            npcap: self.npcap(),
+            source: self.source(),
+            is_following_adapters: self.is_following_adapters(),
+            offer: self.offer(),
+            state: self.state().clone(),
+            peer_count: self.peers().count(),
+            packets_before_console_sent: self.packets_before_console_sent().packets(),
+            addresses_before_console_sent: self.packets_before_console_sent().addresses(),
+            left_out: self.left_out(),
+            unread_ipv6: self.unread_ipv6(),
+            unread_teredo: self.unread_teredo(),
+        }
+    }
+
     #[must_use]
     pub fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
         self.environment.npcap()
@@ -607,13 +641,19 @@ pub trait CaptureSystem: Send + 'static {
 
     fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>>;
 
-    fn open(&self, adapter: &CaptureAdapter, events: Sink<CaptureEvent>) -> Result<(), String>;
+    fn open(
+        &self,
+        adapter: &CaptureAdapter,
+        events: Sink<CaptureEvent>,
+        special: Arc<Registry>,
+    ) -> Result<(), String>;
 }
 
 pub struct CaptureService {
     capturing: Publisher<Capturing>,
     system: Box<dyn CaptureSystem>,
     mailbox: Mailbox<Self>,
+    special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     open_run: Option<OpenRun>,
     subscribers: Vec<Sink<Feed>>,
@@ -637,11 +677,13 @@ impl CaptureService {
         capturing: Publisher<Capturing>,
         system: Box<dyn CaptureSystem>,
         mailbox: Mailbox<Self>,
+        special: Arc<Registry>,
     ) -> Self {
         Self {
             capturing,
             system,
             mailbox,
+            special,
             watch: None,
             open_run: None,
             subscribers: Vec::new(),
@@ -747,7 +789,11 @@ impl CaptureService {
             number,
             _cancel: cancel,
         });
-        let Some(reason) = self.system.open(&run.adapter, events).err() else {
+        let Some(reason) = self
+            .system
+            .open(&run.adapter, events, Arc::clone(&self.special))
+            .err()
+        else {
             return Opening::Opened;
         };
         let listing = self.listing();
@@ -867,9 +913,10 @@ mod tests {
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::peers::{Admission, PEER_LIMIT};
+    use crate::peers::{Admission, PEER_LIMIT, Roster};
     use crate::service::tests::until;
     use crate::service::{Changes, Doorbell, Sink, View, start};
+    use crate::special::Registry;
 
     const WIFI: &str = "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
     const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
@@ -1142,6 +1189,45 @@ mod tests {
             Some((RunNumber(2), HOTSPOT.to_owned()))
         );
         assert_eq!(capturing.offer(), None);
+    }
+
+    #[test]
+    fn answers_one_snapshot_of_everything_a_frame_shows() {
+        let mut capturing = ready(pc(HOME, IDLE, IDLE));
+        capturing.is_following_adapters = true;
+        capturing.start();
+        capturing.roster = Roster::holding(1);
+        let run = run_of(&capturing);
+        capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
+        capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
+        capturing.captured(run, &datagram(Direction::Received));
+        capturing.captured(run, &datagram(Direction::Sent));
+        capturing.captured(
+            run,
+            &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
+        );
+        capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
+        let snapshot = capturing.snapshot();
+        assert_eq!(snapshot.npcap, Some(Ok(npcap())));
+        assert!(matches!(
+            &snapshot.source,
+            Source::Found(adapter) if adapter.name == HOTSPOT
+        ));
+        assert!(snapshot.is_following_adapters);
+        assert_eq!(
+            snapshot.offer.map(|offered| offered.name),
+            Some(HOTSPOT.to_owned())
+        );
+        assert!(matches!(
+            &snapshot.state,
+            CaptureState::Capturing { run: live, .. } if live.number == run
+        ));
+        assert_eq!(snapshot.peer_count, 1);
+        assert_eq!(snapshot.packets_before_console_sent, 1);
+        assert_eq!(snapshot.addresses_before_console_sent, 1);
+        assert_eq!(snapshot.left_out, 1);
+        assert_eq!(snapshot.unread_ipv6, 1);
+        assert_eq!(snapshot.unread_teredo, 1);
     }
 
     fn from(remote: Ipv4Addr, direction: Direction) -> CaptureEvent {
@@ -1962,7 +2048,12 @@ mod tests {
             machine.is_watchable.then(|| Box::new(()) as Box<dyn Send>)
         }
 
-        fn open(&self, adapter: &CaptureAdapter, events: Sink<CaptureEvent>) -> Result<(), String> {
+        fn open(
+            &self,
+            adapter: &CaptureAdapter,
+            events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
+        ) -> Result<(), String> {
             let mut machine = self.machine();
             machine.captures.push((adapter.clone(), events));
             self.doorbell.ring();
@@ -1987,7 +2078,14 @@ mod tests {
             let handle = start(
                 Capturing::default(),
                 &changes.doorbell(),
-                move |publisher, mailbox| CaptureService::new(publisher, Box::new(system), mailbox),
+                move |publisher, mailbox| {
+                    CaptureService::new(
+                        publisher,
+                        Box::new(system),
+                        mailbox,
+                        Arc::new(Registry::built_in()),
+                    )
+                },
             )
             .expect("the capture service starts");
             Self {

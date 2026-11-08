@@ -1,12 +1,9 @@
 use std::io::{self, Write};
 use std::sync::Arc;
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use flate2::write::GzDecoder;
-
-use maxminddb::Reader;
 
 use super::catalogue::{Download, Downloadable, Entry, Expected, GROWTH, Kind, Link, Source};
 use super::failure::Failure;
@@ -15,10 +12,9 @@ use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::upkeep::{Month, Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
 use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
-use crate::location::{self, Database, Layout};
+use crate::location::{Cities, Database, Layout};
+use crate::replacement::is_at_least_half;
 use crate::special::SpecialBlocks;
-
-const CITIES: &str = "DBIP-City-Lite";
 const NOT_FOUND: u16 = 404;
 const BUDGET: Duration = Duration::from_hours(1);
 
@@ -30,31 +26,7 @@ pub(crate) enum Index {
     Makers(Makers),
     Special(SpecialBlocks),
     Database(Arc<Database>),
-    Cities(Cities),
-}
-
-pub(crate) struct Cities {
-    pub(crate) reader: Arc<Reader<Vec<u8>>>,
-    records: OnceLock<usize>,
-}
-
-impl Cities {
-    fn open(download: Vec<u8>) -> Result<Self, ParseError> {
-        let reader = Reader::from_source(download)
-            .map_err(|error| ParseError(format!("the file isn't a GeoIP database: {error}")))?;
-        let found = &reader.metadata().database_type;
-        if found != CITIES {
-            return Err(ParseError(format!("the database is {found}, not {CITIES}")));
-        }
-        Ok(Self {
-            reader: Arc::new(reader),
-            records: OnceLock::new(),
-        })
-    }
-
-    fn records(&self) -> usize {
-        *self.records.get_or_init(|| location::count(&self.reader))
-    }
+    Cities(Arc<Cities>),
 }
 
 impl Index {
@@ -74,7 +46,7 @@ impl Index {
     pub(crate) fn built(&self) -> u64 {
         match self {
             Self::Database(database) => database.built(),
-            Self::Cities(cities) => cities.reader.metadata().build_epoch,
+            Self::Cities(cities) => cities.built(),
             _ => 0,
         }
     }
@@ -118,7 +90,9 @@ pub(crate) fn parse(kind: &Kind<'_>, download: Vec<u8>) -> Result<Index, ParseEr
             .ok_or_else(|| ParseError("the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned())),
         Kind::Countries => database(download, Layout::Countries),
         Kind::Networks => database(download, Layout::Networks),
-        Kind::Cities => Cities::open(download).map(Index::Cities),
+        Kind::Cities => Cities::open(download)
+            .map(|cities| Index::Cities(Arc::new(cities)))
+            .map_err(ParseError),
     }
 }
 
@@ -169,7 +143,7 @@ fn admit(index: &Index, held: &Held<'_>) -> Result<(), Failure> {
     if records == 0 {
         return Err(Failure::Empty);
     }
-    if records.saturating_mul(2) < held.records {
+    if !is_at_least_half(records, held.records) {
         return Err(Failure::TooFew {
             records,
             held: held.records,
@@ -489,7 +463,7 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    use super::{Capped, Cities, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
+    use super::{Capped, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{
@@ -500,7 +474,7 @@ mod tests {
     use crate::lists::formats::ParseError;
     use crate::lists::index::Blocks;
     use crate::lists::upkeep::{Month, Stamp};
-    use crate::location::{Database, Layout};
+    use crate::location::{Cities, Database, Layout};
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
@@ -1053,7 +1027,7 @@ mod tests {
         assert_eq!(countries.records(), 1);
         let cities = Cities::open(FIXTURE_CITIES.to_vec()).expect("the fixture opens");
         assert_eq!(cities.records(), 1);
-        assert_eq!(cities.reader.metadata().node_count, 24);
+        assert_eq!(cities.nodes(), 24);
     }
 
     #[test]

@@ -1,13 +1,15 @@
 use std::time::{Duration, SystemTime};
 
-use sniffer_engine::lists::details::Place;
+use sniffer_engine::lists::AS_PREFIX;
+use sniffer_engine::location::Place;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::time::{SECONDS_PER_DAY, date_of_days};
 
 pub(crate) const UNKNOWN: &str = "Unknown";
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
 
 const UNITS: [(u64, &str); 4] = [
-    (24 * 60 * 60, "day"),
+    (SECONDS_PER_DAY.unsigned_abs(), "day"),
     (60 * 60, "hour"),
     (60, "minute"),
     (1, "second"),
@@ -69,9 +71,10 @@ pub(crate) fn utc(time: SystemTime) -> String {
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_secs();
-    let days = seconds / 86_400;
-    let rest = seconds % 86_400;
-    let (year, month, day) = civil(days);
+    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
+    let days = seconds / seconds_per_day;
+    let rest = seconds % seconds_per_day;
+    let (year, month, day) = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
     format!(
         "{year}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
         rest / 3_600,
@@ -80,26 +83,8 @@ pub(crate) fn utc(time: SystemTime) -> String {
     )
 }
 
-fn civil(days: u64) -> (u64, u64, u64) {
-    let shifted = days + 719_468;
-    let era = shifted / 146_097;
-    let day_of_era = shifted % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = if shifted_month < 10 {
-        shifted_month + 3
-    } else {
-        shifted_month - 9
-    };
-    let year = year_of_era + era * 400 + u64::from(month <= 2);
-    (year, month, day)
-}
-
 pub(crate) fn as_number(number: u32) -> String {
-    format!("AS{number}")
+    format!("{AS_PREFIX}{number}")
 }
 
 pub(crate) fn place_text(place: Option<Place>) -> String {
@@ -140,7 +125,7 @@ pub(crate) fn credits() -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::lists::details::Place;
+    use sniffer_engine::location::Place;
     use sniffer_engine::peers::Traffic;
 
     use super::{ago, as_number, counted, place_text, shown, traffic, utc};

@@ -4,15 +4,15 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{Capturing, Command as CaptureCommand, StartAnswer, StartRefusal};
+use sniffer_engine::lists::Lists;
 use sniffer_engine::lists::hiding::RuleBook;
-use sniffer_engine::location;
 use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
 use crate::command::{
-    Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
-    with_session,
+    ADAPTER_FLAG, Command, FOR_FLAG, Failure, Host, NUMBERS_FLAG, chosen, deadline_after, options,
+    seconds, unwritable, with_engine, with_session,
 };
 use crate::frame::{self, Frame};
 use crate::lists;
@@ -149,7 +149,7 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
                 frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
             )
         });
-        let is_listed = frame.source.is_listed();
+        let is_listed = frame.snapshot.source.is_listed();
         let text = if is_listed {
             listing
         } else {
@@ -165,7 +165,7 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
 }
 
 fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--adapter"])?;
+    let options = options(arguments, &[ADAPTER_FLAG])?;
     with_engine(host, |sniffer| {
         let asked = chosen(&options);
         if let Some(choice) = &asked {
@@ -184,11 +184,11 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
 }
 
 fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--adapter", "--for", "--numbers"])?;
+    let options = options(arguments, &[ADAPTER_FLAG, FOR_FLAG, NUMBERS_FLAG])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);
     let session = options
-        .get("--numbers")
+        .get(NUMBERS_FLAG)
         .map(|report| session::measured(report))
         .transpose()?;
     with_session(host, session, |sniffer| {
@@ -223,12 +223,13 @@ pub(crate) fn follow(
     let mut shown: Option<String> = None;
     loop {
         let sightings = sniffer.sightings(&book);
+        let locations = sniffer.lists.read(Lists::locations);
         let rest = extra()?;
         let key = sightings::render(
             &frame,
             &sightings,
             SystemTime::UNIX_EPOCH,
-            location::locate,
+            &locations,
             Layout::Watch,
         ) + &rest;
         if shown.as_ref() != Some(&key) {
@@ -236,7 +237,7 @@ pub(crate) fn follow(
                 &frame,
                 &sightings,
                 (host.clock)(),
-                location::locate,
+                &locations,
                 Layout::Watch,
             ) + &rest;
             let separator = if shown.is_some() { "\n" } else { "" };
@@ -289,6 +290,7 @@ pub(crate) mod tests {
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::special::Registry;
 
     use super::{
         STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, stopped,
@@ -403,6 +405,7 @@ pub(crate) mod tests {
             Parts {
                 capture: Box::new(self),
                 folders,
+                network: Arc::new(sniffer_engine::network::Unplugged),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(crate::lists::tests::Unplugged),
             }
@@ -442,6 +445,7 @@ pub(crate) mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             if let Some(reporter) = &self.opening_reporter {
                 let _ = reporter.lock().expect("the opening reporter").send(());
@@ -1291,7 +1295,10 @@ pub(crate) mod tests {
         let frame = await_started(&sniffer, &is_never_interrupted, Some(&Choice::Automatic))
             .expect("the capture starts");
         assert!(releaser.join().is_ok());
-        assert!(matches!(frame.state, CaptureState::Capturing { .. }));
+        assert!(matches!(
+            frame.snapshot.state,
+            CaptureState::Capturing { .. }
+        ));
         assert!(sniffer.stop().is_ok());
     }
 

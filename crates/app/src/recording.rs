@@ -5,11 +5,14 @@ use std::path::Path;
 use std::sync::PoisonError;
 
 use sniffer_engine::analysis::{self, numbers};
-use sniffer_engine::location;
+use sniffer_engine::location::Locations;
 use sniffer_engine::recording::MARKERS;
 
 use crate::capture::follow;
-use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
+use crate::command::{
+    ADAPTER_FLAG, Command, FLAG_PREFIX, FOR_FLAG, Failure, Host, NUMBERS_FLAG, chosen, options,
+    seconds, unwritable, with_engine,
+};
 use crate::wording;
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
@@ -34,9 +37,9 @@ pub(crate) fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
 fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let (path, rest) = arguments
         .split_first()
-        .filter(|(path, _)| !path.starts_with("--"))
+        .filter(|(path, _)| !path.starts_with(FLAG_PREFIX))
         .ok_or_else(|| Failure::Usage("Name a new file to record to.".to_owned()))?;
-    let options = options(rest, &["--adapter", "--for"])?;
+    let options = options(rest, &[ADAPTER_FLAG, FOR_FLAG])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);
     with_engine(host, |sniffer| {
@@ -88,9 +91,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
 fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let (path, rest) = arguments
         .split_first()
-        .filter(|(path, _)| !path.starts_with("--"))
+        .filter(|(path, _)| !path.starts_with(FLAG_PREFIX))
         .ok_or_else(|| Failure::Usage("Name the recording to analyse.".to_owned()))?;
-    let options = options(rest, &["--numbers"])?;
+    let options = options(rest, &[NUMBERS_FLAG])?;
     let unable = |reason: &dyn std::fmt::Display| {
         Failure::Unable(format!("Sniffer couldn't analyse {path}: {reason}"))
     };
@@ -98,11 +101,14 @@ fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     let name = Path::new(path)
         .file_name()
         .map_or_else(|| path.clone(), |name| name.to_string_lossy().into_owned());
-    let facts = analysis::gather(io::BufReader::new(file), &name, &location::locate)
-        .map_err(|error| unable(&error))?;
+    let locations = Locations::built_in();
+    let facts = analysis::gather(io::BufReader::new(file), &name, &|address| {
+        locations.locate(address)
+    })
+    .map_err(|error| unable(&error))?;
     let numbers = numbers::section(&facts);
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
-    if let Some(saved) = options.get("--numbers") {
+    if let Some(saved) = options.get(NUMBERS_FLAG) {
         if Path::new(saved).exists() {
             return Err(Failure::Unable(format!(
                 "Sniffer couldn't save the numbers to {saved}: the file already exists"

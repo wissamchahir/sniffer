@@ -4,7 +4,7 @@ mod kept;
 mod ranges;
 mod registration;
 mod registry;
-mod service;
+pub(crate) mod service;
 #[cfg(windows)]
 mod windows;
 
@@ -13,12 +13,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::Ipv4Addr;
 
-use crate::cache::Shelf;
-use crate::connectivity::{Link, Reach};
-use crate::http::{AddressError, Ceiling, Exchange, FetchError, Incoming, Outgoing};
+use crate::connectivity::Link;
+use crate::http::{AddressError, Ceiling, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
-use crate::special;
+use crate::special::Registry;
 
 use ranges::Ranges;
 
@@ -31,13 +30,7 @@ pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 pub use windows::WindowsLookups;
 
 pub trait LookupSystem: Send + 'static {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
-
     fn resolve(&self, question: &Question, reply: Sink<Reply>);
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
-
-    fn shelf(&self) -> Result<Option<Shelf>, String>;
 }
 
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
@@ -107,6 +100,7 @@ impl fmt::Display for LookupFailure {
 impl From<FetchError> for LookupFailure {
     fn from(error: FetchError) -> Self {
         match error {
+            FetchError::Stack(reason) => Self::HttpUnavailable(reason),
             FetchError::Unreachable(reason) => Self::Unreachable(reason),
             FetchError::RefusedRedirect => Self::RedirectRefused,
             FetchError::LeftHttps(_) => Self::LeftHttps,
@@ -124,27 +118,8 @@ impl From<FetchError> for LookupFailure {
 pub struct Unplugged;
 
 impl LookupSystem for Unplugged {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        changes.deliver(Reach::Offline);
-        Some(Box::new(()))
-    }
-
     fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
         reply.deliver(Reply::Failed(UNPLUGGED.to_owned()));
-    }
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        Ok(Box::new(Self))
-    }
-
-    fn shelf(&self) -> Result<Option<Shelf>, String> {
-        Ok(None)
-    }
-}
-
-impl Exchange for Unplugged {
-    fn exchange(&mut self, _outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-        Err(UNPLUGGED.to_owned())
     }
 }
 
@@ -250,8 +225,8 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn admission(&self, address: Ipv4Addr) -> Admission {
-        if !special::is_public(address) {
+    pub(crate) fn admission(&self, address: Ipv4Addr, special: &Registry) -> Admission {
+        if !special.is_public(address) {
             Admission::NotPublic
         } else if self.is_known(address) {
             Admission::AlreadyKnown
@@ -266,12 +241,12 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn can_admit(&self, address: Ipv4Addr) -> bool {
-        self.admission(address) == Admission::Open
+    pub(crate) fn can_admit(&self, address: Ipv4Addr, special: &Registry) -> bool {
+        self.admission(address, special) == Admission::Open
     }
 
-    pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers) {
-        if !self.can_admit(address) {
+    pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers, special: &Registry) {
+        if !self.can_admit(address, special) {
             return;
         }
         let registration = kept
@@ -463,7 +438,10 @@ mod tests {
     use crate::lists::ip_types::{
         Answer, Classification, HostName, IpType, Lookups as _, Matched, Registered, Typing,
     };
+    use crate::location::Locations;
+    use crate::network::Network;
     use crate::service::Sink;
+    use crate::special::Registry;
 
     const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
@@ -500,6 +478,10 @@ mod tests {
             ),
             (
                 LookupFailure::HttpUnavailable("WinHTTP is missing".to_owned()),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
+            ),
+            (
+                LookupFailure::from(FetchError::Stack("WinHTTP is missing".to_owned())),
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
             ),
             (
@@ -555,6 +537,10 @@ mod tests {
         for (failure, sentence) in failures {
             assert_eq!(failure.to_string(), sentence);
         }
+    }
+
+    fn special() -> Registry {
+        Registry::built_in()
     }
 
     fn heard() -> Answered {
@@ -659,7 +645,7 @@ mod tests {
             ]
         );
         let mut offline = Lookups::default();
-        offline.admit(FAILED, KeptAnswers::default());
+        offline.admit(FAILED, KeptAnswers::default(), &special());
         offline.set_link(Link::Down);
         let offline = offline.answered([FAILED]);
         assert_eq!(
@@ -671,7 +657,7 @@ mod tests {
     #[test]
     fn answers_a_final_failure_as_nothing_and_lets_the_type_settle() {
         let mut lookups = Lookups::default();
-        lookups.admit(REJECTED, KeptAnswers::default());
+        lookups.admit(REJECTED, KeptAnswers::default(), &special());
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
         lookups.settle_hostname(REJECTED, Settled::Nothing);
         let answered = lookups.answered([REJECTED]);
@@ -708,7 +694,8 @@ mod tests {
             ));
         }
         let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
-        let approve = |target| match RuleBook::propose(target, None) {
+        let locations = Locations::built_in();
+        let approve = |target| match RuleBook::propose(target, None, &locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         };
@@ -748,6 +735,7 @@ mod tests {
                     "host-9.mobile.example.net".to_owned(),
                 ))),
             },
+            &special(),
         );
         let answered = lookups.answered([address]);
         assert_eq!(
@@ -769,8 +757,8 @@ mod tests {
                 .answers(address)
                 .is_some_and(|answers| answers.hostname.is_in_progress())
         };
-        assert!(lookups.can_admit(address));
-        lookups.admit(address, KeptAnswers::default());
+        assert!(lookups.can_admit(address, &special()));
+        lookups.admit(address, KeptAnswers::default(), &special());
         assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
@@ -814,20 +802,20 @@ mod tests {
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)
         );
-        assert!(!lookups.can_admit(address));
-        lookups.admit(address, KeptAnswers::default());
+        assert!(!lookups.can_admit(address, &special()));
+        lookups.admit(address, KeptAnswers::default(), &special());
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)
         );
-        assert!(!lookups.can_admit(Ipv4Addr::new(192, 168, 1, 1)));
+        assert!(!lookups.can_admit(Ipv4Addr::new(192, 168, 1, 1), &special()));
     }
 
     #[test]
     fn a_lookup_is_settled_only_when_neither_half_is_still_working() {
         let address = Ipv4Addr::new(81, 2, 69, 167);
         let mut lookups = Lookups::default();
-        lookups.admit(address, KeptAnswers::default());
+        lookups.admit(address, KeptAnswers::default(), &special());
         let is_settled = |lookups: &Lookups| {
             lookups
                 .answers(address)
@@ -858,8 +846,8 @@ mod tests {
             remarks: vec![],
         };
         let mut lookups = Lookups::default();
-        lookups.admit(first, KeptAnswers::default());
-        lookups.admit(second, KeptAnswers::default());
+        lookups.admit(first, KeptAnswers::default(), &special());
+        lookups.admit(second, KeptAnswers::default(), &special());
         lookups.settle_registration(first, Settled::Found(registration.clone()));
         assert_eq!(
             lookups.answers(second).map(|answers| answers.registration),
@@ -873,7 +861,7 @@ mod tests {
             lookups.registration(third),
             Some(Settled::Found(registration.clone()))
         );
-        lookups.admit(third, KeptAnswers::default());
+        lookups.admit(third, KeptAnswers::default(), &special());
         assert_eq!(
             lookups.answers(third).map(|answers| answers.registration),
             Some(Lookup::Found(registration))
@@ -890,6 +878,7 @@ mod tests {
                 registration: Some(Settled::Nothing),
                 hostname: Some(Settled::Found(Hostname::Verified("dns.google".to_owned()))),
             },
+            &special(),
         );
         assert_eq!(
             lookups.answers(address),
@@ -903,7 +892,10 @@ mod tests {
     #[test]
     fn an_unplugged_system_reports_offline_and_reaches_nothing() {
         let (sender, receiver) = mpsc::channel();
-        let watch = Unplugged.watch_reach(Sink::new(move |reach| sender.send(reach).is_ok()));
+        let watch = Network::watch_reach(
+            &crate::network::Unplugged,
+            Sink::new(move |reach| sender.send(reach).is_ok()),
+        );
         assert!(watch.is_some());
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let (sender, receiver) = mpsc::channel();
@@ -914,7 +906,7 @@ mod tests {
         assert!(matches!(receiver.try_recv(), Ok(Reply::Failed(_))));
         let address =
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-        let refused = LookupSystem::exchange(&Unplugged).map(|mut exchange| {
+        let refused = Network::exchange(&crate::network::Unplugged).map(|mut exchange| {
             exchange
                 .exchange(&Outgoing {
                     address: &address,
@@ -924,6 +916,5 @@ mod tests {
                 .err()
         });
         assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));
-        assert!(matches!(Unplugged.shelf(), Ok(None)));
     }
 }

@@ -28,6 +28,31 @@ pub(crate) struct Command<'text> {
     pub(crate) run: Run,
 }
 
+pub(crate) const FLAG_PREFIX: &str = "--";
+pub(crate) const ADAPTER_FLAG: &str = "--adapter";
+pub(crate) const FOR_FLAG: &str = "--for";
+pub(crate) const NUMBERS_FLAG: &str = "--numbers";
+pub(crate) const TRY_FLAG: &str = "--try";
+pub(crate) const FROM_FLAG: &str = "--from";
+pub(crate) const CONFIRM_FLAG: &str = "--confirm";
+pub(crate) const PEER_FLAG: &str = "--peer";
+pub(crate) const TEXT_FLAG: &str = "--text";
+pub(crate) const ADD_FLAG: &str = "--add";
+pub(crate) const REMOVE_FLAG: &str = "--remove";
+#[cfg(test)]
+pub(crate) const ALL_FLAGS: [&str; 10] = [
+    ADAPTER_FLAG,
+    FOR_FLAG,
+    NUMBERS_FLAG,
+    TRY_FLAG,
+    FROM_FLAG,
+    CONFIRM_FLAG,
+    PEER_FLAG,
+    TEXT_FLAG,
+    ADD_FLAG,
+    REMOVE_FLAG,
+];
+
 const GROUPS: &[&[Command<'static>]] = &[
     COMMANDS,
     capture::COMMANDS,
@@ -176,7 +201,7 @@ pub(crate) fn options<'given>(
         }
         let argument = rest
             .next()
-            .filter(|argument| !argument.starts_with("--"))
+            .filter(|argument| !argument.starts_with(FLAG_PREFIX))
             .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))?;
         if given.insert(name, argument).is_some() {
             return Err(Failure::Usage(format!("{name} is given twice.")));
@@ -187,16 +212,16 @@ pub(crate) fn options<'given>(
 
 pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>, Failure> {
     options
-        .get("--for")
+        .get(FOR_FLAG)
         .map(|seconds| {
             let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
                 Failure::Usage(format!(
-                    "--for takes a whole number of seconds, not {seconds}."
+                    "{FOR_FLAG} takes a whole number of seconds, not {seconds}."
                 ))
             })?;
             if Instant::now().checked_add(duration).is_none() {
                 return Err(Failure::Usage(format!(
-                    "--for takes a number of seconds Sniffer can wait, not {seconds}."
+                    "{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}."
                 )));
             }
             Ok(duration)
@@ -207,12 +232,12 @@ pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>,
 pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, Failure> {
     Instant::now()
         .checked_add(duration)
-        .ok_or_else(|| Failure::Usage("--for is longer than Sniffer can wait.".to_owned()))
+        .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait.")))
 }
 
 pub(crate) fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
     options
-        .get("--adapter")
+        .get(ADAPTER_FLAG)
         .map(|id| Choice::Named(AdapterId::of(id)))
 }
 
@@ -246,7 +271,10 @@ pub(crate) mod tests {
 
     use sniffer_engine::service::StartError;
 
-    use super::{Failure, Host, commands, deadline_after, options, run, unable_to_start};
+    use super::{
+        ALL_FLAGS, FLAG_PREFIX, Failure, Host, commands, deadline_after, options, run,
+        unable_to_start,
+    };
     use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
     use crate::recording;
 
@@ -443,6 +471,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_every_flag_it_names() {
+        for flag in ALL_FLAGS {
+            assert!(flag.starts_with(FLAG_PREFIX), "{flag}");
+            let arguments = given(&[flag, "value"]);
+            let found = options(&arguments, &[flag]).expect("the flag is known");
+            assert_eq!(found.get(flag), Some(&"value"), "{flag}");
+        }
+    }
+
+    #[test]
     fn refuses_an_option_without_its_value() {
         let arguments = given(&["--for"]);
         assert_eq!(
@@ -553,6 +591,7 @@ pub(crate) mod tests {
             folders: Ok(folders.clone()),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            network: std::sync::Arc::new(crate::lists::tests::Unplugged),
         };
         let host = Host {
             parts: &parts,

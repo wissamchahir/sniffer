@@ -147,6 +147,7 @@ mod tests {
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::{Parts, SessionParts, Sniffer};
+    use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
@@ -219,6 +220,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             let is_first = self.opened.fetch_add(1, Ordering::AcqRel) == 0;
             let first_ahead = if is_first {
@@ -319,6 +321,7 @@ mod tests {
             &self,
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
+            _special: Arc<Registry>,
         ) -> Result<(), String> {
             *self.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
             Ok(())
@@ -426,6 +429,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -449,6 +453,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-start")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -600,6 +605,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -624,6 +630,7 @@ mod tests {
         let pc = OnDemand::default();
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Ok(Folders::under(
@@ -711,6 +718,7 @@ mod tests {
         let (owners, release) = Gate::new(3);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Ok(Folders::under(

@@ -7,6 +7,69 @@ use crate::cache::{Durability, FileName, Shelf};
 
 pub(crate) const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
 const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
+const UNTIL: &str = "until ";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Key {
+    First,
+    Last,
+    Name,
+    Organization,
+    Country,
+    Abuse,
+    Remark,
+}
+
+impl Key {
+    const ALL: [Self; 7] = [
+        Self::First,
+        Self::Last,
+        Self::Name,
+        Self::Organization,
+        Self::Country,
+        Self::Abuse,
+        Self::Remark,
+    ];
+
+    const fn word<'word>(self) -> &'word str {
+        match self {
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Name => "name",
+            Self::Organization => "organization",
+            Self::Country => "country",
+            Self::Abuse => "abuse",
+            Self::Remark => "remark",
+        }
+    }
+
+    fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|key| key.word() == word)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    Nothing,
+    Verified,
+    Unverified,
+}
+
+impl Answer {
+    const ALL: [Self; 3] = [Self::Nothing, Self::Verified, Self::Unverified];
+
+    const fn word<'word>(self) -> &'word str {
+        match self {
+            Self::Nothing => "nothing",
+            Self::Verified => "verified",
+            Self::Unverified => "unverified",
+        }
+    }
+
+    fn named(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|answer| answer.word() == word)
+    }
+}
 
 pub(crate) struct Kept {
     shelf: Shelf,
@@ -40,13 +103,17 @@ impl Kept {
         now: SystemTime,
     ) -> Option<Settled<Hostname>> {
         let text = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
-        match lines(&text).as_slice() {
-            [("nothing", "")] => Some(Settled::Nothing),
-            [("verified", name)] => Some(Settled::Found(Hostname::Verified((*name).to_owned()))),
-            [("unverified", name)] => {
-                Some(Settled::Found(Hostname::Unverified((*name).to_owned())))
+        let lines = lines(&text);
+        let [(word, saved)] = lines.as_slice() else {
+            return None;
+        };
+        match (Answer::named(word)?, *saved) {
+            (Answer::Nothing, "") => Some(Settled::Nothing),
+            (Answer::Verified, name) => Some(Settled::Found(Hostname::Verified(name.to_owned()))),
+            (Answer::Unverified, name) => {
+                Some(Settled::Found(Hostname::Unverified(name.to_owned())))
             }
-            _ => None,
+            (Answer::Nothing, _) => None,
         }
     }
 
@@ -74,9 +141,13 @@ impl Kept {
         now: SystemTime,
     ) {
         let line = match hostname {
-            Settled::Found(Hostname::Verified(name)) => format!("verified {name}"),
-            Settled::Found(Hostname::Unverified(name)) => format!("unverified {name}"),
-            Settled::Nothing => "nothing".to_owned(),
+            Settled::Found(Hostname::Verified(name)) => {
+                format!("{} {name}", Answer::Verified.word())
+            }
+            Settled::Found(Hostname::Unverified(name)) => {
+                format!("{} {name}", Answer::Unverified.word())
+            }
+            Settled::Nothing => Answer::Nothing.word().to_owned(),
         };
         if !lifetime.is_zero()
             && let Some(name) = name("hostname", address)
@@ -101,7 +172,7 @@ impl Kept {
             }
             Settled::Nothing => {
                 if let Some(name) = name("registration", address) {
-                    self.store(&name, &["nothing".to_owned()], until);
+                    self.store(&name, &[Answer::Nothing.word().to_owned()], until);
                     self.registrations.insert(
                         Range {
                             first: address,
@@ -135,7 +206,7 @@ impl Kept {
         let text = String::from_utf8(self.shelf.read(name).ok()??).ok()?;
         let (first, rest) = text.split_once('\n')?;
         let until = first
-            .strip_prefix("until ")
+            .strip_prefix(UNTIL)
             .and_then(|seconds| seconds.parse().ok())
             .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)));
         if until.is_none_or(|until| {
@@ -165,7 +236,7 @@ impl Kept {
         else {
             return;
         };
-        let text = format!("until {seconds}\n{}\n", lines.join("\n"));
+        let text = format!("{UNTIL}{seconds}\n{}\n", lines.join("\n"));
         match self.shelf.put(name, text.as_bytes(), Durability::Unsynced) {
             Ok(()) => self.problem = None,
             Err(error) => {
@@ -178,7 +249,7 @@ impl Kept {
 fn expiry(text: &str) -> Option<SystemTime> {
     text.split_once('\n')?
         .0
-        .strip_prefix("until ")?
+        .strip_prefix(UNTIL)?
         .parse()
         .ok()
         .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
@@ -186,7 +257,7 @@ fn expiry(text: &str) -> Option<SystemTime> {
 
 fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registration>> {
     let lines = lines(text);
-    if lines == [("nothing", "")] {
+    if lines == [(Answer::Nothing.word(), "")] {
         return Some(Settled::Nothing);
     }
     let mut found = Registration {
@@ -199,17 +270,16 @@ fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registrati
         remarks: Vec::new(),
     };
     let (mut has_first, mut has_last) = (false, false);
-    for (key, text) in lines {
+    for (word, text) in lines {
         let owned = Some(text.to_owned());
-        match key {
-            "first" => (found.first, has_first) = (text.parse().ok()?, true),
-            "last" => (found.last, has_last) = (text.parse().ok()?, true),
-            "name" => found.name = owned,
-            "organization" => found.organization = owned,
-            "country" => found.country = owned,
-            "abuse" => found.abuse = owned,
-            "remark" => found.remarks.push(text.to_owned()),
-            _ => return None,
+        match Key::named(word)? {
+            Key::First => (found.first, has_first) = (text.parse().ok()?, true),
+            Key::Last => (found.last, has_last) = (text.parse().ok()?, true),
+            Key::Name => found.name = owned,
+            Key::Organization => found.organization = owned,
+            Key::Country => found.country = owned,
+            Key::Abuse => found.abuse = owned,
+            Key::Remark => found.remarks.push(text.to_owned()),
         }
     }
     (has_first && has_last && found.contains(address)).then_some(Settled::Found(found))
@@ -217,15 +287,24 @@ fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registrati
 
 fn found_lines(found: &Registration) -> Vec<String> {
     [
-        Some(format!("first {}", found.first)),
-        Some(format!("last {}", found.last)),
-        found.name.as_ref().map(|text| format!("name {text}")),
+        Some(format!("{} {}", Key::First.word(), found.first)),
+        Some(format!("{} {}", Key::Last.word(), found.last)),
+        found
+            .name
+            .as_ref()
+            .map(|text| format!("{} {text}", Key::Name.word())),
         found
             .organization
             .as_ref()
-            .map(|text| format!("organization {text}")),
-        found.country.as_ref().map(|text| format!("country {text}")),
-        found.abuse.as_ref().map(|text| format!("abuse {text}")),
+            .map(|text| format!("{} {text}", Key::Organization.word())),
+        found
+            .country
+            .as_ref()
+            .map(|text| format!("{} {text}", Key::Country.word())),
+        found
+            .abuse
+            .as_ref()
+            .map(|text| format!("{} {text}", Key::Abuse.word())),
     ]
     .into_iter()
     .flatten()
@@ -233,7 +312,7 @@ fn found_lines(found: &Registration) -> Vec<String> {
         found
             .remarks
             .iter()
-            .map(|remark| format!("remark {remark}")),
+            .map(|remark| format!("{} {remark}", Key::Remark.word())),
     )
     .collect()
 }
@@ -277,7 +356,7 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use std::{env, fs, process};
 
-    use super::{Kept, REGISTRATION_LIFETIME};
+    use super::{Answer, Kept, Key, REGISTRATION_LIFETIME, UNTIL};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Hostname, Registration, Settled};
@@ -393,6 +472,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn keeps_every_word_it_writes_in_a_kept_file() {
+        assert_eq!(
+            Key::ALL.map(Key::word),
+            [
+                "first",
+                "last",
+                "name",
+                "organization",
+                "country",
+                "abuse",
+                "remark"
+            ]
+        );
+        for key in Key::ALL {
+            assert_eq!(Key::named(key.word()), Some(key));
+        }
+        assert_eq!(
+            Answer::ALL.map(Answer::word),
+            ["nothing", "verified", "unverified"]
+        );
+        for answer in Answer::ALL {
+            assert_eq!(Answer::named(answer.word()), Some(answer));
+        }
+        assert_eq!(UNTIL, "until ");
+    }
+
+    #[test]
     fn serves_one_answer_to_every_address_in_its_range() {
         let scratch = Scratch::new("range");
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
@@ -499,6 +605,7 @@ pub(crate) mod tests {
                 "hostname-8.8.4.4",
                 "until 18446744073709551615\nverified dns.google\n",
             ),
+            ("hostname-8.8.8.9", "until 1762503600\nnothing extra\n"),
             (
                 "hostname-1.1.1.1",
                 "until 1762503600\nverified a.example\nverified b.example\n",
@@ -522,7 +629,12 @@ pub(crate) mod tests {
             scratch.write(name, text);
         }
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
-        for address in [GOOGLE, Ipv4Addr::new(8, 8, 4, 4), Ipv4Addr::new(1, 1, 1, 1)] {
+        for address in [
+            GOOGLE,
+            Ipv4Addr::new(8, 8, 4, 4),
+            Ipv4Addr::new(8, 8, 8, 9),
+            Ipv4Addr::new(1, 1, 1, 1),
+        ] {
             assert_eq!(kept.hostname(address, now), None, "{address}");
         }
         for address in [

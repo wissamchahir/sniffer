@@ -10,14 +10,15 @@ use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
-use sniffer_engine::location;
+use sniffer_engine::location::Locations;
 use sniffer_engine::service::{Reply, Stopped};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
-    Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
+    ADAPTER_FLAG, CONFIRM_FLAG, Command, FOR_FLAG, FROM_FLAG, Failure, Host, TRY_FLAG, chosen,
+    deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
@@ -56,17 +57,21 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
 ];
 
 fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &["--for", "--try", "--from"])?;
+    let options = options(arguments, &[FOR_FLAG, TRY_FLAG, FROM_FLAG])?;
     let longest = seconds(&options)?;
-    let asked = match (options.get("--try"), options.get("--from")) {
+    let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
             HttpsAddress::parse(from).map_err(|_| {
-                Failure::Usage(format!("--from takes an HTTPS address, not {from}."))
+                Failure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
             })?,
         )),
         (None, None) => None,
-        _ => return Err(Failure::Usage("--try and --from go together.".to_owned())),
+        _ => {
+            return Err(Failure::Usage(format!(
+                "{TRY_FLAG} and {FROM_FLAG} go together."
+            )));
+        }
     };
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
@@ -109,11 +114,11 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
 }
 
 fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let mut names = vec!["--adapter", "--for", "--confirm"];
+    let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
     names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
     let options = options(arguments, &names)?;
     let longest = seconds(&options)?
-        .ok_or_else(|| Failure::Usage("--for is needed, in seconds.".to_owned()))?;
+        .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
     let approvals = approvals(arguments, &options, &confirmed)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
@@ -124,10 +129,11 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         ))
         .map_err(Failure::Unable)?;
         wait_loaded(sniffer, host)?;
-        approve(&mut book, approvals, confirmed)?;
+        let locations = sniffer.lists.read(Lists::locations);
+        approve(&mut book, approvals, confirmed, &locations)?;
         let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
         if !matches!(
-            started.state,
+            started.snapshot.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
         ) {
             let deadline = Some(deadline_after(longest)?);
@@ -146,12 +152,12 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             &frame,
             &sightings,
             (host.clock)(),
-            location::locate,
+            &locations,
             Layout::Types,
         );
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if matches!(
-            frame.state,
+            frame.snapshot.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
         ) {
             Err(Failure::Reported)
@@ -239,7 +245,7 @@ fn approvals(
             .any(|approval| RuleKey::from_entry(rule).as_ref() == Some(&approval.key))
     }) {
         Some(stray) => Err(Failure::Usage(format!(
-            "--confirm {stray} confirms no rule that warns."
+            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(approvals),
     }
@@ -247,7 +253,7 @@ fn approvals(
 
 fn confirmed<'options>(options: &'options HashMap<&str, &str>) -> Vec<&'options str> {
     options
-        .get("--confirm")
+        .get(CONFIRM_FLAG)
         .map(|confirmed| confirmed.split(',').collect())
         .unwrap_or_default()
 }
@@ -256,10 +262,11 @@ fn approve(
     book: &mut RuleBook,
     approvals: Vec<Approval>,
     confirmed: Vec<&str>,
+    locations: &Locations,
 ) -> Result<(), Failure> {
     let mut confirmed = confirmed;
     for approval in approvals {
-        let approved = match RuleBook::propose(approval.target.clone(), None) {
+        let approved = match RuleBook::propose(approval.target.clone(), None, locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned)
                 if confirmed.iter().any(|confirmed| {
@@ -302,7 +309,7 @@ fn approve(
     }
     match confirmed.first() {
         Some(stray) => Err(Failure::Usage(format!(
-            "--confirm {stray} confirms no rule that warns."
+            "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(()),
     }
@@ -438,12 +445,14 @@ pub(crate) mod tests {
     use sniffer_engine::http::{Exchange, Headers, Incoming, Outgoing};
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
     use sniffer_engine::lookups::{LookupSystem, Question, Reply};
+    use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{Waited, row, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
@@ -455,20 +464,20 @@ pub(crate) mod tests {
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+    const BOOTSTRAP: &[u8] =
+        b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
     pub(crate) struct Unplugged;
 
     impl ListsSystem for Unplugged {
-        fn folders(&self) -> Result<Folders, String> {
-            Err("the tests keep no cache".to_owned())
-        }
-
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Err("the tests reach no server".to_owned())
-        }
-
         fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
             None
+        }
+    }
+
+    impl Network for Unplugged {
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the tests reach no server".to_owned())
         }
 
         fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -479,62 +488,50 @@ pub(crate) mod tests {
     struct Died;
 
     impl ListsSystem for Died {
-        fn folders(&self) -> Result<Folders, String> {
-            panic!("the lists service died")
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+            None
         }
+    }
 
+    impl Network for Died {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the tests reach no server".to_owned())
         }
 
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
-            None
-        }
-
         fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            panic!("the lists service died")
+        }
+    }
+
+    struct LoadedThenDied;
+
+    impl ListsSystem for LoadedThenDied {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
             None
         }
     }
 
-    struct LoadedThenDied(PathBuf);
-
-    impl ListsSystem for LoadedThenDied {
-        fn folders(&self) -> Result<Folders, String> {
-            Ok(Folders::under(
-                &self.0.join("Roaming"),
-                &self.0.join("Local"),
-            ))
-        }
-
+    impl Network for LoadedThenDied {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             panic!("the lists service died after it loaded")
         }
 
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
-            None
-        }
-
         fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
             None
         }
     }
 
-    struct Served(PathBuf);
+    struct Served;
 
     impl ListsSystem for Served {
-        fn folders(&self) -> Result<Folders, String> {
-            Ok(Folders::under(
-                &self.0.join("Roaming"),
-                &self.0.join("Local"),
-            ))
-        }
-
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Ok(Box::new(Server))
-        }
-
         fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
             None
+        }
+    }
+
+    impl Network for Served {
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Ok(Box::new(Server))
         }
 
         fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -553,6 +550,8 @@ pub(crate) mod tests {
                 (200, Box::new(CITIES))
             } else if address.contains("oui.csv") {
                 (200, Box::new(REGISTRY))
+            } else if address.contains("rdap/ipv4.json") {
+                (200, Box::new(BOOTSTRAP))
             } else if address.contains("example.com/slow") {
                 (200, Box::new(Slow))
             } else if address.contains("example.com/panic") {
@@ -605,23 +604,19 @@ pub(crate) mod tests {
     ) -> impl Fn() -> Parts + Send + 'static {
         move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            network: Arc::new(Served),
             lookups: lookups(),
             capture: Box::new(Pc::with(
                 adapters.clone(),
                 Opening::Delivers(events.clone()),
             )),
-            lists: Arc::new(Served(root.clone())),
+            lists: Arc::new(Served),
         }
     }
 
     struct Mobile;
 
     impl LookupSystem for Mobile {
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.deliver(Reach::Internet);
-            Some(Box::new(()))
-        }
-
         fn resolve(&self, question: &Question, reply: Sink<Reply>) {
             reply.deliver(match question {
                 Question::Pointer(_) => Reply::Names {
@@ -634,14 +629,6 @@ pub(crate) mod tests {
                 },
             });
         }
-
-        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Err("the tests reach no registry".to_owned())
-        }
-
-        fn shelf(&self) -> Result<Option<sniffer_engine::cache::Shelf>, String> {
-            Ok(None)
-        }
     }
 
     fn served(test: &str) -> impl Fn() -> Parts + Send + 'static {
@@ -649,30 +636,26 @@ pub(crate) mod tests {
     }
 
     struct Held {
-        folders: PathBuf,
         entered: Mutex<mpsc::Sender<()>>,
         release: Mutex<mpsc::Receiver<()>>,
     }
 
     impl ListsSystem for Held {
-        fn folders(&self) -> Result<Folders, String> {
-            let _ = self.entered.lock().expect("the entry reporter").send(());
-            let _ = self.release.lock().expect("the release").recv();
-            Ok(Folders::under(
-                &self.folders.join("Roaming"),
-                &self.folders.join("Local"),
-            ))
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+            None
         }
+    }
 
+    impl Network for Held {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the tests reach no server".to_owned())
         }
 
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
-            None
-        }
-
         fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            if thread::current().name() == Some("lists") {
+                let _ = self.entered.lock().expect("the entry reporter").send(());
+                let _ = self.release.lock().expect("the release").recv();
+            }
             None
         }
     }
@@ -684,13 +667,13 @@ pub(crate) mod tests {
         let (release, release_receiver) = mpsc::channel();
         let (opened_sender, opened) = mpsc::channel();
         let held = Arc::new(Held {
-            folders: root.clone(),
             entered: Mutex::new(entered_sender),
             release: Mutex::new(release_receiver),
         });
         let lists = Arc::clone(&held);
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
                 opening_reporter: Some(Mutex::new(opened_sender.clone())),
@@ -703,15 +686,15 @@ pub(crate) mod tests {
         });
         entered
             .recv_timeout(Duration::from_secs(5))
-            .expect("the lists load starts");
+            .expect("the lists start waits");
         assert_eq!(
             opened.recv_timeout(Duration::from_secs(1)).err(),
             Some(mpsc::RecvTimeoutError::Timeout)
         );
-        release.send(()).expect("the lists load continues");
+        release.send(()).expect("the lists start continues");
         opened
             .recv_timeout(Duration::from_secs(5))
-            .expect("the capture starts after the lists load");
+            .expect("the capture starts after the lists start");
         let outcome = runner.join().expect("the command ends");
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(held.sha256(b"abc"), None);
@@ -732,11 +715,10 @@ pub(crate) mod tests {
         })
     }
 
-    fn held_root(root: PathBuf) -> (Arc<Held>, mpsc::Receiver<()>, mpsc::Sender<()>) {
+    fn held_root() -> (Arc<Held>, mpsc::Receiver<()>, mpsc::Sender<()>) {
         let (entered_sender, entered) = mpsc::channel();
         let (release, release_receiver) = mpsc::channel();
         let held = Arc::new(Held {
-            folders: root,
             entered: Mutex::new(entered_sender),
             release: Mutex::new(release_receiver),
         });
@@ -750,11 +732,12 @@ pub(crate) mod tests {
             run_with(&["lists"], kept(root.clone(), vec![wi_fi()], Vec::new())).code,
             0
         );
-        let (held, entered, release) = held_root(root.clone());
+        let (held, entered, release) = held_root();
         let (opened_sender, opened) = mpsc::channel();
         let lists = Arc::clone(&held);
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
                 opening_reporter: Some(Mutex::new(opened_sender.clone())),
@@ -765,12 +748,12 @@ pub(crate) mod tests {
         let runner = thread::spawn(move || run_with(&["watch", "--for", "1"], parts));
         entered
             .recv_timeout(Duration::from_secs(5))
-            .expect("the lists load starts");
+            .expect("the lists start waits");
         opened
             .recv_timeout(Duration::from_secs(5))
-            .expect("the capture starts while the lists load");
+            .expect("the capture starts while the lists start waits");
         thread::sleep(Duration::from_millis(250));
-        release.send(()).expect("the lists load continues");
+        release.send(()).expect("the lists start continues");
         let outcome = runner.join().expect("the command ends");
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         let first = outcome.output.split("\n\n").next().expect("a frame");
@@ -789,10 +772,11 @@ pub(crate) mod tests {
             run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
             0
         );
-        let (held, entered, release) = held_root(root.clone());
+        let (held, entered, release) = held_root();
         let lists = Arc::clone(&held);
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(vec![], Opening::Panics)),
             lists: lists.clone(),
@@ -800,9 +784,9 @@ pub(crate) mod tests {
         let runner = thread::spawn(move || run_with(&["details", "1.2.3.4"], parts));
         entered
             .recv_timeout(Duration::from_secs(5))
-            .expect("the lists load starts");
+            .expect("the lists start waits");
         thread::sleep(Duration::from_millis(250));
-        release.send(()).expect("the lists load continues");
+        release.send(()).expect("the lists start continues");
         let outcome = runner.join().expect("the command ends");
         assert!(
             outcome
@@ -1489,12 +1473,11 @@ pub(crate) mod tests {
         let root = fresh("lists-loaded-then-died");
         let sniffer = Sniffer::assemble(
             Parts {
-                folders: Err(sniffer_engine::folders::FolderError(
-                    "this test keeps no history".to_owned(),
-                )),
+                folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+                network: Arc::new(LoadedThenDied),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Panics)),
-                lists: Arc::new(LoadedThenDied(root.clone())),
+                lists: Arc::new(LoadedThenDied),
             },
             None,
         )
@@ -1535,7 +1518,7 @@ pub(crate) mod tests {
             Ok(Waited::Stopped(Some(stopped)))
                 if stopped.cause == "the lists service died after it loaded"
         ));
-        let loaded = LoadedThenDied(root.clone());
+        let loaded = LoadedThenDied;
         assert_eq!(loaded.sha256(b"abc"), None);
         assert!(loaded.watch_reach(Sink::new(|_| true)).is_none());
         let _ = sniffer.stop();
@@ -1551,6 +1534,7 @@ pub(crate) mod tests {
             vec!["watch", "--for", "0"],
         ] {
             let outcome = run_with(&arguments, || Parts {
+                network: Arc::new(Died),
                 lists: Arc::new(Died),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
             });
@@ -1599,6 +1583,7 @@ pub(crate) mod tests {
                 folders: Err(sniffer_engine::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
+                network: Arc::new(Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Unplugged),
@@ -1606,8 +1591,8 @@ pub(crate) mod tests {
         );
         for expected in [
             "\ncloudflare ",
-            "Sniffer couldn't find its cache folder: the tests keep no cache",
-            "refused, the server can't be reached: the tests reach no server;",
+            "Sniffer couldn't find its cache folder: this test keeps no history",
+            "refused, Sniffer couldn't open Windows' HTTP stack: the tests reach no server;",
             "IP Geolocation by DB-IP",
         ] {
             assert!(outcome.output.contains(expected), "{}", outcome.output);
@@ -1618,7 +1603,7 @@ pub(crate) mod tests {
     fn hashes_nothing_on_a_test_pc() {
         assert!(Unplugged.exchange().is_err());
         assert_eq!(Unplugged.sha256(b"abc"), None);
-        assert_eq!(Served(env::temp_dir()).sha256(b"abc"), None);
+        assert_eq!(Served.sha256(b"abc"), None);
     }
 
     #[test]
@@ -1627,7 +1612,7 @@ pub(crate) mod tests {
             key: "aws",
             owner: "AWS",
             records: Some(10_743),
-            age: Age::Updated(now() - Duration::from_secs(3 * 24 * 60 * 60 + 5)),
+            age: Age::Updated(now() - Duration::from_secs(3 * SECONDS_PER_DAY.unsigned_abs() + 5)),
             is_stale: true,
             is_fetching: true,
             error: None,
