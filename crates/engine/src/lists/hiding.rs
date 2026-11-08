@@ -3,6 +3,7 @@ use std::net::Ipv4Addr;
 use super::Lists;
 use super::ip_types::{self, Answer, Classification, IpType, Lookups};
 use crate::block::AddressBlock;
+use crate::location;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -151,11 +152,17 @@ impl RuleBook {
     #[must_use]
     pub fn propose(target: Target, note: Option<String>) -> Proposal {
         let approved = Approved { target, note };
+        let inside: Vec<u32> = match &approved.target {
+            Target::Block(block) => location::atlas().networks_within(*block),
+            _ => Vec::new(),
+        };
         let networks: Vec<(String, u32)> = ip_types::game_networks()
-            .filter(|(_, network)| match &approved.target {
+            .filter(|(company, network)| match &approved.target {
                 Target::Network(hidden) => hidden == network,
+                Target::Block(_) => inside.contains(network),
+                Target::Organization(name) => name.to_lowercase().contains(&company.to_lowercase()),
                 Target::Type(ip_type) => *ip_type == IpType::GameServer,
-                _ => false,
+                Target::Address(_) => false,
             })
             .collect();
         if networks.is_empty() {
@@ -425,6 +432,49 @@ mod tests {
                 note: None,
                 is_on: true,
             }]
+        );
+    }
+
+    #[test]
+    fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
+        let warning = |target| match RuleBook::propose(target, None) {
+            Proposal::Warn(warned) => Some(warned.networks),
+            Proposal::Clear(_) => None,
+        };
+        let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
+        assert_eq!(
+            warning(Target::Block(relay)),
+            Some(vec![("Rockstar".to_owned(), 46_555)])
+        );
+        let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
+        assert_eq!(warning(Target::Block(elsewhere)), None);
+    }
+
+    #[test]
+    fn warns_before_a_rule_hides_a_game_company_organization() {
+        let warning = |target| match RuleBook::propose(target, None) {
+            Proposal::Warn(warned) => Some(warned.networks),
+            Proposal::Clear(_) => None,
+        };
+        assert_eq!(
+            warning(Target::Organization("Rockstar".to_owned())),
+            Some(vec![
+                ("Rockstar".to_owned(), 46_555),
+                ("Rockstar".to_owned(), 202_021),
+            ])
+        );
+        assert_eq!(
+            warning(Target::Organization(
+                "Sony Interactive Entertainment LLC".to_owned()
+            )),
+            Some(vec![
+                ("Sony".to_owned(), 33_353),
+                ("Sony".to_owned(), 25_562)
+            ])
+        );
+        assert_eq!(
+            warning(Target::Organization("Example Hosting".to_owned())),
+            None
         );
     }
 

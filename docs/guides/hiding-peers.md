@@ -25,7 +25,8 @@ An organization rule matches once that peer's RDAP answer arrives, and a type ru
 
 ## Game company networks
 
-Sniffer warns before a rule hides a network in the Game server list from [ip-types.md](../concepts/ip-types.md), such as Rockstar's or Sony's, and before a rule hides the Game server type.
+Sniffer warns before any rule over a Game server network, whether by a block inside one, a network in the Game server list from [ip-types.md](../concepts/ip-types.md), an organization that is a game company, or the Game server type.
+An organization rule warns when its name holds a game company's name, such as `Sony Interactive Entertainment LLC`, so it can't warn for a game network registered under another name, such as a reseller's `Private Customer`.
 Game relays live in those networks, and players behind a relay show only as that relay.
 The rule is added only once you confirm it.
 

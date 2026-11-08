@@ -33,6 +33,11 @@ impl AddressBlock {
     }
 
     #[must_use]
+    pub fn first_address(self) -> Ipv4Addr {
+        self.first
+    }
+
+    #[must_use]
     pub fn contains(self, address: Ipv4Addr) -> bool {
         mask(self.prefix_length)
             .is_some_and(|mask| address.to_bits() & mask == self.first.to_bits())
