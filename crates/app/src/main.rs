@@ -5,6 +5,8 @@ mod command;
 #[cfg(any(windows, test))]
 mod frame;
 #[cfg(any(windows, test))]
+mod interrupt;
+#[cfg(any(windows, test))]
 mod lists;
 #[cfg(any(windows, test))]
 mod lookups;

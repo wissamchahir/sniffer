@@ -1,20 +1,21 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-use crate::{capture, lists, lookups, recording, storage};
+use crate::{capture, interrupt, lists, lookups, recording, storage};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
 }
 
 pub(crate) type Run = fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), Failure>;
@@ -82,9 +83,15 @@ pub(crate) fn with_engine<T>(
     work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
 ) -> Result<T, Failure> {
     let mut sniffer = Sniffer::assemble((host.parts)()).map_err(|error| unable_to_start(&error))?;
+    interrupt::listen(&sniffer.changes.doorbell());
     let outcome = work(&mut sniffer);
-    let _ = sniffer.stop();
-    outcome
+    let stopped = sniffer.stop();
+    interrupt::stop_listening();
+    match (outcome, stopped) {
+        (Ok(result), Ok(())) => Ok(result),
+        (Ok(_), Err(why)) => Err(Failure::Unable(why.to_string())),
+        (Err(failure), _) => Err(failure),
+    }
 }
 
 pub(crate) fn run(
@@ -157,13 +164,25 @@ pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>,
     options
         .get("--for")
         .map(|seconds| {
-            seconds.parse().map(Duration::from_secs).map_err(|_| {
+            let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
                 Failure::Usage(format!(
                     "--for takes a whole number of seconds, not {seconds}."
                 ))
-            })
+            })?;
+            if Instant::now().checked_add(duration).is_none() {
+                return Err(Failure::Usage(format!(
+                    "--for takes a number of seconds Sniffer can wait, not {seconds}."
+                )));
+            }
+            Ok(duration)
         })
         .transpose()
+}
+
+pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, Failure> {
+    Instant::now()
+        .checked_add(duration)
+        .ok_or_else(|| Failure::Usage("--for is longer than Sniffer can wait.".to_owned()))
 }
 
 pub(crate) fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
@@ -204,7 +223,8 @@ pub(crate) mod tests {
 
     use sniffer_engine::service::StartError;
 
-    use super::{Failure, Host, commands, options, run, unable_to_start};
+    use super::{Failure, Host, commands, deadline_after, options, run, unable_to_start};
+    use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -240,6 +260,20 @@ pub(crate) mod tests {
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
     ) -> Outcome {
+        run_creating_with(arguments, parts, typed, create, &is_never_interrupted)
+    }
+
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
+    pub(crate) fn run_creating_with(
+        arguments: &[&str],
+        parts: impl Fn() -> Parts + Send + 'static,
+        typed: &str,
+        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+        is_interrupted: &'static (dyn Fn() -> bool + Sync),
+    ) -> Outcome {
         let arguments: Vec<String> = arguments
             .iter()
             .map(|&argument| argument.to_owned())
@@ -253,6 +287,7 @@ pub(crate) mod tests {
                 clock: &now,
                 typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
                 create: &create,
+                is_interrupted,
             };
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
@@ -417,12 +452,84 @@ pub(crate) mod tests {
             clock: &now,
             typed: &Mutex::new(None),
             create: &recording::create,
+            is_interrupted: &is_never_interrupted,
         };
         let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
         assert_eq!(code, 1);
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),
             "Sniffer couldn't write its output: failed to write whole buffer\n"
+        );
+    }
+
+    #[test]
+    fn refuses_a_deadline_no_instant_can_hold() {
+        assert_eq!(
+            deadline_after(Duration::MAX),
+            Err(Failure::Usage(
+                "--for is longer than Sniffer can wait.".to_owned()
+            ))
+        );
+    }
+
+    struct Releasing {
+        written: Vec<u8>,
+        release: Option<mpsc::Sender<()>>,
+    }
+
+    impl Write for Releasing {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.written.extend_from_slice(bytes);
+            drop(self.release.take());
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.written.flush()
+        }
+    }
+
+    #[test]
+    fn a_command_that_succeeded_fails_when_a_service_stopped() {
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(Some(gate));
+        let parts = move || {
+            Pc {
+                npcap: None,
+                gate: Some(Mutex::new(
+                    gate.lock().expect("the gate").take().expect("one Sniffer"),
+                )),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts()
+        };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Releasing {
+            written: Vec::new(),
+            release: Some(release),
+        };
+        let mut errors = Vec::new();
+        let code = run(
+            &given(&["label", "--peer", "203.0.113.7", "--text", "Friend"]),
+            &mut output,
+            &mut errors,
+            &host,
+        );
+        assert_eq!(code, 1);
+        output.flush().expect("the output flushes");
+        assert_eq!(
+            String::from_utf8(output.written).expect("the output is text"),
+            "Saved 203.0.113.7's label, Friend.\n"
+        );
+        assert_eq!(
+            String::from_utf8(errors).expect("the errors are text"),
+            "Sniffer's capturing service stopped.\n"
         );
     }
 

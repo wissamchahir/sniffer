@@ -536,6 +536,7 @@ pub(crate) mod tests {
         pub(crate) reach: Shared<(Option<Sink<Reach>>, Option<Reach>)>,
         pub(crate) has_no_watch: bool,
         pub(crate) goes_offline_on: Option<String>,
+        pub(crate) panics_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
         pub(crate) has_broken_http: bool,
@@ -554,6 +555,10 @@ pub(crate) mod tests {
             if self.fake.goes_offline_on.as_ref() == Some(&address) {
                 self.fake.set_reach(Reach::Offline);
             }
+            assert!(
+                self.fake.panics_on.as_ref() != Some(&address),
+                "the fetch gave up"
+            );
             self.fetched
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
@@ -890,6 +895,36 @@ pub(crate) mod tests {
         assert!(settle(&running, GOOGLE, |answers| organization(answers)
             == Some("Google LLC")));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
+    }
+
+    #[test]
+    fn carries_on_when_a_fetch_thread_stops_mid_lookup() {
+        let second = Ipv4Addr::new(8, 8, 4, 4);
+        let fake = Fake {
+            panics_on: Some(ARIN.to_owned()),
+            ..Fake::default()
+        };
+        bootstrap(&fake);
+        fake.serve(
+            "https://rdap.arin.net/registry/ip/8.8.4.4",
+            200,
+            br#"{"startAddress":"8.8.4.0","endAddress":"8.8.4.255","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Example LLC"],["kind",{},"text","org"]]]}]}"#,
+        );
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::LookUp(second)));
+        assert!(settle(&running, second, |answers| organization(answers)
+            == Some("Example LLC")));
+        assert_eq!(
+            running
+                .handle
+                .read(|lookups| lookups.answers(GOOGLE))
+                .map(|answers| answers.registration),
+            Some(Lookup::Failed(
+                "The lookup thread stopped before it answered".to_owned()
+            ))
+        );
     }
 
     #[test]

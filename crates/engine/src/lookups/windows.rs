@@ -1,15 +1,10 @@
-use std::ffi::c_void;
 use std::net::Ipv4Addr;
 
-use windows::Win32::Foundation::{
-    DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS, DNS_REQUEST_PENDING,
-};
+use windows::Win32::Foundation::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
 use windows::Win32::NetworkManagement::Dns::{
-    DNS_PROTOCOL_UDP, DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_RAW_CANCEL,
-    DNS_QUERY_RAW_REQUEST, DNS_QUERY_RAW_REQUEST_VERSION1, DNS_QUERY_RAW_RESULT,
-    DNS_QUERY_RAW_RESULTS_VERSION1, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY, DNS_RECORDA,
-    DNS_TYPE, DNS_TYPE_A, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetUnicode, DnsQueryRaw,
-    DnsQueryRawResultFree, DnsSectionAnswer, DnsSectionAuthority,
+    DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
+    DNS_RECORDA, DNS_TYPE, DNS_TYPE_A, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetUnicode,
+    DnsSectionAnswer, DnsSectionAuthority,
 };
 use windows::core::{PSTR, PWSTR};
 
@@ -19,6 +14,7 @@ use crate::cache::{FileName, Shelf};
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::folders::Folders;
 use crate::http::{Exchange, WinHttp};
+use crate::notification::{Outcome, QUERY_TIMEOUT, query};
 use crate::service::Sink;
 
 pub struct WindowsLookups;
@@ -45,50 +41,26 @@ impl LookupSystem for WindowsLookups {
     }
 }
 
-struct Pending {
-    name: Vec<u16>,
-    reply: Sink<Reply>,
-}
-
-fn resolve(question: &Question, answer: Sink<Reply>) {
-    let pending = Box::into_raw(Box::new(Pending {
-        name: question.name().encode_utf16().chain([0]).collect(),
-        reply: answer,
-    }));
-    let request = DNS_QUERY_RAW_REQUEST {
-        version: DNS_QUERY_RAW_REQUEST_VERSION1.0,
-        resultsVersion: DNS_QUERY_RAW_RESULTS_VERSION1.0,
-        dnsQueryName: PWSTR(unsafe { (*pending).name.as_mut_ptr() }),
-        dnsQueryType: match question {
-            Question::Pointer(_) => DNS_TYPE_PTR.0,
-            Question::Address(_) => DNS_TYPE_A.0,
-        },
-        queryOptions: u64::from(
-            (DNS_QUERY_WIRE_ONLY
-                | DNS_QUERY_NO_NETBT
-                | DNS_QUERY_NO_MULTICAST
-                | DNS_QUERY_TREAT_AS_FQDN)
-                .0,
-        ),
-        queryCompletionCallback: Some(answered),
-        queryContext: pending.cast(),
-        protocol: DNS_PROTOCOL_UDP,
-        ..DNS_QUERY_RAW_REQUEST::default()
+fn resolve(question: &Question, sink: Sink<Reply>) {
+    let question_type = match question {
+        Question::Pointer(_) => DNS_TYPE_PTR.0,
+        Question::Address(_) => DNS_TYPE_A.0,
     };
-    let mut cancel = DNS_QUERY_RAW_CANCEL::default();
-    let status = unsafe { DnsQueryRaw(&raw const request, &raw mut cancel) };
-    if status != DNS_REQUEST_PENDING {
-        let pending = unsafe { Box::from_raw(pending) };
-        pending.reply.deliver(Reply::Failed(format!(
-            "Windows refused the DNS query, status {status}"
-        )));
-    }
+    let options = u64::from(
+        (DNS_QUERY_WIRE_ONLY
+            | DNS_QUERY_NO_NETBT
+            | DNS_QUERY_NO_MULTICAST
+            | DNS_QUERY_TREAT_AS_FQDN)
+            .0,
+    );
+    query(&question.name(), question_type, options, move |outcome| {
+        sink.deliver(answer(&outcome));
+    });
 }
 
-unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_QUERY_RAW_RESULT) {
-    let pending = unsafe { Box::from_raw(context.cast_mut().cast::<Pending>()) };
-    let answer = match unsafe { results.as_ref() } {
-        Some(result) => {
+fn answer(outcome: &Outcome<'_>) -> Reply {
+    match outcome {
+        Outcome::Answered(result) => {
             let status = match result.queryStatus {
                 0 => Status::Answered,
                 code if code == DNS_INFO_NO_RECORDS
@@ -98,13 +70,17 @@ unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_Q
                 }
                 code => Status::Failed(code),
             };
-            let answer = reply(status, &unsafe { records(result.queryRecords) });
-            unsafe { DnsQueryRawResultFree(Some(results)) };
-            answer
+            reply(status, &unsafe { records(result.queryRecords) })
         }
-        None => Reply::Failed("Windows gave no DNS result".to_owned()),
-    };
-    pending.reply.deliver(answer);
+        Outcome::Missing => Reply::Failed("Windows gave no DNS result".to_owned()),
+        Outcome::Refused(status) => {
+            Reply::Failed(format!("Windows refused the DNS query, status {status}"))
+        }
+        Outcome::TimedOut => Reply::Failed(format!(
+            "Windows didn't answer the DNS query within {} seconds",
+            QUERY_TIMEOUT.as_secs()
+        )),
+    }
 }
 
 unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<Record> {
@@ -156,10 +132,11 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{WindowsLookups, resolve};
+    use super::{WindowsLookups, answer, resolve};
     use crate::connectivity::Reach;
     use crate::lookups::LookupSystem;
     use crate::lookups::hostname::{Question, Reply};
+    use crate::notification::Outcome;
     use crate::service::Sink;
 
     fn ask(question: &Question) -> Reply {
@@ -224,5 +201,21 @@ mod tests {
     fn gives_a_failure_for_a_name_windows_refuses_to_ask() {
         let refused = ask(&Question::Address("a".repeat(300)));
         assert!(matches!(refused, Reply::Failed(_)), "{refused:?}");
+    }
+
+    #[test]
+    fn says_why_windows_gave_no_answer() {
+        assert_eq!(
+            answer(&Outcome::TimedOut),
+            Reply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())
+        );
+        assert_eq!(
+            answer(&Outcome::Refused(9506)),
+            Reply::Failed("Windows refused the DNS query, status 9506".to_owned())
+        );
+        assert_eq!(
+            answer(&Outcome::Missing),
+            Reply::Failed("Windows gave no DNS result".to_owned())
+        );
     }
 }

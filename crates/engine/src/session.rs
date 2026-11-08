@@ -50,12 +50,6 @@ pub struct Join {
     pub received: Traffic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Rejoin {
-    pub datagram: Datagram,
-    pub previous_last: SystemTime,
-}
-
 impl Join {
     fn starting(datagram: &Datagram) -> Self {
         Self {
@@ -224,14 +218,14 @@ impl Session {
         }
     }
 
-    pub fn record(&mut self, datagram: Datagram, owner: Owner) -> Option<Rejoin> {
+    pub fn record(&mut self, datagram: Datagram, owner: Owner) -> bool {
         if self.phase != Phase::Live {
-            return None;
+            return false;
         }
         self.clock.heard(datagram.time);
         let now = self.clock.reading(datagram.time);
         self.settle(now);
-        let mut rejoin = None;
+        let mut is_join_start = false;
         let stream_gap = self.numbers.stream_gap().amount();
         let stream_lasts = self.numbers.stream_lasts().amount();
         let track = self.tracks.entry(datagram.remote).or_insert_with(|| {
@@ -276,10 +270,7 @@ impl Session {
                     track.rejoins = track.rejoins.saturating_add(1);
                     let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
                     track.earlier.push(ended);
-                    rejoin = Some(Rejoin {
-                        datagram,
-                        previous_last: ended.last_packet,
-                    });
+                    is_join_start = true;
                 }
                 Presence::Left | Presence::Quiet | Presence::BehindRelay(_) | Presence::Active => {}
             }
@@ -305,7 +296,7 @@ impl Session {
             self.relay_starts.push(start);
             self.gather(start);
         }
-        rejoin
+        is_join_start
     }
 
     #[must_use]

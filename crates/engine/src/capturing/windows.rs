@@ -1,20 +1,32 @@
 use std::net::IpAddr;
+use std::sync::OnceLock;
 
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter};
 use crate::capture::{self, CaptureEvent};
-use crate::npcap::{self, Npcap, NpcapProblem};
+use crate::npcap::{self, Loaded, Npcap, NpcapProblem};
 use crate::service::Sink;
 
-pub struct WindowsCapture;
+const NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
+
+#[derive(Default)]
+pub struct WindowsCapture {
+    loaded: OnceLock<Loaded>,
+}
 
 impl CaptureSystem for WindowsCapture {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-        npcap::detect()
+        let loaded = npcap::detect()?;
+        let npcap = loaded.npcap();
+        let _ = self.loaded.set(loaded);
+        Ok(npcap)
     }
 
-    fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
-        adapter::list()
+    fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+        let Some(loaded) = self.loaded.get() else {
+            return Err(NOT_LOADED.to_owned());
+        };
+        adapter::list(loaded)
     }
 
     fn internet_address(&self) -> Option<IpAddr> {
@@ -29,9 +41,15 @@ impl CaptureSystem for WindowsCapture {
     }
 
     fn open(&self, adapter: &CaptureAdapter, events: Sink<CaptureEvent>) -> Result<(), String> {
-        capture::start(adapter.name.clone(), adapter.network, move |event| {
-            events.deliver(event)
-        })
+        let Some(loaded) = self.loaded.get() else {
+            return Err(NOT_LOADED.to_owned());
+        };
+        capture::start(
+            loaded,
+            adapter.name.clone(),
+            adapter.network,
+            move |event| events.deliver(event),
+        )
     }
 }
 
@@ -41,9 +59,11 @@ mod tests {
 
     use crate::adapter::{self, choose};
     use crate::capture::STATISTICS_INTERVAL;
-    use crate::capturing::{CaptureState, Capturing, Command, Source};
+    use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command, Source};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
+
+    use super::WindowsCapture;
 
     const PATIENCE: Duration = Duration::from_secs(5);
 
@@ -60,9 +80,29 @@ mod tests {
     }
 
     #[test]
+    fn lists_no_adapter_before_npcap_is_loaded() {
+        let capture = WindowsCapture::default();
+        assert!(capture.list_adapters().is_err());
+    }
+
+    #[test]
+    fn opens_no_capture_before_npcap_is_loaded() {
+        let capture = WindowsCapture::default();
+        let adapter = adapter::CaptureAdapter {
+            name: "\\Device\\NPF_Loopback".to_owned(),
+            description: "Adapter for loopback traffic capture".to_owned(),
+            network: crate::block::AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            origin: adapter::Origin::ThisPc,
+        };
+        let events = crate::service::Sink::new(|_| true);
+        assert!(capture.open(&adapter, events).is_err());
+    }
+
+    #[test]
     fn lists_the_adapters_npcap_gives() {
         let sniffer = listed();
-        let adapters = adapter::list().expect("Npcap lists the adapters");
+        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         assert_ne!(adapters, []);
         assert_eq!(
             sniffer
@@ -75,7 +115,8 @@ mod tests {
     #[test]
     fn picks_automatically_from_the_adapters_and_the_route_to_the_internet() {
         let sniffer = listed();
-        let adapters = adapter::list().expect("Npcap lists the adapters");
+        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
         assert!(expected.is_some());
         assert_eq!(sniffer.capture.read(Capturing::automatic), expected);

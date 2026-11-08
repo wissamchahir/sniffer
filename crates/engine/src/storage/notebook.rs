@@ -134,36 +134,36 @@ impl Notebook {
     pub(crate) fn load(database: &Database) -> Result<Self, DatabaseError> {
         let mut notebook = Self::default();
         database.prepare("SELECT address, label, label_changed, note, note_changed FROM peers WHERE label IS NOT NULL OR note IS NOT NULL")?.rows(&[], |row| {
-            let notes = notebook.peers.entry(address(row.integer(0)?)?).or_default();
-            notes.label = stamped(row.text(1)?, row.integer(2)?);
-            notes.note = stamped(row.text(3)?, row.integer(4)?);
+            let notes = notebook.peers.entry(address(row.required_integer(0)?)?).or_default();
+            notes.label = stamped(row.text(1)?, row.integer(2)?)?;
+            notes.note = stamped(row.text(3)?, row.integer(4)?)?;
             Ok(())
         })?;
         database
             .prepare("SELECT name FROM lists")?
             .rows(&[], |row| {
-                notebook.lists.extend(row.text(0)?);
+                notebook.lists.insert(row.required_text(0)?);
                 Ok(())
             })?;
         database
             .prepare("SELECT list, address FROM members")?
             .rows(&[], |row| {
-                let peer = address(row.integer(1)?)?;
+                let peer = address(row.required_integer(1)?)?;
                 notebook
                     .peers
                     .entry(peer)
                     .or_default()
                     .lists
-                    .extend(row.text(0)?);
+                    .insert(row.required_text(0)?);
                 Ok(())
             })?;
         database
             .prepare("SELECT kind, value, note, is_on FROM rules ORDER BY rowid")?
             .rows(&[], |row| {
-                let kind = row.text(0)?.as_deref().and_then(RuleKind::named);
-                let pattern = row.text(1)?.unwrap_or_default();
+                let kind = RuleKind::named(&row.required_text(0)?);
+                let pattern = row.required_text(1)?;
                 let note = row.text(2)?;
-                let is_on = row.integer(3)? != Some(0);
+                let is_on = row.required_integer(3)? != 0;
                 notebook.rules.extend(kind.map(|kind| HideRule {
                     kind,
                     pattern,
@@ -175,9 +175,9 @@ impl Notebook {
         database
             .prepare("SELECT value FROM settings WHERE name = ?")?
             .rows(&[Value::Text(ADAPTER)], |row| {
-                notebook.choice = match row.text(0)?.as_deref() {
-                    Some(AUTOMATIC) | None => Choice::Automatic,
-                    Some(id) => Choice::Named(AdapterId::of(id)),
+                notebook.choice = match row.required_text(0)?.as_str() {
+                    AUTOMATIC => Choice::Automatic,
+                    id => Choice::Named(AdapterId::of(id)),
                 };
                 Ok(())
             })?;
@@ -272,11 +272,17 @@ fn rule_values<'rule>(rule: &'rule HideRule, changed: Value<'rule>) -> [Value<'r
     ]
 }
 
-fn stamped(text: Option<String>, changed: Option<i64>) -> Option<Stamped> {
-    text.map(|text| Stamped {
+fn stamped(text: Option<String>, changed: Option<i64>) -> Result<Option<Stamped>, DatabaseError> {
+    let Some(text) = text else {
+        return Ok(None);
+    };
+    let changed = changed.ok_or_else(|| {
+        DatabaseError::refused("the storage holds a label or note without the time it changed")
+    })?;
+    Ok(Some(Stamped {
         text,
-        changed: time(changed.unwrap_or_default()),
-    })
+        changed: time(changed)?,
+    }))
 }
 
 #[cfg(test)]
@@ -557,6 +563,23 @@ mod tests {
             .map(|rule| rule.kind)
             .collect();
         assert_eq!(kinds, [RuleKind::Block, RuleKind::Organization]);
+    }
+
+    #[test]
+    fn refuses_a_saved_label_without_the_time_it_changed() {
+        let scratch = Scratch::new("notebook-changed-time");
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        database
+            .prepare("INSERT INTO peers(address, label, label_changed) VALUES (?, 'x', NULL)")
+            .expect("an insert")
+            .run(&[Value::Integer(i64::from(u32::from(FRIEND)))])
+            .expect("SQLite stores a label without a time");
+        assert_eq!(
+            Notebook::load(&database)
+                .err()
+                .map(|error| error.to_string()),
+            Some("the storage holds a label or note without the time it changed".to_owned())
+        );
     }
 
     #[test]

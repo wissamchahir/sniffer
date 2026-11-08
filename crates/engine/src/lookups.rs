@@ -160,6 +160,7 @@ mod tests {
     use std::collections::HashMap;
     use std::net::Ipv4Addr;
     use std::sync::mpsc;
+    use std::time::Duration;
 
     use super::{
         Answered, Answers, Hostname, Lookup, LookupSystem, Lookups, Question, Registration, Reply,
@@ -324,6 +325,7 @@ mod tests {
                 .exchange(&Outgoing {
                     address: &address,
                     headers: vec![],
+                    budget: Duration::from_secs(30),
                 })
                 .err()
         });

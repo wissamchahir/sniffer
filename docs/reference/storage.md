@@ -11,7 +11,8 @@ Nothing here ever leaves the PC.
 | Peer history, one entry per join               | `%LOCALAPPDATA%\Sniffer\History.sqlite` | Past sessions, gone  |
 | Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
 
-History keeps one entry per join, not one per peer per capture, and two joins of one peer can overlap in time.
+History keeps one entry per join, not one per peer per capture.
+With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
 Sniffer finds both folders through Windows' known folders, not environment variables.
 It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.
@@ -28,4 +29,8 @@ Both databases are SQLite, the copy that comes with Windows.
 
 A label, list or note is saved the moment you change it.
 History is counted in memory, and saved within 5 seconds of a change, when a capture starts, pauses or closes, and when Sniffer stops.
+A save that fails is retried in 5 seconds, and a sniff that can't be written doesn't stop later sniffs from saving.
+A command exits 1 and says why when that last save failed.
 Sniffer never writes per packet, and never stores packet contents.
+A saved count or time that Sniffer can't read is reported as a storage problem, not shown as zero or as 1970.
+A database that can't roll back a failed write is reported as a storage problem, and later reads and writes are refused instead of lost.

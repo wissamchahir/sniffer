@@ -94,8 +94,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
             let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
         }
         let saved = recorder.view();
-        let _ = recorder.stop();
+        let is_joined = recorder.finish();
         followed?;
+        is_joined.map_err(|stopped| Failure::Unable(stopped.to_string()))?;
         let progress = saved.read(Progress::clone);
         if let Some(failure) = progress.failure {
             return Err(Failure::Unable(failure));

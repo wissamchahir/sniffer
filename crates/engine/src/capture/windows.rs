@@ -2,6 +2,7 @@ use super::{
     CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, run,
 };
 use crate::block::AddressBlock;
+use crate::npcap::Loaded;
 
 const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
 
@@ -16,11 +17,13 @@ fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
 }
 
 pub fn start(
+    loaded: &Loaded,
     adapter: String,
     network: AddressBlock,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
 ) -> Result<(), String> {
     start_on(
+        *loaded,
         std::thread::Builder::new().name("capture".to_owned()),
         adapter,
         network,
@@ -29,6 +32,7 @@ pub fn start(
 }
 
 fn start_on(
+    _loaded: Loaded,
     thread: std::thread::Builder,
     adapter: String,
     network: AddressBlock,
@@ -72,6 +76,7 @@ pub(super) mod tests {
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
     use crate::folders::Folders;
     use crate::lookups::Unplugged;
+    use crate::npcap::detect;
     use crate::recorder;
     use crate::service::Handle;
     use crate::session::numbers::tests::REPORT;
@@ -104,8 +109,10 @@ pub(super) mod tests {
 
     #[test]
     fn reports_why_a_capture_could_not_start() {
+        let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
+            &loaded,
             "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
             AddressBlock::try_from("192.168.137.0/24").expect("a block"),
             move |event| sender.send(event).is_ok(),
@@ -125,10 +132,11 @@ pub(super) mod tests {
 
     #[test]
     fn reports_the_kernel_count_of_captured_packets() {
-        let adapters = list().expect("the system lists its adapters");
+        let loaded = detect().expect("Npcap loads");
+        let adapters = list(&loaded).expect("the system lists its adapters");
         let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
         let (sender, receiver) = mpsc::channel();
-        start(adapter.name, adapter.network, move |event| {
+        start(&loaded, adapter.name, adapter.network, move |event| {
             sender.send(event).is_ok()
         })
         .expect("the capture thread starts");
@@ -152,8 +160,10 @@ pub(super) mod tests {
 
     #[test]
     fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link() {
+        let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
+            &loaded,
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
             move |event| sender.send(event).is_ok(),
@@ -277,13 +287,10 @@ pub(super) mod tests {
 
     impl crate::capturing::CaptureSystem for Flood {
         fn detect_npcap(&self) -> Result<crate::npcap::Npcap, crate::npcap::NpcapProblem> {
-            crate::npcap::detect()
+            detect().map(|loaded| loaded.npcap())
         }
 
-        fn list_adapters(
-            &self,
-            _npcap: &crate::npcap::Npcap,
-        ) -> Result<Vec<crate::adapter::Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<crate::adapter::Adapter>, String> {
             let address = Ipv4Addr::LOCALHOST;
             Ok(vec![crate::adapter::Adapter {
                 name: "\\Device\\NPF_Loopback".to_owned(),
@@ -607,7 +614,7 @@ pub(super) mod tests {
             dropped_at_blast_end
         );
         assert!(recorder.stop());
-        assert!(sniffer.stop());
+        assert!(sniffer.stop().is_ok());
         drop(scratch);
     }
 
@@ -662,7 +669,9 @@ pub(super) mod tests {
 
     #[test]
     fn reports_a_capture_thread_that_windows_cannot_create() {
+        let loaded = detect().expect("Npcap loads");
         let started = start_on(
+            loaded,
             std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),

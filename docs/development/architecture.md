@@ -22,6 +22,7 @@ The design keeps these, and a change that breaks one is refused.
 
 On any system but Windows, `sniffer.exe` only says that it runs on Windows 11, and every test still runs.
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
+Capture takes `npcap::Loaded`, which only a successful detection makes, so no pcap call can run before Sniffer has loaded the Npcap it found.
 
 ## Stack
 
@@ -71,10 +72,11 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, and returns a `Handle`.
 - The thread calls `begin`, then takes queued commands first, and otherwise waits for an event until `due()` and calls `wake` when that time comes.
+- A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, and a reader gets a shared snapshot, so reading never blocks a service.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
-- `Handle::stop` asks the thread to stop and waits for it, and dropping a `Handle` only asks.
-- When a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
+- `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued, runs `end` and waits; dropping a `Handle` only asks.
+- A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 
 ### Threads
 
@@ -85,6 +87,7 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 | `storage`        | `Sniffer::assemble`           | Saves labels, lists, notes, hide rules, the adapter choice and history       |
 | `lookups`        | `Sniffer::assemble`           | Asks RDAP and reverse DNS about each public peer, and keeps the answers      |
 | `lookups-fetch`  | `lookups`                     | Makes the RDAP requests, one at a time                                       |
+| `dns-timeout`    | `lookups`, once per query     | Cancels a DNS query Windows hasn't answered in 10 seconds                    |
 | `lists`          | `Sniffer::assemble`           | Loads the lists, refreshes the ones that are due, and answers IP types       |
 | `lists-download` | `lists`, once per refresh     | Downloads and checks one list                                                |
 | `lists-trial`    | `lists`, once per trial       | Fetches one list once from another address, and keeps nothing                |
@@ -92,7 +95,9 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 | `recorder`       | `recorder::start`             | Writes each item of the feed to a recording                                  |
 
 Windows also calls Sniffer back on its own threads: when an adapter's address changes, when the internet connection comes or goes, and when a DNS answer arrives.
-Each callback only sends an event to its service.
+Each callback only sends an event to its service, and a panic inside one can't end the process.
+A DNS query Windows doesn't answer within 10 seconds is cancelled, the point where Windows' own client stops querying.
+A watch dropped inside its own callback cancels on a new thread, and when that thread can't start, Windows keeps the callback until the process ends.
 
 ## From a packet to a row
 

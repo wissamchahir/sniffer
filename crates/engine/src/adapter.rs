@@ -87,28 +87,102 @@ fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
     }
 }
 
-impl From<pcap::Device> for Adapter {
-    fn from(device: pcap::Device) -> Self {
-        let addresses = device
-            .addresses
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReportedAddress {
+    address: Ipv4Addr,
+    netmask: Option<IpAddr>,
+}
+
+fn network(reported: ReportedAddress) -> Option<AddressBlock> {
+    let netmask = ipv4(reported.netmask?)?;
+    if netmask.is_unspecified() {
+        return None;
+    }
+    AddressBlock::from_netmask(reported.address, netmask)
+}
+
+enum NetmaskProblem {
+    Missing,
+    Unreadable(IpAddr),
+}
+
+impl fmt::Display for NetmaskProblem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Missing => formatter.write_str("has no netmask"),
+            Self::Unreadable(netmask) => write!(formatter, "has the netmask {netmask}"),
+        }
+    }
+}
+
+fn console_netmask_problem(
+    description: &str,
+    addresses: &[ReportedAddress],
+) -> Option<(Ipv4Addr, NetmaskProblem)> {
+    let is_hotspot = description.starts_with(HOTSPOT_DESCRIPTION);
+    let (host, netmask) = addresses.iter().find_map(|reported| {
+        let is_console = (is_hotspot && !reported.address.is_link_local())
+            || reported.address == SHARING_ADDRESS;
+        is_console.then_some((reported.address, reported.netmask))
+    })?;
+    let problem = match netmask {
+        None => Some(NetmaskProblem::Missing),
+        Some(netmask) => {
+            let is_unreadable = ipv4(netmask).is_none_or(|netmask| {
+                netmask.is_unspecified()
+                    || netmask == Ipv4Addr::BROADCAST
+                    || AddressBlock::from_netmask(host, netmask).is_none()
+            });
+            is_unreadable.then_some(NetmaskProblem::Unreadable(netmask))
+        }
+    }?;
+    Some((host, problem))
+}
+
+impl Adapter {
+    fn from_reported(
+        name: String,
+        description: String,
+        reported: &[ReportedAddress],
+    ) -> Result<Self, String> {
+        if let Some((host, problem)) = console_netmask_problem(&description, reported) {
+            return Err(format!(
+                "the console adapter {name} has the address {host}, which {problem}, \
+                 so Sniffer can't tell the console's traffic from this PC's."
+            ));
+        }
+        let addresses = reported
             .iter()
-            .filter_map(|address| {
-                let host = ipv4(address.addr)?;
-                let netmask = address
-                    .netmask
-                    .and_then(ipv4)
-                    .unwrap_or(Ipv4Addr::BROADCAST);
+            .filter_map(|reported| {
                 Some(InterfaceAddress {
-                    address: host,
-                    network: AddressBlock::from_netmask(host, netmask)?,
+                    address: reported.address,
+                    network: network(*reported)?,
                 })
             })
             .collect();
-        Self {
+        Ok(Self {
+            name,
+            description,
             addresses,
-            description: device.desc.unwrap_or_default(),
-            name: device.name,
-        }
+        })
+    }
+}
+
+impl TryFrom<pcap::Device> for Adapter {
+    type Error = String;
+
+    fn try_from(device: pcap::Device) -> Result<Self, Self::Error> {
+        let reported: Vec<ReportedAddress> = device
+            .addresses
+            .iter()
+            .filter_map(|address| {
+                Some(ReportedAddress {
+                    address: ipv4(address.addr)?,
+                    netmask: address.netmask,
+                })
+            })
+            .collect();
+        Self::from_reported(device.name, device.desc.unwrap_or_default(), &reported)
     }
 }
 
@@ -215,18 +289,21 @@ fn this_pc(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdap
     })
 }
 
-pub fn list() -> Result<Vec<Adapter>, String> {
+#[cfg(windows)]
+pub fn list(_loaded: &crate::npcap::Loaded) -> Result<Vec<Adapter>, String> {
     let devices = pcap::Device::list().map_err(|error| error.to_string())?;
-    Ok(devices.into_iter().map(Adapter::from).collect())
+    devices.into_iter().map(Adapter::try_from).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    #[cfg(windows)]
+    use super::list;
     use super::{
-        Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing, choose,
-        chosen, find, list,
+        Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, ReportedAddress,
+        Sharing, choose, chosen, find,
     };
     use crate::block::AddressBlock;
 
@@ -296,6 +373,140 @@ mod tests {
 
     fn wifi_address() -> IpAddr {
         IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17))
+    }
+
+    fn reported(address: [u8; 4], netmask: Option<[u8; 4]>) -> ReportedAddress {
+        ReportedAddress {
+            address: Ipv4Addr::from(address),
+            netmask: netmask.map(|netmask| IpAddr::V4(Ipv4Addr::from(netmask))),
+        }
+    }
+
+    fn listed(description: &str, addresses: &[ReportedAddress]) -> Result<Adapter, String> {
+        Adapter::from_reported(
+            "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            description.to_owned(),
+            addresses,
+        )
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reads_what_pcap_reports_as_an_adapter() {
+        let adapters: Vec<Adapter> = pcap::Device::list()
+            .expect("the system lists its adapters")
+            .into_iter()
+            .map(Adapter::try_from)
+            .collect::<Result<_, _>>()
+            .expect("every adapter pcap reports");
+        let loopback = adapters
+            .iter()
+            .flat_map(|adapter| adapter.addresses.iter())
+            .find(|interface| interface.address == Ipv4Addr::LOCALHOST)
+            .expect("a loopback address");
+        assert_eq!(
+            loopback.network,
+            AddressBlock::try_from("127.0.0.0/8").expect("a block")
+        );
+    }
+
+    #[test]
+    fn reads_no_network_from_a_missing_or_unreadable_netmask() {
+        for netmask in [None, Some([0, 0, 0, 0]), Some([255, 0, 255, 0])] {
+            let adapter = listed(
+                "Intel(R) Wi-Fi 6 AX201 160MHz",
+                &[reported([192, 168, 18, 17], netmask)],
+            )
+            .expect("an adapter that is not the console's");
+            assert_eq!(adapter.addresses, [], "{netmask:?}");
+        }
+        let adapter = listed(
+            "Intel(R) Wi-Fi 6 AX201 160MHz",
+            &[ReportedAddress {
+                address: Ipv4Addr::new(192, 168, 18, 17),
+                netmask: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            }],
+        )
+        .expect("an IPv4 address with an IPv6 netmask");
+        assert_eq!(adapter.addresses, []);
+        let adapter = listed(
+            "Microsoft Wi-Fi Direct Virtual Adapter",
+            &[reported([169, 254, 217, 144], None)],
+        )
+        .expect("an idle hotspot is not a console adapter");
+        assert_eq!(adapter.addresses, []);
+        let adapter = listed(
+            "Intel(R) Ethernet Connection (10) I219-LM",
+            &[reported([192, 168, 137, 1], Some([255, 255, 255, 0]))],
+        )
+        .expect("a readable console adapter");
+        assert_eq!(
+            adapter.addresses,
+            vec![InterfaceAddress {
+                address: Ipv4Addr::new(192, 168, 137, 1),
+                network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            }]
+        );
+        let adapter = listed(
+            "Intel(R) Wi-Fi 6 AX201 160MHz",
+            &[reported([192, 168, 18, 17], Some([255, 255, 255, 0]))],
+        )
+        .expect("a readable adapter");
+        assert_eq!(
+            adapter.addresses,
+            vec![InterfaceAddress {
+                address: Ipv4Addr::new(192, 168, 18, 17),
+                network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            }]
+        );
+    }
+
+    #[test]
+    fn keeps_a_point_to_point_netmask_on_an_adapter_that_is_not_the_consoles() {
+        let adapter = listed(
+            "WireGuard Tunnel",
+            &[reported([10, 9, 9, 1], Some([255, 255, 255, 255]))],
+        )
+        .expect("an adapter that is not the console's");
+        assert_eq!(
+            adapter.addresses,
+            vec![InterfaceAddress {
+                address: Ipv4Addr::new(10, 9, 9, 1),
+                network: AddressBlock::try_from("10.9.9.1/32").expect("a block"),
+            }]
+        );
+    }
+
+    #[test]
+    fn refuses_a_console_adapter_whose_netmask_it_cannot_read() {
+        let hotspot = listed(
+            "Microsoft Wi-Fi Direct Virtual Adapter #2",
+            &[reported([192, 168, 137, 1], None)],
+        );
+        assert!(hotspot.expect_err("no netmask").contains("no netmask"));
+        for netmask in [[0, 0, 0, 0], [255, 0, 255, 0], [255, 255, 255, 255]] {
+            let sharing = listed(
+                "Intel(R) Ethernet Connection (10) I219-LM",
+                &[reported([192, 168, 137, 1], Some(netmask))],
+            );
+            let error = sharing.expect_err("an unreadable netmask");
+            assert!(
+                error.contains(&Ipv4Addr::from(netmask).to_string()),
+                "{error}"
+            );
+        }
+        let sharing = listed(
+            "Intel(R) Ethernet Connection (10) I219-LM",
+            &[ReportedAddress {
+                address: Ipv4Addr::new(192, 168, 137, 1),
+                netmask: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
+            }],
+        );
+        assert!(
+            sharing
+                .expect_err("an IPv6 netmask")
+                .contains("has the netmask ::1")
+        );
     }
 
     #[test]
@@ -486,9 +697,11 @@ mod tests {
         assert_eq!(Origin::ThisPc.to_string(), "This PC");
     }
 
+    #[cfg(windows)]
     #[test]
     fn lists_the_loopback_adapter_of_this_system_with_its_network() {
-        let adapters = list().expect("the system lists its adapters");
+        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let adapters = list(&loaded).expect("the system lists its adapters");
         let loopback = adapters
             .iter()
             .flat_map(|adapter| adapter.addresses.iter())

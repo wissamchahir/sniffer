@@ -43,7 +43,7 @@ One evening's recording at the console can measure every number the peer rules n
 | 11   | Repeat steps 5 to 10 in other sessions, as often as you can       | as above    | More samples of each number                      |
 
 Without an `idle` stretch, Quiet after and Left after come out the same, and the session model refuses them.
-Ctrl+C ends the recording, which then loses up to its last second, and the report says it stopped without its end line.
+Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
 Name each recording without an address in its name, and `sniffer analyse FILE --numbers NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
 
 ## The format
@@ -64,7 +64,7 @@ sniffer-recording 1
 ```
 
 Packet times come from Npcap's clock, and notes and runs from the PC's clock, which can drift apart by however much Windows adjusts its clock during a recording.
-A recording cut short, by Ctrl+C or a crash, is read up to its last whole line.
+A recording cut short by a crash is read up to its last whole line.
 
 ## The report
 

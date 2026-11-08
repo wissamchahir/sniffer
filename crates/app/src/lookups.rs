@@ -28,7 +28,7 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         .filter(|address| special::is_public(*address))
         .ok_or_else(|| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
     with_engine(host, |sniffer| {
-        settle(sniffer, [address])?;
+        settle(sniffer, host, [address])?;
         let answers = sniffer
             .lookups
             .read(|lookups| lookups.answers(address))
@@ -44,6 +44,7 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
 
 pub(crate) fn settle(
     sniffer: &Sniffer,
+    host: &Host<'_>,
     addresses: impl IntoIterator<Item = Ipv4Addr>,
 ) -> Result<(), Failure> {
     let addresses: Vec<Ipv4Addr> = addresses
@@ -53,12 +54,18 @@ pub(crate) fn settle(
     for address in &addresses {
         sniffer.lookups.send(LookupCommand::LookUp(*address));
     }
-    waiting::until(&sniffer.changes, &sniffer.lookups, None, |lookups| {
-        addresses
-            .iter()
-            .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
-            .then_some(())
-    })
+    waiting::until(
+        &sniffer.changes,
+        &sniffer.lookups,
+        None,
+        host.is_interrupted,
+        |lookups| {
+            addresses
+                .iter()
+                .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
+                .then_some(())
+        },
+    )
     .ready(STOPPED)
 }
 

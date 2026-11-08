@@ -2,7 +2,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use flate2::write::GzDecoder;
 
@@ -22,6 +22,7 @@ use crate::special::SpecialBlocks;
 const CITIES: &str = "DBIP-City-Lite";
 const DATABASE: &str = ".mmdb";
 const NOT_FOUND: u16 = 404;
+const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) enum Index {
     Blocks(Blocks),
@@ -137,7 +138,15 @@ impl fmt::Display for Failure {
                 "{key} takes no other address, since it is built in or checked against its own files"
             ),
             Self::Unpacked(reason) => write!(formatter, "the download doesn't unpack: {reason}"),
-            Self::Stopped => formatter.write_str("a capture started, so the download waits"),
+            Self::Fetch(FetchError::TimedOut) => {
+                formatter.write_str("the server didn't answer in time")
+            }
+            Self::Fetch(FetchError::Lost) => {
+                formatter.write_str("the download thread stopped before it answered")
+            }
+            Self::Fetch(FetchError::Stopped) | Self::Stopped => {
+                formatter.write_str("a capture started, so the download waits")
+            }
         }
     }
 }
@@ -182,7 +191,7 @@ pub(crate) fn load(entry: &Entry<'_>, shelf: &Shelf, stamp: Option<&str>) -> Opt
         .filter(|index| index.records() > 0)
 }
 
-fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
+pub(crate) fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
     match (&entry.source, stamp) {
         (Source::Checksummed { .. } | Source::Monthly { .. }, Some(stamp)) => {
             FileName::new(&format!("{}-{stamp}{DATABASE}", entry.key))
@@ -213,6 +222,8 @@ pub(crate) fn trial(
             conditional: Conditional::Unconditional,
             ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
+            budget: BUDGET,
+            stop: None,
         },
         &mut download,
     )
@@ -327,7 +338,6 @@ fn checksummed(
         return Err(Failure::Checksum);
     }
     let index = keep(order, shelf, &name, written)?;
-    replace_held(order, shelf, &stamp);
     Ok(Refreshed::Changed {
         index,
         validators,
@@ -382,7 +392,6 @@ fn monthly(
             &name,
             staged.written().map_err(|error| unsaved(&error))?,
         )?;
-        replace_held(order, shelf, &stamp);
         return Ok(Refreshed::Changed {
             index,
             validators: Validators::default(),
@@ -402,16 +411,6 @@ fn named(text: &str) -> Result<FileName, Failure> {
 
 fn unsaved(error: &io::Error) -> Failure {
     Failure::Unsaved(error.to_string())
-}
-
-fn replace_held(order: &Order<'_>, shelf: &Shelf, stamp: &str) {
-    if let Some(old) = order
-        .held_stamp
-        .filter(|held| *held != stamp)
-        .and_then(|held| stored_name(order.entry, Some(held)))
-    {
-        let _ = shelf.remove(&old);
-    }
 }
 
 fn whole(
@@ -462,11 +461,10 @@ fn fetch(
             conditional: expected.conditional,
             ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
+            budget: BUDGET,
+            stop: Some(order.stop),
         },
-        &mut Stoppable {
-            inner: sink,
-            stop: order.stop,
-        },
+        sink,
     );
     match fetched {
         _ if order.stop.load(Ordering::Acquire) => Err(Failure::Stopped),
@@ -534,24 +532,6 @@ impl<W: Write> Write for Capped<W> {
         let written = self.inner.write(bytes)?;
         self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
         Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-struct Stoppable<'stop, W: Write + ?Sized> {
-    inner: &'stop mut W,
-    stop: &'stop AtomicBool,
-}
-
-impl<W: Write + ?Sized> Write for Stoppable<'_, W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.stop.load(Ordering::Acquire) {
-            return Err(io::Error::other("a capture started"));
-        }
-        self.inner.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -1123,6 +1103,33 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
+        let scratch = Scratch::new("swap");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let origin = entry("origin-asn");
+        let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+        let mut staged = shelf.stage(&old).expect("the shelf stages");
+        io::Write::write_all(&mut staged, FIXTURE_NETWORKS).expect("the old file writes");
+        staged
+            .written()
+            .expect("the old file syncs")
+            .commit()
+            .expect("the old file commits");
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        let mut held = order(origin, 24, &stop, &validators);
+        held.held_stamp = Some("20200101");
+        assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
+        let names = shelf.names().expect("the shelf lists");
+        assert!(names.contains(&old), "{names:?}");
+        assert_eq!(names.len(), 2, "{names:?}");
+    }
+
+    #[test]
     fn keeps_last_months_city_file_until_this_months_is_published() {
         let scratch = Scratch::new("monthly");
         let shelf = scratch.shelf();
@@ -1258,6 +1265,10 @@ mod tests {
                 "the download doesn't unpack: corrupt",
             ),
             (Failure::Stopped, "a capture started, so the download waits"),
+            (
+                Failure::Fetch(FetchError::TimedOut),
+                "the server didn't answer in time",
+            ),
         ];
         for (failure, words) in failures {
             assert_eq!(failure.to_string(), words);

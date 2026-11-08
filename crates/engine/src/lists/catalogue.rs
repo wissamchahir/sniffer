@@ -105,6 +105,20 @@ impl Entry<'_> {
     }
 }
 
+pub(crate) fn deepest_path() -> usize {
+    CATALOGUE
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            Kind::Addresses {
+                format: AddressFormat::Json { paths, .. },
+                ..
+            } => paths.iter().map(|path| path.len()).max(),
+            _ => None,
+        })
+        .max()
+        .unwrap_or_default()
+}
+
 const DAILY: Every = Every::Days(1);
 const WEEKLY: Every = Every::Days(7);
 const MONTHLY: Every = Every::Days(30);

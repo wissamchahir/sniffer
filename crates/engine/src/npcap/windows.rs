@@ -18,18 +18,29 @@ use crate::folders::known_folder;
 const NPCAP_SERVICE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap");
 const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
 
-pub fn detect() -> Result<Npcap, NpcapProblem> {
+#[derive(Clone, Copy, Debug)]
+pub struct Loaded {
+    npcap: Npcap,
+}
+
+impl Loaded {
+    #[must_use]
+    pub fn npcap(&self) -> Npcap {
+        self.npcap
+    }
+}
+
+pub fn detect() -> Result<Loaded, NpcapProblem> {
     let library = Library::load();
-    let npcap = NpcapInstall {
+    let install = NpcapInstall {
         is_service_registered: has_registry_key(NPCAP_SERVICE),
         is_admin_only: registry_number(NPCAP_PARAMETERS, w!("AdminOnly")) == Some(1),
         library_version: library.as_ref().and_then(Library::version),
-    }
-    .check();
-    if let (Some(library), Ok(_)) = (library, npcap) {
-        library.keep_loaded();
-    }
-    npcap
+    };
+    let npcap = install.check()?;
+    let library = library.ok_or(NpcapProblem::Broken)?;
+    library.keep_loaded();
+    Ok(Loaded { npcap })
 }
 
 fn has_registry_key(key: PCWSTR) -> bool {
@@ -175,7 +186,7 @@ mod tests {
         } else {
             CaptureAccess::StandardUser
         };
-        assert_eq!(detect().map(|npcap| npcap.access), Ok(expected));
+        assert_eq!(detect().map(|loaded| loaded.npcap().access), Ok(expected));
     }
 
     #[test]
@@ -194,7 +205,9 @@ mod tests {
             "DisplayVersion",
         ])
         .and_then(|text| text.split_whitespace().last().map(str::to_owned));
-        let detected = detect().ok().map(|npcap| npcap.version.to_string());
+        let detected = detect()
+            .ok()
+            .map(|loaded| loaded.npcap().version.to_string());
         assert_eq!(detected, registered);
     }
 

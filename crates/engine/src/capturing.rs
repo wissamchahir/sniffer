@@ -117,6 +117,7 @@ pub enum Command {
     Stop,
     CheckNpcap,
     Subscribe(Sink<Feed>),
+    RouteHistory(Sink<Feed>),
 }
 
 pub enum Event {
@@ -442,7 +443,7 @@ impl Capturing {
 pub trait CaptureSystem: Send + 'static {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem>;
 
-    fn list_adapters(&self, npcap: &Npcap) -> Result<Vec<Adapter>, String>;
+    fn list_adapters(&self) -> Result<Vec<Adapter>, String>;
 
     fn internet_address(&self) -> Option<IpAddr>;
 
@@ -458,6 +459,7 @@ pub struct CaptureService {
     watch: Option<Box<dyn Send>>,
     open_run: Option<(RunNumber, Cancel)>,
     subscribers: Vec<Sink<Feed>>,
+    history: Option<Sink<Feed>>,
 }
 
 impl CaptureService {
@@ -474,6 +476,7 @@ impl CaptureService {
             watch: None,
             open_run: None,
             subscribers: Vec::new(),
+            history: None,
         }
     }
 
@@ -493,10 +496,10 @@ impl CaptureService {
     }
 
     fn listing(&self) -> Option<Result<Listing, String>> {
-        let Some(Ok(npcap)) = self.capturing.read(Capturing::npcap) else {
+        if !matches!(self.capturing.read(Capturing::npcap), Some(Ok(_))) {
             return None;
-        };
-        Some(self.system.list_adapters(&npcap).map(|adapters| Listing {
+        }
+        Some(self.system.list_adapters().map(|adapters| Listing {
             adapters,
             internet_address: self.system.internet_address(),
         }))
@@ -559,6 +562,13 @@ impl CaptureService {
     }
 
     fn feed(&mut self, item: &Feed) {
+        if self
+            .history
+            .as_ref()
+            .is_some_and(|history| !history.deliver(item.clone()))
+        {
+            self.history = None;
+        }
         self.subscribers
             .retain(|subscriber| subscriber.deliver(item.clone()));
     }
@@ -569,6 +579,15 @@ impl CaptureService {
             .read(|capturing| capturing.live_run().cloned());
         if live.is_none_or(|run| subscriber.deliver(Feed::Resumed(run))) {
             self.subscribers.push(subscriber);
+        }
+    }
+
+    fn route_history(&mut self, history: Sink<Feed>) {
+        let live = self
+            .capturing
+            .read(|capturing| capturing.live_run().cloned());
+        if live.is_none_or(|run| history.deliver(Feed::Resumed(run))) {
+            self.history = Some(history);
         }
     }
 }
@@ -591,6 +610,7 @@ impl Service for CaptureService {
             Command::Stop => self.apply(Capturing::stop),
             Command::CheckNpcap => self.check_npcap(),
             Command::Subscribe(subscriber) => self.subscribe(subscriber),
+            Command::RouteHistory(history) => self.route_history(history),
         }
     }
 
@@ -623,6 +643,10 @@ impl Service for CaptureService {
                 }
             }
         }
+    }
+
+    fn end(&mut self, _now: Moment) {
+        self.apply(Capturing::stop);
     }
 }
 
@@ -1368,7 +1392,7 @@ mod tests {
                 .unwrap_or(Err(NpcapProblem::Missing))
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             let mut machine = self.machine();
             machine.listings += 1;
             if let Some(state) = machine
@@ -1802,6 +1826,80 @@ mod tests {
                 .map(|(adapter, _)| adapter.name.clone())),
             Some(WIFI.to_owned())
         );
+    }
+
+    #[test]
+    fn a_later_history_sink_takes_the_feed_from_the_one_before() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        let (first_feed, first) = std::sync::mpsc::channel();
+        assert!(
+            bench
+                .handle
+                .send(Command::RouteHistory(Sink::new(move |item| {
+                    first_feed.send(item).is_ok()
+                })))
+        );
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        assert!(bench.capture(0, datagram(Direction::Sent)));
+        assert!(bench.settle(|capturing| capturing.peers().count() == 1));
+        assert!(matches!(first.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+        assert!(matches!(
+            first.recv_timeout(PATIENCE),
+            Ok(Feed::Datagram(Datagram { .. }))
+        ));
+        let (second_feed, second) = std::sync::mpsc::channel();
+        assert!(
+            bench
+                .handle
+                .send(Command::RouteHistory(Sink::new(move |item| {
+                    second_feed.send(item).is_ok()
+                })))
+        );
+        assert!(matches!(
+            second.recv_timeout(PATIENCE),
+            Ok(Feed::Resumed(Run {
+                number: RunNumber(1),
+                ..
+            }))
+        ));
+        assert!(bench.capture(0, datagram(Direction::Received)));
+        assert!(matches!(
+            second.recv_timeout(PATIENCE),
+            Ok(Feed::Datagram(Datagram { .. }))
+        ));
+        assert!(first.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_dead_history_sink_stops_hearing_the_feed() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = Arc::clone(&visits);
+        assert!(bench.handle.send(Command::RouteHistory(Sink::new(move |_| {
+            counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            false
+        }))));
+        assert!(bench.handle.send(Command::Start));
+        assert!(bench.opened(1));
+        assert!(until(&bench.changes, PATIENCE, || visits
+            .load(std::sync::atomic::Ordering::Acquire)
+            > 0));
+        let (live_feed, live) = std::sync::mpsc::channel();
+        assert!(
+            bench
+                .handle
+                .send(Command::RouteHistory(Sink::new(move |item| {
+                    live_feed.send(item).is_ok()
+                })))
+        );
+        assert!(matches!(
+            live.recv_timeout(PATIENCE),
+            Ok(Feed::Resumed(Run {
+                number: RunNumber(1),
+                ..
+            }))
+        ));
     }
 
     #[test]

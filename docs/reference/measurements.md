@@ -5,14 +5,15 @@ A number comes from a real capture, a measurement or a published source, and the
 
 ## Capture
 
-| Number                                       | Value                                                  | From                                                                                                                                                                                                                     |
-| -------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| The oldest Npcap Sniffer runs on             | 1.86                                                   | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                                   |
-| Peers a capture keeps                        | 20,000                                                 | Chosen, from Session-Sniffer's limit of 20,000 disconnected players in its wiki                                                                                                                                          |
-| Memory of 20,000 peers                       | 1,998,864 bytes, and 3,946,656 bytes with one snapshot | Measured on the PC on 2026-11-08 at commit `b881449` with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, whose counting allocator fails above 2,098,807 bytes |
-| Ports left out                               | 53 and 123                                             | DNS and NTP                                                                                                                                                                                                              |
-| A first fragment                             | Fragment offset 0                                      | RFC 791                                                                                                                                                                                                                  |
-| How often `watch` and the statistics refresh | 1 second                                               | Chosen                                                                                                                                                                                                                   |
+| Number                                                    | Value                                                  | From                                                                                                                                                                                                                     |
+| --------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The oldest Npcap Sniffer runs on                          | 1.86                                                   | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                                   |
+| Peers a capture keeps                                     | 20,000                                                 | Chosen, from Session-Sniffer's limit of 20,000 disconnected players in its wiki                                                                                                                                          |
+| Memory of 20,000 peers                                    | 1,998,864 bytes, and 3,946,656 bytes with one snapshot | Measured on the PC on 2026-11-08 at commit `b881449` with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, whose counting allocator fails above 2,098,807 bytes |
+| Ports left out                                            | 53 and 123                                             | DNS and NTP                                                                                                                                                                                                              |
+| A first fragment                                          | Fragment offset 0                                      | RFC 791                                                                                                                                                                                                                  |
+| How often `watch` and the statistics refresh              | 1 second                                               | Chosen                                                                                                                                                                                                                   |
+| How long a command waits for the capture service to start | 30 seconds                                             | Chosen, so a blocked Npcap call fails with a message instead of hanging                                                                                                                                                  |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
@@ -43,25 +44,28 @@ The party host networks are chosen, since the analyser's company list names them
 
 ## Lookups
 
-| Number                            | Value                                         | From                                                                                |
-| --------------------------------- | --------------------------------------------- | ----------------------------------------------------------------------------------- |
-| The RDAP bootstrap file's ceiling | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                        |
-| An RDAP bootstrap replacement     | At least half the prefixes of the file in use | Chosen, so a truncated file can't shrink the registry list                          |
-| An RDAP answer's ceiling          | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                         |
-| Time between two LACNIC requests  | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms |
-| RIPE's pause after it answers 429 | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                      |
-| How long an RDAP answer is kept   | 24 hours                                      | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08              |
-| How long a hostname is kept       | Its DNS record's lifetime                     | RFC 2181                                                                            |
-| Retries after a failed lookup     | 1 minute, doubling up to 6 hours              | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                |
-| The longest hostname, and label   | 253 and 63 characters                         | DNS's limits                                                                        |
+| Number                            | Value                                         | From                                                                                                 |
+| --------------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The RDAP bootstrap file's ceiling | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                                         |
+| An RDAP bootstrap replacement     | At least half the prefixes of the file in use | Chosen, so a truncated file can't shrink the registry list                                           |
+| An RDAP answer's ceiling          | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                                          |
+| Time between two LACNIC requests  | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                  |
+| RIPE's pause after it answers 429 | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                                       |
+| How long an RDAP answer is kept   | 24 hours                                      | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                               |
+| How long a hostname is kept       | Its DNS record's lifetime                     | RFC 2181                                                                                             |
+| Retries after a failed lookup     | 1 minute, doubling up to 6 hours              | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                 |
+| A DNS query's timeout             | 10 seconds                                    | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts |
+| The longest hostname, and label   | 253 and 63 characters                         | DNS's limits                                                                                         |
 
 ## Storage and downloads
 
-| Number                      | Value                                                                                          | From                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| How often history is saved  | Within 5 seconds of a change                                                                   | Chosen                                      |
-| The longest cache file name | 255 characters                                                                                 | Microsoft's page on the maximum path length |
-| Download timeouts           | Windows' defaults: 60 s to connect, 30 s to send and receive, and no timeout to resolve a name | Microsoft's page on `WinHttpSetTimeouts`    |
+| Number                          | Value                                       | From                                                                                                                           |
+| ------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| How often history is saved      | Within 5 seconds of a change                | Chosen                                                                                                                         |
+| The longest cache file name     | 255 characters                              | Microsoft's page on the maximum path length                                                                                    |
+| An RDAP request's budget        | 30 seconds                                  | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
+| A list request's budget         | 1 hour                                      | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.7 Mbit/s                                             |
+| A Windows HTTP stage's patience | 30 seconds, or the request's shorter budget | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
 
 ## IP types
 

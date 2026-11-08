@@ -51,7 +51,7 @@ const NOTEBOOK_LAYOUTS: &[&str] = &["
     CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 "];
 
-const HISTORY_LAYOUTS: &[&str] = &["
+const HISTORY_LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
     CREATE TABLE joins(
         sniff INTEGER NOT NULL REFERENCES sniffs(number),
@@ -72,7 +72,28 @@ const HISTORY_LAYOUTS: &[&str] = &["
         sniffs INTEGER NOT NULL,
         joins INTEGER NOT NULL
     ) STRICT;
-"];
+";
+
+const HISTORY_LAYOUT_2: &str = "
+    CREATE TABLE joins_by_number(
+        number INTEGER PRIMARY KEY,
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO joins_by_number(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
+        SELECT rowid, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
+    DROP TABLE joins;
+    ALTER TABLE joins_by_number RENAME TO joins;
+    CREATE INDEX joins_by_address ON joins(address, first);
+";
+
+const HISTORY_LAYOUTS: &[&str] = &[HISTORY_LAYOUT_1, HISTORY_LAYOUT_2];
 
 impl File {
     fn name<'name>(self) -> &'name str {
@@ -128,7 +149,7 @@ impl File {
 pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
     let mut found = 0;
     database.prepare(sql)?.rows(&[], |row| {
-        found = row.integer(0)?.unwrap_or_default();
+        found = row.required_integer(0)?;
         Ok(())
     })?;
     Ok(found)
@@ -174,7 +195,7 @@ mod tests {
         );
         assert_eq!(number(&history, "PRAGMA synchronous"), Ok(1));
         assert_eq!(number(&history, "PRAGMA auto_vacuum"), Ok(2));
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(1));
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(2));
     }
 
     #[test]
@@ -195,6 +216,55 @@ mod tests {
     }
 
     #[test]
+    fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
+        let scratch = Scratch::new("files-history-number");
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        history
+            .execute(super::HISTORY_LAYOUT_1)
+            .expect("the first layout");
+        history
+            .execute("PRAGMA user_version = 1;")
+            .expect("an older version");
+        history
+            .execute(
+                "INSERT INTO sniffs(number, started) VALUES (1, 1000); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, 3405803783, 2000, 3000, 4, 400, 5, 500);",
+            )
+            .expect("an old join");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(2));
+        let mut rows = Vec::new();
+        history
+            .prepare("SELECT number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins")
+            .expect("a query")
+            .rows(&[], |row| {
+                rows.push((
+                    row.required_integer(0)?,
+                    row.required_integer(1)?,
+                    row.required_integer(2)?,
+                    row.required_integer(3)?,
+                    row.required_integer(4)?,
+                    row.required_integer(5)?,
+                    row.required_integer(6)?,
+                    row.required_integer(7)?,
+                    row.required_integer(8)?,
+                ));
+                Ok(())
+            })
+            .expect("the old join");
+        assert_eq!(rows, [(1, 1, 3_405_803_783, 2000, 3000, 4, 400, 5, 500)]);
+        history
+            .execute(
+                "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, 3405803783, 2000, 4000, 1, 10, 1, 10);",
+            )
+            .expect("a second join at the same first");
+        assert_eq!(number(&history, "SELECT count(*) FROM joins"), Ok(2));
+    }
+
+    #[test]
     fn refuses_a_layout_newer_than_it_knows() {
         let scratch = Scratch::new("files-newer");
         let future = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
@@ -205,7 +275,7 @@ mod tests {
         let before = std::fs::read(scratch.path().join("History.sqlite")).expect("its bytes");
         assert_eq!(
             File::History.open(scratch.path()).err(),
-            Some(Unopened::Newer { found: 9, known: 1 })
+            Some(Unopened::Newer { found: 9, known: 2 })
         );
         assert_eq!(
             std::fs::read(scratch.path().join("History.sqlite")).ok(),
