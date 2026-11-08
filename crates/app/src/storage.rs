@@ -301,9 +301,10 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::folders::Folders;
+    use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::storage::{Problem, Reply};
+    use sniffer_engine::storage::{Problem, Reply, StoredRules};
 
     use super::utc;
     use crate::capture::tests::{Opening, Pc, wi_fi};
@@ -687,6 +688,54 @@ mod tests {
         let view = view.into_inner().expect("the engine opened");
         assert!(!view.is_live());
         assert_eq!(outcome, Err(Failure::Unable("the work failed.".to_owned())));
+    }
+
+    #[test]
+    fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
+        let scratch = Scratch::new("restore-rule");
+        let hidden = "198.51.100.9";
+        let hiding = ["types", "--for", "1", "--hide-address", hidden];
+        let added = scratch.run(&hiding);
+        assert_eq!(added.code, 0, "{}", added.errors);
+        let folder = scratch.0.clone();
+        let sniffer = sniffer_engine::sniffer::Sniffer::assemble(Parts {
+            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+            folders: Ok(Folders::under(
+                &folder.join("Roaming"),
+                &folder.join("Local"),
+            )),
+        })
+        .expect("the engine opens");
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&sniffer.storage).expect("a notebook"),
+        ))
+        .expect("a book");
+        book.switch(RuleId(1), false).expect("the rule exists");
+        assert!(sniffer.stop().is_ok());
+        let event = CaptureEvent::Datagram(Datagram {
+            ports: sniffer_engine::datagram::Ports {
+                local: 3074,
+                remote: 3074,
+            },
+            remote: hidden.parse().expect("an address"),
+            local: "192.168.1.17".parse().expect("an address"),
+            hardware: None,
+            direction: Direction::Sent,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+        });
+        let restored = scratch.run_on(&hiding, vec![event]);
+        assert_eq!(restored.code, 0, "{}", restored.errors);
+        assert!(
+            restored.output.contains("1 hidden\n")
+                && restored
+                    .output
+                    .contains(&format!("hidden by rule 1: address {hidden}\n")),
+            "{}",
+            restored.output
+        );
     }
 
     #[test]

@@ -8,19 +8,17 @@ use std::net::Ipv4Addr;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime};
 
-use crate::block::AddressBlock;
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
 use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
-use crate::lists::ip_types::IpType;
-use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink};
+use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink, View};
 use files::{File, Unopened};
 use history::Recorder;
 
 pub use history::{Join, PeerHistory};
-pub use notebook::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKind, Stamped};
+pub use notebook::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKey, RuleKind, Stamped};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
@@ -126,47 +124,22 @@ pub enum Event {
     },
 }
 
-const TYPE_NAMES: [(IpType, &str); 8] = [
-    (IpType::Local, "Local"),
-    (IpType::GameServer, "Game server"),
-    (IpType::Vpn, "VPN"),
-    (IpType::Satellite, "Satellite"),
-    (IpType::Hosting, "Hosting"),
-    (IpType::Mobile, "Mobile"),
-    (IpType::Isp, "ISP"),
-    (IpType::Unknown, "Unknown"),
-];
-
 pub struct StoredRules {
     commands: Commands<StorageService>,
+    view: View<Stored>,
     rules: Vec<Rule>,
-    next: u64,
 }
 
 impl StoredRules {
     pub fn open(storage: &Handle<StorageService>) -> Result<Self, Problem> {
-        let (rules, unavailable) = storage.read(|stored| {
-            let rules: Vec<Rule> = stored
-                .notebook
-                .rules()
-                .iter()
-                .filter_map(|rule| Some((target(rule)?, rule)))
-                .zip(1..)
-                .map(|((target, rule), id)| Rule {
-                    id: RuleId(id),
-                    target,
-                    note: rule.note.clone(),
-                    is_on: rule.is_on,
-                })
-                .collect();
-            (rules, stored.unavailable.clone())
-        });
+        let (rules, unavailable) =
+            storage.read(|stored| (stored.notebook.rules().to_vec(), stored.unavailable.clone()));
         if let Some(problem) = unavailable {
             return Err(problem);
         }
         Ok(Self {
             commands: storage.commands(),
-            next: rules.iter().map(|rule| rule.id.0).max().unwrap_or(0),
+            view: storage.view(),
             rules,
         })
     }
@@ -178,6 +151,10 @@ impl StoredRules {
             .recv()
             .unwrap_or(Err(Problem::Stopped))
             .map_err(|problem| problem.to_string())
+    }
+
+    fn refresh(&mut self) {
+        self.rules = self.view.read(|stored| stored.notebook.rules().to_vec());
     }
 
     fn found(&self, id: RuleId) -> Result<&Rule, String> {
@@ -194,77 +171,36 @@ impl RuleStore for StoredRules {
     }
 
     fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
-        self.save(Edit::AddRule(hide_rule(&target, note.clone(), true)))?;
-        self.next += 1;
-        let rule = Rule {
-            id: RuleId(self.next),
-            target,
-            note,
+        let key = RuleKey::of(&target);
+        self.save(Edit::AddRule(HideRule {
+            key: key.clone(),
+            note: note.clone(),
             is_on: true,
-        };
-        self.rules.push(rule.clone());
-        Ok(rule)
+        }))?;
+        self.refresh();
+        self.rules
+            .iter()
+            .find(|rule| rule.target == target)
+            .cloned()
+            .ok_or_else(|| format!("the saved rule for {key} isn't published"))
     }
 
     fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
         let rule = self.found(id)?;
-        self.save(Edit::ChangeRule(hide_rule(
-            &rule.target,
-            rule.note.clone(),
+        self.save(Edit::ChangeRule(HideRule {
+            key: RuleKey::of(&rule.target),
+            note: rule.note.clone(),
             is_on,
-        )))?;
-        self.rules
-            .iter_mut()
-            .filter(|rule| rule.id == id)
-            .for_each(|rule| rule.is_on = is_on);
+        }))?;
+        self.refresh();
         Ok(())
     }
 
     fn remove(&mut self, id: RuleId) -> Result<(), String> {
-        let HideRule { kind, pattern, .. } = hide_rule(&self.found(id)?.target, None, false);
-        self.save(Edit::DeleteRule { kind, pattern })?;
-        self.rules.retain(|rule| rule.id != id);
+        let key = RuleKey::of(&self.found(id)?.target);
+        self.save(Edit::DeleteRule { key })?;
+        self.refresh();
         Ok(())
-    }
-}
-
-fn hide_rule(target: &Target, note: Option<String>, is_on: bool) -> HideRule {
-    let (kind, pattern) = match target {
-        Target::Address(address) => (RuleKind::Address, address.to_string()),
-        Target::Block(block) => (RuleKind::Block, block.to_string()),
-        Target::Network(network) => (RuleKind::Network, format!("AS{network}")),
-        Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
-        Target::Type(ip_type) => (
-            RuleKind::Type,
-            TYPE_NAMES
-                .iter()
-                .find(|(typed, _)| typed == ip_type)
-                .map_or("Unknown", |(_, name)| name)
-                .to_owned(),
-        ),
-    };
-    HideRule {
-        kind,
-        pattern,
-        note,
-        is_on,
-    }
-}
-
-fn target(rule: &HideRule) -> Option<Target> {
-    let pattern = rule.pattern.as_str();
-    match rule.kind {
-        RuleKind::Address => pattern.parse().ok().map(Target::Address),
-        RuleKind::Block => AddressBlock::try_from(pattern).ok().map(Target::Block),
-        RuleKind::Network => pattern
-            .strip_prefix("AS")
-            .and_then(|number| number.parse().ok())
-            .map(Target::Network),
-        RuleKind::Organization => Some(Target::Organization(pattern.to_owned())),
-        RuleKind::Type => TYPE_NAMES
-            .iter()
-            .find(|(_, name)| *name == pattern)
-            .map(|(ip_type, _)| Target::Type(*ip_type)),
     }
 }
 
@@ -357,9 +293,16 @@ impl StorageService {
         let notebook = storage.notebook();
         let history = storage.history.as_ref().err().cloned();
         stored.update(|stored| {
-            stored.unavailable = notebook.as_ref().err().cloned();
-            stored.notebook = notebook.unwrap_or_default();
             stored.history = history;
+            match notebook {
+                Ok(notebook) => {
+                    stored.notebook = notebook;
+                }
+                Err(problem) => {
+                    stored.unavailable = Some(problem);
+                    stored.notebook = Notebook::default();
+                }
+            }
         });
         Self { stored, storage }
     }
@@ -450,7 +393,7 @@ mod tests {
 
     use super::{Command, Edit, File, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
     use crate::block::AddressBlock;
-    use crate::capturing::{CaptureState, Command as CaptureCommand};
+    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
@@ -526,13 +469,13 @@ mod tests {
         let kept = |book: &RuleBook| {
             book.rules()
                 .iter()
-                .map(|rule| (rule.target.clone(), rule.note.clone(), rule.is_on))
+                .map(|rule| (rule.id, rule.target.clone(), rule.note.clone(), rule.is_on))
                 .collect::<Vec<_>>()
         };
         let before = kept(&book);
         assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        let book = RuleBook::open(Box::new(
+        let mut book = RuleBook::open(Box::new(
             StoredRules::open(&second.storage).expect("a notebook"),
         ))
         .expect("a book");
@@ -541,12 +484,21 @@ mod tests {
         assert_eq!(
             before,
             [
-                (targets[1].clone(), note.clone(), false),
-                (targets[2].clone(), note.clone(), true),
-                (targets[3].clone(), note.clone(), true),
-                (targets[4].clone(), note, true),
+                (ids[1], targets[1].clone(), note.clone(), false),
+                (ids[2], targets[2].clone(), note.clone(), true),
+                (ids[3], targets[3].clone(), note.clone(), true),
+                (ids[4], targets[4].clone(), note, true),
             ]
         );
+        let added = book
+            .add(approve(Target::Address(Ipv4Addr::new(203, 0, 113, 8))))
+            .expect("a saved rule");
+        assert_eq!(added, RuleId(6));
+        book.remove(added).expect("a removed rule");
+        let reused = book
+            .add(approve(Target::Address(Ipv4Addr::new(203, 0, 113, 9))))
+            .expect("a saved rule");
+        assert_eq!(reused, RuleId(7));
         let peer = |address, organization: Option<&str>| Observed {
             address,
             network: None,
@@ -673,7 +625,7 @@ mod tests {
         let opened = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         assert_eq!(
             opened.storage.read(|stored| stored.unavailable.clone()),
-            Some(Problem::Newer { found: 9, known: 1 })
+            Some(Problem::Newer { found: 9, known: 2 })
         );
         assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
     }
@@ -802,7 +754,13 @@ mod tests {
         assert!(storage.save(clock.at(6)).is_err());
         assert_eq!(storage.hear(&packet, clock.at(7)), None);
         assert!(matches!(
-            storage.hear(&crate::capturing::Feed::Paused(run.number), clock.at(8)),
+            storage.hear(
+                &crate::capturing::Feed::Paused(Closing {
+                    run: run.number,
+                    statistics: None
+                }),
+                clock.at(8)
+            ),
             Some(Err(Problem::Failed(_)))
         ));
     }

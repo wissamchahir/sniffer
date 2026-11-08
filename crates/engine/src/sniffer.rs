@@ -5,6 +5,7 @@ use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
 use crate::folders::{FolderError, Folders};
 use crate::lists::{Lists, ListsService, ListsSystem};
 use crate::lookups::{self, LookupService, LookupSystem, Lookups};
+use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{Changes, Commands, Handle, Mailbox, Service, StartError, Stopped, start};
 use crate::session::{Numbers, Owners, Session, SessionService};
@@ -170,6 +171,14 @@ impl Sniffer {
                 })
             })
         })
+    }
+
+    pub fn record(
+        &self,
+        path: &str,
+        create: impl FnOnce(&str) -> std::io::Result<Box<dyn std::io::Write + Send>>,
+    ) -> Result<Recording, RecordingError> {
+        crate::recorder::start(self, path, create)
     }
 
     pub fn stop(mut self) -> Result<(), StopError> {

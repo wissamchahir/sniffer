@@ -176,6 +176,22 @@ impl Shelf {
         partial.file.try_lock()?;
         Ok(Staged(partial))
     }
+
+    pub fn hold(&self, name: &FileName) -> io::Result<Held> {
+        self.build()?;
+        let file = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.folder.join(&name.0))?;
+        file.try_lock()?;
+        Ok(Held { _file: file })
+    }
+}
+
+pub struct Held {
+    _file: File,
 }
 
 struct Partial {
@@ -803,6 +819,20 @@ mod tests {
             let root = env::var_os(SCRATCH).expect("the scratch folder of the parent test");
             drop(shelf_under(&PathBuf::from(root)));
         }
+    }
+
+    #[test]
+    fn holds_a_file_against_a_second_holder_until_it_is_dropped() {
+        let scratch = Scratch::new("hold");
+        let shelf = scratch.shelf();
+        let held = name("ledger.lock");
+        let first = shelf.hold(&held).expect("the first holder");
+        assert!(shelf.hold(&held).is_err());
+        drop(first);
+        let _second = shelf
+            .hold(&held)
+            .expect("the second holder once the first left");
+        assert_eq!(files_in(&scratch.shelf_folder()), ["ledger.lock"]);
     }
 
     #[test]

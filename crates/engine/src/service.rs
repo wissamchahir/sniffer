@@ -213,7 +213,7 @@ pub fn start<S: Service>(
     )
 }
 
-fn start_on<S: Service>(
+pub(crate) fn start_on<S: Service>(
     thread: thread::Builder,
     initial: S::State,
     doorbell: &Doorbell,

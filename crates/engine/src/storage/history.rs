@@ -461,7 +461,7 @@ pub(crate) mod tests {
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
     use crate::capturing::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Run,
+        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Run,
     };
     use crate::database::Database;
     use crate::database::tests::Scratch;
@@ -793,7 +793,10 @@ pub(crate) mod tests {
         feed(
             &mut recorder,
             &history,
-            &Feed::Paused(run.number),
+            &Feed::Paused(Closing {
+                run: run.number,
+                statistics: None,
+            }),
             clock.at(10),
         );
         assert_eq!(recorder.due(), None);
@@ -812,7 +815,10 @@ pub(crate) mod tests {
         feed(
             &mut recorder,
             &history,
-            &Feed::Closed(run.number),
+            &Feed::Closed(Closing {
+                run: run.number,
+                statistics: None,
+            }),
             clock.at(13),
         );
         assert_eq!(recorder.due(), None);
@@ -940,7 +946,14 @@ pub(crate) mod tests {
         assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
         assert!(
             recorder
-                .feed(&Feed::Closed(real_run().number), &history, clock.at(7))
+                .feed(
+                    &Feed::Closed(Closing {
+                        run: real_run().number,
+                        statistics: None
+                    }),
+                    &history,
+                    clock.at(7)
+                )
                 .is_err()
         );
         history
@@ -1030,7 +1043,14 @@ pub(crate) mod tests {
         refuse_joins(&history);
         assert!(
             recorder
-                .feed(&Feed::Closed(run.number), &history, clock.at(2))
+                .feed(
+                    &Feed::Closed(Closing {
+                        run: run.number,
+                        statistics: None
+                    }),
+                    &history,
+                    clock.at(2)
+                )
                 .is_err()
         );
         assert!(
@@ -1048,7 +1068,10 @@ pub(crate) mod tests {
         feed(
             &mut recorder,
             &history,
-            &Feed::Closed(run.number),
+            &Feed::Closed(Closing {
+                run: run.number,
+                statistics: None,
+            }),
             clock.at(12),
         );
         assert_eq!(recorder.due(), None);
@@ -1084,7 +1107,14 @@ pub(crate) mod tests {
         );
         assert!(
             recorder
-                .feed(&Feed::Paused(run.number), &history, clock.at(2))
+                .feed(
+                    &Feed::Paused(Closing {
+                        run: run.number,
+                        statistics: None
+                    }),
+                    &history,
+                    clock.at(2)
+                )
                 .is_err()
         );
         assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
@@ -1092,7 +1122,10 @@ pub(crate) mod tests {
         feed(
             &mut recorder,
             &history,
-            &Feed::Closed(run.number),
+            &Feed::Closed(Closing {
+                run: run.number,
+                statistics: None,
+            }),
             clock.at(7),
         );
         assert_eq!(spans(&history), [(1, wall(1), wall(1))]);
@@ -1131,7 +1164,14 @@ pub(crate) mod tests {
         );
         assert!(
             recorder
-                .feed(&Feed::Paused(run.number), &history, clock.at(4))
+                .feed(
+                    &Feed::Paused(Closing {
+                        run: run.number,
+                        statistics: None,
+                    }),
+                    &history,
+                    clock.at(4)
+                )
                 .is_err()
         );
         assert_eq!(join_spans(&history, FRIEND), []);
@@ -1265,7 +1305,10 @@ pub(crate) mod tests {
         feed(
             &mut recorder,
             &history,
-            &Feed::Paused(run.number),
+            &Feed::Paused(Closing {
+                run: run.number,
+                statistics: None,
+            }),
             clock.at(7),
         );
         assert_eq!(recorder.due(), None);

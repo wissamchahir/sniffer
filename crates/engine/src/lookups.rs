@@ -110,7 +110,14 @@ impl Lookups {
                 .filter_map(|address| {
                     let answers = self.answers(address)?;
                     let host_name = answer(answers.hostname, |hostname| match hostname {
-                        Hostname::Verified(name) | Hostname::Unverified(name) => name,
+                        Hostname::Verified(name) => Named {
+                            name,
+                            is_verified: true,
+                        },
+                        Hostname::Unverified(name) => Named {
+                            name,
+                            is_verified: false,
+                        },
                     });
                     let registered = answer(answers.registration, |registration| Registered {
                         name: registration.name,
@@ -124,12 +131,26 @@ impl Lookups {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Named {
+    name: String,
+    is_verified: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Answered(HashMap<Ipv4Addr, (Answer<String>, Answer<Registered>)>);
+pub struct Answered(HashMap<Ipv4Addr, (Answer<Named>, Answer<Registered>)>);
 
 impl ip_types::Lookups for Answered {
-    fn host_name(&self, address: Ipv4Addr) -> Answer<&str> {
-        lent(self.0.get(&address).map(|(host_name, _)| host_name))
+    fn host_name(&self, address: Ipv4Addr) -> Answer<ip_types::HostName<'_>> {
+        match self.0.get(&address).map(|(host_name, _)| host_name) {
+            Some(Answer::Found(named)) => Answer::Found(ip_types::HostName {
+                name: &named.name,
+                is_verified: named.is_verified,
+            }),
+            Some(Answer::Offline) => Answer::Offline,
+            Some(Answer::Nothing) => Answer::Nothing,
+            _ => Answer::Waiting,
+        }
     }
 
     fn registered(&self, address: Ipv4Addr) -> Answer<&Registered> {
@@ -171,7 +192,7 @@ mod tests {
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use crate::lists::ip_types::{
-        Answer, Classification, IpType, Lookups as _, Matched, Registered, Typing,
+        Answer, Classification, HostName, IpType, Lookups as _, Matched, Registered, Typing,
     };
     use crate::service::Sink;
 
@@ -179,6 +200,7 @@ mod tests {
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
     const FAILED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 162);
     const UNASKED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 163);
+    const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
 
     fn heard() -> Answered {
         let answers = |registration, hostname| Answers {
@@ -194,8 +216,8 @@ mod tests {
             abuse: None,
             remarks: vec!["Customer lines".to_owned()],
         };
-        let mobile_name = Hostname::Unverified("host-7.mobile.example.net".to_owned());
-        let fixed_name = Hostname::Verified("host-8.ftth.example.net".to_owned());
+        let mobile_name = Hostname::Verified("host-7.mobile.example.net".to_owned());
+        let fixed_name = Hostname::Unverified("host-8.ftth.example.net".to_owned());
         Lookups {
             found: HashMap::from([
                 (
@@ -207,21 +229,29 @@ mod tests {
                     FAILED,
                     answers(Lookup::Nothing, Lookup::Failed("timed out".to_owned())),
                 ),
+                (NO_NAME, answers(Lookup::Nothing, Lookup::Nothing)),
             ]),
             is_offline: false,
         }
-        .answered([MOBILE, FIXED, FAILED, UNASKED])
+        .answered([MOBILE, FIXED, FAILED, NO_NAME, UNASKED])
     }
 
     #[test]
     fn answers_the_ip_types_with_what_each_lookup_found() {
         let answered = heard();
         assert_eq!(
-            [MOBILE, FIXED, FAILED, UNASKED].map(|address| answered.host_name(address)),
+            [MOBILE, FIXED, FAILED, NO_NAME, UNASKED].map(|address| answered.host_name(address)),
             [
-                Answer::Found("host-7.mobile.example.net"),
-                Answer::Found("host-8.ftth.example.net"),
+                Answer::Found(HostName {
+                    name: "host-7.mobile.example.net",
+                    is_verified: true,
+                }),
+                Answer::Found(HostName {
+                    name: "host-8.ftth.example.net",
+                    is_verified: false,
+                }),
                 Answer::Waiting,
+                Answer::Nothing,
                 Answer::Waiting,
             ]
         );
@@ -231,9 +261,10 @@ mod tests {
             organization: Some("Example Mobile".to_owned()),
         };
         assert_eq!(
-            [MOBILE, FIXED, FAILED, UNASKED].map(|address| answered.registered(address)),
+            [MOBILE, FIXED, FAILED, NO_NAME, UNASKED].map(|address| answered.registered(address)),
             [
                 Answer::Found(&registered),
+                Answer::Nothing,
                 Answer::Nothing,
                 Answer::Nothing,
                 Answer::Waiting,
@@ -303,6 +334,32 @@ mod tests {
                 .map(|(peer, hiding)| (peer.address, hiding.id))
                 .collect::<Vec<_>>(),
             [(MOBILE, rule)]
+        );
+    }
+
+    #[test]
+    fn an_unverified_mobile_name_does_not_make_a_peer_mobile() {
+        let address = Ipv4Addr::new(81, 2, 69, 165);
+        let answered = Lookups {
+            found: HashMap::from([(
+                address,
+                Answers {
+                    registration: Lookup::Nothing,
+                    hostname: Lookup::Found(Hostname::Unverified(
+                        "host-9.mobile.example.net".to_owned(),
+                    )),
+                },
+            )]),
+            is_offline: false,
+        }
+        .answered([address]);
+        assert_eq!(
+            Lists::default().observe(address, &answered).classification,
+            Classification::Known(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            })
         );
     }
 

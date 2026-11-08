@@ -31,7 +31,7 @@ In a note, each control or white-space character becomes a space, and the note i
 Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`, and any other text is kept as it is.
 
 Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
-Statistics lines are written only when the counts change.
+Statistics lines are written only when the counts change, and a run that pauses or closes writes its last statistics before that pause or close line.
 
 ## Versions
 
@@ -77,9 +77,9 @@ A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest li
 | Ends in the middle of a line                        | The report, cut short, with that last line left out                                                                 |
 | Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                            |
 
-Sniffer writes the file through a buffer it empties every second and at the end, so a crash loses up to the last second and leaves no `ended` line.
+Sniffer flushes the first line as soon as it creates the file, then writes through a buffer it empties every second and at the end, so a kill after the start leaves at least the first line and at most the last second is lost, with no `ended` line.
 Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `closed` and `ended`.
-`sniffer record` creates a new file, and never overwrites one.
+`sniffer record` creates a new file, and never overwrites one; a recording that cannot start removes its file, so the name stays free.
 
 ## The session numbers file
 
@@ -104,5 +104,6 @@ This one comes from the real recording above, on this PC, where one number could
 
 Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
 A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
+`sniffer analyse FILE --numbers NEW` writes `NEW.part` and renames it to `NEW`, and refuses a `NEW` that already exists, so a failed save never leaves a half file or takes a name.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

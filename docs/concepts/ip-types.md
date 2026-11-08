@@ -70,9 +70,11 @@ The address is on a cloud or hosting company's own list, like AWS or Azure.
 
 ### Mobile
 
-The peer's reverse DNS name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
+Only a reverse DNS name that points back to the peer counts, since a name that points elsewhere or no longer resolves may come from the peer's own reverse zone.
+That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
-Either way, a reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
+Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
+An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both answers arrive, its type is provisional, and it shows what the answers so far point to.
 
 ### Hosting, from registered networks

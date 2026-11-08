@@ -1,9 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use crate::adapter::{AdapterId, Choice};
+use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Value};
+use crate::lists::hiding::{Rule, RuleId, Target};
+use crate::lists::ip_types::IpType;
 use crate::storage::columns::{address, millis, number, time};
 
 const AUTOMATIC: &str = "automatic";
@@ -33,9 +37,14 @@ pub enum RuleKind {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleKey {
+    kind: RuleKind,
+    pattern: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HideRule {
-    pub kind: RuleKind,
-    pub pattern: String,
+    pub key: RuleKey,
     pub note: Option<String>,
     pub is_on: bool,
 }
@@ -61,8 +70,7 @@ pub enum Edit {
     AddRule(HideRule),
     ChangeRule(HideRule),
     DeleteRule {
-        kind: RuleKind,
-        pattern: String,
+        key: RuleKey,
     },
     Choose(Choice),
 }
@@ -79,12 +87,12 @@ pub enum Refusal {
 pub struct Notebook {
     peers: BTreeMap<Ipv4Addr, PeerNotes>,
     lists: BTreeSet<String>,
-    rules: Vec<HideRule>,
+    rules: Vec<Rule>,
     choice: Choice,
 }
 
 impl RuleKind {
-    const ALL: [Self; 5] = [
+    pub const ALL: [Self; 5] = [
         Self::Address,
         Self::Block,
         Self::Network,
@@ -92,7 +100,8 @@ impl RuleKind {
         Self::Type,
     ];
 
-    fn name<'name>(self) -> &'name str {
+    #[must_use]
+    pub fn name<'name>(self) -> &'name str {
         match self {
             Self::Address => "address",
             Self::Block => "block",
@@ -102,8 +111,116 @@ impl RuleKind {
         }
     }
 
-    fn named(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.name() == name)
+    #[must_use]
+    pub fn option<'option>(self) -> &'option str {
+        match self {
+            Self::Address => "--hide-address",
+            Self::Block => "--hide-block",
+            Self::Network => "--hide-network",
+            Self::Organization => "--hide-organization",
+            Self::Type => "--hide-type",
+        }
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.name().eq_ignore_ascii_case(name))
+    }
+
+    #[must_use]
+    pub fn of_option(option: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.option() == option)
+    }
+
+    #[must_use]
+    pub fn expects(self) -> String {
+        match self {
+            Self::Address => "an IPv4 address".to_owned(),
+            Self::Block => "an IPv4 block like 203.0.113.0/24".to_owned(),
+            Self::Network => "an AS number like AS46555".to_owned(),
+            Self::Organization => "an organization's name".to_owned(),
+            Self::Type => format!(
+                "one of {}",
+                IpType::ALL
+                    .iter()
+                    .map(|ip_type| ip_type.key())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        }
+    }
+}
+
+impl RuleKey {
+    #[must_use]
+    pub fn of(target: &Target) -> Self {
+        let (kind, pattern) = match target {
+            Target::Address(address) => (RuleKind::Address, address.to_string()),
+            Target::Block(block) => (RuleKind::Block, block.to_string()),
+            Target::Network(network) => (RuleKind::Network, format!("AS{network}")),
+            Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
+            Target::Type(ip_type) => (RuleKind::Type, ip_type.key().to_owned()),
+        };
+        Self { kind, pattern }
+    }
+
+    #[must_use]
+    pub fn target(&self) -> Option<Target> {
+        match self.kind {
+            RuleKind::Address => self.pattern.parse().ok().map(Target::Address),
+            RuleKind::Block => AddressBlock::try_from(self.pattern.as_str())
+                .ok()
+                .map(Target::Block),
+            RuleKind::Network => self
+                .pattern
+                .strip_prefix("AS")
+                .or_else(|| self.pattern.strip_prefix("as"))
+                .unwrap_or(&self.pattern)
+                .parse()
+                .ok()
+                .map(Target::Network),
+            RuleKind::Organization => (!self.pattern.trim().is_empty())
+                .then(|| Target::Organization(self.pattern.clone())),
+            RuleKind::Type => IpType::of(&self.pattern).map(Target::Type),
+        }
+    }
+
+    #[must_use]
+    pub fn parse(kind: RuleKind, text: &str) -> Option<(Self, Target)> {
+        let key = Self {
+            kind,
+            pattern: text.trim().to_owned(),
+        };
+        key.target().map(|target| (Self::of(&target), target))
+    }
+
+    #[must_use]
+    pub fn from_entry(entry: &str) -> Option<Self> {
+        let (kind, pattern) = entry.split_once(':')?;
+        Self::parse(RuleKind::named(kind)?, pattern).map(|(key, _)| key)
+    }
+
+    #[must_use]
+    pub fn entry(&self) -> String {
+        format!("{}:{}", self.kind.name(), self.pattern)
+    }
+}
+
+impl fmt::Display for RuleKey {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.kind {
+            RuleKind::Address => write!(formatter, "address {}", self.pattern),
+            RuleKind::Block => write!(formatter, "block {}", self.pattern),
+            RuleKind::Network => write!(formatter, "network {}", self.pattern),
+            RuleKind::Organization => write!(formatter, "organization {}", self.pattern),
+            RuleKind::Type => write!(
+                formatter,
+                "type {}",
+                IpType::of(&self.pattern).unwrap_or(IpType::Unknown).name()
+            ),
+        }
     }
 }
 
@@ -122,7 +239,7 @@ impl Notebook {
     }
 
     #[must_use]
-    pub fn rules(&self) -> &[HideRule] {
+    pub fn rules(&self) -> &[Rule] {
         &self.rules
     }
 
@@ -158,18 +275,27 @@ impl Notebook {
                 Ok(())
             })?;
         database
-            .prepare("SELECT kind, value, note, is_on FROM rules ORDER BY rowid")?
+            .prepare("SELECT id, kind, value, note, is_on FROM rules ORDER BY id")?
             .rows(&[], |row| {
-                let kind = RuleKind::named(&row.required_text(0)?);
-                let pattern = row.required_text(1)?;
-                let note = row.text(2)?;
-                let is_on = row.required_integer(3)? != 0;
-                notebook.rules.extend(kind.map(|kind| HideRule {
+                let id = u64::try_from(row.required_integer(0)?).map_err(|_| {
+                    DatabaseError::refused("the storage holds a hide rule without a number")
+                })?;
+                let kind = RuleKind::named(&row.required_text(1)?).ok_or_else(|| {
+                    DatabaseError::refused("the storage holds a hide rule of an unknown kind")
+                })?;
+                let key = RuleKey {
                     kind,
-                    pattern,
-                    note,
-                    is_on,
-                }));
+                    pattern: row.required_text(2)?,
+                };
+                let target = key.target().ok_or_else(|| {
+                    DatabaseError::refused("the storage holds a hide rule Sniffer can't read")
+                })?;
+                notebook.rules.push(Rule {
+                    id: RuleId(id),
+                    target,
+                    note: row.text(3)?,
+                    is_on: row.required_integer(4)? != 0,
+                });
                 Ok(())
             })?;
         database
@@ -224,10 +350,13 @@ pub(crate) fn apply(
                 .run(&[note, is_on, changed, kind, pattern])?;
             Ok(if count == 0 { Err(Refusal::NoSuchRule) } else { Ok(()) })
         }
-        Edit::DeleteRule { kind, pattern } => {
+        Edit::DeleteRule { key } => {
             let count = database
                 .prepare("DELETE FROM rules WHERE kind = ? AND value = ?")?
-                .run(&[Value::Text(kind.name()), Value::Text(pattern)])?;
+                .run(&[
+                    Value::Text(key.kind.name()),
+                    Value::Text(&key.pattern),
+                ])?;
             Ok(if count == 0 { Err(Refusal::NoSuchRule) } else { Ok(()) })
         }
         Edit::Choose(choice) => {
@@ -264,8 +393,8 @@ fn set(
 
 fn rule_values<'rule>(rule: &'rule HideRule, changed: Value<'rule>) -> [Value<'rule>; 5] {
     [
-        Value::Text(rule.kind.name()),
-        Value::Text(&rule.pattern),
+        Value::Text(rule.key.kind.name()),
+        Value::Text(&rule.key.pattern),
         rule.note.as_deref().map_or(Value::Null, Value::Text),
         Value::Integer(i64::from(rule.is_on)),
         changed,
@@ -291,10 +420,13 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
-    use super::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKind, Stamped, apply};
+    use super::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKey, RuleKind, Stamped, apply};
     use crate::adapter::{AdapterId, Choice};
+    use crate::block::AddressBlock;
     use crate::database::tests::Scratch;
     use crate::database::{Database, Value};
+    use crate::lists::hiding::{RuleId, Target};
+    use crate::lists::ip_types::IpType;
     use crate::storage::files::File;
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
@@ -310,11 +442,18 @@ mod tests {
 
     fn rule(kind: RuleKind, pattern: &str, note: Option<&str>, is_on: bool) -> HideRule {
         HideRule {
-            kind,
-            pattern: pattern.to_owned(),
+            key: RuleKey::parse(kind, pattern).expect("a rule").0,
             note: note.map(str::to_owned),
             is_on,
         }
+    }
+
+    fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, Option<String>, bool)> {
+        notebook
+            .rules()
+            .iter()
+            .map(|rule| (rule.id, rule.target.clone(), rule.note.clone(), rule.is_on))
+            .collect()
     }
 
     #[test]
@@ -373,10 +512,15 @@ mod tests {
         );
         assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends", "Watch"]);
         assert_eq!(
-            notebook.rules(),
+            kept(&notebook),
             [
-                rule(RuleKind::Network, "AS13335", Some("Cloudflare"), true),
-                rule(RuleKind::Type, "Hosting", None, false),
+                (
+                    RuleId(1),
+                    Target::Network(13_335),
+                    Some("Cloudflare".to_owned()),
+                    true
+                ),
+                (RuleId(2), Target::Type(IpType::Hosting), None, false),
             ]
         );
         assert_eq!(
@@ -496,8 +640,13 @@ mod tests {
         let quiet = rule(RuleKind::Address, "203.0.113.7", Some("A server"), false);
         assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
         assert_eq!(
-            Notebook::load(&database).expect("it reads back").rules(),
-            [quiet]
+            kept(&Notebook::load(&database).expect("it reads back")),
+            [(
+                RuleId(1),
+                Target::Address(Ipv4Addr::new(203, 0, 113, 7)),
+                Some("A server".to_owned()),
+                false
+            )]
         );
         let missing = rule(RuleKind::Block, "203.0.113.0/24", None, true);
         assert_eq!(
@@ -505,8 +654,9 @@ mod tests {
             Err(Refusal::NoSuchRule)
         );
         let delete = |pattern: &str| Edit::DeleteRule {
-            kind: RuleKind::Address,
-            pattern: pattern.to_owned(),
+            key: RuleKey::parse(RuleKind::Address, pattern)
+                .expect("a rule")
+                .0,
         };
         assert_eq!(
             edit(&database, &delete("203.0.113.8"), 5),
@@ -550,19 +700,134 @@ mod tests {
             ),
             Err(Refusal::NotOnList)
         );
-        for kind in [RuleKind::Block, RuleKind::Organization] {
+        for (kind, pattern) in [
+            (RuleKind::Block, "198.51.100.0/24"),
+            (RuleKind::Organization, "x"),
+        ] {
             assert_eq!(
-                edit(&database, &Edit::AddRule(rule(kind, "x", None, true)), 8),
+                edit(
+                    &database,
+                    &Edit::AddRule(rule(kind, pattern, None, true)),
+                    8
+                ),
                 Ok(())
             );
         }
-        let kinds: Vec<RuleKind> = Notebook::load(&database)
+        let targets: Vec<Target> = Notebook::load(&database)
             .expect("it reads back")
             .rules()
             .iter()
-            .map(|rule| rule.kind)
+            .map(|rule| rule.target.clone())
             .collect();
-        assert_eq!(kinds, [RuleKind::Block, RuleKind::Organization]);
+        assert_eq!(
+            targets,
+            [
+                Target::Block(
+                    AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")
+                ),
+                Target::Organization("x".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_and_prints_every_rule_it_saves() {
+        let targets = [
+            Target::Address(Ipv4Addr::new(203, 0, 113, 7)),
+            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
+            Target::Network(46_555),
+            Target::Organization("Example Hosting".to_owned()),
+            Target::Type(IpType::GameServer),
+        ];
+        for target in targets {
+            let key = RuleKey::of(&target);
+            assert_eq!(key.target(), Some(target));
+        }
+        for ip_type in IpType::ALL {
+            let target = Target::Type(ip_type);
+            let key = RuleKey::of(&target);
+            assert_eq!(key.entry(), format!("type:{}", ip_type.key()));
+            assert_eq!(
+                RuleKey::parse(RuleKind::Type, ip_type.name())
+                    .expect("a display name reads")
+                    .1,
+                target.clone()
+            );
+            assert_eq!(
+                RuleKey::parse(RuleKind::Type, ip_type.key())
+                    .expect("a kebab name reads")
+                    .1,
+                target
+            );
+        }
+        assert_eq!(
+            RuleKey::parse(RuleKind::Network, "46555")
+                .expect("a bare AS number reads")
+                .0
+                .entry(),
+            "network:AS46555"
+        );
+        assert_eq!(
+            RuleKey::from_entry("network:AS46555")
+                .expect("a confirmation reads")
+                .to_string(),
+            "network AS46555"
+        );
+        assert_eq!(
+            RuleKey::of(&Target::Type(IpType::GameServer)).to_string(),
+            "type Game server"
+        );
+    }
+
+    #[test]
+    fn refuses_a_saved_rule_sniffer_cannot_read() {
+        for (kind, value, problem) in [
+            (
+                "colour",
+                "red",
+                "the storage holds a hide rule of an unknown kind",
+            ),
+            (
+                "type",
+                "robots",
+                "the storage holds a hide rule Sniffer can't read",
+            ),
+        ] {
+            let scratch = Scratch::new("notebook-unreadable-rule");
+            let database = File::Notebook.open(scratch.path()).expect("it opens");
+            database
+                .prepare(
+                    "INSERT INTO rules(kind, value, note, is_on, changed) VALUES (?, ?, NULL, 1, 0)",
+                )
+                .expect("an insert")
+                .run(&[Value::Text(kind), Value::Text(value)])
+                .expect("SQLite stores the row");
+            assert_eq!(
+                Notebook::load(&database)
+                    .err()
+                    .map(|error| error.to_string()),
+                Some(problem.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_saved_rule_without_a_number() {
+        let scratch = Scratch::new("notebook-rule-number");
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        database
+            .prepare(
+                "INSERT INTO rules(id, kind, value, note, is_on, changed) VALUES (-1, 'type', 'hosting', NULL, 1, 0)",
+            )
+            .expect("an insert")
+            .run(&[])
+            .expect("SQLite stores a negative number");
+        assert_eq!(
+            Notebook::load(&database)
+                .err()
+                .map(|error| error.to_string()),
+            Some("the storage holds a hide rule without a number".to_owned())
+        );
     }
 
     #[test]
