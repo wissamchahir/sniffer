@@ -357,7 +357,7 @@ pub(crate) mod tests {
 
     pub(crate) enum Opening {
         Delivers(Vec<CaptureEvent>),
-        DeliversWhen(std::sync::Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
+        DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
         Fails(String),
         Lists(Vec<Adapter>),
         ListsAfter(Duration, Vec<Adapter>),
@@ -473,7 +473,7 @@ pub(crate) mod tests {
                     }
                 }
                 Opening::DeliversWhen(release, delivered) => {
-                    let release = std::sync::Arc::clone(release);
+                    let release = Arc::clone(release);
                     let delivered = delivered.clone();
                     let events = events.clone();
                     thread::spawn(move || {
@@ -946,7 +946,7 @@ pub(crate) mod tests {
             Pc::with(
                 vec![wi_fi()],
                 Opening::DeliversWhen(
-                    std::sync::Arc::new(Mutex::new(released)),
+                    Arc::new(Mutex::new(released)),
                     vec![datagram(
                         Ipv4Addr::new(74, 125, 250, 129),
                         Direction::Sent,

@@ -5,10 +5,11 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
-    Accept, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request, RetryAfter,
-    Validators,
+    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
+    RetryAfter, Validators,
 };
 use crate::service::{Moment, Reply, Sink};
+use crate::special;
 
 const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
 const BOOTSTRAP_CEILING: Ceiling = Ceiling(22_516);
@@ -37,7 +38,7 @@ impl Job {
     pub(crate) fn bootstrap() -> Option<Self> {
         Some(Self {
             wanted: Wanted::Bootstrap,
-            address: HttpsAddress::parse(BOOTSTRAP).ok()?,
+            address: base(BOOTSTRAP).ok()?,
             ceiling: BOOTSTRAP_CEILING,
             accept: Accept::Anything,
         })
@@ -46,15 +47,47 @@ impl Job {
     pub(crate) fn registration(base: &HttpsAddress, address: Ipv4Addr) -> Option<Self> {
         Some(Self {
             wanted: Wanted::Registration(address),
-            address: HttpsAddress::rdap(base, address)?,
+            address: rdap(base, address)?,
             ceiling: ANSWER_CEILING,
             accept: Accept::RdapJson,
         })
     }
 
     pub(crate) fn host(&self) -> &str {
-        host(&self.address)
+        self.address.host()
     }
+}
+
+pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
+    let address = HttpsAddress::parse(text)?;
+    if carries_a_public_address(text) {
+        return Err(AddressError::CarriesAPublicAddress);
+    }
+    Ok(address)
+}
+
+pub(crate) fn rdap(base: &HttpsAddress, address: Ipv4Addr) -> Option<HttpsAddress> {
+    (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
+}
+
+fn carries_a_public_address(text: &str) -> bool {
+    text.split(|character: char| !character.is_ascii_digit() && character != '.')
+        .any(|run| {
+            run.split('.')
+                .collect::<Vec<_>>()
+                .array_windows()
+                .filter_map(dotted_quad)
+                .any(special::is_public)
+        })
+}
+
+fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
+    Some(Ipv4Addr::new(
+        first.parse().ok()?,
+        second.parse().ok()?,
+        third.parse().ok()?,
+        fourth.parse().ok()?,
+    ))
 }
 
 pub struct Fetch {
@@ -103,15 +136,6 @@ pub(crate) fn start_courier(
         })
         .map(|_| jobs)
         .map_err(|error| error.to_string())
-}
-
-pub(crate) fn host(base: &HttpsAddress) -> &str {
-    let text = base.text();
-    let after_scheme = text.get("https://".len()..).unwrap_or(text);
-    after_scheme
-        .split(['/', '?', ':'])
-        .next()
-        .unwrap_or(after_scheme)
 }
 
 pub(crate) fn spacing(host: &str) -> Duration {
@@ -176,9 +200,13 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use super::{Job, describe, host, pause_after_refusal, spacing};
-    use crate::http::{Ceiling, FetchError, HttpsAddress, RetryAfter};
+    use super::{Job, base, describe, pause_after_refusal, rdap, spacing};
+    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, RetryAfter};
     use crate::service::Moment;
+
+    fn address(text: &str) -> HttpsAddress {
+        base(text).expect("the test base is HTTPS with no public address")
+    }
 
     fn at(seconds: u64) -> Moment {
         Moment {
@@ -189,7 +217,7 @@ mod tests {
 
     #[test]
     fn asks_each_registry_for_the_address_under_its_base() {
-        let base = HttpsAddress::parse("https://rdap.lacnic.net/rdap/").expect("an HTTPS base");
+        let base = address("https://rdap.lacnic.net/rdap/");
         let job = Job::registration(&base, Ipv4Addr::new(200, 3, 14, 10));
         assert_eq!(job.as_ref().map(Job::host), Some("rdap.lacnic.net"));
         assert_eq!(
@@ -206,9 +234,43 @@ mod tests {
     fn spaces_lacnic_requests_six_seconds_apart_and_no_one_else() {
         assert_eq!(spacing("rdap.lacnic.net"), Duration::from_secs(6));
         assert_eq!(spacing("rdap.arin.net"), Duration::ZERO);
-        let ported =
-            HttpsAddress::parse("https://rdap.example.net:8443/rdap").expect("an HTTPS base");
-        assert_eq!(host(&ported), "rdap.example.net");
+        let ported = address("https://rdap.example.net:8443/rdap");
+        assert_eq!(ported.host(), "rdap.example.net");
+        assert_eq!(ported.port(), 8443);
+    }
+
+    #[test]
+    fn puts_a_peer_address_on_the_rdap_ip_path() {
+        let peer = Ipv4Addr::new(8, 8, 8, 8);
+        assert_eq!(
+            rdap(&address("https://rdap.arin.net/registry/"), peer)
+                .map(|lookup| lookup.text().to_owned()),
+            Some("https://rdap.arin.net/registry/ip/8.8.8.8".to_owned())
+        );
+        assert_eq!(
+            rdap(&address("https://rdap.db.ripe.net"), peer).map(|lookup| lookup.text().to_owned()),
+            Some("https://rdap.db.ripe.net/ip/8.8.8.8".to_owned())
+        );
+        assert_eq!(
+            rdap(&address("https://rdap.example/registry?format=json"), peer),
+            None
+        );
+    }
+
+    #[test]
+    fn refuses_a_base_that_carries_a_public_ipv4_address() {
+        for text in [
+            "https://rdap.arin.net/registry/ip/8.8.8.8",
+            "https://rdap.arin.net/registry?ip=8.8.8.8&format=json",
+            "https://rdap.arin.net/registry/ip/008.008.008.008",
+            "https://rdap.arin.net/registry/v10.8.8.8.8",
+        ] {
+            assert_eq!(
+                base(text),
+                Err(AddressError::CarriesAPublicAddress),
+                "{text}"
+            );
+        }
     }
 
     #[test]

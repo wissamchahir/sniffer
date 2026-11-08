@@ -495,7 +495,9 @@ mod tests {
     use super::{Capped, Cities, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::http::{Exchange, FetchError, Header, Http, Incoming, Outgoing, Validators};
+    use crate::http::{
+        Exchange, FetchError, Header, Headers, Http, Incoming, Outgoing, Validators,
+    };
     use crate::lists::catalogue::{CATALOGUE, Entry, Kind};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
@@ -537,10 +539,10 @@ mod tests {
                 status: answer.status,
                 final_address: outgoing.address.text().to_owned(),
                 received: SystemTime::now(),
-                entity_tag: answer.entity_tag,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers {
+                    entity_tag: answer.entity_tag,
+                    ..Headers::default()
+                },
                 body,
             })
         }
@@ -564,10 +566,7 @@ mod tests {
                 status: 200,
                 final_address: outgoing.address.text().to_owned(),
                 received: SystemTime::now(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers::default(),
                 body: Box::new(Stopping(Arc::clone(&self.0))),
             })
         }

@@ -733,6 +733,20 @@ impl CaptureService {
         result
     }
 
+    fn captured(&mut self, run: RunNumber, event: &CaptureEvent) {
+        let datagram = if let CaptureEvent::Datagram(datagram) = event {
+            Some(*datagram)
+        } else {
+            None
+        };
+        let is_accepted = self
+            .capturing
+            .update(|capturing| capturing.captured(run, event));
+        if let Some(datagram) = datagram.filter(|_| is_accepted) {
+            self.feed(&Feed::Datagram(datagram));
+        }
+    }
+
     fn settle_once(&mut self) -> Option<Opening> {
         let open = self.open_run.as_ref().map(|open| open.number);
         let unopened = self.capturing.read(|capturing| {
@@ -843,23 +857,7 @@ impl Service for CaptureService {
                 let listing = self.listing();
                 self.apply(|capturing| capturing.end(run, end, listing));
             }
-            Event::Captured { run, event } => {
-                let datagram = match &event {
-                    CaptureEvent::Datagram(datagram) => Some(*datagram),
-                    CaptureEvent::Unread(_)
-                    | CaptureEvent::Statistics(_)
-                    | CaptureEvent::Idle
-                    | CaptureEvent::Ended(_) => None,
-                };
-                let mut is_accepted = false;
-                self.apply(|capturing| {
-                    is_accepted = capturing.captured(run, &event);
-                    Vec::new()
-                });
-                if let Some(datagram) = datagram.filter(|_| is_accepted) {
-                    self.feed(&Feed::Datagram(datagram));
-                }
-            }
+            Event::Captured { run, event } => self.captured(run, &event),
         }
     }
 

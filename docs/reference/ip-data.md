@@ -155,7 +155,7 @@ So country, AS number, continent and Local work on a first run offline.
 
 ### Checks before a list is used
 
-- HTTPS only, and a redirect to plain HTTP is refused.
+- HTTPS only, and a redirect must end on an HTTPS address with a domain name.
 - Each list has a size ceiling, and the download stops when it is reached.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
 - ip-location-db files must match the SHA-256 published beside them.

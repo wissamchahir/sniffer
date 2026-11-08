@@ -234,6 +234,10 @@ impl Lookups {
         }
     }
 
+    pub(crate) fn has_link(&self, link: Link) -> bool {
+        self.link == link
+    }
+
     pub(crate) fn set_link(&mut self, link: Link) {
         self.link = link;
     }

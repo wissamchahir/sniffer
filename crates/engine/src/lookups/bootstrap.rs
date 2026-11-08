@@ -4,6 +4,8 @@ use crate::block::AddressBlock;
 use crate::http::{AddressError, HttpsAddress};
 use crate::json::Json;
 
+use super::registry;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bootstrap {
     prefixes: Vec<(AddressBlock, HttpsAddress)>,
@@ -22,13 +24,10 @@ impl Bootstrap {
             let texts: Vec<&str> = bases.items().iter().filter_map(Json::text).collect();
             let base = texts
                 .iter()
-                .filter_map(|text| HttpsAddress::parse(text).ok())
-                .find(|base| HttpsAddress::rdap(base, Ipv4Addr::UNSPECIFIED).is_some());
+                .filter_map(|text| registry::base(text).ok())
+                .find(|base| registry::rdap(base, Ipv4Addr::UNSPECIFIED).is_some());
             let Some(base) = base else {
-                if let Some(refusal) = texts
-                    .iter()
-                    .find_map(|text| HttpsAddress::parse(text).err())
-                {
+                if let Some(refusal) = texts.iter().find_map(|text| registry::base(text).err()) {
                     for block in blocks
                         .items()
                         .iter()

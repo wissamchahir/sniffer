@@ -6,9 +6,7 @@ use std::sync::mpsc::Sender;
 
 use super::hostname::{Progress, Reply, Resolution};
 use super::kept::Kept;
-use super::registry::{
-    Fetch, Job, Wanted, describe, host, pause_after_refusal, spacing, start_courier,
-};
+use super::registry::{Fetch, Job, Wanted, describe, pause_after_refusal, spacing, start_courier};
 use super::{
     Admission, Bootstrap, KeptAnswers, LookupSystem, Lookups, Pending, Registration, Settled,
 };
@@ -208,7 +206,7 @@ impl LookupService {
                 waiting.not_before <= now.instant
                     && bootstrap.base(waiting.address).is_none_or(|base| {
                         self.paused
-                            .get(host(base))
+                            .get(base.host())
                             .is_none_or(|until| *until <= now.instant)
                     })
             })?;
@@ -446,7 +444,10 @@ impl LookupService {
 
     fn link(&mut self, link: Link, now: Moment) {
         self.link = link;
-        self.lookups.update(|lookups| lookups.set_link(link));
+        let _ = self.lookups.update_if(
+            |lookups| !lookups.has_link(link),
+            |lookups| lookups.set_link(link),
+        );
         self.resolve_next(now);
         self.fetch_next(now);
     }
@@ -478,7 +479,12 @@ impl Service for LookupService {
         self.kept = kept;
         self.shelf_problem = shelf_problem;
         let problem = self.kept_problem();
-        self.lookups.update(|lookups| lookups.set_problem(problem));
+        let is_changed = self
+            .lookups
+            .read(|lookups| lookups.problem() != problem.as_deref());
+        if is_changed {
+            self.lookups.update(|lookups| lookups.set_problem(problem));
+        }
         self.courier = self
             .system
             .exchange()
@@ -532,7 +538,7 @@ impl Service for LookupService {
                     .map(|waiting| {
                         bootstrap
                             .base(waiting.address)
-                            .and_then(|base| self.paused.get(host(base)).copied())
+                            .and_then(|base| self.paused.get(base.host()).copied())
                             .map_or(waiting.not_before, |until| until.max(waiting.not_before))
                     })
                     .min(),
@@ -555,6 +561,7 @@ pub(crate) mod tests {
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
+    use std::thread;
     use std::time::{Duration, SystemTime};
 
     use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, retry_after};
@@ -563,13 +570,13 @@ pub(crate) mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::Folders;
-    use crate::http::{Exchange, Incoming, Outgoing};
+    use crate::http::{Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, Hostname, Lookup, LookupSystem, Lookups, Pending, Question, Reply, Unplugged,
     };
     use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
+    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, Wake, start};
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 2);
@@ -623,10 +630,7 @@ pub(crate) mod tests {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers::default(),
                 body: Box::new(Cursor::new(body)),
             })
         }
@@ -923,6 +927,18 @@ pub(crate) mod tests {
             .asked()
             .len()
             == 2));
+    }
+
+    #[test]
+    fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
+        let fake = Fake::default();
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert_eq!(running.changes.wait(Duration::from_secs(1)), Wake::Changed);
+        while running.changes.wait(Duration::ZERO) == Wake::Changed {}
+        fake.set_reach(Reach::Internet);
+        thread::sleep(Duration::from_millis(50));
+        assert_eq!(running.changes.wait(Duration::ZERO), Wake::Quiet);
     }
 
     #[test]
