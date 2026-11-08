@@ -564,7 +564,7 @@ pub(crate) mod tests {
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::database::tests::Scratch;
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{AddressReading, Datagram, Direction};
     use crate::peers::Traffic;
     use crate::service::tests::until;
     use crate::service::{Changes, Moment, start};
@@ -605,6 +605,7 @@ pub(crate) mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             hardware: None,
             direction,
@@ -676,6 +677,7 @@ pub(crate) mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             direction,

@@ -182,15 +182,16 @@ A sink returning `false` unsubscribes itself.
 
 ## Peers
 
-| Type                  | Fields                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `peers::Peers`        | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                               |
-| `peers::Admission`    | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                               |
-| `peers::Peer`         | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                               |
-| `peers::Traffic`      | `packets`, `bytes`                                                                                                       |
-| `peers::PEER_LIMIT`   | 20,000, the most peers one run keeps                                                                                     |
-| `datagram::Datagram`  | `remote`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
-| `datagram::Direction` | `Sent`, `Received`                                                                                                       |
+| Type                       | Fields                                                                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                                                          |
+| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                          |
+| `peers::Peer`              | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                                                          |
+| `peers::Traffic`           | `packets`, `bytes`                                                                                                                                  |
+| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                |
+| `datagram::Datagram`       | `remote`, `reading: AddressReading`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
+| `datagram::AddressReading` | `Ipv4Header`, `TeredoAddress`, `OriginIndication`, how `remote` was read                                                                            |
+| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                  |
 
 ```rust
 let rows: Vec<_> = sniffer.capture.read(|capturing| {
@@ -306,7 +307,7 @@ The peer table admits an address only once a device on the captured adapter send
 | `Capturing::packets_before_console_sent()` | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
 | `Capturing::left_out()`                    | packets to new addresses left out once the table is full                                                      |
 | `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't read, counted but never listed                                              |
-| `Capturing::unread_teredo()`               | UDP 3544 packets the reader can't read, counted but never listed                                              |
+| `Capturing::unread_teredo()`               | UDP 3544 packets whose peer the reader can't read, counted but never listed                                   |
 
 ```rust
 let (packets, addresses) = sniffer.capture.read(|capturing| {

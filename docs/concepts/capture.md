@@ -16,7 +16,8 @@ It only listens, and never sends, spoofs or redirects traffic.
 | Rockstar, Sony and Microsoft networks         | Private, reserved, multicast and broadcast addresses |
 
 A fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
-IPv6 UDP is counted as packets Sniffer can't read and never becomes a peer, and UDP port 3544 is counted as Teredo rather than named as the endpoint it carries.
+IPv6 UDP is counted as packets Sniffer can't read and never becomes a peer.
+A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names one: Sniffer reads the peer's IPv4 address and port from the peer's Teredo address, or, on a received packet, from the origin indication, and counts the rest as Teredo packets it can't read.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.

@@ -983,7 +983,7 @@ mod tests {
     use crate::adapter::{Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
-    use crate::datagram::{Datagram, Direction, Ports, Unread};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::peers::{Admission, PEER_LIMIT};
     use crate::service::tests::{settle, until};
@@ -1053,6 +1053,7 @@ mod tests {
     fn datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
             remote: Ipv4Addr::from(PLAYER),
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: None,
             ports: Ports {
@@ -1341,6 +1342,7 @@ mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: None,
             direction,
@@ -1526,6 +1528,7 @@ mod tests {
                 remote: 3074,
             },
             remote: Ipv4Addr::from(PLAYER),
+            reading: AddressReading::Ipv4Header,
             local,
             hardware: Some(hardware),
             direction,

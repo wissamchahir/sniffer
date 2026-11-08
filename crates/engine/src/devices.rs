@@ -62,7 +62,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Device, Devices};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::peers::PEER_LIMIT;
     use crate::recording::{self, Entry};
 
@@ -84,6 +84,7 @@ mod tests {
     ) -> Datagram {
         Datagram {
             remote: Ipv4Addr::from(remote),
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::from(local),
             hardware,
             ports: Ports {

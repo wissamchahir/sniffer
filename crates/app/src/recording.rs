@@ -140,7 +140,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
-    use sniffer_engine::datagram::{Datagram, Direction, Ports};
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::recording::{Entry, entries};
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
@@ -182,6 +182,7 @@ mod tests {
     fn datagram() -> Datagram {
         Datagram {
             remote: std::net::Ipv4Addr::new(74, 125, 250, 129),
+            reading: AddressReading::Ipv4Header,
             local: std::net::Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             ports: Ports {

@@ -262,7 +262,7 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
-    use crate::datagram::{Datagram, Direction, Ports, Unread};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
 
@@ -488,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn counts_the_ipv6_and_teredo_packets_both_the_kernel_and_the_reader_refuse() {
+    fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
         let mut game = Vec::new();
         etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
             .ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
@@ -501,6 +501,27 @@ mod tests {
             .udp(3544, 50_001)
             .write(&mut tunnel, &[0; 20])
             .expect("the frame is built");
+        let mut inner = Vec::new();
+        etherparse::PacketBuilder::ipv6(
+            [
+                0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76,
+                0xe8,
+            ],
+            [
+                0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x63, 0xbf, 0xae, 0xf3, 0xd7,
+                0xf8,
+            ],
+            64,
+        )
+        .udp(6672, 6672)
+        .write(&mut inner, &[0; 16])
+        .expect("the inner packet is built");
+        let mut readable = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv4([192, 168, 18, 17], [65, 54, 227, 120], 64)
+            .udp(50_000, 3544)
+            .write(&mut readable, &inner)
+            .expect("the frame is built");
         let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
         let frames: Vec<(u32, u32, Vec<u8>)> = [
             ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),
@@ -509,6 +530,7 @@ mod tests {
             ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
             game,
             tunnel,
+            readable,
         ]
         .into_iter()
         .map(|frame| (1_793_999_534, 0, frame))
@@ -517,11 +539,31 @@ mod tests {
         let (events, end) = replay(&mut recording.open());
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(counted(&events), (2, 1));
-        assert_eq!(peers(&events).count(), 1);
+        assert_eq!(
+            summary(&peers(&events)),
+            [
+                (
+                    "74.125.250.129".to_owned(),
+                    Traffic {
+                        packets: 1,
+                        bytes: 48
+                    },
+                    Traffic::default()
+                ),
+                (
+                    "81.12.40.7".to_owned(),
+                    Traffic {
+                        packets: 1,
+                        bytes: 92
+                    },
+                    Traffic::default()
+                ),
+            ]
+        );
         let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(counted(&events), (2, 1));
-        assert_eq!(peers(&events).count(), 1);
+        assert_eq!(peers(&events).count(), 2);
     }
 
     proptest::proptest! {
@@ -558,6 +600,7 @@ mod tests {
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(162, 159, 207, 0),
+                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 18, 17),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
@@ -804,6 +847,7 @@ mod tests {
             events,
             [CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(74, 125, 250, 129),
+                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 18, 17),
                 hardware: None,
                 ports: Ports {

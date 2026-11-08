@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::SystemTime;
 
-use sniffer_engine::datagram::{Datagram, Direction};
+use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
 struct Counting;
@@ -39,6 +39,7 @@ fn filled(count: u32) -> Peers {
                     remote: 3074,
                 },
                 remote: Ipv4Addr::from(0x5100_0000 + host),
+                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 137, 23),
                 hardware: None,
                 direction: Direction::Sent,

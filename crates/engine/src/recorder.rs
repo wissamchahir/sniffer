@@ -423,7 +423,7 @@ mod tests {
     use super::{Output, Recording, RecordingError, attach, attach_on, start};
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::recording::{Entry, entries, first_line};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
@@ -600,6 +600,7 @@ mod tests {
     fn datagram(bytes: u16) -> Datagram {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             hardware: None,
             ports: Ports {

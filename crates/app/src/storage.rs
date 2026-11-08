@@ -272,7 +272,7 @@ mod tests {
     use std::{env, fs, process};
 
     use sniffer_engine::capture::CaptureEvent;
-    use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
@@ -505,6 +505,7 @@ mod tests {
                     remote: 3074,
                 },
                 remote: "74.125.250.129".parse().expect("an address"),
+                reading: AddressReading::Ipv4Header,
                 local: "192.168.1.17".parse().expect("an address"),
                 hardware: None,
                 direction,
@@ -564,6 +565,7 @@ mod tests {
                     remote: 3074,
                 },
                 remote: remote.parse().expect("an address"),
+                reading: AddressReading::Ipv4Header,
                 local: "192.168.1.17".parse().expect("an address"),
                 hardware: None,
                 direction: Direction::Sent,
@@ -722,6 +724,7 @@ mod tests {
                 remote: 3074,
             },
             remote: hidden.parse().expect("an address"),
+            reading: AddressReading::Ipv4Header,
             local: "192.168.1.17".parse().expect("an address"),
             hardware: None,
             direction: Direction::Sent,

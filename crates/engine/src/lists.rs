@@ -1664,6 +1664,7 @@ pub(crate) mod tests {
                     remote: 3074,
                 },
                 remote: Ipv4Addr::new(185, 56, 65, 22),
+                reading: crate::datagram::AddressReading::Ipv4Header,
                 local: THIS_PC,
                 hardware: None,
                 direction: Direction::Received,

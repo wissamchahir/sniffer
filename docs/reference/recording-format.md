@@ -24,6 +24,7 @@ The number is the format's version, and Sniffer reads versions 1 and 2.
 `HARDWARE` is six pairs of uppercase hexadecimal digits separated by colons, such as `28:6F:B9:01:02:03`, or `-` when the frame had no Ethernet header.
 It names the device that sent the frame on the local network: a device on the PC's side for a sent packet, and the next hop for a received one.
 A recording therefore holds the local devices' hardware addresses as well as the peers' public addresses.
+A Teredo packet's line holds the peer read from its tunnel, so `REMOTE:PORT` names the peer rather than the tunnel's endpoint.
 
 `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
 The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.

@@ -337,7 +337,7 @@ mod tests {
     use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
     use crate::connectivity::Reach;
     use crate::database::tests::Scratch;
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{AddressReading, Datagram, Direction};
     use crate::folders::{FolderError, Folders};
     use crate::http::Exchange;
     use crate::lists::Lists;
@@ -367,6 +367,7 @@ mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             hardware: None,
             direction: Direction::Sent,

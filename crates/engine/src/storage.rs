@@ -1116,6 +1116,7 @@ mod tests {
                     remote: 3074,
                 },
                 remote: Ipv4Addr::from(0x0A00_0000 + index),
+                reading: crate::datagram::AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 18, 17),
                 hardware: None,
                 direction: Direction::Sent,

@@ -282,7 +282,7 @@ pub(crate) mod tests {
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
     use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
-    use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lookups::Unplugged;
     use sniffer_engine::npcap::NpcapProblem;
@@ -580,6 +580,7 @@ pub(crate) mod tests {
     fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
             remote,
+            reading: AddressReading::Ipv4Header,
             local: WI_FI_ADDRESS,
             hardware: None,
             ports: Ports {

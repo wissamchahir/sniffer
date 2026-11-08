@@ -357,7 +357,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure};
     use crate::capturing::CaptureSystem;
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::service::Sink;
     use crate::special::Registry;
 
@@ -381,6 +381,7 @@ mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: super::THIS_PC,
             hardware: None,
             direction: Direction::Sent,
