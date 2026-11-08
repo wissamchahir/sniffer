@@ -50,6 +50,52 @@ impl Health {
     }
 }
 
+const LAYOUT_1: &str = "
+    CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+    CREATE TABLE joins(
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL,
+        PRIMARY KEY(sniff, address, first)
+    ) STRICT;
+    CREATE INDEX joins_by_address ON joins(address, first);
+    CREATE TABLE peers(
+        address INTEGER PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        sniffs INTEGER NOT NULL,
+        joins INTEGER NOT NULL
+    ) STRICT;
+";
+
+const LAYOUT_2: &str = "
+    CREATE TABLE joins_by_number(
+        number INTEGER PRIMARY KEY,
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO joins_by_number(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
+        SELECT rowid, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
+    DROP TABLE joins;
+    ALTER TABLE joins_by_number RENAME TO joins;
+    CREATE INDEX joins_by_address ON joins(address, first);
+";
+
+const LAYOUT_3: &str = "ALTER TABLE sniffs DROP COLUMN started;";
+
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
     pub sniff: i64,
@@ -164,15 +210,13 @@ impl Joins {
 
 struct Sniff {
     number: Option<i64>,
-    started: SystemTime,
     joins: BTreeMap<Ipv4Addr, Joins>,
 }
 
 impl Sniff {
-    fn new(started: SystemTime) -> Self {
+    fn new() -> Self {
         Self {
             number: None,
-            started,
             joins: BTreeMap::new(),
         }
     }
@@ -202,11 +246,11 @@ impl Recorder {
         match feed {
             Feed::Started(_) => {
                 self.end_sniff();
-                self.open = Some(Sniff::new(now.wall));
+                self.open = Some(Sniff::new());
                 let _ = self.save(history, now);
             }
             Feed::Resumed(_) => {
-                self.open.get_or_insert_with(|| Sniff::new(now.wall));
+                self.open.get_or_insert_with(Sniff::new);
             }
             Feed::Datagram(datagram) => self.heard(*datagram, false, now),
             Feed::Paused(_) => {
@@ -374,8 +418,8 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
     } else {
         let mut inserted = 0;
         history
-            .prepare("INSERT INTO sniffs(started) VALUES (?) RETURNING number")?
-            .rows(&[Value::Integer(millis(sniff.started))], |row| {
+            .prepare("INSERT INTO sniffs DEFAULT VALUES RETURNING number")?
+            .rows(&[], |row| {
                 inserted = row.required_integer(0)?;
                 Ok(())
             })?;
@@ -1335,6 +1379,89 @@ pub(crate) mod tests {
             ),
             (wall(1), wall(4), 10, 20)
         );
+    }
+
+    #[test]
+    fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
+        let scratch = Scratch::new("history-join-number-layout");
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        history.execute(super::LAYOUT_1).expect("the first layout");
+        history
+            .execute("PRAGMA user_version = 1;")
+            .expect("an older version");
+        history
+            .execute(
+                "INSERT INTO sniffs(number, started) VALUES (1, 1000); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, 3405803783, 2000, 3000, 4, 400, 5, 500);",
+            )
+            .expect("an old join");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(3));
+        assert_eq!(
+            number(&history, "PRAGMA application_id"),
+            Ok(File::History.application())
+        );
+        assert_eq!(
+            number(
+                &history,
+                "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
+            ),
+            Ok(0)
+        );
+        let mut rows = Vec::new();
+        history
+            .prepare("SELECT number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins")
+            .expect("a query")
+            .rows(&[], |row| {
+                rows.push((
+                    row.required_integer(0)?,
+                    row.required_integer(1)?,
+                    row.required_integer(2)?,
+                    row.required_integer(3)?,
+                    row.required_integer(4)?,
+                    row.required_integer(5)?,
+                    row.required_integer(6)?,
+                    row.required_integer(7)?,
+                    row.required_integer(8)?,
+                ));
+                Ok(())
+            })
+            .expect("the old join");
+        assert_eq!(rows, [(1, 1, 3_405_803_783, 2000, 3000, 4, 400, 5, 500)]);
+        history
+            .execute(
+                "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, 3405803783, 2000, 4000, 1, 10, 1, 10);",
+            )
+            .expect("a second join at the same first");
+        assert_eq!(number(&history, "SELECT count(*) FROM joins"), Ok(2));
+    }
+
+    #[test]
+    fn drops_the_sniff_start_time_from_a_saved_layout_two() {
+        let scratch = Scratch::new("history-sniff-start-time");
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        history.execute(super::LAYOUT_1).expect("the first layout");
+        history.execute(super::LAYOUT_2).expect("the second layout");
+        history
+            .execute(
+                "PRAGMA user_version = 2; \
+                 INSERT INTO sniffs(number, started) VALUES (7, 1000);",
+            )
+            .expect("a layout two sniff");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(3));
+        assert_eq!(
+            number(
+                &history,
+                "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
+            ),
+            Ok(0)
+        );
+        assert_eq!(number(&history, "SELECT number FROM sniffs"), Ok(7));
     }
 
     #[test]

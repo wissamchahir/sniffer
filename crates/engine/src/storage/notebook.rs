@@ -14,6 +14,62 @@ const AUTOMATIC: &str = "automatic";
 const ADAPTER: &str = "adapter";
 const DEVICE: &str = "\\DEVICE\\NPF_";
 
+const LAYOUT_1: &str = "
+    CREATE TABLE peers(
+        address INTEGER PRIMARY KEY,
+        label TEXT,
+        label_changed INTEGER,
+        note TEXT,
+        note_changed INTEGER
+    ) STRICT;
+    CREATE TABLE lists(name TEXT PRIMARY KEY) STRICT;
+    CREATE TABLE members(
+        list TEXT NOT NULL REFERENCES lists(name) ON DELETE CASCADE,
+        address INTEGER NOT NULL,
+        PRIMARY KEY(list, address)
+    ) STRICT;
+    CREATE TABLE rules(
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        note TEXT,
+        is_on INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        PRIMARY KEY(kind, value)
+    ) STRICT;
+    CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
+";
+
+const LAYOUT_2: &str = "
+    CREATE TABLE rules_with_id(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        note TEXT,
+        is_on INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        UNIQUE(kind, value)
+    ) STRICT;
+    INSERT INTO rules_with_id(kind, value, note, is_on, changed)
+        SELECT kind, value, note, is_on, changed FROM rules ORDER BY rowid;
+    UPDATE rules_with_id SET value = CASE value
+        WHEN 'Local' THEN 'local'
+        WHEN 'Game server' THEN 'game-server'
+        WHEN 'VPN' THEN 'vpn'
+        WHEN 'Satellite' THEN 'satellite'
+        WHEN 'Hosting' THEN 'hosting'
+        WHEN 'Mobile' THEN 'mobile'
+        WHEN 'ISP' THEN 'isp'
+        WHEN 'Unknown' THEN 'unknown'
+        ELSE value
+    END WHERE kind = 'type';
+    DROP TABLE rules;
+    ALTER TABLE rules_with_id RENAME TO rules;
+";
+
+const LAYOUT_3: &str = "ALTER TABLE rules DROP COLUMN changed;";
+
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3];
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamped {
     pub text: String,
@@ -470,8 +526,8 @@ pub(crate) fn apply(
         Edit::Note { peer, text } => note(database, *peer, text.as_deref(), now, changed),
         Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
         Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
-        Edit::AddRule(rule) => add_rule(database, rule, changed),
-        Edit::ChangeRule(rule) => change_rule(database, rule, changed),
+        Edit::AddRule(rule) => add_rule(database, rule),
+        Edit::ChangeRule(rule) => change_rule(database, rule),
         Edit::DeleteRule { key } => delete_rule(database, key),
         Edit::Choose(choice) => choose(database, choice),
     })
@@ -551,11 +607,11 @@ fn remove_from_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<C
     }
 }
 
-fn add_rule(database: &Database, rule: &HideRule, changed: Value<'_>) -> Result<Change, EditError> {
+fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
     let mut added = None;
     let outcome = database
-        .prepare("INSERT INTO rules(kind, value, note, is_on, changed) VALUES (?, ?, ?, ?, ?) RETURNING id, kind, value, note, is_on")?
-        .rows(&rule_values(rule, changed), |row| {
+        .prepare("INSERT INTO rules(kind, value, note, is_on) VALUES (?, ?, ?, ?) RETURNING id, kind, value, note, is_on")?
+        .rows(&rule_values(rule), |row| {
             added = Some(read_rule(row)?);
             Ok(())
         });
@@ -570,16 +626,12 @@ fn add_rule(database: &Database, rule: &HideRule, changed: Value<'_>) -> Result<
     }
 }
 
-fn change_rule(
-    database: &Database,
-    rule: &HideRule,
-    changed: Value<'_>,
-) -> Result<Change, EditError> {
-    let [kind, pattern, note, is_on, changed] = rule_values(rule, changed);
+fn change_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
+    let [kind, pattern, note, is_on] = rule_values(rule);
     let mut found = None;
     database
-        .prepare("UPDATE rules SET note = ?, is_on = ?, changed = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on")?
-        .rows(&[note, is_on, changed, kind, pattern], |row| {
+        .prepare("UPDATE rules SET note = ?, is_on = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on")?
+        .rows(&[note, is_on, kind, pattern], |row| {
             found = Some(read_rule(row)?);
             Ok(())
         })?;
@@ -640,13 +692,12 @@ fn set(
     Ok(())
 }
 
-fn rule_values<'rule>(rule: &'rule HideRule, changed: Value<'rule>) -> [Value<'rule>; 5] {
+fn rule_values(rule: &HideRule) -> [Value<'_>; 4] {
     [
         Value::Text(rule.key.kind.name()),
         Value::Text(&rule.key.pattern),
         rule.note.as_deref().map_or(Value::Null, Value::Text),
         Value::Integer(i64::from(rule.is_on)),
-        changed,
     ]
 }
 
@@ -678,7 +729,7 @@ mod tests {
     use crate::database::{Database, Value};
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
-    use crate::storage::files::File;
+    use crate::storage::files::{File, number};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const STRANGER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
@@ -1027,6 +1078,126 @@ mod tests {
     }
 
     #[test]
+    fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
+        let scratch = Scratch::new("notebook-rule-number-layout");
+        let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+        database.execute(super::LAYOUT_1).expect("the first layout");
+        database
+            .execute("PRAGMA user_version = 1;")
+            .expect("an older version");
+        database
+            .execute(
+                "INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('type', 'Game server', 'Kept', 0, 5); \
+                 INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('network', 'AS46555', NULL, 1, 6);",
+            )
+            .expect("old rules");
+        drop(database);
+        let database = File::Notebook.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(3));
+        assert_eq!(
+            number(&database, "PRAGMA application_id"),
+            Ok(File::Notebook.application())
+        );
+        assert_eq!(
+            number(
+                &database,
+                "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
+            ),
+            Ok(0)
+        );
+        let mut rows = Vec::new();
+        database
+            .prepare("SELECT id, kind, value, note, is_on FROM rules ORDER BY id")
+            .expect("a query")
+            .rows(&[], |row| {
+                rows.push((
+                    row.required_integer(0)?,
+                    row.required_text(1)?,
+                    row.required_text(2)?,
+                    row.text(3)?,
+                    row.required_integer(4)?,
+                ));
+                Ok(())
+            })
+            .expect("the old rules");
+        assert_eq!(
+            rows,
+            [
+                (
+                    1,
+                    "type".to_owned(),
+                    "game-server".to_owned(),
+                    Some("Kept".to_owned()),
+                    0
+                ),
+                (2, "network".to_owned(), "AS46555".to_owned(), None, 1),
+            ]
+        );
+        database
+            .execute(
+                "INSERT INTO rules(kind, value, note, is_on) \
+                 VALUES ('address', '203.0.113.7', NULL, 1);",
+            )
+            .expect("a new rule");
+        assert_eq!(number(&database, "SELECT max(id) FROM rules"), Ok(3));
+    }
+
+    #[test]
+    fn drops_the_rule_change_time_from_a_saved_layout_two() {
+        let scratch = Scratch::new("notebook-rule-change-time");
+        let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+        database.execute(super::LAYOUT_1).expect("the first layout");
+        database
+            .execute(super::LAYOUT_2)
+            .expect("the second layout");
+        database
+            .execute(
+                "PRAGMA user_version = 2; \
+                 INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('type', 'hosting', 'Cloud', 0, 7);",
+            )
+            .expect("a layout two rule");
+        drop(database);
+        let database = File::Notebook.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(3));
+        assert_eq!(
+            number(
+                &database,
+                "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
+            ),
+            Ok(0)
+        );
+        assert_eq!(number(&database, "SELECT count(*) FROM rules"), Ok(1));
+        let mut rule = None;
+        database
+            .prepare("SELECT id, kind, value, note, is_on FROM rules")
+            .expect("a query")
+            .rows(&[], |row| {
+                rule = Some((
+                    row.required_integer(0)?,
+                    row.required_text(1)?,
+                    row.required_text(2)?,
+                    row.text(3)?,
+                    row.required_integer(4)?,
+                ));
+                Ok(())
+            })
+            .expect("the old rule");
+        assert_eq!(
+            rule,
+            Some((
+                1,
+                "type".to_owned(),
+                "hosting".to_owned(),
+                Some("Cloud".to_owned()),
+                0
+            ))
+        );
+    }
+
+    #[test]
     fn skips_and_counts_a_bad_row_in_every_table() {
         let scratch = Scratch::new("notebook-bad-rows");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
@@ -1038,8 +1209,8 @@ mod tests {
                  INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
                  INSERT INTO members(list, address) VALUES ('Friends', {}); \
                  INSERT INTO members(list, address) VALUES ('Friends', -1); \
-                 INSERT INTO rules(kind, value, note, is_on, changed) VALUES ('address', '203.0.113.7', NULL, 1, 0); \
-                 INSERT INTO rules(kind, value, note, is_on, changed) VALUES ('colour', 'red', NULL, 1, 0); \
+                 INSERT INTO rules(kind, value, note, is_on) VALUES ('address', '203.0.113.7', NULL, 1); \
+                 INSERT INTO rules(kind, value, note, is_on) VALUES ('colour', 'red', NULL, 1); \
                  INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'ff' AS TEXT));",
                 u32::from(FRIEND),
                 1_i64 << 33,
@@ -1073,9 +1244,7 @@ mod tests {
             let scratch = Scratch::new("notebook-unreadable-rule");
             let database = File::Notebook.open(scratch.path()).expect("it opens");
             database
-                .prepare(
-                    "INSERT INTO rules(kind, value, note, is_on, changed) VALUES (?, ?, NULL, 1, 0)",
-                )
+                .prepare("INSERT INTO rules(kind, value, note, is_on) VALUES (?, ?, NULL, 1)")
                 .expect("an insert")
                 .run(&[Value::Text(kind), Value::Text(value)])
                 .expect("SQLite stores the row");
@@ -1091,7 +1260,7 @@ mod tests {
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .prepare(
-                "INSERT INTO rules(id, kind, value, note, is_on, changed) VALUES (-1, 'type', 'hosting', NULL, 1, 0)",
+                "INSERT INTO rules(id, kind, value, note, is_on) VALUES (-1, 'type', 'hosting', NULL, 1)",
             )
             .expect("an insert")
             .run(&[])
@@ -1185,7 +1354,7 @@ mod tests {
         let scratch = Scratch::new("notebook-delete-unreadable");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
-            .execute("INSERT INTO rules(id, kind, value, note, is_on, changed) VALUES (-1, 'address', '203.0.113.7', NULL, 1, 0);")
+            .execute("INSERT INTO rules(id, kind, value, note, is_on) VALUES (-1, 'address', '203.0.113.7', NULL, 1);")
             .expect("a bad rule");
         let key = RuleKey::parse(RuleKind::Address, "203.0.113.7")
             .expect("a rule")

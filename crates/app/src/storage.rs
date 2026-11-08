@@ -245,8 +245,9 @@ pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
         .unavailable
         .iter()
         .chain(&stored.history)
-        .map(|problem| format!("Storage: {problem}\n"))
         .next()
+        .or_else(|| stored.warnings.first())
+        .map(|problem| format!("Storage: {problem}\n"))
         .unwrap_or_default();
     let labels: String = addresses
         .iter()
@@ -306,7 +307,7 @@ mod tests {
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::storage::{Problem, Reply, StoredRules};
+    use sniffer_engine::storage::{Problem, Reply, Stored, StoredRules};
 
     use super::utc;
     use crate::capture::tests::{Opening, Pc, wi_fi};
@@ -763,6 +764,25 @@ mod tests {
                     .contains(&format!("hidden by rule 1: address {hidden}\n")),
             "{}",
             restored.output
+        );
+    }
+
+    #[test]
+    fn shows_a_storage_problem_the_engine_set_aside() {
+        let mut stored = Stored::default();
+        assert_eq!(super::lines(&[], &stored), "");
+        stored.warnings.push(Problem::Corrupt {
+            file: "Sniffer.sqlite".to_owned(),
+            kept_as: "Sniffer.sqlite.corrupt".to_owned(),
+        });
+        assert_eq!(
+            super::lines(&[], &stored),
+            "Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
+        );
+        stored.unavailable = Some(Problem::Held);
+        assert_eq!(
+            super::lines(&[], &stored),
+            "Storage: Another Sniffer is using your storage. Close it and try again.\n"
         );
     }
 

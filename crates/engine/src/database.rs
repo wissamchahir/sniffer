@@ -14,7 +14,9 @@ struct Prepared([u8; 0]);
 const OK: c_int = 0;
 const GENERIC_ERROR: c_int = 1;
 const BUSY: c_int = 5;
+const CORRUPT: c_int = 11;
 const CONSTRAINT: c_int = 19;
+const NOT_A_DATABASE: c_int = 26;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 const INTEGER_TYPE: c_int = 1;
@@ -97,6 +99,10 @@ impl DatabaseError {
 
     pub(crate) fn is_constraint(&self) -> bool {
         self.code & 0xff == CONSTRAINT
+    }
+
+    pub(crate) fn is_corrupt(&self) -> bool {
+        matches!(self.code & 0xff, CORRUPT | NOT_A_DATABASE)
     }
 }
 
@@ -860,6 +866,23 @@ pub(crate) mod tests {
             refusal(database.execute("INSERT INTO words VALUES (2, 'two');")),
             Some("SQLite left a transaction open after a failed rollback".to_owned())
         );
+    }
+
+    #[test]
+    fn tells_a_file_that_is_not_a_database_from_other_refusals() {
+        let scratch = Scratch::new("not-a-database");
+        let path = scratch.path().join("broken.sqlite");
+        fs::write(&path, "not a database").expect("a broken file");
+        let database = Database::open(&path).expect("SQLite opens the file");
+        let broken = database
+            .execute("SELECT 1")
+            .expect_err("it refuses the file");
+        assert!(broken.is_corrupt());
+        assert!(!broken.is_busy());
+        assert!(!broken.is_constraint());
+        let good = with_words(&scratch);
+        let refused = good.execute("LOOK AT words").expect_err("not SQL");
+        assert!(!refused.is_corrupt());
     }
 
     #[test]
