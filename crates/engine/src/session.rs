@@ -119,6 +119,15 @@ struct Track {
 }
 
 impl Track {
+    fn deadline(&self, numbers: &Numbers) -> Option<Duration> {
+        let after = match self.presence {
+            Presence::Active => numbers.quiet_after(),
+            Presence::Quiet => numbers.left_after(),
+            Presence::BehindRelay(_) | Presence::Left => return None,
+        };
+        Some(self.last_heard.saturating_add(after.amount()))
+    }
+
     fn kind(&self, numbers: &Numbers) -> Kind {
         let enough = u64::from(numbers.packets_to_show().amount());
         match (self.owner, self.has_streamed) {
@@ -155,6 +164,7 @@ pub struct Session {
     arrival_order: Vec<Ipv4Addr>,
     relay_starts: Vec<RelayStart>,
     seen: Duration,
+    calm_until: Duration,
 }
 
 impl Session {
@@ -168,6 +178,7 @@ impl Session {
             arrival_order: Vec::new(),
             relay_starts: Vec::new(),
             seen: Duration::ZERO,
+            calm_until: Duration::ZERO,
         }
     }
 
@@ -282,6 +293,9 @@ impl Session {
             Direction::Sent => join.sent.add(datagram.bytes),
             Direction::Received => join.received.add(datagram.bytes),
         }
+        if let Some(deadline) = track.deadline(&self.numbers) {
+            self.calm_until = self.calm_until.min(deadline);
+        }
         let is_relay = track.kind(&self.numbers) == Kind::Relay;
         if let Some(at) = started.filter(|_| is_relay) {
             let start = RelayStart {
@@ -375,6 +389,30 @@ impl Session {
 
     fn settle(&mut self, now: Duration) {
         self.seen = self.seen.max(now);
+        let turned_quiet = if now > self.calm_until {
+            self.walk(now)
+        } else {
+            Vec::new()
+        };
+        let within = self.numbers.together_within().amount();
+        let left_after = self.numbers.left_after().amount();
+        self.relay_starts
+            .retain(|start| start.at.saturating_add(within).saturating_add(left_after) >= now);
+        for address in turned_quiet {
+            let heard = self.tracks.get(&address).map(|track| track.last_heard);
+            let starts: Vec<RelayStart> = self
+                .relay_starts
+                .iter()
+                .filter(|start| heard.is_some_and(|heard| distance(heard, start.at) <= within))
+                .copied()
+                .collect();
+            for start in starts {
+                self.gather(start);
+            }
+        }
+    }
+
+    fn walk(&mut self, now: Duration) -> Vec<Ipv4Addr> {
         let quiet_after = self.numbers.quiet_after().amount();
         let left_after = self.numbers.left_after().amount();
         let mut turned_quiet = Vec::new();
@@ -405,21 +443,14 @@ impl Session {
             track.presence = Presence::Left;
             track.latest.last_packet = track.latest.last_packet.max(relay_left);
         }
-        let within = self.numbers.together_within().amount();
-        self.relay_starts
-            .retain(|start| start.at.saturating_add(within).saturating_add(left_after) >= now);
-        for address in turned_quiet {
-            let heard = self.tracks.get(&address).map(|track| track.last_heard);
-            let starts: Vec<RelayStart> = self
-                .relay_starts
-                .iter()
-                .filter(|start| heard.is_some_and(|heard| distance(heard, start.at) <= within))
-                .copied()
-                .collect();
-            for start in starts {
-                self.gather(start);
-            }
-        }
+        let numbers = &self.numbers;
+        self.calm_until = self
+            .tracks
+            .values()
+            .filter_map(|track| track.deadline(numbers))
+            .min()
+            .unwrap_or(Duration::MAX);
+        turned_quiet
     }
 
     fn gather(&mut self, start: RelayStart) {
@@ -960,6 +991,34 @@ mod tests {
             state(&session, PLAYERS[2]),
             Some((Kind::Player, State::Active, 0, 1))
         );
+    }
+
+    #[test]
+    fn players_back_after_leaving_still_go_quiet_together_behind_a_relay() {
+        let mut session = session();
+        for player in PLAYERS {
+            play(&mut session, player, 0..1_000, Owner::Unlisted);
+        }
+        packet(&mut session, RELAY, Direction::Sent, 33_000, Owner::Company);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        for player in PLAYERS {
+            play(&mut session, player, 40_000..50_000, Owner::Unlisted);
+        }
+        play(&mut session, RELAY, 49_500..60_000, Owner::Company);
+        for player in PLAYERS {
+            assert_eq!(
+                state(&session, player),
+                Some((
+                    Kind::Player,
+                    State::BehindRelay(Ipv4Addr::from(RELAY)),
+                    1,
+                    2
+                ))
+            );
+        }
     }
 
     #[test]
