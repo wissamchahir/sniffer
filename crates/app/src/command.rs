@@ -8,7 +8,9 @@ use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
-use crate::{capture, interrupt, lists, lookups, recording, storage};
+#[cfg(all(windows, not(test)))]
+use crate::interrupt;
+use crate::{capture, lists, lookups, recording, storage};
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
@@ -92,9 +94,11 @@ pub(crate) fn with_session<T>(
 ) -> Result<T, Failure> {
     let mut sniffer =
         Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
+    #[cfg(all(windows, not(test)))]
     interrupt::listen(&sniffer.changes.doorbell());
     let outcome = work(&mut sniffer);
     let stopped = sniffer.stop();
+    #[cfg(all(windows, not(test)))]
     interrupt::stop_listening();
     match (outcome, stopped) {
         (Ok(result), Ok(())) => Ok(result),

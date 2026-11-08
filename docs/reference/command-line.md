@@ -113,7 +113,7 @@ Lookups
   1.1.1.1  APNIC Research and Development  one.one.one.one, verified
 ```
 
-`watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails.
+`watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails, or when the last history save fails.
 Ctrl+C stops it through the same shutdown, so it saves what it holds.
 While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
 
@@ -143,7 +143,7 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
 Each frame of `watch` gains two lines, `Recording to FILE: N packets, M notes.` and the six notes to mark what you do.
-With `--for` or Ctrl+C, it ends with `Saved N packets and M notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
+Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved N packets and M notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
 
 `sniffer analyse FILE` prints the report, and `--numbers NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).

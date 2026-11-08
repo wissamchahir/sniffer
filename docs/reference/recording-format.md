@@ -78,7 +78,7 @@ A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest li
 | Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                            |
 
 Sniffer flushes the first line as soon as it creates the file, then writes through a buffer it empties every second and at the end, so a kill after the start leaves at least the first line and at most the last second is lost, with no `ended` line.
-Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `closed` and `ended`.
+Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `ended`, and `closed` before it when a run had started.
 `sniffer record` creates a new file, and never overwrites one; a recording that cannot start removes its file, so the name stays free.
 
 ## The session numbers file
