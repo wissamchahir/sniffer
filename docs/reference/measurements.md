@@ -62,6 +62,7 @@ The party host networks are chosen, since the analyser's company list names them
 | Number                          | Value                                       | From                                                                                                                           |
 | ------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | How often history is saved      | Within 5 seconds of a change                | Chosen                                                                                                                         |
+| The longest line in a recording | 16,384 bytes                                | Chosen, so a note holds several pages of text while an endless line stays bounded, and a note is cut at 16,351 bytes           |
 | The longest cache file name     | 255 characters                              | Microsoft's page on the maximum path length                                                                                    |
 | An RDAP request's budget        | 30 seconds                                  | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
 | A list request's budget         | 1 hour                                      | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.7 Mbit/s                                             |

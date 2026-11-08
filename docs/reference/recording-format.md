@@ -65,12 +65,15 @@ It ends with these lines:
 
 `sniffer analyse` reads a line only when writing it back gives the same text, so a leading zero, a lowercase adapter ID or an extra space is refused.
 A line that ends in a carriage return and a line feed reads as one that ends in a line feed.
+A line is at most 16,384 bytes, and Sniffer stops at a longer one instead of reading it into memory.
+A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest line.
 
 | The file                                            | `sniffer analyse` says                                                                                              |
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                    |
 | Names a version above 2                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 2.`, and stops |
 | Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                     |
+| Has a line longer than 16,384 bytes                 | `Sniffer couldn't analyse FILE: Line N is longer than 16384 bytes, the longest line Sniffer reads.`, and stops      |
 | Ends in the middle of a line                        | The report, cut short, with that last line left out                                                                 |
 | Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                            |
 

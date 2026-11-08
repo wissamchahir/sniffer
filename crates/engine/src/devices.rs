@@ -65,6 +65,7 @@ mod tests {
     use super::{Device, Devices};
     use crate::capturing::PEER_LIMIT;
     use crate::datagram::{Datagram, Direction, Ports};
+    use crate::recording::{self, Entry};
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
     const PHONE: [u8; 4] = [192, 168, 137, 50];
@@ -145,6 +146,34 @@ mod tests {
         );
         assert_eq!(devices.count(), 2);
         assert!(!devices.is_empty());
+    }
+
+    #[test]
+    fn rebuilds_the_devices_a_recording_saw_send() {
+        let recording = "sniffer-recording 2\n\
+            1793999534.000000 started 1 this-pc 192.168.137.0/24 {3C5D6B5A}\n\
+            1793999534.137643 sent 192.168.137.23:6672 81.12.40.7:6672 48 28:6F:B9:01:02:03\n\
+            1793999534.237643 sent 192.168.137.50:6672 81.12.40.7:6672 48 02:00:00:00:00:01\n\
+            1793999534.337643 received 81.12.40.7:6672 192.168.137.23:6672 48 02:00:00:00:00:02\n";
+        let mut devices = Devices::default();
+        for entry in recording::entries(recording.as_bytes()) {
+            if let Ok(Entry::Datagram(datagram)) = entry {
+                devices.record(datagram);
+            }
+        }
+        assert_eq!(
+            devices.iter().copied().collect::<Vec<_>>(),
+            [
+                Device {
+                    address: Ipv4Addr::from(CONSOLE),
+                    hardware: SONY,
+                },
+                Device {
+                    address: Ipv4Addr::from(PHONE),
+                    hardware: RANDOM,
+                },
+            ]
+        );
     }
 
     #[test]

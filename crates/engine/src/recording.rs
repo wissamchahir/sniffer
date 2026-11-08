@@ -1,5 +1,5 @@
 use std::fmt;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::net::SocketAddrV4;
 use std::str::{self, FromStr};
 use std::time::{Duration, SystemTime};
@@ -10,6 +10,9 @@ use crate::capture::Statistics;
 use crate::datagram::{Datagram, Direction, Ports};
 
 pub const FIRST_LINE: &str = "sniffer-recording 2";
+
+const LONGEST_LINE: usize = 16_384;
+const LONGEST_NOTE: usize = LONGEST_LINE - 33;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Layout {
@@ -95,8 +98,19 @@ impl Note {
     pub fn new(text: &str) -> Option<Self> {
         let line = one_line(text);
         let line = line.trim();
-        (!line.is_empty()).then(|| Self(line.to_owned()))
+        (!line.is_empty()).then(|| Self(cut(line, LONGEST_NOTE).to_owned()))
     }
+}
+
+fn cut(text: &str, longest: usize) -> &str {
+    if text.len() <= longest {
+        return text;
+    }
+    let mut end = longest;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    text.split_at_checked(end).map_or("", |(start, _)| start)
 }
 
 impl fmt::Display for Note {
@@ -426,6 +440,7 @@ pub enum ReadError {
     NotARecording,
     Newer { found: u64, known: u64 },
     Unreadable { line: usize },
+    TooLong { line: usize },
     Cut { line: usize },
     Failed(String),
 }
@@ -441,6 +456,10 @@ impl fmt::Display for ReadError {
             Self::Unreadable { line } => {
                 write!(formatter, "Line {line} isn't a line Sniffer writes.")
             }
+            Self::TooLong { line } => write!(
+                formatter,
+                "Line {line} is longer than {LONGEST_LINE} bytes, the longest line Sniffer reads."
+            ),
             Self::Cut { line } => write!(
                 formatter,
                 "The recording is cut short in line {line}, which was left out."
@@ -476,16 +495,29 @@ enum Line<'text> {
 impl<R: BufRead> Entries<R> {
     fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
         self.bytes.clear();
-        match self.input.read_until(b'\n', &mut self.bytes) {
+        let limit = u64::try_from(LONGEST_LINE)
+            .unwrap_or(u64::MAX)
+            .saturating_add(2);
+        let read = self
+            .input
+            .by_ref()
+            .take(limit)
+            .read_until(b'\n', &mut self.bytes);
+        match read {
             Ok(0) => None,
             Ok(_) => {
                 self.line += 1;
-                Some(Ok(match self.bytes.strip_suffix(b"\n") {
-                    Some(line) => {
-                        Line::Whole(str::from_utf8(line.strip_suffix(b"\r").unwrap_or(line)).ok())
+                let line = match self.bytes.strip_suffix(b"\n") {
+                    Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
+                    None if self.bytes.len() > LONGEST_LINE => {
+                        return Some(Err(ReadError::TooLong { line: self.line }));
                     }
-                    None => Line::Cut,
-                }))
+                    None => return Some(Ok(Line::Cut)),
+                };
+                if line.len() > LONGEST_LINE {
+                    return Some(Err(ReadError::TooLong { line: self.line }));
+                }
+                Some(Ok(Line::Whole(str::from_utf8(line).ok())))
             }
             Err(error) => Some(Err(ReadError::Failed(error.to_string()))),
         }
@@ -557,8 +589,13 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use std::io::{self, Read};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{Entry, Note, Opening, ReadError, UnreadableLine, entries};
+    use super::{
+        Entry, FIRST_LINE, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, UnreadableLine,
+        entries,
+    };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
@@ -730,6 +767,22 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_packet_that_does_not_match_its_version() {
+        for text in [
+            "sniffer-recording 1\n\
+             1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03\n",
+            "sniffer-recording 2\n\
+             1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48\n",
+        ] {
+            assert_eq!(
+                read(text),
+                [Err(ReadError::Unreadable { line: 2 })],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn writes_and_reads_every_origin() {
         for (origin, word) in [
             (Origin::ThisPc, "this-pc"),
@@ -769,6 +822,29 @@ mod tests {
             Some("friend left now".to_owned())
         );
         assert_eq!(Note::new(" \t\r\n"), None);
+    }
+
+    #[test]
+    fn cuts_a_note_at_the_longest_line() {
+        let note = Note::new(&"a".repeat(LONGEST_LINE)).expect("a note");
+        assert_eq!(note.to_string().len(), LONGEST_NOTE);
+        assert!(
+            Entry::Note {
+                time: at(1_793_999_534_000_000),
+                note,
+            }
+            .to_string()
+            .len()
+                <= LONGEST_LINE
+        );
+    }
+
+    #[test]
+    fn cuts_a_note_between_characters() {
+        let text = "é".repeat(LONGEST_NOTE);
+        let note = Note::new(&text).expect("a note");
+        assert!(note.to_string().len() <= LONGEST_NOTE);
+        assert!(text.starts_with(note.to_string().as_str()));
     }
 
     #[test]
@@ -896,12 +972,65 @@ mod tests {
         assert_eq!(read.last(), Some(&Err(ReadError::Cut { line: 5 })));
     }
 
+    struct Long {
+        remaining: usize,
+        read: Arc<AtomicUsize>,
+    }
+
+    impl Read for Long {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            let count = bytes.len().min(self.remaining);
+            self.remaining -= count;
+            self.read.fetch_add(count, Ordering::Relaxed);
+            bytes[..count].fill(b'a');
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn refuses_a_line_longer_than_the_longest_line() {
+        let read = Arc::new(AtomicUsize::new(0));
+        let offered = LONGEST_LINE.saturating_mul(10);
+        let long = Long {
+            remaining: offered,
+            read: Arc::clone(&read),
+        };
+        let text = format!("{FIRST_LINE}\n");
+        let entries: Vec<_> = entries(io::BufReader::with_capacity(
+            1,
+            io::Cursor::new(text).chain(long),
+        ))
+        .collect();
+        assert_eq!(entries, [Err(ReadError::TooLong { line: 2 })]);
+        assert!(read.load(Ordering::Relaxed) <= LONGEST_LINE.saturating_add(2));
+    }
+
     struct Broken;
 
     impl Read for Broken {
         fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
             Err(io::Error::other("the disk is gone"))
         }
+    }
+
+    #[test]
+    fn refuses_a_line_one_byte_longer_than_the_longest_line() {
+        let prefix = "1793999534.000000 started 1 this-pc 192.168.137.0/24 ";
+        let adapter = "A".repeat(LONGEST_LINE + 1 - prefix.len());
+        let line = format!("{prefix}{adapter}\n");
+        assert_eq!(line.trim_end_matches('\n').len(), LONGEST_LINE + 1);
+        let read = read(&format!("{FIRST_LINE}\n{line}"));
+        assert_eq!(read, [Err(ReadError::TooLong { line: 2 })]);
+    }
+
+    #[test]
+    fn reads_a_longest_line_that_ends_in_a_carriage_return() {
+        let prefix = "1793999534.000000 started 1 this-pc 192.168.137.0/24 ";
+        let adapter = "A".repeat(LONGEST_LINE - prefix.len());
+        let line = format!("{prefix}{adapter}\r\n");
+        assert_eq!(line.trim_end_matches("\r\n").len(), LONGEST_LINE);
+        let read = read(&format!("{FIRST_LINE}\n{line}"));
+        assert!(matches!(read.first(), Some(Ok(Entry::Started { .. }))));
     }
 
     #[test]
@@ -928,6 +1057,14 @@ mod tests {
                 "The recording is cut short in line 6, which was left out.",
                 "The recording can't be read: the disk is gone",
             ]
+        );
+    }
+
+    #[test]
+    fn names_the_longest_line_it_reads() {
+        assert_eq!(
+            ReadError::TooLong { line: 2 }.to_string(),
+            format!("Line 2 is longer than {LONGEST_LINE} bytes, the longest line Sniffer reads.")
         );
     }
 
