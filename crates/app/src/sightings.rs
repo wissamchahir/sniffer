@@ -1,0 +1,669 @@
+use std::iter;
+use std::net::Ipv4Addr;
+use std::time::SystemTime;
+
+use sniffer_engine::lists::details::Place;
+use sniffer_engine::lists::hiding::{Rule, Target};
+use sniffer_engine::lists::ip_types::{Classification, Matched};
+use sniffer_engine::location::{Location, Network};
+use sniffer_engine::lookups::Hostname;
+use sniffer_engine::peers::Traffic;
+use sniffer_engine::session::{Kind, State};
+use sniffer_engine::sightings::{Sighting, Sightings};
+use sniffer_engine::storage::RuleKey;
+
+use crate::frame::Frame;
+use crate::table;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layout {
+    Watch,
+    Types,
+}
+
+pub(crate) fn render(
+    frame: &Frame,
+    sightings: &Sightings<'_>,
+    now: SystemTime,
+    locate: impl Fn(Ipv4Addr) -> Location,
+    layout: Layout,
+) -> String {
+    let mut lines = frame.lines(sightings.rows.len());
+    if !frame.is_npcap_ready() {
+        return format!("{}\n", lines.join("\n"));
+    }
+    lines.extend(sightings.devices.iter().map(|device| match &device.maker {
+        Some(maker) => format!("Device {}, {maker}", device.device.address),
+        None => format!("Device {}", device.device.address),
+    }));
+    let shown: Vec<&Sighting<'_>> = sightings
+        .rows
+        .iter()
+        .filter(|sighting| sighting.hidden_by.is_none())
+        .collect();
+    if !shown.is_empty() {
+        lines.extend(table::lines(
+            iter::once(header(layout)).chain(
+                shown
+                    .iter()
+                    .map(|sighting| row(sighting, now, &locate, layout, sightings.is_measured)),
+            ),
+        ));
+    }
+    match layout {
+        Layout::Watch => {
+            lines.extend(hidden_lines(sightings));
+            lines.extend(problems(sightings));
+            lines.extend(lookups(sightings));
+        }
+        Layout::Types => {
+            lines.extend(shown.iter().map(|sighting| typed_row(sighting)));
+            lines.extend(hidden_lines(sightings));
+        }
+    }
+    format!("{}\n", lines.join("\n"))
+}
+
+pub(crate) fn typed_rows(sightings: &Sightings<'_>) -> String {
+    if sightings.rows.is_empty() {
+        return String::new();
+    }
+    let rows: Vec<String> = sightings
+        .rows
+        .iter()
+        .map(|sighting| typed_row(sighting))
+        .collect();
+    format!("{}\n", rows.join("\n"))
+}
+
+fn header(layout: Layout) -> Vec<String> {
+    let mut header: Vec<String> = vec!["Country".to_owned()];
+    if layout == Layout::Watch {
+        header.push("City".to_owned());
+    }
+    header.extend(["Address", "Network", "Sent", "Received", "Last packet"].map(str::to_owned));
+    if layout == Layout::Watch {
+        header.extend(["Type", "Organization", "Label"].map(str::to_owned));
+    }
+    header.push("Session".to_owned());
+    header
+}
+
+fn row(
+    sighting: &Sighting<'_>,
+    now: SystemTime,
+    locate: &impl Fn(Ipv4Addr) -> Location,
+    layout: Layout,
+    is_measured: bool,
+) -> Vec<String> {
+    let location = locate(sighting.address);
+    let mut cells = vec![
+        location
+            .country
+            .map_or_else(|| "Unknown".to_owned(), |country| country.code),
+    ];
+    if layout == Layout::Watch {
+        cells.push(place_text(sighting.place.clone()));
+    }
+    cells.extend([
+        sighting.address.to_string(),
+        location
+            .network
+            .as_ref()
+            .map_or_else(|| "Unknown".to_owned(), network),
+        traffic(sighting.traffic.map(|traffic| traffic.sent)),
+        traffic(sighting.traffic.map(|traffic| traffic.received)),
+        since(sighting.traffic.map(|traffic| traffic.last_packet), now),
+    ]);
+    if layout == Layout::Watch {
+        cells.push(typed(sighting.classification));
+        cells.push(
+            sighting
+                .organization
+                .as_deref()
+                .map_or_else(|| "Unknown".to_owned(), crate::storage::shown),
+        );
+        cells.push(
+            sighting
+                .label
+                .as_deref()
+                .map_or_else(String::new, crate::storage::shown),
+        );
+    }
+    cells.push(session_column(sighting, is_measured));
+    cells
+}
+
+fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
+    let hidden: Vec<(&Sighting<'_>, &Rule)> = sightings
+        .rows
+        .iter()
+        .filter_map(|sighting| sighting.hidden_by.map(|rule| (sighting, rule)))
+        .collect();
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec![format!("{} hidden", hidden.len())];
+    lines.extend(hidden.into_iter().map(|(sighting, rule)| {
+        format!(
+            "{}, hidden by rule {}: {}",
+            typed_row(sighting),
+            rule.id.0,
+            describe(&rule.target)
+        )
+    }));
+    lines
+}
+
+fn problems(sightings: &Sightings<'_>) -> Vec<String> {
+    sightings
+        .problems
+        .iter()
+        .map(|problem| format!("Storage: {problem}"))
+        .collect()
+}
+
+fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
+    let found: Vec<String> = sightings
+        .rows
+        .iter()
+        .filter(|sighting| sighting.hidden_by.is_none())
+        .filter_map(|sighting| {
+            let hostname = sighting.hostname.as_ref().map(hostname_text);
+            (sighting.organization.is_some() || hostname.is_some()).then(|| {
+                let parts: Vec<String> = [
+                    Some(sighting.address.to_string()),
+                    sighting.organization.clone(),
+                    hostname,
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                format!("  {}", parts.join("  "))
+            })
+        })
+        .collect();
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = vec!["Lookups".to_owned()];
+    lines.extend(found);
+    lines
+}
+
+fn typed_row(sighting: &Sighting<'_>) -> String {
+    format!(
+        "{:15}  {}",
+        sighting.address.to_string(),
+        typed(sighting.classification)
+    )
+}
+
+fn session_column(sighting: &Sighting<'_>, is_measured: bool) -> String {
+    if !is_measured {
+        return "Unmeasured".to_owned();
+    }
+    match sighting.session {
+        Some(session) => label(session.kind, session.state, session.rejoins),
+        None => "New".to_owned(),
+    }
+}
+
+fn label(kind: Kind, state: State, rejoins: u32) -> String {
+    let kind = match kind {
+        Kind::Unconfirmed => "Unconfirmed",
+        Kind::Player => "Player",
+        Kind::Relay => "Relay",
+        Kind::Service => "Service",
+    };
+    let state = match state {
+        State::Active => "active".to_owned(),
+        State::Quiet => "quiet".to_owned(),
+        State::BehindRelay(relay) => format!("behind relay {relay}"),
+        State::Left => "left".to_owned(),
+        State::Paused => "paused".to_owned(),
+    };
+    let rejoins = match rejoins {
+        0 => String::new(),
+        1 => ", 1 rejoin".to_owned(),
+        rejoins => format!(", {rejoins} rejoins"),
+    };
+    format!("{kind}, {state}{rejoins}")
+}
+
+fn typed(classification: Classification<'_>) -> String {
+    let typing = classification.typing();
+    let name = typing.ip_type.name();
+    let matched = match typing.matched {
+        Matched::List(owner) => format!(", {owner}"),
+        Matched::Company { name, network } => format!(", {name} AS{network}"),
+        Matched::Network { owner, network } => format!(", {owner} AS{network}"),
+        Matched::HostName => ", reverse DNS".to_owned(),
+        Matched::Registration => ", RDAP".to_owned(),
+        Matched::Nothing => String::new(),
+    };
+    let marks: Vec<&str> = [
+        (typing.is_stale, "stale"),
+        (
+            matches!(classification, Classification::Provisional(_)),
+            "provisional",
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(is_marked, mark)| is_marked.then_some(mark))
+    .collect();
+    if marks.is_empty() {
+        format!("{name}{matched}")
+    } else {
+        format!("{name}{matched} ({})", marks.join(", "))
+    }
+}
+
+fn describe(target: &Target) -> String {
+    RuleKey::of(target).to_string()
+}
+
+pub(crate) fn place_text(place: Option<Place>) -> String {
+    match place {
+        Some(Place { region, city }) => match (city, region) {
+            (Some(city), Some(region)) => format!("{city}, {region}"),
+            (Some(text), None) | (None, Some(text)) => text,
+            (None, None) => "Unknown".to_owned(),
+        },
+        None => "Unknown".to_owned(),
+    }
+}
+
+pub(crate) fn hostname_text(hostname: &Hostname) -> String {
+    match hostname {
+        Hostname::Verified(name) => format!("{name}, verified"),
+        Hostname::Unverified(name) => format!("{name}, not verified"),
+    }
+}
+
+fn network(network: &Network) -> String {
+    if network.name.is_empty() {
+        format!("AS{}", network.number)
+    } else {
+        format!("{} (AS{})", network.name, network.number)
+    }
+}
+
+fn traffic(traffic: Option<Traffic>) -> String {
+    let Some(traffic) = traffic else {
+        return "Unknown".to_owned();
+    };
+    let size = match traffic.bytes {
+        0..1_000 => format!("{} B", traffic.bytes),
+        1_000..1_000_000 => tenths(traffic.bytes, 1_000, "kB"),
+        1_000_000..1_000_000_000 => tenths(traffic.bytes, 1_000_000, "MB"),
+        _ => tenths(traffic.bytes, 1_000_000_000, "GB"),
+    };
+    match traffic.packets {
+        1 => format!("{size}, 1 packet"),
+        packets => format!("{size}, {packets} packets"),
+    }
+}
+
+fn tenths(bytes: u64, unit: u64, name: &str) -> String {
+    let tenths = bytes / (unit / 10);
+    format!("{}.{} {name}", tenths / 10, tenths % 10)
+}
+
+fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
+    let Some(last_packet) = last_packet else {
+        return "Unknown".to_owned();
+    };
+    let seconds = now
+        .duration_since(last_packet)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    format!("{seconds} s ago")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::time::{Duration, SystemTime};
+
+    use sniffer_engine::capturing::{CaptureState, Source};
+    use sniffer_engine::devices::Device;
+    use sniffer_engine::lists::details::Place;
+    use sniffer_engine::lists::hiding::{Rule, RuleId, Target};
+    use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
+    use sniffer_engine::location::{Location, Network};
+    use sniffer_engine::lookups::Hostname;
+    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
+    use sniffer_engine::peers::Traffic;
+    use sniffer_engine::session::{Kind, State};
+    use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
+    use sniffer_engine::storage::Problem;
+
+    use super::{
+        Layout, describe, label, network, place_text, render, since, traffic, typed, typed_rows,
+    };
+    use crate::frame::Frame;
+
+    fn now() -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000)
+    }
+
+    fn place(region: Option<&str>, city: Option<&str>) -> Place {
+        Place {
+            region: region.map(str::to_owned),
+            city: city.map(str::to_owned),
+        }
+    }
+
+    fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting<'static> {
+        Sighting {
+            address: Ipv4Addr::from(address),
+            traffic: Some(TrafficSighting {
+                sent: Traffic {
+                    packets: 1,
+                    bytes: 48,
+                },
+                received: Traffic {
+                    packets: 0,
+                    bytes: 0,
+                },
+                last_packet: now() - Duration::from_secs(120),
+            }),
+            place: Some(place(Some("Uusimaa"), Some("Helsinki"))),
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Hosting,
+                matched: Matched::List("Cloudflare"),
+                is_stale: false,
+            }),
+            organization: organization.map(str::to_owned),
+            hostname: Some(Hostname::Verified("dns.google".to_owned())),
+            label: None,
+            hidden_by: None,
+            session: None,
+        }
+    }
+
+    fn frame() -> Frame {
+        Frame {
+            npcap: Some(Ok(Npcap {
+                version: NpcapVersion::MINIMUM,
+                access: CaptureAccess::StandardUser,
+            })),
+            source: Source::Unchecked,
+            is_following_adapters: true,
+            offer: None,
+            state: CaptureState::Stopped,
+            peer_count: 0,
+            packets_before_console_sent: 0,
+            addresses_before_console_sent: 0,
+            left_out: 0,
+            unread_ipv6: 0,
+            unread_teredo: 0,
+        }
+    }
+
+    #[test]
+    fn names_a_place_by_its_city_and_region_or_unknown() {
+        assert_eq!(
+            [
+                place_text(Some(place(Some("Île-de-France"), Some("Paris")))),
+                place_text(Some(place(None, Some("Singapore (Bishan)")))),
+                place_text(Some(place(Some("Uusimaa"), None))),
+                place_text(Some(place(None, None))),
+            ],
+            [
+                "Paris, Île-de-France",
+                "Singapore (Bishan)",
+                "Uusimaa",
+                "Unknown"
+            ]
+            .map(str::to_owned)
+        );
+        assert_eq!(place_text(None), "Unknown");
+    }
+
+    #[test]
+    fn names_each_type_with_whose_list_matched_and_its_marks() {
+        let typing = |ip_type, matched| Typing {
+            ip_type,
+            matched,
+            is_stale: false,
+        };
+        for (classification, text) in [
+            (
+                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
+                "VPN, NordVPN",
+            ),
+            (
+                Classification::Provisional(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::GameServer,
+                        Matched::Company {
+                            name: "Rockstar",
+                            network: 46_555,
+                        },
+                    )
+                }),
+                "Game server, Rockstar AS46555 (stale, provisional)",
+            ),
+            (
+                Classification::Known(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::Isp,
+                        Matched::Network {
+                            owner: "APNIC",
+                            network: 3_320,
+                        },
+                    )
+                }),
+                "ISP, APNIC AS3320 (stale)",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::HostName)),
+                "Mobile, reverse DNS",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
+                "Mobile, RDAP",
+            ),
+            (
+                Classification::Known(typing(IpType::Satellite, Matched::List("Starlink"))),
+                "Satellite, Starlink",
+            ),
+            (
+                Classification::Known(typing(IpType::Hosting, Matched::List("AWS"))),
+                "Hosting, AWS",
+            ),
+            (
+                Classification::Known(typing(IpType::Local, Matched::List("IANA"))),
+                "Local, IANA",
+            ),
+            (
+                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
+                "Unknown (provisional)",
+            ),
+        ] {
+            assert_eq!(typed(classification), text);
+        }
+    }
+
+    #[test]
+    fn describes_each_rule_it_names() {
+        for (target, text) in [
+            (
+                Target::Address(Ipv4Addr::new(1, 1, 1, 1)),
+                "address 1.1.1.1",
+            ),
+            (Target::Network(16_509), "network AS16509"),
+            (
+                Target::Organization("Example Hosting".to_owned()),
+                "organization Example Hosting",
+            ),
+        ] {
+            assert_eq!(describe(&target), text);
+        }
+    }
+
+    #[test]
+    fn writes_sizes_in_bytes_kilobytes_megabytes_and_gigabytes_with_packets() {
+        let written = |bytes, packets| traffic(Some(Traffic { packets, bytes }));
+        assert_eq!(written(0, 0), "0 B, 0 packets");
+        assert_eq!(written(999, 1), "999 B, 1 packet");
+        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
+        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
+        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
+        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
+        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
+        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
+        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
+        assert_eq!(traffic(None), "Unknown");
+    }
+
+    #[test]
+    fn writes_the_seconds_since_the_last_packet() {
+        let ago = |seconds| since(Some(now()), now() + Duration::from_secs(seconds));
+        assert_eq!(ago(0), "0 s ago");
+        assert_eq!(
+            since(Some(now() + Duration::from_secs(2)), now()),
+            "0 s ago"
+        );
+        assert_eq!(ago(1), "1 s ago");
+        assert_eq!(ago(95), "95 s ago");
+        assert_eq!(ago(7_300), "7300 s ago");
+        assert_eq!(since(None, now()), "Unknown");
+    }
+
+    #[test]
+    fn names_a_network_without_a_name_by_its_number() {
+        assert_eq!(
+            network(&Network {
+                number: 64_512,
+                name: String::new()
+            }),
+            "AS64512"
+        );
+        assert_eq!(
+            network(&Network {
+                number: 15_169,
+                name: "Google LLC".to_owned()
+            }),
+            "Google LLC (AS15169)"
+        );
+    }
+
+    #[test]
+    fn names_each_kind_state_and_rejoin_count() {
+        let relay = Ipv4Addr::new(185, 56, 65, 10);
+        assert_eq!(
+            [
+                label(Kind::Relay, State::Quiet, 0),
+                label(Kind::Service, State::Left, 1),
+                label(Kind::Player, State::BehindRelay(relay), 2),
+                label(Kind::Unconfirmed, State::Paused, 0),
+            ],
+            [
+                "Relay, quiet",
+                "Service, left, 1 rejoin",
+                "Player, behind relay 185.56.65.10, 2 rejoins",
+                "Unconfirmed, paused",
+            ]
+        );
+    }
+
+    #[test]
+    fn words_one_frame_from_the_typed_sightings() {
+        let mut shown = sighting([74, 125, 250, 129], Some("Cloudflare"));
+        shown.label = Some("Friend".to_owned());
+        let rule = Rule {
+            id: RuleId(1),
+            target: Target::Address(Ipv4Addr::new(198, 51, 100, 7)),
+            note: None,
+            is_on: true,
+        };
+        let mut hidden = sighting([198, 51, 100, 7], None);
+        hidden.hidden_by = Some(&rule);
+        let sightings = Sightings {
+            rows: vec![shown, hidden],
+            devices: vec![DeviceSighting {
+                device: Device {
+                    address: Ipv4Addr::new(192, 168, 18, 17),
+                    hardware: [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
+                },
+                maker: Some("Intel Corporate".to_owned()),
+            }],
+            is_measured: false,
+            problems: vec![Problem::Held],
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            |_| Location::default(),
+            Layout::Watch,
+        );
+        for expected in [
+            "Country  City               Address",
+            "Device 192.168.1.17, Intel Corporate\n",
+            "Helsinki, Uusimaa",
+            "48 B, 1 packet",
+            "Hosting, Cloudflare",
+            "Friend",
+            "Unmeasured",
+            "1 hidden\n",
+            "198.51.100.7     Hosting, Cloudflare, hidden by rule 1: address 198.51.100.7\n",
+            "Storage: Another Sniffer is using your storage. Close it and try again.\n",
+            "Lookups\n  74.125.250.129  Cloudflare  dns.google, verified\n",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        assert!(!text.contains("Label: 74.125.250.129"));
+    }
+
+    #[test]
+    fn says_nothing_when_there_are_no_typed_rows() {
+        assert_eq!(typed_rows(&Sightings::default()), "");
+    }
+
+    #[test]
+    fn words_the_same_organization_in_the_column_and_the_block() {
+        let mut row = sighting([8, 8, 8, 8], Some("GOGL"));
+        row.hostname = None;
+        let sightings = Sightings {
+            rows: vec![row],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            |_| Location::default(),
+            Layout::Watch,
+        );
+        assert!(
+            text.lines().any(|line| line.starts_with("Unknown")
+                && line.contains("8.8.8.8")
+                && line.contains("GOGL")
+                && line.ends_with("Unmeasured")),
+            "{text}"
+        );
+        assert!(text.contains("Lookups\n  8.8.8.8  GOGL\n"), "{text}");
+    }
+
+    #[test]
+    fn says_new_for_a_peer_a_measured_session_has_not_seen() {
+        let sightings = Sightings {
+            rows: vec![sighting([8, 8, 8, 8], None)],
+            is_measured: true,
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            |_| Location::default(),
+            Layout::Watch,
+        );
+        assert!(text.contains("New\n"), "{text}");
+    }
+}

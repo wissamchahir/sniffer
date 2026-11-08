@@ -460,3 +460,24 @@ let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden wi
 | `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                      |
 | `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
 | `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                       |
+
+## One read of a peer
+
+`Sniffer::sightings(&RuleBook)` reads the capture, lookups, lists, storage and session once each, and joins the snapshots into one `sightings::Sightings`.
+`Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<&Rule>` and `session: Option<SessionSighting>`.
+`DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
+`Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
+`Sniffer::sightings_of(&[Ipv4Addr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.
+
+```rust
+use sniffer_engine::lists::hiding::RuleBook;
+use sniffer_engine::storage::StoredRules;
+
+let book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)?))?;
+let sightings = sniffer.sightings(&book);
+for row in &sightings.rows {
+    let state = row.session.map(|session| session.state);   // None when the model hasn't seen the peer
+    let hidden = row.hidden_by.map(|rule| rule.id);         // Some when a kept rule hides the peer
+}
+```

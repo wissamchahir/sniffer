@@ -60,7 +60,7 @@ Each part of the engine is a service: one thread that owns its state, takes comm
               └──────────────────────────────────────────────────────────────────┘
                       │
                       ▼
-              sniffer.exe reads each service's snapshot and prints a frame
+              sniffer.exe joins the services' snapshots in one read and prints a frame
 ```
 
 The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
