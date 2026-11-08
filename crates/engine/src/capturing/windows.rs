@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn reports_the_kernel_count_of_the_adapter_it_captures_on() {
         let sniffer = listed();
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(settle(
             &sniffer,
             STATISTICS_INTERVAL * 2 + PATIENCE,

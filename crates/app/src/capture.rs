@@ -4,9 +4,12 @@ use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand};
+use sniffer_engine::capturing::{
+    CaptureState, Capturing, Command as CaptureCommand, StartAnswer, StartRefusal,
+};
 use sniffer_engine::lists::hiding::RuleBook;
 use sniffer_engine::location;
+use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
@@ -91,14 +94,46 @@ pub(crate) fn await_started(
     is_interrupted: &dyn Fn() -> bool,
     choice: Option<&Choice>,
 ) -> Result<Frame, Failure> {
+    await_started_within(sniffer, is_interrupted, choice, STARTUP_PATIENCE)
+}
+
+fn await_started_within(
+    sniffer: &Sniffer,
+    is_interrupted: &dyn Fn() -> bool,
+    choice: Option<&Choice>,
+    patience: Duration,
+) -> Result<Frame, Failure> {
     if let Some(choice) = choice {
         sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     }
-    sniffer.capture.send(CaptureCommand::Start);
-    settle_within(sniffer, is_interrupted, STARTUP_PATIENCE, |capturing| {
-        choice.is_none_or(|choice| capturing.choice() == choice)
-            && (capturing.state() != &CaptureState::Stopped || !capturing.can_start())
-    })
+    let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
+    sniffer.capture.send(CaptureCommand::Start(reply));
+    let Some(deadline) = Instant::now().checked_add(patience) else {
+        return Err(Failure::Unable(unsettled(patience)));
+    };
+    match waiting::answer(&answer, Some(deadline), is_interrupted) {
+        waiting::Waited::Ready(StartAnswer::Refused(StartRefusal::Stopped))
+        | waiting::Waited::Stopped(_) => {
+            let waited = waiting::until(
+                &sniffer.changes,
+                &sniffer.capture,
+                Some(deadline),
+                is_interrupted,
+                |_| None::<()>,
+            );
+            match waited {
+                waiting::Waited::Stopped(Some(stopped)) => {
+                    Err(Failure::Unable(stopped.to_string()))
+                }
+                _ => Err(Failure::Unable(STOPPED.to_owned())),
+            }
+        }
+        waiting::Waited::Ready(StartAnswer::Started(_) | StartAnswer::Refused(_)) => {
+            Ok(sniffer.capture.read(Frame::of))
+        }
+        waiting::Waited::Late => Err(Failure::Unable(unsettled(patience))),
+        waiting::Waited::Interrupted => Err(Failure::Reported),
+    }
 }
 
 pub(crate) fn stopped(sniffer: &Sniffer) -> Result<(), Failure> {
@@ -252,7 +287,7 @@ pub(crate) mod tests {
     use std::io::Write;
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{Arc, Mutex};
     use std::thread;
@@ -272,7 +307,9 @@ pub(crate) mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{STARTUP_PATIENCE, await_started, follow, settle_within, stopped};
+    use super::{
+        STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, stopped,
+    };
     use crate::command::tests::{Outcome, now, run_with, run_without_engine};
     use crate::command::{Failure, Host};
 
@@ -323,6 +360,7 @@ pub(crate) mod tests {
         DeliversWhen(std::sync::Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
         Fails(String),
         Lists(Vec<Adapter>),
+        ListsAfter(Duration, Vec<Adapter>),
         Panics,
     }
 
@@ -338,6 +376,8 @@ pub(crate) mod tests {
         pub(crate) opening_reporter: Option<Mutex<Sender<()>>>,
         pub(crate) touched: Arc<AtomicBool>,
         pub(crate) folder: Folder,
+        pub(crate) lists: AtomicU32,
+        pub(crate) panics_on_list: Option<u32>,
     }
 
     pub(crate) struct Folder(PathBuf);
@@ -370,6 +410,8 @@ pub(crate) mod tests {
                 opening_reporter: None,
                 touched: Arc::new(AtomicBool::new(false)),
                 folder: Folder::unique(),
+                lists: AtomicU32::new(0),
+                panics_on_list: None,
             }
         }
 
@@ -394,6 +436,11 @@ pub(crate) mod tests {
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+            let call = self.lists.fetch_add(1, Ordering::Relaxed);
+            assert!(
+                self.panics_on_list != Some(call),
+                "the adapter list can't be read"
+            );
             self.adapters.lock().expect("the adapters").clone()
         }
 
@@ -441,6 +488,21 @@ pub(crate) mod tests {
                     *self.adapters.lock().expect("the adapters") = Ok(adapters.clone());
                     let watch = self.watch.lock().expect("the watch");
                     watch.as_ref().expect("a watch").deliver(());
+                }
+                Opening::ListsAfter(delay, adapters) => {
+                    *self.adapters.lock().expect("the adapters") = Ok(adapters.clone());
+                    let watch = self
+                        .watch
+                        .lock()
+                        .expect("the watch")
+                        .as_ref()
+                        .expect("a watch")
+                        .clone();
+                    let delay = *delay;
+                    thread::spawn(move || {
+                        thread::sleep(delay);
+                        watch.deliver(());
+                    });
                 }
                 Opening::Panics => panic!("the capture can't open"),
             }
@@ -1262,6 +1324,75 @@ pub(crate) mod tests {
             )))
         );
         assert!(sniffer.stop().is_ok());
+    }
+
+    fn is_always_interrupted() -> bool {
+        true
+    }
+
+    #[test]
+    fn stops_waiting_for_a_start_answer_at_its_patience() {
+        let (release, gate) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc {
+                gate: Some(Mutex::new(gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        assert_eq!(
+            await_started_within(
+                &sniffer,
+                &is_never_interrupted,
+                Some(&Choice::Automatic),
+                Duration::ZERO
+            )
+            .err(),
+            Some(Failure::Unable(
+                "Sniffer's capture service didn't finish starting within 0 seconds.".to_owned()
+            ))
+        );
+        let _ = release.send(());
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn stops_when_it_cannot_count_the_start_answer_patience() {
+        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
+            .expect("the Sniffer starts");
+        assert_eq!(
+            await_started_within(
+                &sniffer,
+                &is_never_interrupted,
+                Some(&Choice::Automatic),
+                Duration::MAX
+            )
+            .err(),
+            Some(Failure::Unable(format!(
+                "Sniffer's capture service didn't finish starting within {} seconds.",
+                Duration::MAX.as_secs()
+            )))
+        );
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn an_interrupt_ends_the_wait_for_a_start_answer() {
+        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
+            .expect("the Sniffer starts");
+        assert_eq!(
+            await_started_within(
+                &sniffer,
+                &is_always_interrupted,
+                Some(&Choice::Automatic),
+                STARTUP_PATIENCE
+            )
+            .err(),
+            Some(Failure::Reported)
+        );
+        let _ = sniffer.stop();
     }
 
     #[test]

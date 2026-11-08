@@ -727,7 +727,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || recording
             .progress()
             .datagrams
@@ -757,7 +757,7 @@ mod tests {
     fn records_a_capture_it_joins_late_and_finishes_its_pause() {
         let pc = Pc::with(Vec::new());
         let sniffer = engine(&pc);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
@@ -788,7 +788,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || recording
             .progress()
             .datagrams
@@ -827,7 +827,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
@@ -904,7 +904,7 @@ mod tests {
             let sniffer = engine(&pc);
             let file = File::default();
             let recording = recording(&sniffer, &file);
-            assert!(sniffer.capture.send(CaptureCommand::Start));
+            assert!(sniffer.capture.send(CaptureCommand::start()));
             assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
                 |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
             )));
@@ -956,7 +956,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Failed { .. })
         )));
@@ -971,7 +971,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
@@ -1101,7 +1101,7 @@ mod tests {
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));

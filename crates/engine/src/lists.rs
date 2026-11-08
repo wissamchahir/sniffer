@@ -22,6 +22,7 @@ mod windows;
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
+use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -56,7 +57,11 @@ pub trait ListsSystem: Send + Sync + 'static {
 }
 
 pub enum Command {
-    Try { key: String, from: HttpsAddress },
+    Try {
+        key: String,
+        from: HttpsAddress,
+        reply: Reply<TrialAnswer>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +69,12 @@ pub struct Trial {
     pub key: String,
     pub from: String,
     pub outcome: Result<usize, String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrialAnswer {
+    Tried(Trial),
+    Stopped,
 }
 
 pub struct Event(Happening);
@@ -76,7 +87,7 @@ enum Happening {
     },
     Link(Link),
     Capture(bool),
-    Tried(Trial),
+    Tried(u64, Trial),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -330,6 +341,8 @@ pub struct ListsService {
     next_check: Instant,
     check_every: Duration,
     stack: Option<usize>,
+    trial_replies: HashMap<u64, Reply<TrialAnswer>>,
+    next_trial: u64,
 }
 
 impl ListsService {
@@ -380,6 +393,8 @@ impl ListsService {
             next_check: Instant::now(),
             check_every,
             stack,
+            trial_replies: HashMap::new(),
+            next_trial: 0,
         }
     }
 
@@ -708,8 +723,10 @@ impl Service for ListsService {
         }
     }
 
-    fn command(&mut self, Command::Try { key, from }: Command, _now: Moment) {
-        let tried = self.mailbox.sink(|trial| Event(Happening::Tried(trial)));
+    fn command(&mut self, Command::Try { key, from, reply }: Command, _now: Moment) {
+        let tried = self
+            .mailbox
+            .sink(|(number, trial): (u64, Trial)| Event(Happening::Tried(number, trial)));
         let held = self.lists.read(|lists| {
             CATALOGUE
                 .iter()
@@ -721,6 +738,9 @@ impl Service for ListsService {
         let trial_from = from.text().to_owned();
         let spawn_failure_key = key.clone();
         let spawn_failure_from = from.text().to_owned();
+        self.next_trial = self.next_trial.saturating_add(1);
+        let number = self.next_trial;
+        self.trial_replies.insert(number, reply);
         let spawned = self.builder("lists-trial").spawn(move || {
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| match (held, exchange) {
                 (None, _) => Err(format!("no list is named {key}")),
@@ -741,20 +761,25 @@ impl Service for ListsService {
             .unwrap_or_else(|_| {
                 Err("Sniffer's trial thread stopped before it answered".to_owned())
             });
-            tried.deliver(Trial {
-                key,
-                from: trial_from,
-                outcome,
-            });
+            tried.deliver((
+                number,
+                Trial {
+                    key,
+                    from: trial_from,
+                    outcome,
+                },
+            ));
         });
         if let Some(error) = spawned.err() {
-            self.lists.update(|lists| {
-                lists.trial = Some(Trial {
-                    key: spawn_failure_key,
-                    from: spawn_failure_from,
-                    outcome: Err(format!("Sniffer couldn't start the trial: {error}")),
-                });
-            });
+            let trial = Trial {
+                key: spawn_failure_key,
+                from: spawn_failure_from,
+                outcome: Err(format!("Sniffer couldn't start the trial: {error}")),
+            };
+            self.lists.update(|lists| lists.trial = Some(trial.clone()));
+            if let Some(reply) = self.trial_replies.remove(&number) {
+                reply.send(TrialAnswer::Tried(trial));
+            }
         }
     }
 
@@ -773,7 +798,12 @@ impl Service for ListsService {
                 }
                 self.pump(now);
             }
-            Happening::Tried(trial) => self.lists.update(|lists| lists.trial = Some(trial)),
+            Happening::Tried(number, trial) => {
+                self.lists.update(|lists| lists.trial = Some(trial.clone()));
+                if let Some(reply) = self.trial_replies.remove(&number) {
+                    reply.send(TrialAnswer::Tried(trial));
+                }
+            }
             Happening::Capture(is_capturing) => {
                 self.is_capturing = is_capturing;
                 if let Some(running) = &self.running
@@ -928,7 +958,7 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, Globals, ListStatus, Lists, ListsService,
-        ListsSystem, Shelved, credits, ledger, next_retry, retiring,
+        ListsSystem, Shelved, Trial, TrialAnswer, credits, ledger, next_retry, retiring,
     };
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
@@ -945,7 +975,7 @@ pub(crate) mod tests {
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Moment;
     use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Sink, start};
+    use crate::service::{Changes, Handle, Reply, Sink, start};
     use crate::special::Registry;
 
     #[test]
@@ -1588,7 +1618,7 @@ pub(crate) mod tests {
             |publisher, mailbox| CaptureService::new(publisher, Box::new(OnePc), mailbox),
         )
         .expect("the capture starts");
-        assert!(capture.send(Command::Start));
+        assert!(capture.send(Command::start()));
         assert!(until(&changes, PATIENCE, || capture.read(
             |capturing| matches!(
                 capturing.state(),
@@ -1613,7 +1643,7 @@ pub(crate) mod tests {
             .asked()
             .iter()
             .any(|(address, _)| address.contains("ipverse"))));
-        assert!(capture.send(Command::Start));
+        assert!(capture.send(Command::start()));
         assert!(refresher.settle(|lists| lists.is_idle()
             && lists.statuses().iter().any(|status| status.key == "ipverse"
                 && !status.is_fetching
@@ -1928,9 +1958,11 @@ pub(crate) mod tests {
     }
 
     fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usize, String> {
+        let (reply, _) = Reply::channel(TrialAnswer::Stopped);
         assert!(refresher.handle.send(ListsCommand::Try {
             key: key.to_owned(),
             from: HttpsAddress::parse(from).expect("an HTTPS address"),
+            reply,
         }));
         assert!(refresher.settle(|lists| {
             lists
@@ -2005,6 +2037,46 @@ pub(crate) mod tests {
                 .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the trial"))
         );
         assert!(stackless.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn answers_each_trial_with_its_own_result() {
+        let pc = Pc::new("trial-answers");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let (first_reply, first_answer) = Reply::channel(TrialAnswer::Stopped);
+        let (second_reply, second_answer) = Reply::channel(TrialAnswer::Stopped);
+        assert!(refresher.handle.send(ListsCommand::Try {
+            key: "cloudflare".to_owned(),
+            from: HttpsAddress::parse("https://example.com/one").expect("an HTTPS address"),
+            reply: first_reply,
+        }));
+        assert!(refresher.handle.send(ListsCommand::Try {
+            key: "cloudflare".to_owned(),
+            from:
+                HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
+            reply: second_reply,
+        }));
+        assert_eq!(
+            first_answer.recv_timeout(PATIENCE),
+            Ok(TrialAnswer::Tried(Trial {
+                key: "cloudflare".to_owned(),
+                from: "https://example.com/one".to_owned(),
+                outcome: Err(
+                    "the download holds 1 records, fewer than half of the 4 in use".to_owned()
+                ),
+            }))
+        );
+        assert_eq!(
+            second_answer.recv_timeout(PATIENCE),
+            Ok(TrialAnswer::Tried(Trial {
+                key: "cloudflare".to_owned(),
+                from: "https://www.cloudflare.com/ips-v4".to_owned(),
+                outcome: Ok(4),
+            }))
+        );
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 }

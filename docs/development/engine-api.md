@@ -120,22 +120,31 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                             | What it does                                                                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless `can_start()` is true            |
-| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                |
-| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink |
-| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                            |
-| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                         |
-| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                   |
-| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live    |
+| Command                              | What it does                                                                                                                                                        |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Command::Start(Reply<StartAnswer>)` | Starts capturing on the chosen adapter, with an empty peer list, answers `Started(Run)` or `Refused(StartRefusal)`, and starts nothing unless `can_start()` is true |
+| `Command::Stop`                      | Stops; the peers stay until the next start                                                                                                                          |
+| `Command::Settle(Sink<()>)`          | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
+| `Command::Choose(Choice)`            | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
+| `Command::CheckNpcap`                | Checks Npcap again, as after the user installs it                                                                                                                   |
+| `Command::Subscribe(Sink<Feed>)`     | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                                                             |
+| `Command::RouteHistory(Sink<Feed>)`  | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live                                              |
+
+`StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(String)`.
+`Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::capturing::Command;
+use sniffer_engine::capturing::{Command, StartAnswer, StartRefusal};
+use sniffer_engine::service::Reply;
 
+let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
 sniffer.capture.send(Command::Choose(Choice::Named(AdapterId::of(&adapter.name))));
-sniffer.capture.send(Command::Start);
+sniffer.capture.send(Command::Start(reply));
+let run = match answer.recv_timeout(std::time::Duration::from_secs(30)) {
+    Ok(StartAnswer::Started(run)) => Some(run),
+    Ok(StartAnswer::Refused(_)) | Err(_) => None,
+};
 ```
 
 ### The feed
@@ -388,7 +397,9 @@ if let Some(answers) = answers {
 | `lookups::Registration` | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks` |
 | `lookups::Hostname`     | `Verified(String)`, `Unverified(String)`                                                                                                 |
 
-`Command::LookUp(Ipv4Addr)` asks for a peer the capture hasn't fed, such as one picked from history.
+`Command::LookUp(Ipv4Addr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
+It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
+`Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
 
 ## IP types and lists
 
@@ -416,7 +427,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
-`lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
+`lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
 `lookups::Answered` implements `ip_types::Lookups`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.

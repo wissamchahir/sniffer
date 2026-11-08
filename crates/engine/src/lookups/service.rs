@@ -9,18 +9,41 @@ use super::kept::Kept;
 use super::registry::{
     Fetch, Job, Wanted, describe, host, pause_after_refusal, spacing, start_courier,
 };
-use super::{Bootstrap, KeptAnswers, LookupSystem, Lookups, Pending, Registration, Settled};
+use super::{
+    Admission, Bootstrap, KeptAnswers, LookupSystem, Lookups, Pending, Registration, Settled,
+};
 use crate::capturing::Feed;
 use crate::connectivity::Link;
 use crate::http::FetchError;
 use crate::json;
-use crate::service::{Mailbox, Moment, Publisher, Service};
+use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
 
 const FIRST_RETRY: Duration = Duration::from_mins(1);
 const LONGEST_RETRY: Duration = Duration::from_hours(6);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookUpRefusal {
+    NotPublic,
+    AlreadyKnown,
+    Stopped,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LookUpAnswer {
+    Queued,
+    Refused(LookUpRefusal),
+}
+
 pub enum Command {
-    LookUp(Ipv4Addr),
+    LookUp(Ipv4Addr, ServiceReply<LookUpAnswer>),
+}
+
+#[cfg(test)]
+impl Command {
+    pub(crate) fn look_up(address: Ipv4Addr) -> Self {
+        let (reply, _) = ServiceReply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+        Self::LookUp(address, reply)
+    }
 }
 
 pub enum Event {
@@ -87,9 +110,15 @@ impl LookupService {
         }
     }
 
-    fn want(&mut self, address: Ipv4Addr, now: Moment) {
-        if !self.lookups.read(|lookups| lookups.can_admit(address)) {
-            return;
+    fn want(&mut self, address: Ipv4Addr, now: Moment) -> LookUpAnswer {
+        match self.lookups.read(|lookups| lookups.admission(address)) {
+            Admission::NotPublic => {
+                return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
+            }
+            Admission::AlreadyKnown => {
+                return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
+            }
+            Admission::Open => {}
         }
         let hostname = self
             .kept
@@ -132,6 +161,7 @@ impl LookupService {
         }
         self.resolve_next(now);
         self.fetch_next(now);
+        LookUpAnswer::Queued
     }
 
     fn kept_problem(&self) -> Option<String> {
@@ -464,7 +494,10 @@ impl Service for LookupService {
 
     fn command(&mut self, command: Command, now: Moment) {
         match command {
-            Command::LookUp(address) => self.want(address, now),
+            Command::LookUp(address, reply) => {
+                let answer = self.want(address, now);
+                reply.send(answer);
+            }
         }
     }
 
@@ -472,7 +505,7 @@ impl Service for LookupService {
         match event {
             Event::Feed(feed) => {
                 if let Feed::Datagram(datagram) = feed {
-                    self.want(datagram.remote, now);
+                    let _ = self.want(datagram.remote, now);
                 }
             }
             Event::Link(link) => self.link(link, now),
@@ -524,7 +557,7 @@ pub(crate) mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, SystemTime};
 
-    use super::{Command, Event, LookupService, retry_after};
+    use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, retry_after};
     use crate::cache::{FileName, Shelf};
     use crate::capturing::Feed;
     use crate::connectivity::Reach;
@@ -536,7 +569,7 @@ pub(crate) mod tests {
         Answers, Hostname, Lookup, LookupSystem, Lookups, Pending, Question, Reply, Unplugged,
     };
     use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Sink, start};
+    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 2);
@@ -789,8 +822,32 @@ pub(crate) mod tests {
         running.feed.deliver(datagram(GOOGLE));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
+    }
+
+    #[test]
+    fn answers_queued_or_refused_for_a_lookup() {
+        let fake = Fake::answering(&[]);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        let ask = |address| {
+            let (reply, answer) =
+                ServiceReply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+            assert!(running.handle.send(Command::LookUp(address, reply)));
+            answer
+                .recv_timeout(Duration::from_secs(1))
+                .expect("the lookups service answers")
+        };
+        assert_eq!(ask(GOOGLE), LookUpAnswer::Queued);
+        assert_eq!(
+            ask(GOOGLE),
+            LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown)
+        );
+        assert_eq!(
+            ask(CONSOLE),
+            LookUpAnswer::Refused(LookUpRefusal::NotPublic)
+        );
     }
 
     #[test]
@@ -808,8 +865,8 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
-        assert!(running.handle.send(Command::LookUp(elsewhere)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(elsewhere)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Unverified(
                 "spoofed.example".to_owned()
@@ -828,7 +885,7 @@ pub(crate) mod tests {
         )]);
         let running = run(&fake);
         fake.set_reach(Reach::LocalOnly);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Offline
             && answers.registration == Lookup::Offline));
@@ -842,7 +899,7 @@ pub(crate) mod tests {
     fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
         let fake = Fake::default();
         let running = run(&fake);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Queued)
             && answers.registration == Lookup::Pending(Pending::Queued)));
@@ -857,7 +914,7 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Offline));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa"]);
@@ -875,12 +932,12 @@ pub(crate) mod tests {
             ..Fake::default()
         };
         let running = run(&fake);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Retrying {
                 reason: "no such name in the fake".to_owned()
             })));
-        assert!(running.handle.send(Command::LookUp(CONSOLE)));
+        assert!(running.handle.send(Command::look_up(CONSOLE)));
         assert!(!settle(&running, CONSOLE, |_| true));
     }
 
@@ -935,8 +992,8 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
-        assert!(running.handle.send(Command::LookUp(second)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(second)));
         assert!(settle(&running, second, |answers| organization(answers)
             == Some("Example LLC")));
         assert_eq!(
@@ -961,7 +1018,7 @@ pub(crate) mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         for address in [unregistered, unlisted, GOOGLE] {
-            assert!(running.handle.send(Command::LookUp(address)));
+            assert!(running.handle.send(Command::look_up(address)));
         }
         assert!(settle(&running, unregistered, |answers| answers
             .registration
@@ -984,7 +1041,7 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| !matches!(
             answers.registration,
             Lookup::Pending(Pending::Queued)
@@ -1010,7 +1067,7 @@ pub(crate) mod tests {
         fake.serve("https://rdap.db.ripe.net/ip/193.0.6.139", 429, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(ripe)));
+        assert!(running.handle.send(Command::look_up(ripe)));
         assert!(settle(&running, ripe, |answers| answers.registration
             == Lookup::Pending(Pending::Retrying {
                 reason: "The registry answered 429".to_owned()
@@ -1023,7 +1080,7 @@ pub(crate) mod tests {
         broken.serve(IANA, 200, b"not json");
         let running = run(&broken);
         broken.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Pending(Pending::Retrying {
                 reason: "Sniffer couldn't read IANA's RDAP bootstrap file".to_owned()
@@ -1038,13 +1095,13 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Failed(
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing".to_owned()
             )));
         let unplugged = run_with(Box::new(Unplugged));
-        assert!(unplugged.handle.send(Command::LookUp(GOOGLE)));
+        assert!(unplugged.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&unplugged, GOOGLE, |answers| answers.registration
             == Lookup::Offline
             && answers.hostname == Lookup::Offline));
@@ -1064,8 +1121,8 @@ pub(crate) mod tests {
         fake.serve("https://rdap.lacnic.net/rdap/ip/200.160.2.3", 404, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(first)));
-        assert!(running.handle.send(Command::LookUp(second)));
+        assert!(running.handle.send(Command::look_up(first)));
+        assert!(running.handle.send(Command::look_up(second)));
         assert!(settle(&running, first, |answers| answers.registration
             == Lookup::Nothing));
         let started = std::time::Instant::now();
@@ -1085,7 +1142,7 @@ pub(crate) mod tests {
         bootstrap(&fake);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Pending(Pending::Retrying {
                 reason: "Couldn't reach the registry: no such page in the fake".to_owned()
@@ -1093,7 +1150,7 @@ pub(crate) mod tests {
         let unreachable = Fake::default();
         let running = run(&unreachable);
         unreachable.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Pending(Pending::Retrying {
                 reason: "Couldn't reach the registry: no such page in the fake".to_owned()
@@ -1108,7 +1165,7 @@ pub(crate) mod tests {
             }
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::LookUp(GOOGLE)));
+            assert!(running.handle.send(Command::look_up(GOOGLE)));
             assert!(
                 settle(&running, GOOGLE, |answers| answers.registration
                     == Lookup::Offline),
@@ -1162,7 +1219,7 @@ pub(crate) mod tests {
         first.serve(ARIN, 404, b"");
         let running = run(&first);
         first.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Nothing
             && answers.hostname
@@ -1175,7 +1232,7 @@ pub(crate) mod tests {
         };
         let running = run(&again);
         again.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.registration
             == Lookup::Nothing
             && answers.hostname
@@ -1206,7 +1263,7 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(running.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
         let problem = running
@@ -1238,7 +1295,7 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::LookUp(GOOGLE)));
+            assert!(running.handle.send(Command::look_up(GOOGLE)));
             assert!(
                 settle(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
@@ -1262,7 +1319,7 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::LookUp(GOOGLE)));
+            assert!(running.handle.send(Command::look_up(GOOGLE)));
             assert!(
                 settle(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
@@ -1284,7 +1341,7 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::LookUp(GOOGLE)));
+            assert!(running.handle.send(Command::look_up(GOOGLE)));
             assert!(
                 settle(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
@@ -1310,7 +1367,7 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::LookUp(GOOGLE)));
+            assert!(running.handle.send(Command::look_up(GOOGLE)));
             assert!(
                 settle(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Unverified("a.example".to_owned()))),

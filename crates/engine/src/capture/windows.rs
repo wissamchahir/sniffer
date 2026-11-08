@@ -400,7 +400,7 @@ pub(super) mod tests {
                 .capture
                 .read(|capturing| capturing.npcap().is_some())
         ));
-        assert!(sniffer.capture.send(crate::capturing::Command::Start));
+        assert!(sniffer.capture.send(crate::capturing::Command::start()));
     }
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {

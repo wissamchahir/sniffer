@@ -1,3 +1,4 @@
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::Instant;
 
 use sniffer_engine::capture::STATISTICS_INTERVAL;
@@ -48,14 +49,41 @@ pub(crate) fn until<S: Service, T>(
     }
 }
 
+pub(crate) fn answer<T>(
+    answers: &Receiver<T>,
+    deadline: Option<Instant>,
+    is_interrupted: &dyn Fn() -> bool,
+) -> Waited<T> {
+    loop {
+        if is_interrupted() {
+            return Waited::Interrupted;
+        }
+        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(STATISTICS_INTERVAL)
+        });
+        match answers.recv_timeout(wait) {
+            Ok(answer) => break Waited::Ready(answer),
+            Err(RecvTimeoutError::Timeout) => {
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    break Waited::Late;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break Waited::Stopped(None),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::time::Instant;
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
 
     use sniffer_engine::capturing::Source;
     use sniffer_engine::sniffer::Sniffer;
 
-    use super::{Waited, until};
+    use super::{Waited, answer, until};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Failure;
 
@@ -89,7 +117,7 @@ mod tests {
 
     #[test]
     fn says_when_the_service_stopped_before_it_had_the_answer() {
-        let (release, gate) = std::sync::mpsc::channel();
+        let (release, gate) = mpsc::channel();
         let sniffer = sniffer(Pc {
             npcap: None,
             gate: Some(std::sync::Mutex::new(gate)),
@@ -156,6 +184,45 @@ mod tests {
         assert_eq!(
             Waited::<()>::Interrupted.ready("the service stopped"),
             Err(Failure::Reported)
+        );
+    }
+
+    #[test]
+    fn answers_with_the_reply_that_arrived_or_says_why_it_cannot() {
+        let (sender, answers) = mpsc::channel();
+        sender.send(7).expect("the answer is queued");
+        assert_eq!(
+            answer(&answers, None, &is_never_interrupted),
+            Waited::Ready(7)
+        );
+
+        let (sender, answers) = mpsc::channel::<u32>();
+        drop(sender);
+        assert_eq!(
+            answer(&answers, None, &is_never_interrupted),
+            Waited::Stopped(None)
+        );
+
+        let (_sender, answers) = mpsc::channel::<u32>();
+        assert_eq!(
+            answer(&answers, Some(Instant::now()), &is_never_interrupted),
+            Waited::Late
+        );
+
+        let (_sender, answers) = mpsc::channel::<u32>();
+        assert_eq!(
+            answer(
+                &answers,
+                Some(Instant::now() + Duration::from_millis(1_500)),
+                &is_never_interrupted
+            ),
+            Waited::Late
+        );
+
+        let (_sender, answers) = mpsc::channel::<u32>();
+        assert_eq!(
+            answer(&answers, None, &is_always_interrupted),
+            Waited::Interrupted
         );
     }
 }

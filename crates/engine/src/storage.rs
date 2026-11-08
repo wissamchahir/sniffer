@@ -739,7 +739,7 @@ mod tests {
             )),
             Err(Problem::Held)
         );
-        assert!(second.capture.send(CaptureCommand::Start));
+        assert!(second.capture.send(CaptureCommand::start()));
         assert!(until(&second.changes, Duration::from_secs(1), || second
             .capture
             .read(|capturing| matches!(
@@ -884,7 +884,7 @@ mod tests {
                     .send(feed)
                     .is_ok())))
         );
-        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
             .capture
             .read(|capturing| matches!(
@@ -920,7 +920,7 @@ mod tests {
                 datagram_at(FRIEND, Direction::Received, 60),
             ]),
         );
-        assert!(watching.capture.send(CaptureCommand::Start));
+        assert!(watching.capture.send(CaptureCommand::start()));
         assert!(settle(&watching, Duration::from_secs(7), |stored| stored
             .saved
             .is_some()));
@@ -1128,7 +1128,7 @@ mod tests {
                 .storage
                 .send(Command::History(Query::Everyone, busy))
         );
-        assert!(watching.capture.send(CaptureCommand::Start));
+        assert!(watching.capture.send(CaptureCommand::start()));
         assert!(until(
             &watching.changes,
             Duration::from_secs(60),
@@ -1164,7 +1164,7 @@ mod tests {
             Ok(folders),
             OnePc::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
-        assert!(watching.capture.send(CaptureCommand::Start));
+        assert!(watching.capture.send(CaptureCommand::start()));
         assert!(until(&watching.changes, Duration::from_secs(1), || {
             watching
                 .capture
@@ -1180,7 +1180,7 @@ mod tests {
     fn stop_says_when_the_capture_had_panicked() {
         let scratch = Scratch::new("service-panicked");
         let broken = sniffer(Ok(folders(&scratch)), OnePc::panicking());
-        assert!(broken.capture.send(CaptureCommand::Start));
+        assert!(broken.capture.send(CaptureCommand::start()));
         assert!(until(&broken.changes, Duration::from_secs(1), || !broken
             .capture
             .is_running()));

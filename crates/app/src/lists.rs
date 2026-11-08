@@ -11,10 +11,10 @@ use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lists::hiding::{Observed, Proposal, RuleBook, Sorted, Target};
 use sniffer_engine::lists::ip_types::{Classification, Lookups, Matched};
-use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
+use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
 use sniffer_engine::location;
 use sniffer_engine::peers::Peers;
-use sniffer_engine::service::Stopped;
+use sniffer_engine::service::{Reply, Stopped};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{RuleKey, RuleKind, Stored, StoredRules};
 
@@ -66,7 +66,7 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
 fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--for", "--try", "--from"])?;
     let longest = seconds(&options)?;
-    let trial = match (options.get("--try"), options.get("--from")) {
+    let asked = match (options.get("--try"), options.get("--from")) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
             HttpsAddress::parse(from).map_err(|_| {
@@ -79,16 +79,18 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
         wait(sniffer, host, deadline, Lists::is_idle)?.ready(LISTS_STOPPED)?;
-        if let Some((key, from)) = &trial {
+        if let Some((key, from)) = &asked {
+            let (reply, _) = Reply::channel(TrialAnswer::Stopped);
             sniffer.lists.send(ListsCommand::Try {
                 key: key.clone(),
                 from: from.clone(),
+                reply,
             });
             wait(sniffer, host, deadline, |lists| lists.trial().is_some())?.ready(LISTS_STOPPED)?;
         }
         Ok(sniffer
             .lists
-            .read(|lists| render(lists, (host.clock)(), trial.as_ref())))
+            .read(|lists| render(lists, (host.clock)(), asked.as_ref())))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -1843,6 +1845,26 @@ pub(crate) mod tests {
         }
         assert!(Died.exchange().is_err());
         assert_eq!(Died.sha256(b"abc"), None);
+    }
+
+    #[test]
+    fn types_stops_with_the_reason_its_capture_service_stopped() {
+        let outcome = run_with(&["types", "--for", "3"], || {
+            Pc {
+                panics_on_list: Some(1),
+                ..Pc::with(
+                    vec![wi_fi()],
+                    Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),
+                )
+            }
+            .parts()
+        });
+        assert_eq!(outcome.code, 1, "{}", outcome.errors);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer's capturing service stopped: the adapter list can't be read\n"
+        );
     }
 
     #[test]

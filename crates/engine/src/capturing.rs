@@ -6,14 +6,14 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::adapter::{
-    Absence, Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
+    Absence, Adapter, AdapterId, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
 };
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Peers;
-use crate::service::{Cancel, Mailbox, Moment, Publisher, Service, Sink};
+use crate::service::{Cancel, Mailbox, Moment, Publisher, Reply, Service, Sink};
 
 #[cfg(windows)]
 pub use windows::WindowsCapture;
@@ -136,14 +136,39 @@ impl Transition {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartRefusal {
+    Stopped,
+    Unchecked,
+    Npcap(NpcapProblem),
+    NoAutomaticAdapter,
+    UnknownAdapter(AdapterId),
+    AdapterWithoutAddress(AdapterId),
+    Unlisted(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartAnswer {
+    Started(Run),
+    Refused(StartRefusal),
+}
+
 pub enum Command {
     Choose(Choice),
-    Start,
+    Start(Reply<StartAnswer>),
     Stop,
     Settle(Sink<()>),
     CheckNpcap,
     Subscribe(Sink<Feed>),
     RouteHistory(Sink<Feed>),
+}
+
+#[cfg(test)]
+impl Command {
+    pub(crate) fn start() -> Self {
+        let (reply, _) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
+        Self::Start(reply)
+    }
 }
 
 pub enum Event {
@@ -316,7 +341,7 @@ impl Capturing {
 
     #[must_use]
     pub fn can_start(&self) -> bool {
-        self.startable().is_some()
+        self.startable().is_ok()
     }
 
     #[must_use]
@@ -327,10 +352,24 @@ impl Capturing {
         )
     }
 
-    fn startable(&self) -> Option<CaptureAdapter> {
+    #[must_use]
+    pub fn start_refusal(&self) -> Option<StartRefusal> {
+        self.startable().err()
+    }
+
+    fn startable(&self) -> Result<CaptureAdapter, StartRefusal> {
         match self.source() {
-            Source::Found(adapter) => Some(adapter),
-            Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
+            Source::Found(adapter) => Ok(adapter),
+            Source::Absent(absence) => Err(match absence {
+                Absence::NoAdapter => StartRefusal::NoAutomaticAdapter,
+                Absence::UnknownAdapter(id) => StartRefusal::UnknownAdapter(id),
+                Absence::NoAddress(id) => StartRefusal::AdapterWithoutAddress(id),
+            }),
+            Source::Unlisted(reason) => Err(StartRefusal::Unlisted(reason)),
+            Source::Unchecked => Err(match self.environment.npcap() {
+                Some(Err(problem)) => StartRefusal::Npcap(problem),
+                _ => StartRefusal::Unchecked,
+            }),
         }
     }
 
@@ -386,9 +425,15 @@ impl Capturing {
         closing.into_iter().map(Transition::Closed).collect()
     }
 
+    #[cfg(test)]
     fn start(&mut self) -> Vec<Transition> {
-        let Some(adapter) = self.startable() else {
-            return Vec::new();
+        self.start_run().1
+    }
+
+    fn start_run(&mut self) -> (StartAnswer, Vec<Transition>) {
+        let adapter = match self.startable() {
+            Ok(adapter) => adapter,
+            Err(refusal) => return (StartAnswer::Refused(refusal), Vec::new()),
         };
         let mut transitions = self.close();
         self.peers = Peers::default();
@@ -403,10 +448,10 @@ impl Capturing {
             statistics: None,
         };
         transitions.push(Transition::Opened {
-            run,
+            run: run.clone(),
             is_new_list: true,
         });
-        transitions
+        (StartAnswer::Started(run), transitions)
     }
 
     fn stop(&mut self) -> Vec<Transition> {
@@ -655,7 +700,11 @@ impl CaptureService {
     }
 
     fn apply(&mut self, change: impl FnOnce(&mut Capturing) -> Vec<Transition>) {
-        let mut transitions = self.capturing.update(change);
+        self.apply_with(|capturing| ((), change(capturing)));
+    }
+
+    fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
+        let (result, mut transitions) = self.capturing.update(change);
         while let Some(opening) = self.settle_once() {
             if let Opening::Refused(mut more) = opening {
                 transitions.append(&mut more);
@@ -670,6 +719,7 @@ impl CaptureService {
         for transition in &transitions {
             self.feed(&transition.feed());
         }
+        result
     }
 
     fn settle_once(&mut self) -> Option<Opening> {
@@ -754,7 +804,10 @@ impl Service for CaptureService {
                 capturing.choice = choice;
                 Vec::new()
             }),
-            Command::Start => self.apply(Capturing::start),
+            Command::Start(reply) => {
+                let answer = self.apply_with(Capturing::start_run);
+                reply.send(answer);
+            }
             Command::Stop => self.apply(Capturing::stop),
             Command::Settle(settled) => {
                 let _ = settled.deliver(());
@@ -812,7 +865,7 @@ mod tests {
 
     use super::{
         CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Environment,
-        Feed, Listing, PEER_LIMIT, Run, RunNumber, Source, Transition,
+        Feed, Listing, PEER_LIMIT, Run, RunNumber, Source, StartAnswer, StartRefusal, Transition,
     };
     use crate::adapter::{
         Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -997,6 +1050,85 @@ mod tests {
         unlisted.listed(Err("access denied".to_owned()));
         assert!(unlisted.is_settled());
         assert!(ready(Vec::new()).is_settled());
+    }
+
+    #[test]
+    fn answers_why_a_start_was_refused_and_which_run_it_started() {
+        let mut missing = ready(pc(HOME, SHARED, IDLE));
+        missing.environment = Environment::Broken(NpcapProblem::Missing);
+        assert_eq!(
+            missing.start_refusal(),
+            Some(StartRefusal::Npcap(NpcapProblem::Missing))
+        );
+        assert_eq!(
+            missing.start_run().0,
+            StartAnswer::Refused(StartRefusal::Npcap(NpcapProblem::Missing))
+        );
+
+        let mut unchecked = Capturing::default();
+        assert_eq!(
+            unchecked.start_run().0,
+            StartAnswer::Refused(StartRefusal::Unchecked)
+        );
+
+        let mut nothing = ready(Vec::new());
+        assert_eq!(
+            nothing.start_run().0,
+            StartAnswer::Refused(StartRefusal::NoAutomaticAdapter)
+        );
+
+        let absent_id = AdapterId::of("{00000000-0000-0000-0000-000000000000}");
+        let mut unknown = ready(pc(HOME, SHARED, IDLE));
+        unknown.choice = Choice::Named(absent_id.clone());
+        assert_eq!(
+            unknown.start_run().0,
+            StartAnswer::Refused(StartRefusal::UnknownAdapter(absent_id))
+        );
+
+        let wifi_id = AdapterId::of(WIFI);
+        let mut addressless = ready(vec![Adapter {
+            name: WIFI.to_owned(),
+            description: "Bluetooth Device (Personal Area Network)".to_owned(),
+            addresses: Vec::new(),
+        }]);
+        addressless.choice = Choice::Named(wifi_id.clone());
+        assert_eq!(
+            addressless.start_run().0,
+            StartAnswer::Refused(StartRefusal::AdapterWithoutAddress(wifi_id))
+        );
+
+        let mut unlisted = ready(Vec::new());
+        unlisted.listed(Err("PacketGetAdapterNames failed".to_owned()));
+        assert_eq!(
+            unlisted.start_run().0,
+            StartAnswer::Refused(StartRefusal::Unlisted(
+                "PacketGetAdapterNames failed".to_owned()
+            ))
+        );
+
+        let mut started = ready(pc(HOME, SHARED, IDLE));
+        assert_eq!(started.start_refusal(), None);
+        assert!(matches!(
+            started.start_run().0,
+            StartAnswer::Started(Run { number, adapter })
+                if number == RunNumber(1) && adapter.name == HOTSPOT
+        ));
+    }
+
+    #[test]
+    fn says_when_it_is_settled_and_can_start() {
+        let mut checking = Capturing::default();
+        assert!(!checking.is_settled());
+        assert!(!checking.can_start());
+        checking.environment = Environment::Broken(NpcapProblem::Missing);
+        assert!(checking.is_settled());
+        assert!(!checking.can_start());
+        let listed = ready(pc(HOME, SHARED, IDLE));
+        assert!(listed.is_settled());
+        assert!(listed.can_start());
+        let absent = ready(Vec::new());
+        assert!(absent.is_settled());
+        assert!(!absent.can_start());
     }
 
     #[test]
@@ -1867,7 +1999,7 @@ mod tests {
             ..Machine::default()
         });
         assert!(bench.settle(|capturing| capturing.npcap().is_some()));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.handle.send(Command::CheckNpcap));
         assert!(bench.settle(|_| true));
         assert_eq!(
@@ -1895,7 +2027,7 @@ mod tests {
     #[test]
     fn opens_a_capture_once_however_much_it_delivers() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.capture(
@@ -1922,7 +2054,7 @@ mod tests {
         assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
             feed.send(item).is_ok()
         }))));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.capture(0, CaptureEvent::Idle));
@@ -1955,7 +2087,7 @@ mod tests {
         assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
             feed.send(item).is_ok()
         }))));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Received)));
         assert!(bench.capture(0, datagram(Direction::Sent)));
@@ -1983,7 +2115,7 @@ mod tests {
         assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
             feed.send(item).is_ok()
         }))));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         bench.change_addresses(pc(HOME, IDLE, IDLE));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
@@ -2014,13 +2146,13 @@ mod tests {
             ..working(pc(HOME, SHARED, IDLE))
         });
         let heard = subscribed(&bench);
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.settle(|capturing| matches!(
             capturing.state(),
             CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned())
         )));
         bench.with(|machine| machine.refusal = None);
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.settle(|capturing| running(capturing).is_some()));
         assert!(bench.handle.send(Command::Stop));
         assert!(bench.settle(|capturing| capturing.state() == &CaptureState::Stopped));
@@ -2056,7 +2188,7 @@ mod tests {
     #[test]
     fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         let listings = bench.with(|machine| {
             machine.adapters = Some(Ok(pc(HOME, IDLE, IDLE)));
@@ -2075,7 +2207,7 @@ mod tests {
     #[test]
     fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         let reader = bench.handle.view();
         bench.with(|machine| {
@@ -2110,7 +2242,7 @@ mod tests {
         for is_failure_first in [false, true] {
             let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
             let heard = subscribed(&bench);
-            assert!(bench.handle.send(Command::Start));
+            assert!(bench.handle.send(Command::start()));
             assert!(bench.opened(1));
             if is_failure_first {
                 bench.with(|machine| machine.adapters = Some(Ok(pc(HOME, IDLE, IDLE))));
@@ -2158,7 +2290,7 @@ mod tests {
         for is_failure_first in [false, true] {
             let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
             let heard = subscribed(&bench);
-            assert!(bench.handle.send(Command::Start));
+            assert!(bench.handle.send(Command::start()));
             assert!(bench.opened(1));
             assert!(bench.capture(0, CaptureEvent::Statistics(statistics)));
             assert!(bench.settle(|capturing| matches!(
@@ -2240,7 +2372,7 @@ mod tests {
     #[test]
     fn a_subscriber_that_joins_mid_run_hears_which_run_it_joined() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         let heard = subscribed(&bench);
         assert!(matches!(
@@ -2255,7 +2387,7 @@ mod tests {
     #[test]
     fn stops_listing_adapters_once_npcap_breaks() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
         assert!(bench.handle.send(Command::CheckNpcap));
@@ -2276,7 +2408,7 @@ mod tests {
     fn opens_the_adapter_you_choose() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         assert!(bench.handle.send(Command::Choose(named(WIFI))));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert_eq!(
             bench.with(|machine| machine
@@ -2298,7 +2430,7 @@ mod tests {
                     first_feed.send(item).is_ok()
                 })))
         );
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.settle(|capturing| capturing.peers().count() == 1));
@@ -2339,7 +2471,7 @@ mod tests {
             counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
             false
         }))));
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(until(&bench.changes, PATIENCE, || visits
             .load(std::sync::atomic::Ordering::Acquire)
@@ -2369,7 +2501,7 @@ mod tests {
             feed.send(item).is_ok()
         }))));
         drop(heard);
-        assert!(bench.handle.send(Command::Start));
+        assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Sent)));
         assert!(bench.settle(|capturing| capturing.peers().count() == 1));

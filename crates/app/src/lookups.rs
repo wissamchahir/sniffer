@@ -1,12 +1,14 @@
 use std::io::Write;
 use std::net::Ipv4Addr;
+use std::time::Instant;
 
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lookups::{
-    Answers, Command as LookupCommand, Hostname, Lookup, Pending, Registration,
+    Answers, Command as LookupCommand, Hostname, LookUpAnswer, LookUpRefusal, Lookup, Pending,
+    Registration,
 };
+use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::special;
 
 use crate::command::{Command, Failure, Host, unwritable, with_engine};
 use crate::waiting;
@@ -20,17 +22,27 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[Command {
     run: details,
 }];
 
+enum Request {
+    Waiting,
+    NotPublic,
+}
+
 fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let [address] = arguments else {
         return Err(Failure::Usage("details takes one address.".to_owned()));
     };
     let address: Ipv4Addr = address
         .parse()
-        .ok()
-        .filter(|address| special::is_public(*address))
-        .ok_or_else(|| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
+        .map_err(|_| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
     with_engine(host, |sniffer| {
-        settle(sniffer, host, [address])?;
+        match request(sniffer, host, address)? {
+            Request::Waiting => wait_settled(sniffer, host, &[address])?,
+            Request::NotPublic => {
+                return Err(Failure::Usage(format!(
+                    "{address} is not a public IPv4 address."
+                )));
+            }
+        }
         crate::lists::wait_loaded(sniffer, host)?;
         let answers = sniffer
             .lookups
@@ -51,18 +63,47 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     })
 }
 
-pub(crate) fn settle(
+fn request(sniffer: &Sniffer, host: &Host<'_>, address: Ipv4Addr) -> Result<Request, Failure> {
+    request_within(sniffer, host, address, None)
+}
+
+fn request_within(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    addresses: impl IntoIterator<Item = Ipv4Addr>,
-) -> Result<(), Failure> {
-    let addresses: Vec<Ipv4Addr> = addresses
-        .into_iter()
-        .filter(|address| special::is_public(*address))
-        .collect();
-    for address in &addresses {
-        sniffer.lookups.send(LookupCommand::LookUp(*address));
+    address: Ipv4Addr,
+    deadline: Option<Instant>,
+) -> Result<Request, Failure> {
+    let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+    sniffer.lookups.send(LookupCommand::LookUp(address, reply));
+    match waiting::answer(&answer, deadline, host.is_interrupted) {
+        waiting::Waited::Ready(
+            LookUpAnswer::Queued | LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown),
+        ) => Ok(Request::Waiting),
+        waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {
+            Ok(Request::NotPublic)
+        }
+        waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
+        | waiting::Waited::Stopped(_) => {
+            let waited = waiting::until(
+                &sniffer.changes,
+                &sniffer.lookups,
+                deadline,
+                host.is_interrupted,
+                |_| None::<()>,
+            );
+            match waited {
+                waiting::Waited::Stopped(Some(stopped)) => {
+                    Err(Failure::Unable(stopped.to_string()))
+                }
+                _ => Err(Failure::Unable(STOPPED.to_owned())),
+            }
+        }
+        waiting::Waited::Late => Err(Failure::Unable(STOPPED.to_owned())),
+        waiting::Waited::Interrupted => Err(Failure::Reported),
     }
+}
+
+fn wait_settled(sniffer: &Sniffer, host: &Host<'_>, addresses: &[Ipv4Addr]) -> Result<(), Failure> {
     waiting::until(
         &sniffer.changes,
         &sniffer.lookups,
@@ -71,15 +112,30 @@ pub(crate) fn settle(
         |lookups| {
             addresses
                 .iter()
-                .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
+                .all(|address| {
+                    lookups
+                        .answers(*address)
+                        .as_ref()
+                        .is_some_and(Answers::is_settled)
+                })
                 .then_some(())
         },
     )
     .ready(STOPPED)
 }
 
-fn is_settled(answers: &Answers) -> bool {
-    !answers.registration.is_in_progress() && !answers.hostname.is_in_progress()
+pub(crate) fn settle(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    addresses: impl IntoIterator<Item = Ipv4Addr>,
+) -> Result<(), Failure> {
+    let mut waiting = Vec::new();
+    for address in addresses {
+        if matches!(request(sniffer, host, address)?, Request::Waiting) {
+            waiting.push(address);
+        }
+    }
+    wait_settled(sniffer, host, &waiting)
 }
 
 fn is_answered<T>(lookup: &Lookup<T>) -> bool {
@@ -178,7 +234,9 @@ pub(crate) fn lines(
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::time::SystemTime;
+    use std::sync::Mutex;
+    use std::sync::mpsc::{self, Receiver};
+    use std::time::{Instant, SystemTime};
 
     use sniffer_engine::cache::Shelf;
     use sniffer_engine::connectivity::Reach;
@@ -193,10 +251,13 @@ mod tests {
     };
     use sniffer_engine::peers::Peers;
     use sniffer_engine::service::Sink;
+    use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{lines, render};
+    use super::{lines, render, request_within};
     use crate::capture::tests::{Opening, Pc};
-    use crate::command::tests::run_with;
+    use crate::command::Failure;
+    use crate::command::Host;
+    use crate::command::tests::{run_creating_with, run_with};
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
 
@@ -218,6 +279,34 @@ mod tests {
 
         fn shelf(&self) -> Result<Option<Shelf>, String> {
             Err("Windows named no folder".to_owned())
+        }
+    }
+
+    struct Dying {
+        is_dying_early: bool,
+        gate: Option<Mutex<Receiver<()>>>,
+    }
+
+    impl LookupSystem for Dying {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            if let Some(gate) = &self.gate {
+                let _ = gate.lock().expect("the gate").recv();
+            }
+            assert!(!self.is_dying_early, "the lookups service gives up");
+            changes.deliver(Reach::Internet);
+            Some(Box::new(()))
+        }
+
+        fn resolve(&self, _question: &Question, _reply: Sink<Reply>) {
+            panic!("the lookups service gives up");
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the lookups service gives up".to_owned())
+        }
+
+        fn shelf(&self) -> Result<Option<Shelf>, String> {
+            Ok(None)
         }
     }
 
@@ -391,6 +480,94 @@ mod tests {
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(problem), "{}", refused.errors);
         }
+    }
+
+    #[test]
+    fn details_stops_with_the_reason_its_lookups_service_stopped() {
+        let outcome = run_with(&["details", "8.8.8.8"], || Parts {
+            lookups: Box::new(Dying {
+                is_dying_early: true,
+                gate: None,
+            }),
+            ..Pc::with(vec![], Opening::Panics).parts()
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer's lookups service stopped: the lookups service gives up\n"
+        );
+    }
+
+    #[test]
+    fn details_stops_when_a_resolution_gives_up() {
+        let outcome = run_with(&["details", "8.8.8.8"], || Parts {
+            lookups: Box::new(Dying {
+                is_dying_early: false,
+                gate: None,
+            }),
+            ..Pc::with(vec![], Opening::Panics).parts()
+        });
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer's lookups service stopped: the lookups service gives up\n"
+        );
+    }
+
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
+    #[test]
+    fn a_lookup_that_never_answers_ends_at_its_deadline() {
+        let (release, gate) = mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Parts {
+                lookups: Box::new(Dying {
+                    is_dying_early: false,
+                    gate: Some(Mutex::new(gate)),
+                }),
+                ..Pc::with(vec![], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &SystemTime::now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        assert_eq!(
+            request_within(&sniffer, &host, GOOGLE, Some(Instant::now())).err(),
+            Some(Failure::Unable(
+                "Sniffer's lookups service stopped.".to_owned()
+            ))
+        );
+        let _ = release.send(());
+        let _ = sniffer.stop();
+    }
+
+    fn is_always_interrupted() -> bool {
+        true
+    }
+
+    #[test]
+    fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
+        let outcome = run_creating_with(
+            &["details", "8.8.8.8"],
+            || Pc::with(vec![], Opening::Panics).parts(),
+            "",
+            crate::recording::create,
+            &is_always_interrupted,
+        );
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.output, "");
+        assert_eq!(outcome.errors, "");
     }
 
     struct Named(Registered);

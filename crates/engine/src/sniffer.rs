@@ -429,7 +429,7 @@ mod tests {
         )
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(settle(&sniffer, |capturing| matches!(
             capturing.state(),
             CaptureState::Capturing { .. }
@@ -461,7 +461,7 @@ mod tests {
         )
         .expect("the services start");
         assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(until(&sniffer.changes, Duration::from_secs(1), || {
             sniffer.died().is_some()
         }));
