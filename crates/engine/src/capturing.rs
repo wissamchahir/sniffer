@@ -89,12 +89,18 @@ pub enum Source {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closing {
+    pub run: RunNumber,
+    pub statistics: Option<Statistics>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Feed {
     Started(Run),
     Resumed(Run),
     Datagram(Datagram),
-    Paused(RunNumber),
-    Closed(RunNumber),
+    Paused(Closing),
+    Closed(Closing),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,12 +115,14 @@ enum Phase {
 struct Mark {
     phase: Phase,
     list: u64,
+    statistics: Option<(RunNumber, Statistics)>,
 }
 
 pub enum Command {
     Choose(Choice),
     Start,
     Stop,
+    Settle(Sink<()>),
     CheckNpcap,
     Subscribe(Sink<Feed>),
     RouteHistory(Sink<Feed>),
@@ -293,6 +301,18 @@ impl Capturing {
                 CaptureState::Failed { run, .. } => Phase::Failed(run.number),
             },
             list: self.list,
+            statistics: match &self.state {
+                CaptureState::Capturing {
+                    run,
+                    statistics: Some(statistics),
+                } => Some((run.number, *statistics)),
+                CaptureState::Stopped
+                | CaptureState::Capturing {
+                    statistics: None, ..
+                }
+                | CaptureState::Paused { .. }
+                | CaptureState::Failed { .. } => None,
+            },
         }
     }
 
@@ -303,27 +323,69 @@ impl Capturing {
             (Phase::Live(old), Phase::Paused(_) | Phase::Live(_))
                 if !is_new_list && after.phase != before.phase =>
             {
-                Some(Feed::Paused(old))
+                Some(Feed::Paused(Closing {
+                    run: old,
+                    statistics: before
+                        .statistics
+                        .filter(|(run, _)| *run == old)
+                        .map(|(_, statistics)| statistics),
+                }))
             }
             (Phase::Live(old) | Phase::Paused(old), Phase::Live(_)) if is_new_list => {
-                Some(Feed::Closed(old))
+                Some(Feed::Closed(Closing {
+                    run: old,
+                    statistics: before
+                        .statistics
+                        .filter(|(run, _)| *run == old)
+                        .map(|(_, statistics)| statistics),
+                }))
             }
             (Phase::Live(old) | Phase::Paused(old), Phase::Idle | Phase::Failed(_)) => {
-                Some(Feed::Closed(old))
+                Some(Feed::Closed(Closing {
+                    run: old,
+                    statistics: before
+                        .statistics
+                        .filter(|(run, _)| *run == old)
+                        .map(|(_, statistics)| statistics),
+                }))
             }
             _ => None,
         };
-        let opened = self
-            .live_run()
-            .filter(|run| before.phase != Phase::Live(run.number))
-            .map(|run| {
-                if is_new_list {
-                    Feed::Started(run.clone())
-                } else {
-                    Feed::Resumed(run.clone())
-                }
-            });
-        ended.into_iter().chain(opened).collect()
+        let is_new = |run: &Run| match before.phase {
+            Phase::Live(number) | Phase::Paused(number) | Phase::Failed(number) => {
+                number != run.number
+            }
+            Phase::Idle => true,
+        };
+        let opened = match &self.state {
+            CaptureState::Capturing { run, .. } | CaptureState::Failed { run, .. }
+                if is_new(run) =>
+            {
+                Some(run)
+            }
+            CaptureState::Stopped
+            | CaptureState::Capturing { .. }
+            | CaptureState::Paused { .. }
+            | CaptureState::Failed { .. } => None,
+        }
+        .map(|run| {
+            if is_new_list {
+                Feed::Started(run.clone())
+            } else {
+                Feed::Resumed(run.clone())
+            }
+        });
+        let failed = match &self.state {
+            CaptureState::Failed { run, .. } if is_new(run) => Some(Feed::Closed(Closing {
+                run: run.number,
+                statistics: None,
+            })),
+            CaptureState::Stopped
+            | CaptureState::Capturing { .. }
+            | CaptureState::Paused { .. }
+            | CaptureState::Failed { .. } => None,
+        };
+        ended.into_iter().chain(opened).chain(failed).collect()
     }
 
     fn start(&mut self) {
@@ -608,6 +670,9 @@ impl Service for CaptureService {
             Command::Choose(choice) => self.apply(|capturing| capturing.choice = choice),
             Command::Start => self.apply(Capturing::start),
             Command::Stop => self.apply(Capturing::stop),
+            Command::Settle(settled) => {
+                let _ = settled.deliver(());
+            }
             Command::CheckNpcap => self.check_npcap(),
             Command::Subscribe(subscriber) => self.subscribe(subscriber),
             Command::RouteHistory(history) => self.route_history(history),
@@ -657,8 +722,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Command, Feed, Listing, PEER_LIMIT,
-        Run, RunNumber, Source,
+        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
+        PEER_LIMIT, Run, RunNumber, Source,
     };
     use crate::adapter::{
         Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -1028,7 +1093,13 @@ mod tests {
         );
         assert!(matches!(
             capturing.announcements(before).as_slice(),
-            [Feed::Paused(RunNumber(1)), Feed::Resumed(_)]
+            [
+                Feed::Paused(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                }),
+                Feed::Resumed(_)
+            ]
         ));
     }
 
@@ -1270,7 +1341,10 @@ mod tests {
         assert!(matches!(
             capturing.announcements(before).as_slice(),
             [
-                Feed::Paused(RunNumber(1)),
+                Feed::Paused(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                }),
                 Feed::Resumed(Run {
                     number: RunNumber(2),
                     ..
@@ -1282,7 +1356,10 @@ mod tests {
         assert!(matches!(
             capturing.announcements(before).as_slice(),
             [
-                Feed::Closed(RunNumber(2)),
+                Feed::Closed(Closing {
+                    run: RunNumber(2),
+                    statistics: None
+                }),
                 Feed::Started(Run {
                     number: RunNumber(3),
                     ..
@@ -1295,6 +1372,35 @@ mod tests {
     }
 
     #[test]
+    fn announces_a_run_that_fails_to_open_as_started_and_closed() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        let before = capturing.mark();
+        capturing.start();
+        capturing.end(
+            RunNumber(1),
+            CaptureEnd::Failed(CaptureFailure::Unopened("no thread".to_owned())),
+            Some(Ok(listing(pc(HOME, SHARED, IDLE), HOME))),
+        );
+        let announced = capturing.announcements(before);
+        assert!(
+            matches!(
+                announced.as_slice(),
+                [
+                    Feed::Started(Run {
+                        number: RunNumber(1),
+                        ..
+                    }),
+                    Feed::Closed(Closing {
+                        run: RunNumber(1),
+                        statistics: None
+                    })
+                ]
+            ),
+            "{announced:?}"
+        );
+    }
+
+    #[test]
     fn closes_a_paused_run_when_stopped_or_started_again() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
@@ -1302,12 +1408,21 @@ mod tests {
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert_eq!(
             capturing.announcements(before),
-            [Feed::Paused(RunNumber(1))]
+            [Feed::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })]
         );
         let mut stopped = capturing.clone();
         let before = stopped.mark();
         stopped.stop();
-        assert_eq!(stopped.announcements(before), [Feed::Closed(RunNumber(1))]);
+        assert_eq!(
+            stopped.announcements(before),
+            [Feed::Closed(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })]
+        );
         let before = capturing.mark();
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert_eq!(capturing.announcements(before), []);
@@ -1315,7 +1430,10 @@ mod tests {
         assert!(matches!(
             capturing.announcements(before).as_slice(),
             [
-                Feed::Closed(RunNumber(1)),
+                Feed::Closed(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                }),
                 Feed::Started(Run {
                     number: RunNumber(2),
                     ..
@@ -1347,7 +1465,10 @@ mod tests {
         ));
         assert_eq!(
             capturing.announcements(before),
-            [Feed::Closed(RunNumber(2))]
+            [Feed::Closed(Closing {
+                run: RunNumber(2),
+                statistics: None
+            })]
         );
         let before = capturing.mark();
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
@@ -1641,7 +1762,13 @@ mod tests {
         bench.change_addresses(pc(HOME, IDLE, IDLE));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
         assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
-        assert_eq!(heard.recv_timeout(PATIENCE), Ok(Feed::Paused(RunNumber(1))));
+        assert_eq!(
+            heard.recv_timeout(PATIENCE),
+            Ok(Feed::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            }))
+        );
         assert!(!bench.capture(0, datagram(Direction::Sent)));
         bench.change_addresses(pc(HOME, IDLE, SHARED));
         assert!(bench.opened(2));
@@ -1671,7 +1798,7 @@ mod tests {
         assert!(bench.settle(|capturing| running(capturing).is_some()));
         assert!(bench.handle.send(Command::Stop));
         assert!(bench.settle(|capturing| capturing.state() == &CaptureState::Stopped));
-        let delivered: Vec<Feed> = (0..2)
+        let delivered: Vec<Feed> = (0..4)
             .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
             .collect();
         assert!(
@@ -1679,10 +1806,21 @@ mod tests {
                 delivered.as_slice(),
                 [
                     Feed::Started(Run {
+                        number: RunNumber(1),
+                        ..
+                    }),
+                    Feed::Closed(Closing {
+                        run: RunNumber(1),
+                        statistics: None
+                    }),
+                    Feed::Started(Run {
                         number: RunNumber(2),
                         ..
                     }),
-                    Feed::Closed(RunNumber(2))
+                    Feed::Closed(Closing {
+                        run: RunNumber(2),
+                        statistics: None
+                    })
                 ]
             ),
             "{delivered:?}"
@@ -1772,7 +1910,13 @@ mod tests {
         assert!(
             matches!(
                 feeds.first().map(Vec::as_slice),
-                Some([Feed::Started(_), Feed::Paused(RunNumber(1))])
+                Some([
+                    Feed::Started(_),
+                    Feed::Paused(Closing {
+                        run: RunNumber(1),
+                        statistics: None
+                    })
+                ])
             ),
             "{feeds:?}"
         );

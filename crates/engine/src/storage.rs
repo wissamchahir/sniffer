@@ -450,7 +450,7 @@ mod tests {
 
     use super::{Command, Edit, File, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
     use crate::block::AddressBlock;
-    use crate::capturing::{CaptureState, Command as CaptureCommand};
+    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
@@ -802,7 +802,13 @@ mod tests {
         assert!(storage.save(clock.at(6)).is_err());
         assert_eq!(storage.hear(&packet, clock.at(7)), None);
         assert!(matches!(
-            storage.hear(&crate::capturing::Feed::Paused(run.number), clock.at(8)),
+            storage.hear(
+                &crate::capturing::Feed::Paused(Closing {
+                    run: run.number,
+                    statistics: None
+                }),
+                clock.at(8)
+            ),
             Some(Err(Problem::Failed(_)))
         ));
     }

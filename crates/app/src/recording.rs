@@ -1,20 +1,15 @@
+use std::fs;
 use std::fs::File;
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::Path;
 use std::sync::PoisonError;
-use std::thread;
 
 use sniffer_engine::analysis::{self, numbers};
-use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::location;
-use sniffer_engine::recorder::{self, Command as RecorderCommand, Progress};
-use sniffer_engine::recording::{MARKERS, Note};
+use sniffer_engine::recording::MARKERS;
 
 use crate::capture::follow;
-use crate::command::{
-    Command, Failure, Host, chosen, options, seconds, unable_to_start, unwritable, with_engine,
-};
+use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -43,28 +38,20 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     let options = options(rest, &["--adapter", "--for"])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);
-    let file = (host.create)(path)
-        .map_err(|error| Failure::Unable(format!("Sniffer couldn't create {path}: {error}")))?;
     with_engine(host, |sniffer| {
-        let recorder = recorder::start(sniffer, file).map_err(|error| unable_to_start(&error))?;
-        let notes = recorder.commands();
-        let typed = host
+        let recording = sniffer
+            .record(path, host.create)
+            .map_err(|error| Failure::Unable(error.to_string()))?;
+        if let Some(typed) = host
             .typed
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .take();
-        thread::spawn(move || {
-            typed
-                .into_iter()
-                .flat_map(BufRead::lines)
-                .map_while(Result::ok)
-                .filter_map(|line| Note::new(&line))
-                .map(|note| notes.send(RecorderCommand::Note(note)))
-                .take_while(|is_sent| *is_sent)
-                .for_each(drop);
-        });
+            .take()
+        {
+            recording.take_notes(typed);
+        }
         let followed = follow(sniffer, choice, duration, output, host, &mut || {
-            let progress = recorder.read(Progress::clone);
+            let progress = recording.progress();
             progress.failure.map_or_else(
                 || {
                     Ok(format!(
@@ -77,30 +64,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
                 |failure| Err(Failure::Unable(failure)),
             )
         });
-        let open = sniffer.capture.read(|capturing| match capturing.state() {
-            CaptureState::Capturing { run, .. } | CaptureState::Paused { run } => {
-                Some(u64::from(run.number))
-            }
-            CaptureState::Stopped | CaptureState::Failed { .. } => None,
-        });
-        sniffer.capture.send(CaptureCommand::Stop);
-        while let Some(run) = open
-            && recorder.read(|progress| {
-                progress.failure.is_none() && progress.closed.is_none_or(|closed| closed < run)
-            })
-            && recorder.is_running()
-            && sniffer.capture.is_running()
-        {
-            let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-        }
-        let saved = recorder.view();
-        let is_joined = recorder.finish();
+        let finished = recording.finish();
         followed?;
-        is_joined.map_err(|stopped| Failure::Unable(stopped.to_string()))?;
-        let progress = saved.read(Progress::clone);
-        if let Some(failure) = progress.failure {
-            return Err(Failure::Unable(failure));
-        }
+        let progress = finished.map_err(|error| Failure::Unable(error.to_string()))?;
         writeln!(
             output,
             "\nSaved {} packets and {} notes to {path}.",
@@ -128,16 +94,24 @@ fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     let numbers = numbers::section(&facts);
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get("--numbers") {
-        (host.create)(saved)
+        if Path::new(saved).exists() {
+            return Err(Failure::Unable(format!(
+                "Sniffer couldn't save the numbers to {saved}: the file already exists"
+            )));
+        }
+        let temporary = format!("{saved}.part");
+        let written = (host.create)(&temporary)
             .and_then(|mut file| {
                 file.write_all(numbers.as_bytes())
                     .and_then(|()| file.flush())
             })
-            .map_err(|error| {
-                Failure::Unable(format!(
-                    "Sniffer couldn't save the numbers to {saved}: {error}"
-                ))
-            })?;
+            .and_then(|()| fs::rename(&temporary, saved));
+        if let Some(error) = written.err() {
+            let _ = fs::remove_file(&temporary);
+            return Err(Failure::Unable(format!(
+                "Sniffer couldn't save the numbers to {saved}: {error}"
+            )));
+        }
     }
     Ok(())
 }
@@ -145,7 +119,8 @@ fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
+    use std::io::{self, Write};
+    use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
@@ -154,7 +129,9 @@ mod tests {
     use sniffer_engine::recording::{Entry, entries};
 
     use crate::capture::tests::{Opening, Pc, wi_fi};
-    use crate::command::tests::{run_creating, run_typing, run_with, run_without_engine};
+    use crate::command::tests::{
+        run_creating, run_typing, run_with, run_without_engine, run_without_engine_creating,
+    };
 
     static FILES: AtomicUsize = AtomicUsize::new(0);
 
@@ -245,7 +222,9 @@ mod tests {
     fn never_overwrites_a_file_and_opens_no_capture_for_it() {
         let recording = Recording::new();
         fs::write(&recording.0, "an evening's recording").expect("the file is written");
-        let outcome = run_without_engine(&["record", recording.path()]);
+        let outcome = run_with(&["record", recording.path()], || {
+            Pc::with(vec![wi_fi()], Opening::Panics).parts()
+        });
         assert_eq!(outcome.code, 1);
         assert!(
             outcome
@@ -282,10 +261,18 @@ mod tests {
             .parts()
         });
         assert_eq!(outcome.code, 1);
-        assert!(matches!(
-            recording.entries().last(),
-            Some(Entry::Ended { .. })
-        ));
+        let saved = recording.entries();
+        assert!(
+            matches!(
+                saved.as_slice(),
+                [
+                    Entry::Started { .. },
+                    Entry::Closed { .. },
+                    Entry::Ended { .. }
+                ]
+            ),
+            "{saved:?}"
+        );
     }
 
     #[test]
@@ -425,6 +412,10 @@ mod tests {
             "Sniffer couldn't save the numbers to {}: ",
             recording.path()
         )));
+        assert_eq!(
+            fs::read_to_string(&recording.0).expect("the recording"),
+            EVENING
+        );
         let usage = run_without_engine(&["analyse"]);
         assert_eq!(usage.code, 2);
         assert!(
@@ -432,5 +423,41 @@ mod tests {
                 .errors
                 .starts_with("Name the recording to analyse.\nUsage: sniffer analyse FILE")
         );
+    }
+
+    struct Failing;
+
+    impl Write for Failing {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::other("the disk is full"))
+        }
+    }
+
+    fn fail_to_write(path: &str) -> io::Result<Box<dyn Write + Send>> {
+        fs::File::create(path)?;
+        Ok(Box::new(Failing))
+    }
+
+    #[test]
+    fn saves_the_numbers_to_a_temporary_file_and_leaves_nothing_when_it_fails() {
+        let recording = Recording::new();
+        fs::write(&recording.0, EVENING).expect("the recording is written");
+        let numbers = Recording::new();
+        let part = format!("{}.part", numbers.path());
+        let outcome = run_without_engine_creating(
+            &["analyse", recording.path(), "--numbers", numbers.path()],
+            fail_to_write,
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.errors.starts_with(&format!(
+            "Sniffer couldn't save the numbers to {}: ",
+            numbers.path()
+        )));
+        assert!(!Path::new(numbers.path()).exists());
+        assert!(!Path::new(&part).exists());
     }
 }

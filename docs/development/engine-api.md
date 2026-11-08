@@ -116,6 +116,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
 | `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
+| `Command::Settle(Sink<()>)`         | Delivers `()` after every command and feed before it has been handled, so a recorder knows every close has reached it          |
 | `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
 | `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
 | `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
@@ -131,7 +132,9 @@ sniffer.capture.send(Command::Start);
 
 ### The feed
 
-`capturing::Feed` is the ordered stream of every packet the peer table admits, for a recorder or a live graph: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(RunNumber)`, `Closed(RunNumber)`.
+`capturing::Feed` is the ordered stream of every packet the peer table admits, for a recorder or a live graph: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(Closing)` and `Closed(Closing)`.
+A `Closing` holds the run's number and the last kernel statistics it reported, so a pause or a close keeps the last second's counts.
+A run that is created and fails to open is announced as started and then closed, so a recording of a failed start still names its run.
 
 ```rust
 use std::sync::mpsc;
@@ -145,7 +148,8 @@ for item in receiver {
 }
 ```
 
-Packets from addresses before the console sent to them, with their distinct addresses, packets left out of a full table, and the kernel's statistics never reach the feed.
+Packets from addresses before the console sent to them, with their distinct addresses, and packets left out of a full table never reach the feed.
+The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
 A sink returning `false` unsubscribes itself.
 `Sink::cancellable()` also gives a `Cancel`, and dropping that `Cancel` unsubscribes the sink.
 
@@ -274,18 +278,22 @@ let left_out = sniffer.capture.read(Capturing::left_out);
 
 ## Recording a session
 
-`recorder::start(&sniffer, output)` starts a `Handle<recorder::Recorder>` that writes the first line, every `Feed` item, the kernel's statistics when they change, and an end line to `output`, any `Box<dyn Write + Send>`, such as a new file.
+`sniffer.record(PATH, create)` creates the file through `create`, starts the recorder, and returns a `recorder::Recording`.
+The recorder creates the file exclusively, writes the first line and flushes it before it takes any packet, and removes the file when the recorder cannot start, so a failed start leaves no name taken and a kill after the start leaves a readable file.
+It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
-`recorder::Command::Note(recording::Note)` adds a timestamped note; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
+`RecordingError` is `Create { path, reason }`, `Start(StartError)`, `Stopped(Stopped)` or `Write(String)`.
+`Write` carries the sentence the recorder published, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
 
 ```rust
-let file = Box::new(std::fs::File::create_new(path).map_err(|error| error.to_string())?);
-let recorder = sniffer_engine::recorder::start(&sniffer, file)
-    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
-if let Some(note) = sniffer_engine::recording::Note::new("joining") {
-    recorder.send(sniffer_engine::recorder::Command::Note(note));
-}
-let written = recorder.read(|progress| progress.datagrams);
+let recording = sniffer
+    .record(path, |path| Ok(Box::new(std::fs::File::create_new(path)?)))
+    .map_err(|error| error.to_string())?;
+recording.take_notes(Box::new(std::io::stdin().lock()));
+let written = recording.progress().datagrams;
+let saved = recording.finish().map_err(|error| error.to_string())?;
 ```
 
 A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)` and `Facts::render`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.

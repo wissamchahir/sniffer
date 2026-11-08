@@ -305,6 +305,14 @@ pub(crate) mod tests {
         run_with(arguments, || -> Parts { unreachable!("no engine") })
     }
 
+    pub(crate) fn run_without_engine_creating(
+        arguments: &[&str],
+        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    ) -> Outcome {
+        let parts = || -> Parts { unreachable!("no engine") };
+        run_creating(arguments, parts, "", create)
+    }
+
     const HELP_LINE: &str = "  sniffer help";
 
     #[test]

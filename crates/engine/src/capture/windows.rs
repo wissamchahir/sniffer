@@ -419,7 +419,7 @@ pub(super) mod tests {
     fn full_engine(
         load: Load,
         shape: Shape,
-    ) -> (Sniffer, Arc<AtomicU64>, Handle<recorder::Recorder>, Scratch) {
+    ) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
         let delivered = Arc::new(AtomicU64::new(0));
         let scratch = Scratch::unique(&format!("{shape:?}"));
         let mut sniffer = Sniffer::assemble(Parts {
@@ -435,8 +435,11 @@ pub(super) mod tests {
                 Box::new(EveryAddressUnlisted),
             )
             .expect("the session starts");
-        let recording = File::create(scratch.recording()).expect("the recording file opens");
-        let recorder = recorder::start(&sniffer, Box::new(recording)).expect("the recorder starts");
+        let recorder = sniffer
+            .record(scratch.recording().to_str().expect("a path"), |path| {
+                Ok(Box::new(File::create_new(path)?))
+            })
+            .expect("the recorder starts");
         ready(&sniffer);
         (sniffer, delivered, recorder, scratch)
     }
@@ -451,7 +454,7 @@ pub(super) mod tests {
     }
 
     impl Backlogs {
-        fn of(sniffer: &Sniffer, recorder: &Handle<recorder::Recorder>) -> Self {
+        fn of(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
                 capture: sniffer.capture.backlog(),
                 storage: sniffer.storage.backlog(),
@@ -604,7 +607,7 @@ pub(super) mod tests {
             &sniffer.changes,
             Duration::from_secs(5),
             || sniffer.capture.read(handled) == read
-                && recorder.read(|progress| progress.datagrams) == sniffer.capture.read(accepted)
+                && recorder.progress().datagrams == sniffer.capture.read(accepted)
         ));
         largest.write(shape);
         println!(
@@ -613,7 +616,7 @@ pub(super) mod tests {
             read / FLOOD_SECONDS,
             dropped_at_blast_end
         );
-        assert!(recorder.stop());
+        assert!(recorder.finish().is_ok());
         assert!(sniffer.stop().is_ok());
         drop(scratch);
     }

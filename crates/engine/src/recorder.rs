@@ -1,12 +1,17 @@
 use std::fmt;
-use std::io::{self, BufWriter, Write};
-use std::mem;
+use std::fs;
+use std::io::{self, BufRead, BufWriter, Write};
+use std::path::PathBuf;
+use std::sync::mpsc;
+use std::thread;
 use std::time::Instant;
 
 use crate::capture::{STATISTICS_INTERVAL, Statistics};
 use crate::capturing::{self, CaptureService, CaptureState, Capturing, Feed, Run, RunNumber};
 use crate::recording::{Entry, FIRST_LINE, Note, Opening};
-use crate::service::{self, Handle, Mailbox, Moment, Publisher, Service, StartError, View};
+use crate::service::{
+    self, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError, Stopped, View,
+};
 use crate::sniffer::Sniffer;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -17,6 +22,31 @@ pub struct Progress {
     pub failure: Option<String>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum RecordingError {
+    Create { path: String, reason: String },
+    Start(StartError),
+    Stopped(Stopped),
+    Write(String),
+}
+
+impl fmt::Display for RecordingError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Create { path, reason } => {
+                write!(formatter, "Sniffer couldn't create {path}: {reason}")
+            }
+            Self::Start(error) => write!(
+                formatter,
+                "Sniffer couldn't start its {} thread: {}",
+                error.thread, error.reason
+            ),
+            Self::Stopped(stopped) => stopped.fmt(formatter),
+            Self::Write(failure) => formatter.write_str(failure),
+        }
+    }
+}
+
 pub enum Command {
     Note(Note),
 }
@@ -25,19 +55,81 @@ pub enum Event {
     Heard(Feed),
 }
 
+struct Output {
+    path: PathBuf,
+    writer: BufWriter<Box<dyn Write + Send>>,
+    is_kept: bool,
+}
+
+impl Output {
+    fn create(
+        path: &str,
+        create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
+    ) -> io::Result<Self> {
+        Ok(Self::new(path, create(path)?))
+    }
+
+    fn new(path: impl Into<PathBuf>, writer: impl Write + Send + 'static) -> Self {
+        Self {
+            path: path.into(),
+            writer: BufWriter::new(Box::new(writer)),
+            is_kept: false,
+        }
+    }
+
+    fn write(&mut self, line: &dyn fmt::Display) -> io::Result<()> {
+        writeln!(self.writer, "{line}")
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.writer.flush()
+    }
+
+    fn keep(&mut self) {
+        self.is_kept = true;
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        if !self.is_kept {
+            self.writer = BufWriter::new(Box::new(io::sink()));
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
 pub struct Recorder {
     progress: Publisher<Progress>,
     written: Progress,
-    output: BufWriter<Box<dyn Write + Send>>,
+    output: Option<Output>,
     capture: View<Capturing>,
     statistics: Option<(RunNumber, Statistics)>,
     next_save: Option<Instant>,
 }
 
+pub struct Recording {
+    recorder: Handle<Recorder>,
+    capture: Commands<CaptureService>,
+}
+
 pub fn start(
     sniffer: &Sniffer,
-    output: Box<dyn Write + Send>,
-) -> Result<Handle<Recorder>, StartError> {
+    path: &str,
+    create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
+) -> Result<Recording, RecordingError> {
+    let output = Output::create(path, create).map_err(|error| RecordingError::Create {
+        path: path.to_owned(),
+        reason: error.to_string(),
+    })?;
+    let recorder = attach(sniffer, output).map_err(RecordingError::Start)?;
+    Ok(Recording {
+        recorder,
+        capture: sniffer.capture.commands(),
+    })
+}
+
+fn attach(sniffer: &Sniffer, output: Output) -> Result<Handle<Recorder>, StartError> {
     service::start(
         Progress::default(),
         &sniffer.changes.doorbell(),
@@ -45,18 +137,78 @@ pub fn start(
     )
 }
 
+#[cfg(test)]
+fn attach_on(
+    thread: thread::Builder,
+    sniffer: &Sniffer,
+    output: Output,
+) -> Result<Handle<Recorder>, StartError> {
+    service::start_on(
+        thread,
+        Progress::default(),
+        &sniffer.changes.doorbell(),
+        |progress, mailbox| Recorder::new(progress, &mailbox, output, &sniffer.capture),
+    )
+}
+
+impl Recording {
+    #[must_use]
+    pub fn progress(&self) -> Progress {
+        self.recorder.read(Progress::clone)
+    }
+
+    #[must_use]
+    pub fn backlog(&self) -> u64 {
+        self.recorder.backlog()
+    }
+
+    pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
+        let notes = self.recorder.commands();
+        thread::spawn(move || {
+            reader
+                .lines()
+                .map_while(Result::ok)
+                .filter_map(|line| Note::new(&line))
+                .map(|note| notes.send(Command::Note(note)))
+                .take_while(|is_sent| *is_sent)
+                .for_each(drop);
+        });
+    }
+
+    pub fn finish(self) -> Result<Progress, RecordingError> {
+        let (settled, is_settled) = mpsc::channel();
+        let is_settling = self.capture.send(capturing::Command::Stop)
+            && self
+                .capture
+                .send(capturing::Command::Settle(Sink::new(move |()| {
+                    settled.send(()).is_ok()
+                })));
+        if is_settling {
+            let _ = is_settled.recv_timeout(STATISTICS_INTERVAL);
+        }
+        let view = self.recorder.view();
+        let finished = self.recorder.finish();
+        let progress = view.read(Progress::clone);
+        finished.map_err(RecordingError::Stopped)?;
+        match progress.failure {
+            Some(failure) => Err(RecordingError::Write(failure)),
+            None => Ok(progress),
+        }
+    }
+}
+
 impl Recorder {
     fn new(
         progress: Publisher<Progress>,
         mailbox: &Mailbox<Self>,
-        output: Box<dyn Write + Send>,
+        output: Output,
         capture: &Handle<CaptureService>,
     ) -> Self {
         capture.send(capturing::Command::Subscribe(mailbox.sink(Event::Heard)));
         Self {
             progress,
             written: Progress::default(),
-            output: BufWriter::new(output),
+            output: Some(output),
             capture: capture.view(),
             statistics: None,
             next_save: None,
@@ -64,16 +216,18 @@ impl Recorder {
     }
 
     fn write(&mut self, line: &dyn fmt::Display) {
-        if self.written.failure.is_none()
-            && let Some(error) = writeln!(self.output, "{line}").err()
-        {
+        let is_written = match self.output.as_mut() {
+            Some(output) if self.written.failure.is_none() => output.write(line),
+            _ => return,
+        };
+        if let Some(error) = is_written.err() {
             self.fail(&error);
         }
     }
 
     fn fail(&mut self, error: &io::Error) {
         self.written.failure = Some(format!("Sniffer couldn't write the recording: {error}"));
-        let _ = mem::replace(&mut self.output, BufWriter::new(Box::new(io::sink()))).into_parts();
+        self.output = None;
         self.publish();
     }
 
@@ -88,10 +242,23 @@ impl Recorder {
                 run,
                 statistics: Some(statistics),
             } => Some((run.number, *statistics)),
-            _ => None,
+            CaptureState::Stopped
+            | CaptureState::Capturing {
+                statistics: None, ..
+            }
+            | CaptureState::Paused { .. }
+            | CaptureState::Failed { .. } => None,
         });
-        if let Some((run, statistics)) = latest.filter(|_| latest != self.statistics) {
-            self.statistics = latest;
+        if let Some((run, statistics)) = latest {
+            self.record_statistics(now, run, Some(statistics));
+        }
+    }
+
+    fn record_statistics(&mut self, now: Moment, run: RunNumber, statistics: Option<Statistics>) {
+        if let Some(statistics) = statistics
+            && self.statistics != Some((run, statistics))
+        {
+            self.statistics = Some((run, statistics));
             self.write(&Entry::Statistics {
                 time: now.wall,
                 run: u64::from(run),
@@ -101,9 +268,11 @@ impl Recorder {
     }
 
     fn flush(&mut self) {
-        if self.written.failure.is_none()
-            && let Some(error) = self.output.flush().err()
-        {
+        let is_flushed = match self.output.as_mut() {
+            Some(output) if self.written.failure.is_none() => output.flush(),
+            _ => return,
+        };
+        if let Some(error) = is_flushed.err() {
             self.fail(&error);
         }
         self.publish();
@@ -128,6 +297,12 @@ impl Service for Recorder {
 
     fn begin(&mut self, now: Moment) {
         self.write(&FIRST_LINE);
+        self.flush();
+        if self.written.failure.is_none()
+            && let Some(output) = self.output.as_mut()
+        {
+            output.keep();
+        }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
     }
 
@@ -157,15 +332,19 @@ impl Service for Recorder {
                 self.written.datagrams += 1;
                 Entry::Datagram(datagram)
             }
-            Feed::Paused(run) => Entry::Paused {
-                time,
-                run: u64::from(run),
-            },
-            Feed::Closed(run) => {
-                self.written.closed = Some(u64::from(run));
+            Feed::Paused(closing) => {
+                self.record_statistics(now, closing.run, closing.statistics);
+                Entry::Paused {
+                    time,
+                    run: u64::from(closing.run),
+                }
+            }
+            Feed::Closed(closing) => {
+                self.record_statistics(now, closing.run, closing.statistics);
+                self.written.closed = Some(u64::from(closing.run));
                 Entry::Closed {
                     time,
-                    run: u64::from(run),
+                    run: u64::from(closing.run),
                 }
             }
         };
@@ -193,19 +372,23 @@ impl Service for Recorder {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Write};
+    use std::fs;
+    use std::io::{self, Cursor, Write};
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, SystemTime};
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Command, Progress, start};
+    use super::{Output, Recording, RecordingError, attach, attach_on, start};
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{CaptureState, CaptureSystem, Command as CaptureCommand};
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::recording::{Entry, FIRST_LINE, Note, entries};
+    use crate::recording::{Entry, FIRST_LINE, entries};
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
@@ -213,11 +396,44 @@ mod tests {
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
 
+    fn scratch() -> PathBuf {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        std::env::temp_dir().join(format!(
+            "sniffer-recorder-{}-{}.recording",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ))
+    }
+
+    fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
+        Ok(Box::new(fs::File::create_new(path)?))
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new() -> Self {
+            Self(scratch())
+        }
+
+        fn path(&self) -> &str {
+            self.0.to_str().expect("a path")
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
     #[derive(Clone, Default)]
     struct Pc {
         adapters: Arc<Mutex<Vec<Adapter>>>,
         watch: Arc<Mutex<Option<Sink<()>>>>,
         events: Arc<Mutex<Vec<CaptureEvent>>>,
+        feed: Arc<Mutex<Option<Sink<CaptureEvent>>>>,
+        refusal: Arc<Mutex<Option<String>>>,
     }
 
     impl Pc {
@@ -233,6 +449,18 @@ mod tests {
             }];
             *lock(&pc.events) = events;
             pc
+        }
+
+        fn failing(reason: &str) -> Self {
+            let pc = Self::with(Vec::new());
+            *lock(&pc.refusal) = Some(reason.to_owned());
+            pc
+        }
+
+        fn feed(&self, event: CaptureEvent) -> bool {
+            lock(&self.feed)
+                .as_ref()
+                .is_some_and(|sink| sink.deliver(event))
         }
 
         fn unplug(&self) {
@@ -273,8 +501,12 @@ mod tests {
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
         ) -> Result<(), String> {
+            if let Some(reason) = lock(&self.refusal).clone() {
+                return Err(reason);
+            }
+            *lock(&self.feed) = Some(events);
             for event in lock(&self.events).drain(..) {
-                events.deliver(event);
+                let _ = self.feed(event);
             }
             Ok(())
         }
@@ -333,6 +565,67 @@ mod tests {
         }
     }
 
+    struct Gated {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        is_first_flush: bool,
+        flushed: mpsc::Sender<()>,
+        gate: mpsc::Receiver<()>,
+    }
+
+    struct Gate {
+        writer: Gated,
+        is_flushed: mpsc::Receiver<()>,
+        opener: mpsc::Sender<()>,
+        bytes: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Gate {
+        fn new() -> Self {
+            let bytes = Arc::new(Mutex::new(Vec::new()));
+            let (flushed, is_flushed) = mpsc::channel();
+            let (opener, gate) = mpsc::channel();
+            Self {
+                writer: Gated {
+                    bytes: Arc::clone(&bytes),
+                    is_first_flush: true,
+                    flushed,
+                    gate,
+                },
+                is_flushed,
+                opener,
+                bytes,
+            }
+        }
+    }
+
+    impl Write for Gated {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            lock(&self.bytes).extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            if self.is_first_flush {
+                self.is_first_flush = false;
+                let _ = self.flushed.send(());
+                let _ = self.gate.recv_timeout(PATIENCE);
+            }
+            Ok(())
+        }
+    }
+
+    struct Panicking;
+
+    impl Write for Panicking {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            panic!("the disk vanished")
+        }
+    }
+
     fn datagram(bytes: u16) -> Datagram {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
@@ -364,6 +657,21 @@ mod tests {
         sniffer
     }
 
+    fn recording(sniffer: &Sniffer, file: &File) -> Recording {
+        let path = scratch();
+        start(sniffer, path.to_str().expect("a path"), |_| {
+            Ok(Box::new(file.clone()))
+        })
+        .expect("the recorder starts")
+    }
+
+    fn with_output(sniffer: &Sniffer, output: Output) -> Recording {
+        Recording {
+            recorder: attach(sniffer, output).expect("the recorder starts"),
+            capture: sniffer.capture.commands(),
+        }
+    }
+
     fn kinds(entries: &[Entry]) -> Vec<String> {
         entries
             .iter()
@@ -389,18 +697,20 @@ mod tests {
         ]);
         let sniffer = engine(&pc);
         let file = File::default();
-        let recorder = start(&sniffer, Box::new(file.clone())).expect("the recorder starts");
+        let recording = recording(&sniffer, &file);
         assert!(sniffer.capture.send(CaptureCommand::Start));
-        assert!(until(&sniffer.changes, PATIENCE, || recorder
-            .read(|progress| progress.datagrams == 2)));
-        assert!(recorder.send(Command::Note(Note::new("friend left").expect("a note"))));
-        assert!(until(&sniffer.changes, PATIENCE, || recorder
-            .read(|progress| progress.notes == 1)));
-        assert!(sniffer.capture.send(CaptureCommand::Stop));
-        assert!(until(&sniffer.changes, PATIENCE, || file
-            .text()
-            .contains(" closed 1\n")));
-        assert!(recorder.stop());
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .datagrams
+            == 2));
+        assert_eq!(recording.backlog(), 0);
+        recording.take_notes(Box::new(Cursor::new("friend left\n")));
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .notes
+            == 1));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.closed, Some(1));
         let saved = file.entries();
         assert_eq!(
             kinds(&saved),
@@ -414,7 +724,7 @@ mod tests {
     }
 
     #[test]
-    fn records_a_capture_it_joins_late_and_its_pause() {
+    fn records_a_capture_it_joins_late_and_finishes_its_pause() {
         let pc = Pc::with(Vec::new());
         let sniffer = engine(&pc);
         assert!(sniffer.capture.send(CaptureCommand::Start));
@@ -422,13 +732,17 @@ mod tests {
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
         let file = File::default();
-        let recorder = start(&sniffer, Box::new(file.clone())).expect("the recorder starts");
+        let recording = recording(&sniffer, &file);
         pc.unplug();
-        assert!(until(&sniffer.changes, PATIENCE, || file
-            .text()
-            .contains(" paused 1\n")));
-        assert!(recorder.stop());
-        assert_eq!(kinds(&file.entries()), ["resumed", "paused", "ended"]);
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Paused { .. })
+        )));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.closed, Some(1));
+        assert_eq!(
+            kinds(&file.entries()),
+            ["resumed", "paused", "closed", "ended"]
+        );
     }
 
     #[test]
@@ -443,24 +757,156 @@ mod tests {
         ]);
         let sniffer = engine(&pc);
         let file = File::default();
-        let recorder = start(&sniffer, Box::new(file.clone())).expect("the recorder starts");
+        let recording = recording(&sniffer, &file);
         assert!(sniffer.capture.send(CaptureCommand::Start));
-        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
-            |capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing {
-                    statistics: Some(_),
-                    ..
-                }
-            )
-        )));
-        assert!(until(&sniffer.changes, PATIENCE, || recorder
-            .read(|progress| progress.datagrams == 1)));
-        assert!(recorder.stop());
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .datagrams
+            == 1));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.closed, Some(1));
         assert_eq!(
             kinds(&file.entries()),
-            ["started", "statistics", "datagram", "ended"]
+            ["started", "statistics", "datagram", "closed", "ended"]
         );
+    }
+
+    #[test]
+    fn keeps_the_last_statistics_of_a_run_that_pauses_or_closes() {
+        let statistics = Statistics {
+            received: 32,
+            dropped: 7,
+        };
+        for is_paused in [true, false] {
+            let pc = Pc::with(Vec::new());
+            let sniffer = engine(&pc);
+            let file = File::default();
+            let recording = recording(&sniffer, &file);
+            assert!(sniffer.capture.send(CaptureCommand::Start));
+            assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+                |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+            )));
+            assert!(until(&sniffer.changes, PATIENCE, || pc
+                .feed(CaptureEvent::Statistics(statistics))));
+            assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+                |capturing| matches!(
+                    capturing.state(),
+                    CaptureState::Capturing {
+                        statistics: Some(latest),
+                        ..
+                    } if *latest == statistics
+                )
+            )));
+            if is_paused {
+                pc.unplug();
+                assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+                    |capturing| matches!(capturing.state(), CaptureState::Paused { .. })
+                )));
+            }
+            let progress = recording.finish().expect("the recording finishes");
+            assert_eq!(progress.closed, Some(1));
+            let saved = file.entries();
+            let kinds = kinds(&saved);
+            let position = |kind: &str| kinds.iter().position(|found| found == kind);
+            assert!(
+                position("statistics").is_some_and(
+                    |statistics| position("paused").is_none_or(|paused| statistics < paused)
+                ),
+                "{kinds:?}"
+            );
+            assert!(
+                saved.iter().any(|entry| matches!(
+                    entry,
+                    Entry::Statistics {
+                        run: 1,
+                        statistics: found,
+                        ..
+                    } if *found == statistics
+                )),
+                "{saved:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn records_a_capture_that_fails_to_open_as_a_run_that_closed() {
+        let pc = Pc::failing("the adapter is gone");
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Failed { .. })
+        )));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
+        assert_eq!(progress.closed, Some(1));
+    }
+
+    #[test]
+    fn closes_a_run_that_fails_mid_capture() {
+        let pc = Pc::with(Vec::new());
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
+        assert!(until(&sniffer.changes, PATIENCE, || pc.feed(
+            CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
+                crate::capture::CaptureFailure::Npcap("read error".to_owned())
+            ))
+        )));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Failed { .. })
+        )));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.closed, Some(1));
+        assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
+    }
+
+    #[test]
+    fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
+        let sniffer = engine(&Pc::with(Vec::new()));
+        let path = Scratch::new();
+        let output = Output::create(path.path(), create).expect("the file is created");
+        assert!(path.0.exists());
+        let refused = attach_on(thread::Builder::new().stack_size(1 << 50), &sniffer, output)
+            .err()
+            .expect("the thread cannot start");
+        assert_eq!(refused.thread, "recorder");
+        assert!(
+            RecordingError::Start(refused)
+                .to_string()
+                .starts_with("Sniffer couldn't start its recorder thread: ")
+        );
+        assert!(!path.0.exists());
+    }
+
+    #[test]
+    fn the_first_line_reaches_the_disk_before_the_first_wake() {
+        let sniffer = engine(&Pc::with(Vec::new()));
+        let path = Scratch::new();
+        let Gate {
+            writer,
+            is_flushed,
+            opener,
+            bytes,
+        } = Gate::new();
+        let started = Instant::now();
+        let recording =
+            start(&sniffer, path.path(), |_| Ok(Box::new(writer))).expect("the recorder starts");
+        assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
+        let waited = started.elapsed();
+        assert!(waited < STATISTICS_INTERVAL, "{waited:?}");
+        assert_eq!(
+            String::from_utf8(lock(&bytes).clone()).expect("text"),
+            format!("{FIRST_LINE}\n")
+        );
+        assert_eq!(recording.progress().failure, None);
+        let _ = opener.send(());
+        let _ = recording.finish();
     }
 
     #[test]
@@ -472,29 +918,49 @@ mod tests {
         ] {
             let sniffer = engine(&Pc::with(Vec::new()));
             let full = Full::with_room(room);
-            let recorder = start(&sniffer, Box::new(full.clone())).expect("the recorder starts");
-            assert!(until(&sniffer.changes, PATIENCE, || full.file.text()
-                == first_line
-                || recorder.read(|progress| progress.failure.is_some())));
-            assert!(recorder.send(Command::Note(Note::new(note).expect("a note"))));
-            assert!(until(&sniffer.changes, PATIENCE, || recorder
-                .read(|progress| progress.failure.is_some())));
+            let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
+            if room == 0 {
+                assert!(until(&sniffer.changes, PATIENCE, || recording
+                    .progress()
+                    .failure
+                    .is_some()));
+            } else {
+                assert!(until(&sniffer.changes, PATIENCE, || full.file.text()
+                    == first_line));
+            }
+            recording.take_notes(Box::new(Cursor::new(format!("{note}\n"))));
+            assert!(until(&sniffer.changes, PATIENCE, || recording
+                .progress()
+                .notes
+                == 1));
             assert_eq!(
-                recorder.read(Progress::clone).failure.as_deref(),
-                Some("Sniffer couldn't write the recording: the disk is full")
+                recording.finish().err().map(|error| error.to_string()),
+                Some("Sniffer couldn't write the recording: the disk is full".to_owned())
             );
-            assert!(recorder.stop());
             assert_eq!(full.file.text().len(), room, "{room}");
         }
+    }
+
+    #[test]
+    fn reports_a_recorder_that_panicked_as_a_failure() {
+        let sniffer = engine(&Pc::with(Vec::new()));
+        let recording = with_output(&sniffer, Output::new(scratch(), Panicking));
+        let error = recording.finish().expect_err("the recorder panicked");
+        assert!(matches!(error, RecordingError::Stopped(_)));
+        assert_eq!(error.to_string(), "Sniffer's recorder service stopped.");
     }
 
     #[test]
     fn saves_a_note_queued_just_before_it_finishes() {
         let sniffer = engine(&Pc::with(Vec::new()));
         let file = File::default();
-        let recorder = start(&sniffer, Box::new(file.clone())).expect("the recorder starts");
-        assert!(recorder.send(Command::Note(Note::new("friend left").expect("a note"))));
-        assert!(recorder.finish().is_ok());
+        let recording = recording(&sniffer, &file);
+        recording.take_notes(Box::new(Cursor::new("friend left\n")));
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .notes
+            == 1));
+        assert!(recording.finish().is_ok());
         assert_eq!(kinds(&file.entries()), ["note", "ended"]);
         assert!(file.entries().iter().any(
             |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
