@@ -1,7 +1,8 @@
 use std::fmt::{self, Write as _};
 
-use super::{Facts, Owner, Packet, Series, seconds};
+use super::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
+use crate::microseconds::Microseconds;
 use crate::recording::Marker;
 use crate::session::Number;
 use crate::session::numbers::{HEADING, NOT_MEASURED, RECORDING};
@@ -67,7 +68,9 @@ pub enum Value {
 impl fmt::Display for Value {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Seconds(microseconds) => write!(formatter, "{} s", seconds(*microseconds)),
+            Self::Seconds(microseconds) => {
+                write!(formatter, "{} s", Microseconds::of(*microseconds))
+            }
             Self::Packets(count) => write!(formatter, "{count} packets"),
             Self::Peers(count) => write!(formatter, "{count} peers"),
             Self::Bytes(count) => write!(formatter, "{count} bytes"),
@@ -527,7 +530,7 @@ pub fn section(facts: &Facts) -> String {
         text,
         "{HEADING}\n\n- {RECORDING}: {}, {} s, {} packets",
         public_name(&facts.name),
-        seconds(facts.observed),
+        Microseconds::of(facts.observed),
         facts.packets
     );
     for (name, outcome) in measure(facts) {
@@ -711,6 +714,43 @@ mod tests {
         let numbers = Numbers::read(&section).expect("the session model reads the section");
         assert_eq!(numbers.recording().length, Duration::from_secs(10));
         assert_eq!(numbers.recording().packets, 28);
+        for (number, measured, microseconds, samples) in [
+            (Number::QuietAfter, numbers.quiet_after(), 500_000, 2),
+            (Number::LeftAfter, numbers.left_after(), 1_100_000, 4),
+            (Number::StreamGap, numbers.stream_gap(), 300_000, 2),
+            (Number::StreamLasts, numbers.stream_lasts(), 200_000, 2),
+            (
+                Number::TogetherWithin,
+                numbers.together_within(),
+                850_000,
+                2,
+            ),
+        ] {
+            assert_eq!(
+                (measured.amount(), measured.samples()),
+                (Duration::from_micros(microseconds), samples),
+                "{number}"
+            );
+        }
+        for (number, measured, amount, samples) in [
+            (Number::PacketsToShow, numbers.packets_to_show(), 2, 2),
+            (Number::TogetherCount, numbers.together_count(), 2, 1),
+        ] {
+            assert_eq!(
+                (measured.amount(), measured.samples()),
+                (amount, samples),
+                "{number}"
+            );
+        }
+        let voice = numbers.voice().expect("the recording measured party chat");
+        assert_eq!(
+            (
+                (voice.smallest.amount(), voice.smallest.samples()),
+                (voice.largest.amount(), voice.largest.samples())
+            ),
+            ((120, 3), (160, 3))
+        );
+        assert_eq!(numbers.relaying_above(), None);
     }
 
     #[test]

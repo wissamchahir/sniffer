@@ -2,12 +2,14 @@ use std::fmt;
 use std::io::{BufRead, Read};
 use std::net::SocketAddrV4;
 use std::str::{self, FromStr};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use crate::adapter::{AdapterId, Origin, Sharing};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
+use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction, Ports};
+use crate::microseconds::Microseconds;
 
 pub const FIRST_LINE: &str = "sniffer-recording 2";
 
@@ -121,7 +123,7 @@ impl fmt::Display for Note {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
-    pub run: u64,
+    pub run: RunNumber,
     pub origin: Origin,
     pub network: AddressBlock,
     pub adapter: AdapterId,
@@ -169,11 +171,11 @@ pub enum Entry {
     },
     Paused {
         time: SystemTime,
-        run: u64,
+        run: RunNumber,
     },
     Closed {
         time: SystemTime,
-        run: u64,
+        run: RunNumber,
     },
     Datagram(Datagram),
     Note {
@@ -182,7 +184,7 @@ pub enum Entry {
     },
     Statistics {
         time: SystemTime,
-        run: u64,
+        run: RunNumber,
         statistics: Statistics,
     },
     Ended {
@@ -200,9 +202,8 @@ impl fmt::Display for Time {
             .unwrap_or_default();
         write!(
             formatter,
-            "{}.{:06}",
-            since.as_secs(),
-            since.subsec_micros()
+            "{}",
+            Microseconds::of(u64::try_from(since.as_micros()).unwrap_or(u64::MAX))
         )
     }
 }
@@ -352,13 +353,8 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
 }
 
 fn moment(text: &str) -> Option<SystemTime> {
-    let (seconds, microseconds) = text.split_once('.')?;
-    let microseconds = (microseconds.len() == 6)
-        .then(|| microseconds.parse().ok())
-        .flatten()?;
-    SystemTime::UNIX_EPOCH
-        .checked_add(Duration::from_secs(seconds.parse().ok()?))?
-        .checked_add(Duration::from_micros(microseconds))
+    let microseconds: Microseconds = text.parse().ok()?;
+    SystemTime::UNIX_EPOCH.checked_add(microseconds.as_duration())
 }
 
 fn exactly<const COUNT: usize>(fields: &str) -> Option<[&str; COUNT]> {
@@ -599,13 +595,14 @@ mod tests {
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
+    use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
 
     fn at(microseconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
     }
 
-    fn opening(run: u64, origin: Origin) -> Opening {
+    fn opening(run: RunNumber, origin: Origin) -> Opening {
         Opening {
             run,
             origin,
@@ -634,27 +631,30 @@ mod tests {
         let entries = [
             Entry::Started {
                 time: at(1_793_999_534_000_000),
-                opening: opening(1, Origin::ThisPc),
+                opening: opening(RunNumber::of(1), Origin::ThisPc),
             },
             Entry::Resumed {
                 time: at(1_793_999_534_000_001),
-                opening: opening(2, Origin::Console(Sharing::MobileHotspot)),
+                opening: opening(RunNumber::of(2), Origin::Console(Sharing::MobileHotspot)),
             },
             Entry::Started {
                 time: at(1_793_999_534_000_002),
-                opening: opening(3, Origin::Console(Sharing::InternetConnectionSharing)),
+                opening: opening(
+                    RunNumber::of(3),
+                    Origin::Console(Sharing::InternetConnectionSharing),
+                ),
             },
             Entry::Resumed {
                 time: at(1_793_999_534_000_003),
-                opening: opening(4, Origin::Chosen),
+                opening: opening(RunNumber::of(4), Origin::Chosen),
             },
             Entry::Paused {
                 time: at(1_793_999_535_000_000),
-                run: 4,
+                run: RunNumber::of(4),
             },
             Entry::Closed {
                 time: at(1_793_999_536_000_000),
-                run: 4,
+                run: RunNumber::of(4),
             },
             Entry::Datagram(datagram(Direction::Sent, 3478)),
             Entry::Datagram(datagram(Direction::Received, 61_455)),
@@ -664,7 +664,7 @@ mod tests {
             },
             Entry::Statistics {
                 time: at(1_793_999_541_000_000),
-                run: 4,
+                run: RunNumber::of(4),
                 statistics: Statistics {
                     received: 530_002,
                     dropped: 3,
@@ -694,7 +694,7 @@ mod tests {
         assert_eq!(
             Entry::Started {
                 time: at(1_793_999_534_000_000),
-                opening: opening(1, Origin::Console(Sharing::MobileHotspot)),
+                opening: opening(RunNumber::of(1), Origin::Console(Sharing::MobileHotspot)),
             }
             .to_string(),
             "1793999534.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}"
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(
             Entry::Statistics {
                 time: at(1_793_999_541_000_050),
-                run: 1,
+                run: RunNumber::of(1),
                 statistics: Statistics {
                     received: 530_002,
                     dropped: 0
@@ -795,7 +795,7 @@ mod tests {
         ] {
             let entry = Entry::Started {
                 time: at(1_793_999_534_000_000),
-                opening: opening(1, origin),
+                opening: opening(RunNumber::of(1), origin),
             };
             let line = entry.to_string();
             assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
@@ -851,7 +851,7 @@ mod tests {
 
     #[test]
     fn keeps_an_opening_on_one_line_whatever_its_adapter_is_named() {
-        let mut opening = opening(1, Origin::ThisPc);
+        let mut opening = opening(RunNumber::of(1), Origin::ThisPc);
         opening.adapter = AdapterId::of("{X}\n1793999534.137643 ended");
         assert_eq!(
             opening.to_string(),

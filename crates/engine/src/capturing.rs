@@ -4,6 +4,8 @@ mod windows;
 use std::collections::HashSet;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
+use std::num::ParseIntError;
+use std::str::FromStr;
 
 use crate::adapter::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
@@ -48,15 +50,24 @@ impl PacketsBeforeConsoleSent {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunNumber(u64);
 
+impl RunNumber {
+    #[must_use]
+    pub const fn of(number: u64) -> Self {
+        Self(number)
+    }
+}
+
 impl fmt::Display for RunNumber {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(formatter, "{}", self.0)
     }
 }
 
-impl From<RunNumber> for u64 {
-    fn from(number: RunNumber) -> Self {
-        number.0
+impl FromStr for RunNumber {
+    type Err = ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<u64>().map(Self)
     }
 }
 
@@ -1389,8 +1400,9 @@ mod tests {
 
     #[test]
     fn names_a_run_by_its_number() {
-        assert_eq!(RunNumber(3).to_string(), "3");
-        assert_eq!(u64::from(RunNumber(3)), 3);
+        assert_eq!(RunNumber::of(3).to_string(), "3");
+        assert_eq!("3".parse::<RunNumber>(), Ok(RunNumber::of(3)));
+        assert!("three".parse::<RunNumber>().is_err());
     }
 
     fn named(name: &str) -> Choice {

@@ -35,6 +35,7 @@ mod tests {
     use crate::analysis::{self, numbers};
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
+    use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
     use crate::recording::{self, Entry, FIRST_LINE, Note, Opening};
@@ -52,7 +53,7 @@ mod tests {
             + Duration::from_millis(milliseconds)
     }
 
-    fn opening(run: u64) -> Opening {
+    fn opening(run: RunNumber) -> Opening {
         Opening {
             run,
             origin: Origin::ThisPc,
@@ -102,7 +103,7 @@ mod tests {
         .expect("the report reads");
         let mut entries = vec![Entry::Started {
             time: at(0),
-            opening: opening(1),
+            opening: opening(RunNumber::of(1)),
         }];
         entries.extend(played(PLAYERS[0], 0..10_000));
         entries.extend(played(PLAYERS[1], 0..10_000));
@@ -113,16 +114,16 @@ mod tests {
         entries.extend(played(PLAYERS[2], 10_000..20_000));
         entries.push(Entry::Paused {
             time: at(20_000),
-            run: 1,
+            run: RunNumber::of(1),
         });
         entries.push(Entry::Resumed {
             time: at(90_000),
-            opening: opening(2),
+            opening: opening(RunNumber::of(2)),
         });
         entries.extend(played(PLAYERS[2], 90_000..95_000));
         entries.push(Entry::Statistics {
             time: at(95_000),
-            run: 2,
+            run: RunNumber::of(2),
             statistics: Statistics {
                 received: 9,
                 dropped: 0,
@@ -130,7 +131,7 @@ mod tests {
         });
         entries.push(Entry::Closed {
             time: at(95_000),
-            run: 2,
+            run: RunNumber::of(2),
         });
         entries.push(Entry::Ended { time: at(95_001) });
         let replayed = Session::replay(
