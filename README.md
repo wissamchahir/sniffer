@@ -56,7 +56,7 @@ Open a terminal in the folder that holds `sniffer.exe`, and run one command at a
 | `sniffer lists`                              | Refreshes the IP lists that are due, and prints each one's age                                                      |
 | `sniffer record FILE`                        | Captures as `watch` does, and saves each packet's time, addresses, ports and size to a new file                     |
 | `sniffer analyse FILE`                       | Prints a recording's report and its session numbers                                                                 |
-| `sniffer about`                              | Prints Sniffer's version, its license and the credits for its data                                                  |
+| `sniffer about`                              | Prints Sniffer's version, its copyright holder and license, and the credits for its data                            |
 | `sniffer help`                               | Lists every command                                                                                                 |
 
 On a PC with no console, `sniffer watch` prints frames like this one, made of lines from real runs on the PC.
@@ -97,4 +97,4 @@ The author doesn't support or encourage misuse, and isn't responsible for what a
 
 ## License
 
-[GPL-3.0](LICENSE).
+[GPL-3.0](LICENSE), Copyright (C) 2026 Wissam Chahir.

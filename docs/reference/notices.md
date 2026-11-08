@@ -1,7 +1,7 @@
 # Notices
 
 Every notice a license asks Sniffer to show, for the data it reads and the code built into `sniffer.exe`.
-Sniffer itself is under the [GPL-3.0](../../LICENSE), and `sniffer about` prints its data credits.
+Sniffer itself is under the [GPL-3.0](../../LICENSE), Copyright (C) 2026 Wissam Chahir, and `sniffer about` prints its data credits.
 The beta zip holds this file as `NOTICES.md`.
 
 ## Data

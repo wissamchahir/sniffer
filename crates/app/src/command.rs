@@ -44,7 +44,7 @@ const COMMANDS: &[Command<'static>] = &[
     Command {
         name: "about",
         usage: "sniffer about",
-        summary: "Prints Sniffer's version and license, and credits the data it reads",
+        summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
         run: about,
     },
 ];
@@ -158,7 +158,7 @@ fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Resu
         .map(|(owner, credit)| format!("{owner}:\n{}", credit.trim_end()))
         .collect();
     let text = format!(
-        "Sniffer {} is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
+        "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
         env!("CARGO_PKG_VERSION"),
         credits.join("\n\n")
     );
@@ -277,7 +277,7 @@ pub(crate) mod tests {
         let outcome = run_without_engine(&["about"]);
         assert_eq!(outcome.code, 0);
         assert!(outcome.output.starts_with(&format!(
-            "Sniffer {} is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n",
+            "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n",
             env!("CARGO_PKG_VERSION")
         )));
         assert!(

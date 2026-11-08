@@ -8,7 +8,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | Command                                                                         | Does                                                                                                                |
 | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `sniffer help`                                                                  | Lists every command with its usage                                                                                  |
-| `sniffer about`                                                                 | Prints Sniffer's version and license, and credits the data it reads                                                 |
+| `sniffer about`                                                                 | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                           |
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                               |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                              |
 | `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, and prints the peer table each time it changes                                                            |
