@@ -11,7 +11,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer about`                                                                 | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                           |
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                               |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                              |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, and prints the peer table each time it changes                                                            |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, prints the peer table each time it changes, and keeps peers your hide rules hide out of it                |
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                 |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                  |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                   |
@@ -83,9 +83,9 @@ No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Ho
 Capturing, run 1, kernel drops 0
 2 peers
 Device 192.168.1.17, Intel Corporate
-Country  City                       Address         Network                     Sent               Received            Last packet  Type                      Organization      Label  Hidden  Session
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, ipverse AS15169  Google LLC               No      Unmeasured
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, Cloudflare       Cloudflare, Inc.         No      Unmeasured
+Country  City                       Address         Network                     Sent               Received            Last packet  Type                      Organization      Label  Session
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, ipverse AS15169  Google LLC               Unmeasured
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  1.1 kB, 19 packets  1 s ago      Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
 ```
 
 | Line    | Shows                                                                                                                                    |
@@ -96,11 +96,12 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                            |
 | Peers   | How many, with the packets from addresses your console never answered, and those left out past 20000 peers                               |
 | Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                    |
-| Table   | Each peer in the order it first appeared, with its city, its IP type, its RDAP organization, your label, and the kept rule that hides it |
+| Table   | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization and your label                         |
 
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
 
 Under the frame, `watch` adds a `Label:` line for each peer you labelled, and a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
 
@@ -169,7 +170,8 @@ It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one cou
 ```
 
 `(stale)` marks a match from a list that is stale, and `(provisional)` a type that RDAP or reverse DNS could still change.
-`type` and `types` decide a type from the lists and from the RDAP and reverse DNS answers that have arrived.
+`type` asks RDAP and reverse DNS about each public address and waits for both lookups to finish before it decides a type, so `(provisional)` stays only when a lookup couldn't answer, such as offline.
+`types` decides a type from the lists and from the RDAP and reverse DNS answers that have arrived during its capture.
 
 ### `sniffer types --for N`
 
@@ -184,7 +186,7 @@ Captures like `watch` for N seconds, prints its last frame, then one type line p
 | `--hide-type hosting`         | Of that type                             |
 
 A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`.
-Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite`, so later runs of `types` hide by it too, and `watch` names it in its Hidden column, until `sniffer unhide KIND RULE` removes it.
+Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite`, so later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
 
 ```text
 162.159.207.0    Hosting, Cloudflare

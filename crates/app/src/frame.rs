@@ -32,7 +32,7 @@ pub(crate) struct Frame {
     pub(crate) unanswered: u64,
     pub(crate) left_out: u64,
     pub(crate) sessions: Option<Sessions>,
-    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 5]>>,
+    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 4]>>,
     pub(crate) devices: Vec<Device>,
     pub(crate) makers: Option<Vec<Option<String>>>,
 }
@@ -177,7 +177,7 @@ impl Frame {
     }
 
     fn header(&self) -> Vec<String> {
-        let joined = ["Type", "Organization", "Label", "Hidden"];
+        let joined = ["Type", "Organization", "Label"];
         let mut header: Vec<String> = vec!["Country".to_owned()];
         if self.joined.is_some() {
             header.push("City".to_owned());

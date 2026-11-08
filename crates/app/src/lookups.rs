@@ -5,7 +5,7 @@ use std::net::Ipv4Addr;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lookups::{Answers, Command as LookupCommand, Hostname, Lookup, Registration};
-use sniffer_engine::peers::Peers;
+use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::special;
 
 use crate::command::{Command, Failure, Host, unwritable, with_engine};
@@ -29,17 +29,11 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         .filter(|address| special::is_public(*address))
         .ok_or_else(|| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
     with_engine(host, |sniffer| {
-        sniffer.lookups.send(LookupCommand::LookUp(address));
-        let answers = iter::repeat_with(|| {
-            let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-            (
-                sniffer.lookups.read(|lookups| lookups.answers(address)),
-                sniffer.lookups.is_running(),
-            )
-        })
-        .find(|(answers, is_running)| !is_running || answers.as_ref().is_some_and(is_settled))
-        .and_then(|(answers, _)| answers.filter(is_settled))
-        .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
+        settle(sniffer, [address])?;
+        let answers = sniffer
+            .lookups
+            .read(|lookups| lookups.answers(address))
+            .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
         let place = sniffer.lists.read(|lists| lists.place(address));
         write!(output, "{}", render(address, &answers, place))
             .map_err(|error| unwritable(&error))?;
@@ -47,6 +41,35 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
             .then_some(())
             .ok_or(Failure::Reported)
     })
+}
+
+pub(crate) fn settle(
+    sniffer: &Sniffer,
+    addresses: impl IntoIterator<Item = Ipv4Addr>,
+) -> Result<(), Failure> {
+    let addresses: Vec<Ipv4Addr> = addresses
+        .into_iter()
+        .filter(|address| special::is_public(*address))
+        .collect();
+    for address in &addresses {
+        sniffer.lookups.send(LookupCommand::LookUp(*address));
+    }
+    let has_settled = iter::repeat_with(|| {
+        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
+        (
+            sniffer.lookups.read(|lookups| {
+                addresses
+                    .iter()
+                    .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
+            }),
+            sniffer.lookups.is_running(),
+        )
+    })
+    .find(|(is_settled, is_running)| !is_running || *is_settled)
+    .is_some_and(|(is_settled, _)| is_settled);
+    has_settled
+        .then_some(())
+        .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))
 }
 
 fn is_settled(answers: &Answers) -> bool {
@@ -119,11 +142,14 @@ fn state<T>(lookup: &Lookup<T>) -> String {
     }
 }
 
-pub(crate) fn lines(peers: &Peers, answers: impl Fn(Ipv4Addr) -> Option<Answers>) -> String {
-    let found: Vec<String> = peers
+pub(crate) fn lines(
+    addresses: &[Ipv4Addr],
+    answers: impl Fn(Ipv4Addr) -> Option<Answers>,
+) -> String {
+    let found: Vec<String> = addresses
         .iter()
-        .filter_map(|peer| {
-            let answers = answers(peer.address)?;
+        .filter_map(|address| {
+            let answers = answers(*address)?;
             let organization = match &answers.registration {
                 Lookup::Found(registration) => registration
                     .organization
@@ -136,7 +162,7 @@ pub(crate) fn lines(peers: &Peers, answers: impl Fn(Ipv4Addr) -> Option<Answers>
                 _ => None,
             };
             (organization.is_some() || hostname.is_some()).then(|| {
-                let parts: Vec<String> = [Some(peer.address.to_string()), organization, hostname]
+                let parts: Vec<String> = [Some(address.to_string()), organization, hostname]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -245,7 +271,8 @@ mod tests {
             organization: None,
             ..google()
         };
-        let text = lines(&peers, |address| match address.octets() {
+        let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
+        let text = lines(&addresses, |address| match address.octets() {
             [8, ..] => Some(Answers {
                 registration: Lookup::Found(google()),
                 hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
@@ -263,7 +290,7 @@ mod tests {
             text,
             "Lookups\n  8.8.8.8  Google LLC  dns.google, verified\n  1.1.1.1  GOGL\n"
         );
-        assert_eq!(lines(&Peers::default(), |_| None), "");
+        assert_eq!(lines(&[], |_| None), "");
     }
 
     #[test]

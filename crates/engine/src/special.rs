@@ -34,21 +34,30 @@ impl SpecialBlocks {
     }
 }
 
-pub(crate) struct Registry(RwLock<Arc<Vec<SpecialBlock>>>);
+pub(crate) struct Registry(RwLock<Option<Arc<Vec<SpecialBlock>>>>);
 
 impl Registry {
     pub(crate) fn built_in() -> Self {
-        Self(RwLock::new(Arc::new(
-            parse_registry(BUILT_IN_REGISTRY).unwrap_or_default(),
-        )))
+        Self::from_text(BUILT_IN_REGISTRY)
+    }
+
+    fn from_text(text: &str) -> Self {
+        Self(RwLock::new(parse_registry(text).map(Arc::new)))
     }
 
     pub(crate) fn install(&self, blocks: SpecialBlocks) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Arc::new(blocks.0);
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(blocks.0));
     }
 
     pub(crate) fn is_public(&self, address: Ipv4Addr) -> bool {
-        let specials = Arc::clone(&self.0.read().unwrap_or_else(PoisonError::into_inner));
+        let specials = self
+            .0
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let Some(specials) = specials else {
+            return false;
+        };
         !AddressBlock::MULTICAST.contains(address)
             && specials
                 .iter()
@@ -78,7 +87,7 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
             });
         }
     }
-    Some(specials)
+    (!specials.is_empty()).then_some(specials)
 }
 
 fn fields(line: &str) -> Vec<String> {
@@ -125,6 +134,35 @@ mod tests {
         assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
         assert!(is_public(google));
         assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n").is_none());
+    }
+
+    #[test]
+    fn counts_no_address_as_public_while_the_built_in_registry_is_broken() {
+        for broken in [
+            "",
+            "Prefix,Reachable\n10.0.0.0/8,False\n",
+            "Address Block,Globally Reachable\n10.0.0.0/8\n",
+            "Address Block,Globally Reachable\n",
+        ] {
+            let registry = Registry::from_text(broken);
+            for address in [
+                Ipv4Addr::new(10, 1, 2, 3),
+                Ipv4Addr::new(192, 168, 137, 1),
+                Ipv4Addr::LOCALHOST,
+                Ipv4Addr::new(74, 125, 250, 129),
+                Ipv4Addr::new(8, 8, 8, 8),
+                Ipv4Addr::new(224, 0, 0, 251),
+                Ipv4Addr::BROADCAST,
+            ] {
+                assert!(!registry.is_public(address), "{address} with {broken:?}");
+            }
+            registry.install(
+                SpecialBlocks::parse("Address Block,Globally Reachable\n10.0.0.0/8,False\n")
+                    .expect("a registry"),
+            );
+            assert!(!registry.is_public(Ipv4Addr::new(10, 1, 2, 3)));
+            assert!(registry.is_public(Ipv4Addr::new(8, 8, 8, 8)));
+        }
     }
 
     #[test]
@@ -193,6 +231,7 @@ mod tests {
             None
         );
         assert_eq!(parse_registry(""), None);
+        assert_eq!(parse_registry("Address Block,Globally Reachable\n"), None);
     }
 
     #[test]

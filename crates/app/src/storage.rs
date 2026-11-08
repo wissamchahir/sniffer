@@ -4,7 +4,7 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::peers::{Peers, Traffic};
+use sniffer_engine::peers::Traffic;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask};
 
@@ -240,7 +240,7 @@ fn counts(traffic: Traffic) -> String {
     format!("{} packets, {} bytes", traffic.packets, traffic.bytes)
 }
 
-pub(crate) fn lines(peers: &Peers, stored: &Stored) -> String {
+pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
     let problem = stored
         .unavailable
         .iter()
@@ -248,15 +248,11 @@ pub(crate) fn lines(peers: &Peers, stored: &Stored) -> String {
         .map(|problem| format!("Storage: {problem}\n"))
         .next()
         .unwrap_or_default();
-    let labels: String = peers
+    let labels: String = addresses
         .iter()
-        .filter_map(|peer| {
-            let label = stored.notebook.peer(peer.address)?.label.as_ref()?;
-            Some(format!(
-                "Label: {} is {}\n",
-                peer.address,
-                shown(&label.text)
-            ))
+        .filter_map(|address| {
+            let label = stored.notebook.peer(*address)?.label.as_ref()?;
+            Some(format!("Label: {address} is {}\n", shown(&label.text)))
         })
         .collect();
     problem + &labels
@@ -542,7 +538,7 @@ mod tests {
     }
 
     #[test]
-    fn watch_shows_each_peers_label_and_the_kept_rule_that_hides_it() {
+    fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         let scratch = Scratch::new("joined");
         let google = "74.125.250.129";
         assert_eq!(
@@ -553,6 +549,12 @@ mod tests {
         );
         let hiding = scratch.run(&["types", "--for", "1", "--hide-address", "198.51.100.7"]);
         assert_eq!(hiding.code, 0, "{}", hiding.errors);
+        assert_eq!(
+            scratch
+                .run(&["label", "--peer", "198.51.100.7", "--text", "Hidden"])
+                .code,
+            0
+        );
         let event = |remote: &str| {
             CaptureEvent::Datagram(Datagram {
                 ports: sniffer_engine::datagram::Ports {
@@ -572,13 +574,25 @@ mod tests {
             vec![event(google), event("198.51.100.7")],
         );
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
         for line in [
-            "  Type                   Organization  Label   Hidden                        Session\n",
-            "  Unknown (provisional)  Unknown       Google  No                            Unmeasured\n",
-            "  Local, IANA            Unknown               Rule 1, address 198.51.100.7  Unmeasured\n",
+            "  Type                   Organization  Label   Session\n",
+            "  Unknown (provisional)  Unknown       Google  Unmeasured\n",
+            "1 hidden\n",
+            "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
         ] {
             assert!(watched.output.contains(line), "{}", watched.output);
         }
+        assert!(
+            !watched.output.contains("Label: 198.51.100.7"),
+            "{}",
+            watched.output
+        );
+        assert!(
+            !watched.output.contains("198.51.100.7     Unknown"),
+            "{}",
+            watched.output
+        );
     }
 
     #[test]

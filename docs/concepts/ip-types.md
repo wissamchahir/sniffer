@@ -25,6 +25,7 @@ Mobile comes before registered hosting networks, because those lists wrongly cou
 ### Local
 
 The address is multicast, or the most specific IANA special-purpose range it falls in isn't globally reachable.
+If the built-in registry can't be parsed, every address counts as local until a good one is installed.
 
 ### Game server
 

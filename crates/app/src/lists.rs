@@ -11,7 +11,7 @@ use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::details::Place;
-use sniffer_engine::lists::hiding::{Approved, Observed, Proposal, RuleBook, Target};
+use sniffer_engine::lists::hiding::{Approved, Observed, Proposal, RuleBook, Sorted, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Lookups, Matched};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
 use sniffer_engine::location;
@@ -22,6 +22,7 @@ use sniffer_engine::storage::{Stored, StoredRules};
 use crate::capture::STOPPED;
 use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
 use crate::frame::Frame;
+use crate::lookups::settle;
 
 const UNITS: [(u64, &str); 4] = [
     (24 * 60 * 60, "day"),
@@ -142,6 +143,7 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     }
     let text = with_engine(host, |sniffer| {
         wait(sniffer, None, Lists::is_loaded);
+        settle(sniffer, addresses.iter().copied())?;
         let answered = sniffer
             .lookups
             .read(|lookups| lookups.answered(addresses.iter().copied()));
@@ -185,33 +187,12 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         }
         wait(sniffer, None, Lists::is_loaded);
         let frame = sniffer.capture.read(Frame::of);
-        let answered = sniffer
-            .lookups
-            .read(|lookups| lookups.answered(frame.peers.iter().map(|peer| peer.address)));
-        let observed: Vec<Observed> = sniffer.lists.read(|lists| {
-            frame
-                .peers
-                .iter()
-                .map(|peer| lists.observe(peer.address, &answered))
-                .collect()
-        });
-        let sorted = book.sort(observed);
+        let sorted = sorted(sniffer, &book, &frame.peers);
         let mut rows = sorted.shown.iter().fold(String::new(), |mut rows, peer| {
             let _ = writeln!(rows, "{}", typed_row(peer));
             rows
         });
-        if !sorted.hidden.is_empty() {
-            let _ = writeln!(rows, "{} hidden", sorted.hidden.len());
-            for (peer, rule) in &sorted.hidden {
-                let _ = writeln!(
-                    rows,
-                    "{}, hidden by rule {}: {}",
-                    typed_row(peer),
-                    rule.id.0,
-                    describe(&rule.target)
-                );
-            }
-        }
+        rows.push_str(&hidden_rows(&sorted));
         let text = frame.render_shown((host.clock)(), location::locate, |address| {
             sorted.shown.iter().any(|peer| peer.address == address)
         });
@@ -270,39 +251,55 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     })
 }
 
-pub(crate) fn joined(
+pub(crate) fn sorted<'book>(
     sniffer: &Sniffer,
-    book: &RuleBook,
+    book: &'book RuleBook,
     peers: &Peers,
-    stored: &Stored,
-) -> HashMap<Ipv4Addr, [String; 5]> {
+) -> Sorted<'book> {
     let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
     let answered = sniffer
         .lookups
         .read(|lookups| lookups.answered(addresses.iter().copied()));
-    let (observed, places): (Vec<Observed>, HashMap<Ipv4Addr, String>) =
-        sniffer.lists.read(|lists| {
-            let observed = addresses
-                .iter()
-                .map(|address| lists.observe(*address, &answered))
-                .collect();
-            let places = addresses
-                .iter()
-                .map(|address| (*address, place_text(lists.place(*address))))
-                .collect();
-            (observed, places)
-        });
-    let sorted = book.sort(observed);
-    let shown = sorted.shown.iter().map(|peer| (peer, "No".to_owned()));
-    let hidden = sorted.hidden.iter().map(|(peer, rule)| {
-        (
-            peer,
-            format!("Rule {}, {}", rule.id.0, describe(&rule.target)),
-        )
+    let observed: Vec<Observed> = sniffer.lists.read(|lists| {
+        addresses
+            .iter()
+            .map(|address| lists.observe(*address, &answered))
+            .collect()
+    });
+    book.sort(observed)
+}
+
+pub(crate) fn hidden_rows(sorted: &Sorted<'_>) -> String {
+    if sorted.hidden.is_empty() {
+        return String::new();
+    }
+    let mut rows = format!("{} hidden\n", sorted.hidden.len());
+    for (peer, rule) in &sorted.hidden {
+        let _ = writeln!(
+            rows,
+            "{}, hidden by rule {}: {}",
+            typed_row(peer),
+            rule.id.0,
+            describe(&rule.target)
+        );
+    }
+    rows
+}
+
+pub(crate) fn joined(
+    sniffer: &Sniffer,
+    shown: &[Observed],
+    stored: &Stored,
+) -> HashMap<Ipv4Addr, [String; 4]> {
+    let places: HashMap<Ipv4Addr, String> = sniffer.lists.read(|lists| {
+        shown
+            .iter()
+            .map(|peer| (peer.address, place_text(lists.place(peer.address))))
+            .collect()
     });
     shown
-        .chain(hidden)
-        .map(|(peer, hiding)| {
+        .iter()
+        .map(|peer| {
             let label = stored
                 .notebook
                 .peer(peer.address)
@@ -319,7 +316,6 @@ pub(crate) fn joined(
                         .as_deref()
                         .map_or_else(|| "Unknown".to_owned(), crate::storage::shown),
                     label.map_or_else(String::new, |label| crate::storage::shown(&label.text)),
-                    hiding,
                 ],
             )
         })
@@ -611,6 +607,7 @@ pub(crate) mod tests {
     use sniffer_engine::folders::Folders;
     use sniffer_engine::http::{Exchange, Incoming, Outgoing};
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
+    use sniffer_engine::lookups::{LookupSystem, Question, Reply};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
 
@@ -626,6 +623,8 @@ pub(crate) mod tests {
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{now, run_with};
 
+    const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
+    const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
@@ -724,14 +723,61 @@ pub(crate) mod tests {
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
+        kept_with(root, adapters, events, || {
+            Box::new(sniffer_engine::lookups::Unplugged)
+        })
+    }
+
+    fn kept_with(
+        root: PathBuf,
+        adapters: Vec<Adapter>,
+        events: Vec<CaptureEvent>,
+        lookups: impl Fn() -> Box<dyn LookupSystem> + Send + 'static,
+    ) -> impl Fn() -> Parts + Send + 'static {
         move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: lookups(),
             capture: Box::new(Pc::with(
                 adapters.clone(),
                 Opening::Delivers(events.clone()),
             )),
             lists: Arc::new(Served(root.clone())),
+        }
+    }
+
+    struct Mobile;
+
+    impl LookupSystem for Mobile {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.deliver(Reach::Internet);
+            Some(Box::new(()))
+        }
+
+        fn resolve(&self, question: &Question, reply: Sink<Reply>) {
+            reply.deliver(match question {
+                Question::Pointer(_) => Reply::Records {
+                    names: vec![MOBILE_NAME.to_owned()],
+                    addresses: Vec::new(),
+                    lifetime: Duration::from_mins(1),
+                },
+                Question::Address(_) => Reply::Records {
+                    names: Vec::new(),
+                    addresses: vec![MOBILE_ADDRESS],
+                    lifetime: Duration::from_mins(1),
+                },
+            });
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the tests reach no registry".to_owned())
+        }
+
+        fn parse(&self, _bytes: &[u8]) -> Option<sniffer_engine::json::Json> {
+            None
+        }
+
+        fn shelf(&self) -> Option<sniffer_engine::cache::Shelf> {
+            None
         }
     }
 
@@ -763,6 +809,22 @@ pub(crate) mod tests {
             assert_eq!(outcome.code, 2);
             assert!(outcome.errors.starts_with(error), "{}", outcome.errors);
         }
+    }
+
+    #[test]
+    fn types_a_mobile_address_from_the_lookups_it_asks() {
+        let root = fresh("type-mobile");
+        assert_eq!(
+            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            0
+        );
+        let outcome = run_with(
+            &["type", "81.2.69.160"],
+            kept_with(root, Vec::new(), Vec::new(), || Box::new(Mobile)),
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
+        assert!(Mobile.parse(b"{}").is_none());
     }
 
     #[test]

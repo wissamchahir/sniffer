@@ -21,9 +21,9 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
-Country  Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Hidden                           Session
-US       74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Rule 1, organization Google LLC  Unmeasured
-US       162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  No                               Unmeasured
+Country  Address         Network                     Sent              Received          Last packet  Type                      Organization      Label            Session
+US       74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, ipverse AS15169  Google LLC                         Unmeasured
+US       162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 packets  11 s ago     Hosting, Cloudflare       Cloudflare, Inc.  Cloudflare STUN  Unmeasured
 ```
 
 ## Read the table
@@ -39,10 +39,10 @@ US       162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  360 B, 6 
 | Type         | Its IP type, and whose list matched, as [ip-types.md](../concepts/ip-types.md) says |
 | Organization | Who RDAP registers the address to, or `Unknown` until it answers                    |
 | Label        | Your label for it, if you gave one                                                  |
-| Hidden       | `No`, or the kept rule that hides it                                                |
 | Session      | `Unmeasured`, until a report from a console recording measures sessions             |
 
 Peers stay in the order they first appeared, and a peer that left stays in the table, with its last packet growing older.
+Peers a kept hide rule hides stay out of the table, and `sniffer watch` prints how many they are and names each one's rule under it.
 Sizes count 1,000 bytes to a kilobyte.
 `Capturing, run 1, kernel drops 0` means Npcap lost no packet; a run starts again, with the next number, when the adapter comes back after going away.
 
