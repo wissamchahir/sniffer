@@ -1,12 +1,9 @@
 use std::io::Write;
-use std::net::Ipv4Addr;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{
-    CaptureState, Capturing, Command as CaptureCommand, StartAnswer, StartRefusal,
-};
+use sniffer_engine::capturing::{Capturing, Command as CaptureCommand, StartAnswer, StartRefusal};
 use sniffer_engine::lists::hiding::RuleBook;
 use sniffer_engine::location;
 use sniffer_engine::service::Reply;
@@ -19,9 +16,8 @@ use crate::command::{
 };
 use crate::frame::{self, Frame};
 use crate::lists;
-use crate::lookups;
 use crate::session;
-use crate::storage;
+use crate::sightings::{self, Layout};
 use crate::waiting;
 
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
@@ -113,21 +109,14 @@ fn await_started_within(
     };
     match waiting::answer(&answer, Some(deadline), is_interrupted) {
         waiting::Waited::Ready(StartAnswer::Refused(StartRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => {
-            let waited = waiting::until(
-                &sniffer.changes,
-                &sniffer.capture,
-                Some(deadline),
-                is_interrupted,
-                |_| None::<()>,
-            );
-            match waited {
-                waiting::Waited::Stopped(Some(stopped)) => {
-                    Err(Failure::Unable(stopped.to_string()))
-                }
-                _ => Err(Failure::Unable(STOPPED.to_owned())),
-            }
-        }
+        | waiting::Waited::Stopped(_) => waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            Some(deadline),
+            is_interrupted,
+            |_| None,
+        )
+        .ready(STOPPED),
         waiting::Waited::Ready(StartAnswer::Started(_) | StartAnswer::Refused(_)) => {
             Ok(sniffer.capture.read(Frame::of))
         }
@@ -164,7 +153,7 @@ fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Re
         let text = if is_listed {
             listing
         } else {
-            frame.render((host.clock)(), location::locate)
+            frame.render(frame.peer_count())
         };
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if is_listed {
@@ -184,7 +173,7 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         }
         let choice = asked.unwrap_or_else(|| stored(sniffer));
         let frame = settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
-        write!(output, "{}", frame.render((host.clock)(), location::locate))
+        write!(output, "{}", frame.render(frame.peer_count()))
             .map_err(|error| unwritable(&error))?;
         if sniffer.capture.read(Capturing::can_start) {
             Ok(())
@@ -230,31 +219,26 @@ pub(crate) fn follow(
     .map_err(Failure::Unable)?;
     lists::wait_loaded(sniffer, host)?;
     let mut frame = sniffer.capture.read(Frame::of);
-    frame.sessions = session::sessions(sniffer);
     let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
-        let stored = sniffer.storage.read(Clone::clone);
-        let sorted = lists::sorted(sniffer, &book, &frame.peers);
-        frame.joined = Some(lists::joined(sniffer, &sorted.shown, &stored));
-        frame.makers = Some(sniffer.lists.read(|lists| {
-            frame
-                .devices
-                .iter()
-                .map(|device| lists.maker(device.hardware))
-                .collect()
-        }));
-        let visible: Vec<Ipv4Addr> = sorted.shown.iter().map(|peer| peer.address).collect();
-        let is_shown = |address: Ipv4Addr| sorted.shown.iter().any(|peer| peer.address == address);
-        let rest = lists::hidden_rows(&sorted)
-            + &storage::lines(&visible, &stored)
-            + &sniffer
-                .lookups
-                .read(|found| lookups::lines(&visible, |address| found.answers(address)))
-            + &extra()?;
-        let key = frame.render_without_ages(location::locate, is_shown) + &rest;
+        let sightings = sniffer.sightings(&book);
+        let rest = extra()?;
+        let key = sightings::render(
+            &frame,
+            &sightings,
+            SystemTime::UNIX_EPOCH,
+            location::locate,
+            Layout::Watch,
+        ) + &rest;
         if shown.as_ref() != Some(&key) {
-            let text = frame.render_shown((host.clock)(), location::locate, is_shown) + &rest;
+            let text = sightings::render(
+                &frame,
+                &sightings,
+                (host.clock)(),
+                location::locate,
+                Layout::Watch,
+            ) + &rest;
             let separator = if shown.is_some() { "\n" } else { "" };
             if let Some(error) = write!(output, "{separator}{text}").err() {
                 break Err(unwritable(&error));
@@ -278,7 +262,6 @@ pub(crate) fn follow(
             break Ok(());
         }
         frame = sniffer.capture.read(Frame::of);
-        frame.sessions = session::sessions(sniffer);
     }
 }
 

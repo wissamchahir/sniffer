@@ -9,6 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
+use crate::recording::RunLifecycle;
 use clock::{Clock, TICK};
 
 pub use numbers::{Contradiction, Measured, Number, Numbers, Ratio, Recording, Refusal, Voice};
@@ -292,12 +293,21 @@ impl Session {
         self.phase
     }
 
-    pub fn start(&mut self) {
+    pub fn apply(&mut self, lifecycle: RunLifecycle) {
+        match lifecycle {
+            RunLifecycle::Started => self.start(),
+            RunLifecycle::Resumed => self.resume(),
+            RunLifecycle::Paused => self.pause(),
+            RunLifecycle::Closed => self.close(),
+        }
+    }
+
+    fn start(&mut self) {
         *self = Self::new(self.numbers.clone());
         self.phase = Phase::Live;
     }
 
-    pub fn resume(&mut self) {
+    fn resume(&mut self) {
         match self.phase {
             Phase::Idle | Phase::Closed => self.start(),
             Phase::Paused => self.phase = Phase::Live,
@@ -305,7 +315,7 @@ impl Session {
         }
     }
 
-    pub fn pause(&mut self) {
+    fn pause(&mut self) {
         if self.phase == Phase::Live {
             let frozen = self.clock.freeze();
             self.settle(frozen);
@@ -314,7 +324,7 @@ impl Session {
         }
     }
 
-    pub fn close(&mut self) {
+    fn close(&mut self) {
         if self.phase != Phase::Idle {
             self.phase = Phase::Closed;
         }

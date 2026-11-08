@@ -27,6 +27,7 @@ pub mod recorder;
 pub mod recording;
 pub mod service;
 pub mod session;
+pub mod sightings;
 pub mod sniffer;
 pub mod special;
 pub mod storage;

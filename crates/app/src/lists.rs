@@ -8,15 +8,12 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::details::Place;
-use sniffer_engine::lists::hiding::{Observed, Proposal, RuleBook, Sorted, Target};
-use sniffer_engine::lists::ip_types::{Classification, Lookups, Matched};
+use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
 use sniffer_engine::location;
-use sniffer_engine::peers::Peers;
 use sniffer_engine::service::{Reply, Stopped};
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{RuleKey, RuleKind, Stored, StoredRules};
+use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
@@ -24,6 +21,7 @@ use crate::command::{
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
+use crate::sightings::{self, Layout};
 use crate::table;
 use crate::waiting;
 
@@ -110,12 +108,8 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     let text = with_engine(host, |sniffer| {
         wait_loaded(sniffer, host)?;
         settle(sniffer, host, addresses.iter().copied())?;
-        let answered = sniffer
-            .lookups
-            .read(|lookups| lookups.answered(addresses.iter().copied()));
-        Ok(sniffer
-            .lists
-            .read(|lists| typed_rows(lists, addresses, &answered)))
+        let sightings = sniffer.sightings_of(&addresses);
+        Ok(sightings::typed_rows(&sightings))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -153,16 +147,15 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         }
         stopped(sniffer)?;
         let frame = sniffer.capture.read(Frame::of);
-        let sorted = sorted(sniffer, &book, &frame.peers);
-        let mut rows = sorted.shown.iter().fold(String::new(), |mut rows, peer| {
-            let _ = writeln!(rows, "{}", typed_row(peer));
-            rows
-        });
-        rows.push_str(&hidden_rows(&sorted));
-        let text = frame.render_shown((host.clock)(), location::locate, |address| {
-            sorted.shown.iter().any(|peer| peer.address == address)
-        });
-        write!(output, "{text}{rows}").map_err(|error| unwritable(&error))?;
+        let sightings = sniffer.sightings(&book);
+        let text = sightings::render(
+            &frame,
+            &sightings,
+            (host.clock)(),
+            location::locate,
+            Layout::Types,
+        );
+        write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if matches!(
             frame.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
@@ -211,105 +204,6 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         writeln!(output, "The rule for {key} hides no peer from now on.")
             .map_err(|error| unwritable(&error))
     })
-}
-
-pub(crate) fn sorted<'book>(
-    sniffer: &Sniffer,
-    book: &'book RuleBook,
-    peers: &Peers,
-) -> Sorted<'book> {
-    let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
-    let answered = sniffer
-        .lookups
-        .read(|lookups| lookups.answered(addresses.iter().copied()));
-    let observed: Vec<Observed> = sniffer.lists.read(|lists| {
-        addresses
-            .iter()
-            .map(|address| lists.observe(*address, &answered))
-            .collect()
-    });
-    book.sort(observed)
-}
-
-pub(crate) fn hidden_rows(sorted: &Sorted<'_>) -> String {
-    if sorted.hidden.is_empty() {
-        return String::new();
-    }
-    let mut rows = format!("{} hidden\n", sorted.hidden.len());
-    for (peer, rule) in &sorted.hidden {
-        let _ = writeln!(
-            rows,
-            "{}, hidden by rule {}: {}",
-            typed_row(peer),
-            rule.id.0,
-            describe(&rule.target)
-        );
-    }
-    rows
-}
-
-pub(crate) fn joined(
-    sniffer: &Sniffer,
-    shown: &[Observed],
-    stored: &Stored,
-) -> HashMap<Ipv4Addr, [String; 4]> {
-    let places: HashMap<Ipv4Addr, String> = sniffer.lists.read(|lists| {
-        shown
-            .iter()
-            .map(|peer| (peer.address, place_text(lists.place(peer.address))))
-            .collect()
-    });
-    shown
-        .iter()
-        .map(|peer| {
-            let label = stored
-                .notebook
-                .peer(peer.address)
-                .and_then(|notes| notes.label.as_ref());
-            (
-                peer.address,
-                [
-                    places
-                        .get(&peer.address)
-                        .cloned()
-                        .unwrap_or("Unknown".to_owned()),
-                    typed(peer.classification),
-                    peer.organization
-                        .as_deref()
-                        .map_or_else(|| "Unknown".to_owned(), crate::storage::shown),
-                    label.map_or_else(String::new, |label| crate::storage::shown(&label.text)),
-                ],
-            )
-        })
-        .collect()
-}
-
-pub(crate) fn place_text(place: Option<Place>) -> String {
-    match place {
-        Some(Place { region, city }) => match (city, region) {
-            (Some(city), Some(region)) => format!("{city}, {region}"),
-            (Some(text), None) | (None, Some(text)) => text,
-            (None, None) => "Unknown".to_owned(),
-        },
-        None => "Unknown".to_owned(),
-    }
-}
-
-fn typed_rows(lists: &Lists, addresses: Vec<Ipv4Addr>, lookups: &dyn Lookups) -> String {
-    addresses
-        .into_iter()
-        .fold(String::new(), |mut rows, address| {
-            let _ = writeln!(rows, "{}", typed_row(&lists.observe(address, lookups)));
-            rows
-        })
-}
-
-fn typed_row(peer: &Observed) -> String {
-    format!(
-        "{:15}  {}",
-        peer.address.to_string(),
-        typed(peer.classification)
-    )
 }
 
 struct Approval {
@@ -417,38 +311,6 @@ fn approve(
             "--confirm {stray} confirms no rule that warns."
         ))),
         None => Ok(()),
-    }
-}
-
-fn describe(target: &Target) -> String {
-    RuleKey::of(target).to_string()
-}
-
-fn typed(classification: Classification<'_>) -> String {
-    let typing = classification.typing();
-    let name = typing.ip_type.name();
-    let matched = match typing.matched {
-        Matched::List(owner) => format!(", {owner}"),
-        Matched::Company { name, network } => format!(", {name} AS{network}"),
-        Matched::Network { owner, network } => format!(", {owner} AS{network}"),
-        Matched::HostName => ", reverse DNS".to_owned(),
-        Matched::Registration => ", RDAP".to_owned(),
-        Matched::Nothing => String::new(),
-    };
-    let marks: Vec<&str> = [
-        (typing.is_stale, "stale"),
-        (
-            matches!(classification, Classification::Provisional(_)),
-            "provisional",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(is_marked, mark)| is_marked.then_some(mark))
-    .collect();
-    if marks.is_empty() {
-        format!("{name}{matched}")
-    } else {
-        format!("{name}{matched} ({})", marks.join(", "))
     }
 }
 
@@ -609,12 +471,8 @@ pub(crate) mod tests {
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
-    use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
 
-    use sniffer_engine::lists::details::Place;
-    use sniffer_engine::lists::hiding::Target;
-
-    use super::{Waited, describe, place_text, row, span, typed, wait, wait_loaded};
+    use super::{Waited, row, span, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -1021,32 +879,6 @@ pub(crate) mod tests {
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
-    }
-
-    #[test]
-    fn names_a_place_by_its_city_and_region_or_unknown() {
-        let place = |region: Option<&str>, city: Option<&str>| {
-            place_text(Some(Place {
-                region: region.map(str::to_owned),
-                city: city.map(str::to_owned),
-            }))
-        };
-        assert_eq!(
-            [
-                place(Some("Île-de-France"), Some("Paris")),
-                place(None, Some("Singapore (Bishan)")),
-                place(Some("Uusimaa"), None),
-                place(None, None),
-            ],
-            [
-                "Paris, Île-de-France",
-                "Singapore (Bishan)",
-                "Uusimaa",
-                "Unknown"
-            ]
-            .map(str::to_owned)
-        );
-        assert_eq!(place_text(None), "Unknown");
     }
 
     #[test]
@@ -1458,90 +1290,6 @@ pub(crate) mod tests {
             let confirmed = run_with(&arguments, served("hide-game-networks"));
             assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
             assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
-        }
-    }
-
-    #[test]
-    fn describes_each_rule_it_names() {
-        for (target, text) in [
-            (
-                Target::Address(Ipv4Addr::new(1, 1, 1, 1)),
-                "address 1.1.1.1",
-            ),
-            (Target::Network(16_509), "network AS16509"),
-            (
-                Target::Organization("Example Hosting".to_owned()),
-                "organization Example Hosting",
-            ),
-        ] {
-            assert_eq!(describe(&target), text);
-        }
-    }
-
-    #[test]
-    fn names_each_type_with_whose_list_matched_and_its_marks() {
-        let typing = |ip_type, matched| Typing {
-            ip_type,
-            matched,
-            is_stale: false,
-        };
-        for (classification, text) in [
-            (
-                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
-                "VPN, NordVPN",
-            ),
-            (
-                Classification::Provisional(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::GameServer,
-                        Matched::Company {
-                            name: "Rockstar",
-                            network: 46_555,
-                        },
-                    )
-                }),
-                "Game server, Rockstar AS46555 (stale, provisional)",
-            ),
-            (
-                Classification::Known(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::Isp,
-                        Matched::Network {
-                            owner: "APNIC",
-                            network: 3_320,
-                        },
-                    )
-                }),
-                "ISP, APNIC AS3320 (stale)",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::HostName)),
-                "Mobile, reverse DNS",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
-                "Mobile, RDAP",
-            ),
-            (
-                Classification::Known(typing(IpType::Satellite, Matched::List("Starlink"))),
-                "Satellite, Starlink",
-            ),
-            (
-                Classification::Known(typing(IpType::Hosting, Matched::List("AWS"))),
-                "Hosting, AWS",
-            ),
-            (
-                Classification::Known(typing(IpType::Local, Matched::List("IANA"))),
-                "Local, IANA",
-            ),
-            (
-                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
-                "Unknown (provisional)",
-            ),
-        ] {
-            assert_eq!(typed(classification), text);
         }
     }
 

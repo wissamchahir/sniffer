@@ -4,8 +4,7 @@ use std::time::Instant;
 
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lookups::{
-    Answers, Command as LookupCommand, Hostname, LookUpAnswer, LookUpRefusal, Lookup, Pending,
-    Registration,
+    Answers, Command as LookupCommand, LookUpAnswer, LookUpRefusal, Lookup, Pending, Registration,
 };
 use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
@@ -83,21 +82,14 @@ fn request_within(
             Ok(Request::NotPublic)
         }
         waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => {
-            let waited = waiting::until(
-                &sniffer.changes,
-                &sniffer.lookups,
-                deadline,
-                host.is_interrupted,
-                |_| None::<()>,
-            );
-            match waited {
-                waiting::Waited::Stopped(Some(stopped)) => {
-                    Err(Failure::Unable(stopped.to_string()))
-                }
-                _ => Err(Failure::Unable(STOPPED.to_owned())),
-            }
-        }
+        | waiting::Waited::Stopped(_) => waiting::until(
+            &sniffer.changes,
+            &sniffer.lookups,
+            deadline,
+            host.is_interrupted,
+            |_| None,
+        )
+        .ready(STOPPED),
         waiting::Waited::Late => Err(Failure::Unable(STOPPED.to_owned())),
         waiting::Waited::Interrupted => Err(Failure::Reported),
     }
@@ -161,12 +153,15 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
             "Registered country",
             registration(|found| listed(found.country.as_deref())),
         ),
-        ("Region and city", crate::lists::place_text(place)),
+        ("Region and city", crate::sightings::place_text(place)),
         (
             "Abuse contact",
             registration(|found| listed(found.abuse.as_deref())),
         ),
-        ("Hostname", shown(&answers.hostname, hostname_text, "None")),
+        (
+            "Hostname",
+            shown(&answers.hostname, crate::sightings::hostname_text, "None"),
+        ),
     ];
     let body: Vec<String> = lines
         .iter()
@@ -177,13 +172,6 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
 
 fn listed(text: Option<&str>) -> String {
     text.unwrap_or("Not listed").to_owned()
-}
-
-fn hostname_text(hostname: &Hostname) -> String {
-    match hostname {
-        Hostname::Verified(name) => format!("{name}, verified"),
-        Hostname::Unverified(name) => format!("{name}, not verified"),
-    }
 }
 
 fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) -> String {
@@ -199,38 +187,6 @@ fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) 
     }
 }
 
-pub(crate) fn lines(
-    addresses: &[Ipv4Addr],
-    answers: impl Fn(Ipv4Addr) -> Option<Answers>,
-) -> String {
-    let found: Vec<String> = addresses
-        .iter()
-        .filter_map(|address| {
-            let answers = answers(*address)?;
-            let organization = match &answers.registration {
-                Lookup::Found(registration) => registration.organization().map(str::to_owned),
-                _ => None,
-            };
-            let hostname = match &answers.hostname {
-                Lookup::Found(hostname) => Some(hostname_text(hostname)),
-                _ => None,
-            };
-            (organization.is_some() || hostname.is_some()).then(|| {
-                let parts: Vec<String> = [Some(address.to_string()), organization, hostname]
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                format!("  {}", parts.join("  "))
-            })
-        })
-        .collect();
-    if found.is_empty() {
-        String::new()
-    } else {
-        format!("Lookups\n{}\n", found.join("\n"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
@@ -240,7 +196,6 @@ mod tests {
 
     use sniffer_engine::cache::Shelf;
     use sniffer_engine::connectivity::Reach;
-    use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::Lists;
     use sniffer_engine::lists::details::Place;
@@ -249,11 +204,10 @@ mod tests {
     use sniffer_engine::lookups::{
         Answers, Hostname, Lookup, LookupSystem, Pending, Question, Registration, Reply,
     };
-    use sniffer_engine::peers::Peers;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{lines, render, request_within};
+    use super::{render, request_within};
     use crate::capture::tests::{Opening, Pc};
     use crate::command::Failure;
     use crate::command::Host;
@@ -410,49 +364,6 @@ mod tests {
     }
 
     #[test]
-    fn lists_under_watch_only_the_peers_with_an_answer() {
-        let mut peers = Peers::default();
-        for remote in [GOOGLE, Ipv4Addr::new(1, 1, 1, 1), Ipv4Addr::new(9, 9, 9, 9)] {
-            peers.record(Datagram {
-                ports: sniffer_engine::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote,
-                local: Ipv4Addr::new(192, 168, 137, 2),
-                hardware: None,
-                direction: Direction::Received,
-                bytes: 100,
-                time: SystemTime::UNIX_EPOCH,
-            });
-        }
-        let unnamed = Registration {
-            organization: None,
-            ..google()
-        };
-        let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
-        let text = lines(&addresses, |address| match address.octets() {
-            [8, ..] => Some(Answers {
-                registration: Lookup::Found(google()),
-                hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
-            }),
-            [1, ..] => Some(Answers {
-                registration: Lookup::Found(unnamed.clone()),
-                hostname: Lookup::Offline,
-            }),
-            _ => Some(Answers {
-                registration: Lookup::Pending(Pending::Queued),
-                hostname: Lookup::Nothing,
-            }),
-        });
-        assert_eq!(
-            text,
-            "Lookups\n  8.8.8.8  Google LLC  dns.google, verified\n  1.1.1.1  GOGL\n"
-        );
-        assert_eq!(lines(&[], |_| None), "");
-    }
-
-    #[test]
     fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
         let offline = run_with(&["details", "8.8.8.8"], || {
             Pc::with(vec![], Opening::Panics).parts()
@@ -595,13 +506,6 @@ mod tests {
         };
         let observed = Lists::default().observe(GOOGLE, &Named(registered));
         assert_eq!(observed.organization.as_deref(), Some("GOGL"));
-        let text = lines(&[GOOGLE], |_| {
-            Some(Answers {
-                registration: Lookup::Found(registration.clone()),
-                hostname: Lookup::Nothing,
-            })
-        });
-        assert!(text.contains("8.8.8.8  GOGL"), "{text}");
         let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
         for organization in ["Rockstar", "gogl"] {
             let approved =

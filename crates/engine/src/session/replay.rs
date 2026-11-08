@@ -1,27 +1,23 @@
 use super::{Numbers, Owners, Session};
-use crate::recording::Entry;
+use crate::recording::{Entry, ReadError, Runs};
 
 impl Session {
-    #[must_use]
     pub fn replay(
         numbers: Numbers,
         entries: impl IntoIterator<Item = Entry>,
         owners: &dyn Owners,
-    ) -> Self {
+    ) -> Result<Self, ReadError> {
         let mut session = Self::new(numbers);
+        let mut runs = Runs::new();
         for entry in entries {
-            match entry {
-                Entry::Started { .. } => session.start(),
-                Entry::Resumed { .. } => session.resume(),
-                Entry::Paused { .. } => session.pause(),
-                Entry::Closed { .. } => session.close(),
-                Entry::Datagram(datagram) => {
-                    session.record(datagram, owners.owner(datagram.remote));
-                }
-                Entry::Note { .. } | Entry::Statistics { .. } | Entry::Ended { .. } => {}
+            if let Some(lifecycle) = runs.track(&entry)? {
+                session.apply(lifecycle);
+            }
+            if let Entry::Datagram(datagram) = entry {
+                session.record(datagram, owners.owner(datagram.remote));
             }
         }
-        session
+        Ok(session)
     }
 }
 
@@ -38,7 +34,7 @@ mod tests {
     use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
-    use crate::recording::{self, Entry, FIRST_LINE, Note, Opening};
+    use crate::recording::{self, Entry, FIRST_LINE, Note, Opening, ReadError};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::{
         EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
@@ -138,7 +134,8 @@ mod tests {
             numbers.clone(),
             written_and_read(&entries),
             &EveryAddressUnlisted,
-        );
+        )
+        .expect("the recording reads");
         let mut live = Session::new(numbers);
         live.start();
         for entry in &entries {
@@ -172,6 +169,28 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_recording_whose_closed_names_another_run() {
+        let numbers = Numbers::read(REPORT).expect("the report reads");
+        let entries = vec![
+            Entry::Started {
+                time: at(0),
+                opening: opening(RunNumber::of(1)),
+            },
+            Entry::Closed {
+                time: at(1_000),
+                run: RunNumber::of(2),
+            },
+        ];
+        assert_eq!(
+            Session::replay(numbers, entries, &EveryAddressUnlisted),
+            Err(ReadError::Run {
+                named: RunNumber::of(2),
+                open: Some(RunNumber::of(1)),
+            })
+        );
+    }
+
+    #[test]
     fn replays_the_pcs_own_traffic_and_refuses_the_numbers_it_could_not_measure() {
         let facts = analysis::gather(Cursor::new(THIS_PC), "this-pc.recording", &location::locate)
             .expect("the recording is analysed");
@@ -192,7 +211,8 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()
             .expect("the recording reads");
         let numbers = Numbers::read(REPORT).expect("the report reads");
-        let session = Session::replay(numbers, entries, &EveryAddressUnlisted);
+        let session =
+            Session::replay(numbers, entries, &EveryAddressUnlisted).expect("the recording reads");
         let peers: Vec<_> = session
             .peers()
             .map(|peer| {

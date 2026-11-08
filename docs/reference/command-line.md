@@ -108,7 +108,7 @@ A device on the PC's side gets a line above the table, as `Device 192.168.1.17, 
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
 
-Under the frame, `watch` adds a `Label:` line for each peer you labelled, and a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
+Under the frame, `watch` adds a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
 
 ```text
 Lookups

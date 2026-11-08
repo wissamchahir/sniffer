@@ -434,6 +434,40 @@ mod tests {
         );
     }
 
+    #[test]
+    fn says_when_a_run_line_names_another_run() {
+        let recording = Recording::new();
+        fs::write(&recording.0, EVENING.replace("closed 1", "closed 2"))
+            .expect("the recording is written");
+        let wrong_run = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!(
+            (wrong_run.code, wrong_run.errors),
+            (
+                1,
+                format!(
+                    "Sniffer couldn't analyse {}: The recording names run 2 while run 1 is open.\n",
+                    recording.path()
+                )
+            )
+        );
+        fs::write(
+            &recording.0,
+            "sniffer-recording 1\n1793999000.000000 closed 1\n",
+        )
+        .expect("the recording is written");
+        let no_run = run_without_engine(&["analyse", recording.path()]);
+        assert_eq!(
+            (no_run.code, no_run.errors),
+            (
+                1,
+                format!(
+                    "Sniffer couldn't analyse {}: The recording names run 1 while no run is open.\n",
+                    recording.path()
+                )
+            )
+        );
+    }
+
     struct Failing;
 
     impl Write for Failing {

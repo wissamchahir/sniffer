@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fmt::Write as _;
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime};
@@ -8,7 +7,7 @@ use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
-    Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask, has_words,
+    Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
 };
 
 use crate::command::{Command, Failure, Host, options, unwritable, with_storage};
@@ -241,26 +240,6 @@ fn counts(traffic: Traffic) -> String {
     format!("{} packets, {} bytes", traffic.packets, traffic.bytes)
 }
 
-pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
-    let mut problems = String::new();
-    for problem in stored
-        .unavailable
-        .iter()
-        .chain(&stored.history)
-        .chain(&stored.warnings)
-    {
-        let _ = writeln!(problems, "Storage: {problem}");
-    }
-    let labels: String = addresses
-        .iter()
-        .filter_map(|address| {
-            let label = stored.notebook.peer(*address)?.label.as_ref()?;
-            Some(format!("Label: {address} is {}\n", shown(&label.text)))
-        })
-        .collect();
-    problems + &labels
-}
-
 fn utc(time: SystemTime) -> String {
     let seconds = time
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -309,9 +288,9 @@ mod tests {
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::storage::{Problem, Reply, Stored, StoredRules};
+    use sniffer_engine::storage::{Problem, Reply, StoredRules};
 
-    use super::{lines, utc};
+    use super::utc;
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
     use crate::command::{Failure, Host, with_engine};
@@ -550,10 +529,11 @@ mod tests {
         );
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(
-            watched.output.contains("Label: 74.125.250.129 is Google\n"),
+            watched.output.contains("Google  Unmeasured\n"),
             "{}",
             watched.output
         );
+        assert!(!watched.output.contains("Label: "), "{}", watched.output);
         assert_eq!(
             said(&scratch.run(&["history"])),
             (
@@ -770,26 +750,6 @@ mod tests {
     }
 
     #[test]
-    fn shows_a_storage_problem_the_engine_set_aside() {
-        let mut stored = Stored::default();
-        assert_eq!(lines(&[], &stored), "");
-        stored.warnings.push(Problem::Corrupt {
-            file: "Sniffer.sqlite".to_owned(),
-            kept_as: "Sniffer.sqlite.corrupt".to_owned(),
-        });
-        assert_eq!(
-            lines(&[], &stored),
-            "Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
-        );
-        stored.unavailable = Some(Problem::Held);
-        assert_eq!(
-            lines(&[], &stored),
-            "Storage: Another Sniffer is using your storage. Close it and try again.\n\
-             Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
-        );
-    }
-
-    #[test]
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new("held");
         let folder = scratch.0.clone();
@@ -825,19 +785,6 @@ mod tests {
         let typed = scratch.run(&["types", "--for", "1"]);
         assert_eq!(said(&typed), (1, "", held));
         assert!(holder.stop().is_ok());
-    }
-
-    #[test]
-    fn shows_every_storage_problem_not_just_the_first() {
-        let stored = Stored {
-            unavailable: Some(Problem::Held),
-            history: Some(Problem::Failed("disk I/O error".to_owned())),
-            ..Stored::default()
-        };
-        assert_eq!(
-            lines(&[], &stored),
-            "Storage: Another Sniffer is using your storage. Close it and try again.\nStorage: Sniffer couldn't use its storage: disk I/O error\n"
-        );
     }
 
     #[test]

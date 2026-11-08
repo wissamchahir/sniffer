@@ -5,14 +5,14 @@ All of it stays on the PC, in `Sniffer.sqlite`, saved the moment you change it, 
 
 ## Label a peer
 
-A label is a short name you give a peer's address, and `sniffer watch` shows it under each frame.
+A label is a short name you give a peer's address, and `sniffer watch` shows it in the peer's row.
 
 ```text
 > sniffer label --peer 203.0.113.7 --text "Friend from GTA"
 Saved 203.0.113.7's label, Friend from GTA.
 ```
 
-Under each frame of `sniffer watch`, and of `sniffer record`, a labelled peer gets its own line, such as `Label: 203.0.113.7 is Friend from GTA`.
+Each frame of `sniffer watch`, and of `sniffer record`, shows a labelled peer's label in its Label column, such as `Friend from GTA`.
 `sniffer label --peer 203.0.113.7` without `--text` clears the label.
 
 ## Add a note

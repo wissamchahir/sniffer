@@ -32,6 +32,8 @@ Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`,
 
 Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
 Statistics lines are written only when the counts change, and a run that pauses or closes writes its last statistics before that pause or close line.
+Every run line names its run: started and resumed open one, and paused, closed and statistics must name the run still open.
+A recording that names any other run is refused.
 
 ## Versions
 
@@ -68,14 +70,15 @@ A line that ends in a carriage return and a line feed reads as one that ends in 
 A line is at most 16,384 bytes, and Sniffer stops at a longer one instead of reading it into memory.
 A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest line.
 
-| The file                                            | `sniffer analyse` says                                                                                              |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                    |
-| Names a version above 2                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 2.`, and stops |
-| Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                     |
-| Has a line longer than 16,384 bytes                 | `Sniffer couldn't analyse FILE: Line N is longer than 16384 bytes, the longest line Sniffer reads.`, and stops      |
-| Ends in the middle of a line                        | The report, cut short, with that last line left out                                                                 |
-| Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                            |
+| The file                                            | `sniffer analyse` says                                                                                                 |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                       |
+| Names a version above 2                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 2.`, and stops    |
+| Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                        |
+| Names a run that isn't the open one                 | `Sniffer couldn't analyse FILE: The recording names run N while run M is open.`, or `while no run is open.`, and stops |
+| Has a line longer than 16,384 bytes                 | `Sniffer couldn't analyse FILE: Line N is longer than 16384 bytes, the longest line Sniffer reads.`, and stops         |
+| Ends in the middle of a line                        | The report, cut short, with that last line left out                                                                    |
+| Ends after a whole line, with no `ended`            | The report, stopped without its end line                                                                               |
 
 Sniffer flushes the first line as soon as it creates the file, then writes through a buffer it empties every second and at the end, so a kill after the start leaves at least the first line and at most the last second is lost, with no `ended` line.
 Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `ended`, and `closed` before it when a run had started.

@@ -301,9 +301,11 @@ mod tests {
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
     use crate::lists::Lists;
+    use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
     use crate::lists::tests::Pc;
     use crate::lookups::{Lookup, Unplugged};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::peers::Traffic;
     use crate::service::Sink;
     use crate::service::tests::until;
     use crate::service::{Changes, StartError, start};
@@ -473,6 +475,69 @@ mod tests {
             stopped.to_string(),
             "Sniffer's capturing service stopped: the capture service gave up"
         );
+    }
+
+    fn confirm(proposal: Proposal) -> Approved {
+        match proposal {
+            Proposal::Clear(approved) => approved,
+            Proposal::Warn(warned) => warned.confirm(),
+        }
+    }
+
+    #[test]
+    fn one_sightings_read_joins_the_peer_with_its_capture_and_its_hiding_rule() {
+        let mut pc = Pc::new("sightings");
+        pc.can_exchange = false;
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(OnePc),
+                folders: Err(FolderError("no folders in this test".to_owned())),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(pc),
+            },
+            None,
+        )
+        .expect("the services start");
+        assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
+        assert!(sniffer.capture.send(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        let book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
+        let sightings = sniffer.sightings(&book);
+        assert_eq!(sightings.rows.len(), 1);
+        let row = &sightings.rows[0];
+        assert_eq!(row.address, GOOGLE);
+        assert_eq!(
+            row.traffic.map(|traffic| traffic.sent),
+            Some(Traffic {
+                packets: 1,
+                bytes: 100
+            })
+        );
+        assert!(row.hidden_by.is_none());
+        assert!(!sightings.is_measured);
+        assert!(matches!(
+            sightings.problems.first(),
+            Some(crate::storage::Problem::NoFolders(_))
+        ));
+        let mut book = book;
+        let warned = confirm(RuleBook::propose(Target::Network(46_555), None));
+        book.add(warned).expect("the warned rule is added");
+        let approved = confirm(RuleBook::propose(Target::Address(GOOGLE), None));
+        book.add(approved).expect("the rule is added");
+        let sightings = sniffer.sightings(&book);
+        assert_eq!(
+            sightings
+                .rows
+                .iter()
+                .map(|row| row.hidden_by.map(|rule| rule.id))
+                .collect::<Vec<_>>(),
+            [Some(RuleId(2))]
+        );
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]

@@ -1261,7 +1261,7 @@ pub(crate) mod tests {
 
     #[test]
     fn reports_a_kept_answer_it_cannot_write() {
-        let scratch = Scratch::new("unwritable-answer");
+        let scratch = Scratch::new("unwritable-answer-service");
         let folder = scratch
             .0
             .join("Local")

@@ -15,6 +15,7 @@ use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Peers;
+use crate::recording::RunLifecycle;
 use crate::service::{Cancel, Mailbox, Moment, Publisher, Reply, Service, Sink};
 
 #[cfg(windows)]
@@ -121,6 +122,19 @@ pub enum Feed {
     Datagram(Datagram),
     Paused(Closing),
     Closed(Closing),
+}
+
+impl Feed {
+    #[must_use]
+    pub fn run_lifecycle(&self) -> Option<RunLifecycle> {
+        match self {
+            Self::Started(_) => Some(RunLifecycle::Started),
+            Self::Resumed(_) => Some(RunLifecycle::Resumed),
+            Self::Paused(_) => Some(RunLifecycle::Paused),
+            Self::Closed(_) => Some(RunLifecycle::Closed),
+            Self::Datagram(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

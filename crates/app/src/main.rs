@@ -15,6 +15,8 @@ mod recording;
 #[cfg(any(windows, test))]
 mod session;
 #[cfg(any(windows, test))]
+mod sightings;
+#[cfg(any(windows, test))]
 mod storage;
 #[cfg(any(windows, test))]
 mod table;

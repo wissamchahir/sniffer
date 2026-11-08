@@ -73,15 +73,16 @@ impl Service for SessionService {
     }
 
     fn event(&mut self, feed: Feed, now: Moment) {
+        if let Some(lifecycle) = feed.run_lifecycle() {
+            self.session.update(|session| session.apply(lifecycle));
+        }
         match feed {
             Feed::Started(run) => {
                 self.anchor = None;
-                self.session.update(Session::start);
                 self.history.deliver(StorageEvent::Feed(Feed::Started(run)));
             }
             Feed::Resumed(run) => {
                 self.anchor = None;
-                self.session.update(Session::resume);
                 self.history.deliver(StorageEvent::Feed(Feed::Resumed(run)));
             }
             Feed::Datagram(datagram) => {
@@ -101,11 +102,9 @@ impl Service for SessionService {
                 });
             }
             Feed::Paused(run) => {
-                self.session.update(Session::pause);
                 self.history.deliver(StorageEvent::Feed(Feed::Paused(run)));
             }
             Feed::Closed(run) => {
-                self.session.update(Session::close);
                 self.history.deliver(StorageEvent::Feed(Feed::Closed(run)));
             }
         }
@@ -137,17 +136,18 @@ mod tests {
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{CaptureSystem, Command};
+    use crate::capturing::{CaptureSystem, Command, Feed};
     use crate::database::tests::Scratch;
     use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
     use crate::service::tests::until;
+    use crate::service::{Changes, MAILBOX_CEILING, start};
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::{Parts, SessionParts, Sniffer};
-    use crate::storage::{Command as StorageCommand, Query, ask};
+    use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
@@ -795,6 +795,74 @@ mod tests {
         );
         assert!(joins[0].1 <= joins[1].0);
         assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn keeps_up_with_a_burst_while_many_peers_are_known() {
+        const PEERS: u32 = 20_000;
+        const FIRST_HOST: u32 = 0x5100_0000;
+        let burst =
+            u32::try_from(MAILBOX_CEILING - 1).expect("the mailbox ceiling fits a packet count");
+        let numbers = crate::session::numbers::tests::REPORT;
+        let mut initial = Session::new(Numbers::read(numbers).expect("the report reads"));
+        initial.start();
+        for host in 0..PEERS {
+            initial.record(
+                Datagram {
+                    remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(host)),
+                    local: THIS_PC,
+                    hardware: None,
+                    ports: Ports {
+                        local: 6672,
+                        remote: 6672,
+                    },
+                    direction: Direction::Sent,
+                    bytes: 60,
+                    time: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
+                },
+                Owner::Unlisted,
+            );
+        }
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(initial, &changes.doorbell(), move |publisher, mailbox| {
+            let _ = sinks.send(mailbox.sink(Feed::Datagram));
+            super::SessionService::new(
+                publisher,
+                Box::new(EveryAddressUnlisted),
+                Sink::new(|_: StorageEvent| true),
+            )
+        })
+        .expect("the service starts");
+        let sink = sink.recv().expect("a sink");
+        let last = Ipv4Addr::from(FIRST_HOST.wrapping_add((burst - 1) % PEERS));
+        let expected = burst.div_ceil(PEERS);
+        for count in 0..burst {
+            let datagram = Datagram {
+                remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)),
+                local: THIS_PC,
+                hardware: None,
+                ports: Ports {
+                    local: 6672,
+                    remote: 6672,
+                },
+                direction: Direction::Received,
+                bytes: 60,
+                time: SystemTime::UNIX_EPOCH
+                    + Duration::from_secs(1)
+                    + Duration::from_millis(u64::from(count / 1_000)),
+            };
+            assert!(sink.deliver(datagram));
+        }
+        assert!(
+            until(&changes, PATIENCE, || handle.backlog() == 0
+                && handle.left_behind() == 0
+                && handle.read(|session| session.peer(last).is_some_and(
+                    |peer| peer.latest.received.packets == u64::from(expected)
+                ))),
+            "the session did not drain its burst"
+        );
+        assert!(handle.stop().is_ok());
     }
 
     #[test]

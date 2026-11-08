@@ -1,16 +1,9 @@
-use std::collections::HashMap;
 use std::iter;
-use std::net::Ipv4Addr;
-use std::time::SystemTime;
 
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
 use sniffer_engine::capturing::{CaptureState, Capturing, PEER_LIMIT, Source};
-use sniffer_engine::devices::Device;
-use sniffer_engine::location::{Location, Network};
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-use sniffer_engine::peers::{Peer, Peers, Traffic};
 
-use crate::session::{self, Sessions};
 use crate::table;
 
 const DOWNLOAD: &str = "https://npcap.com/#download";
@@ -27,16 +20,12 @@ pub(crate) struct Frame {
     pub(crate) is_following_adapters: bool,
     pub(crate) offer: Option<CaptureAdapter>,
     pub(crate) state: CaptureState,
-    pub(crate) peers: Peers,
+    pub(crate) peer_count: usize,
     pub(crate) packets_before_console_sent: u64,
     pub(crate) addresses_before_console_sent: usize,
     pub(crate) left_out: u64,
     pub(crate) unread_ipv6: u64,
     pub(crate) unread_teredo: u64,
-    pub(crate) sessions: Option<Sessions>,
-    pub(crate) joined: Option<HashMap<Ipv4Addr, [String; 4]>>,
-    pub(crate) devices: Vec<Device>,
-    pub(crate) makers: Option<Vec<Option<String>>>,
 }
 
 impl Frame {
@@ -47,16 +36,12 @@ impl Frame {
             is_following_adapters: capturing.is_following_adapters(),
             offer: capturing.offer(),
             state: capturing.state().clone(),
-            peers: capturing.peers().clone(),
+            peer_count: capturing.peers().count(),
             packets_before_console_sent: capturing.packets_before_console_sent().packets(),
             addresses_before_console_sent: capturing.packets_before_console_sent().addresses(),
             left_out: capturing.left_out(),
             unread_ipv6: capturing.unread_ipv6(),
             unread_teredo: capturing.unread_teredo(),
-            sessions: None,
-            joined: None,
-            devices: capturing.devices().iter().copied().collect(),
-            makers: None,
         }
     }
 
@@ -70,27 +55,14 @@ impl Frame {
         }
     }
 
-    pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
-        self.render_shown(now, locate, |_| true)
+    pub(crate) fn render(&self, peers: usize) -> String {
+        format!("{}\n", self.lines(peers).join("\n"))
     }
 
-    pub(crate) fn render_without_ages(
-        &self,
-        locate: impl Fn(Ipv4Addr) -> Location,
-        is_shown: impl Fn(Ipv4Addr) -> bool,
-    ) -> String {
-        self.render_shown(SystemTime::UNIX_EPOCH, locate, is_shown)
-    }
-
-    pub(crate) fn render_shown(
-        &self,
-        now: SystemTime,
-        locate: impl Fn(Ipv4Addr) -> Location,
-        is_shown: impl Fn(Ipv4Addr) -> bool,
-    ) -> String {
+    pub(crate) fn lines(&self, peers: usize) -> Vec<String> {
         let npcap = match self.npcap {
-            None => return "Sniffer is checking Npcap.\n".to_owned(),
-            Some(Err(problem)) => return format!("{}\n", trouble(problem)),
+            None => return vec!["Sniffer is checking Npcap.".to_owned()],
+            Some(Err(problem)) => return vec![trouble(problem)],
             Some(Ok(npcap)) => npcap,
         };
         let mut lines = vec![match npcap.access {
@@ -127,43 +99,20 @@ impl Frame {
             lines.push(NOT_FOLLOWING.to_owned());
         }
         lines.push(state(&self.state));
-        lines.push(self.summary());
-        if let Some(makers) = &self.makers {
-            lines.extend(
-                self.devices
-                    .iter()
-                    .zip(makers)
-                    .map(|(device, maker)| match maker {
-                        Some(maker) => format!("Device {}, {maker}", device.address),
-                        None => format!("Device {}", device.address),
-                    }),
-            );
-        }
-        let shown: Vec<&Peer> = self
-            .peers
-            .iter()
-            .filter(|peer| is_shown(peer.address))
-            .collect();
-        let rows = shown.iter().map(|peer| {
-            let mut cells = row(peer, now, &locate);
-            if let Some(joined) = &self.joined
-                && let Some(cells_for_peer) = joined.get(&peer.address)
-                && let Some((city, rest)) = cells_for_peer.split_first()
-            {
-                cells.insert(1, city.clone());
-                cells.extend(rest.iter().cloned());
-            }
-            cells.push(session::column(self.sessions.as_ref(), peer.address));
-            cells
-        });
-        if !shown.is_empty() {
-            lines.extend(table::lines(iter::once(self.header()).chain(rows)));
-        }
-        format!("{}\n", lines.join("\n"))
+        lines.push(self.summary(peers));
+        lines
     }
 
-    fn summary(&self) -> String {
-        let count = match self.peers.count() {
+    pub(crate) fn is_npcap_ready(&self) -> bool {
+        matches!(self.npcap, Some(Ok(_)))
+    }
+
+    pub(crate) fn peer_count(&self) -> usize {
+        self.peer_count
+    }
+
+    fn summary(&self, peers: usize) -> String {
+        let count = match peers {
             1 => "1 peer".to_owned(),
             PEER_LIMIT => format!("{PEER_LIMIT} peers, the most Sniffer keeps"),
             count => format!("{count} peers"),
@@ -194,20 +143,6 @@ impl Frame {
             .chain(unread_teredo)
             .collect::<Vec<_>>()
             .join(", ")
-    }
-
-    fn header(&self) -> Vec<String> {
-        let joined = ["Type", "Organization", "Label"];
-        let mut header: Vec<String> = vec!["Country".to_owned()];
-        if self.joined.is_some() {
-            header.push("City".to_owned());
-        }
-        header.extend(["Address", "Network", "Sent", "Received", "Last packet"].map(str::to_owned));
-        if self.joined.is_some() {
-            header.extend(joined.map(str::to_owned));
-        }
-        header.push("Session".to_owned());
-        header
     }
 
     fn adapter(&self) -> Result<&CaptureAdapter, String> {
@@ -334,31 +269,6 @@ fn addresses(adapter: &Adapter) -> String {
     written.join(", ")
 }
 
-fn row(peer: &Peer, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> Vec<String> {
-    let location = locate(peer.address);
-    vec![
-        location
-            .country
-            .map_or_else(|| "Unknown".to_owned(), |country| country.code),
-        peer.address.to_string(),
-        location
-            .network
-            .as_ref()
-            .map_or_else(|| "Unknown".to_owned(), network),
-        traffic(peer.sent),
-        traffic(peer.received),
-        since(peer.last_packet, now),
-    ]
-}
-
-fn network(network: &Network) -> String {
-    if network.name.is_empty() {
-        format!("AS{}", network.number)
-    } else {
-        format!("{} (AS{})", network.name, network.number)
-    }
-}
-
 fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
     if packets == 0 {
         return None;
@@ -377,48 +287,16 @@ fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {
     ))
 }
 
-fn traffic(traffic: Traffic) -> String {
-    let size = match traffic.bytes {
-        0..1_000 => format!("{} B", traffic.bytes),
-        1_000..1_000_000 => tenths(traffic.bytes, 1_000, "kB"),
-        1_000_000..1_000_000_000 => tenths(traffic.bytes, 1_000_000, "MB"),
-        _ => tenths(traffic.bytes, 1_000_000_000, "GB"),
-    };
-    match traffic.packets {
-        1 => format!("{size}, 1 packet"),
-        packets => format!("{size}, {packets} packets"),
-    }
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / 10);
-    format!("{}.{} {name}", tenths / 10, tenths % 10)
-}
-
-fn since(last_packet: SystemTime, now: SystemTime) -> String {
-    let seconds = now
-        .duration_since(last_packet)
-        .map_or(0, |elapsed| elapsed.as_secs());
-    format!("{seconds} s ago")
-}
-
 #[cfg(test)]
 mod tests {
     use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capturing::{CaptureState, PEER_LIMIT, Source};
-    use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 
     use std::net::Ipv4Addr;
-    use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::location::{Location, Network};
-    use sniffer_engine::peers::{Peers, Traffic};
-
-    use super::{Frame, network, since, traffic};
-
-    const NOW: SystemTime = SystemTime::UNIX_EPOCH;
+    use super::Frame;
 
     #[test]
     fn says_when_the_peer_table_is_full_and_how_many_packets_it_left_out() {
@@ -429,25 +307,10 @@ mod tests {
             })),
             Source::Unchecked,
         );
-        let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
-        for host in 0..limit {
-            frame.peers.record(Datagram {
-                ports: sniffer_engine::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote: Ipv4Addr::from(0x5100_0000 + host),
-                local: Ipv4Addr::new(192, 168, 137, 23),
-                hardware: None,
-                direction: Direction::Sent,
-                bytes: 48,
-                time: NOW,
-            });
-        }
         frame.packets_before_console_sent = 7;
         frame.addresses_before_console_sent = 2;
         frame.left_out = 3;
-        let text = frame.render(NOW, |_| Location::default());
+        let text = frame.render(PEER_LIMIT);
         assert_eq!(
             text.lines().find(|line| line.starts_with("20000 peers")),
             Some(
@@ -457,7 +320,7 @@ mod tests {
         frame.left_out = 1;
         assert!(
             frame
-                .render(NOW, |_| Location::default())
+                .render(PEER_LIMIT)
                 .contains(", 1 packet to a new address left out\n")
         );
     }
@@ -469,23 +332,19 @@ mod tests {
         frame.addresses_before_console_sent = 2;
         assert!(
             frame
-                .render(NOW, |_| Location::default())
+                .render(0)
                 .contains(", 7 packets from 2 addresses before your console sent to them\n")
         );
         frame.packets_before_console_sent = 1;
         frame.addresses_before_console_sent = 1;
         assert!(
             frame
-                .render(NOW, |_| Location::default())
+                .render(0)
                 .contains(", 1 packet from 1 address before your console sent to it\n")
         );
         frame.packets_before_console_sent = 0;
         frame.addresses_before_console_sent = 0;
-        assert!(
-            !frame
-                .render(NOW, |_| Location::default())
-                .contains("before your console sent")
-        );
+        assert!(!frame.render(0).contains("before your console sent"));
     }
 
     #[test]
@@ -493,7 +352,7 @@ mod tests {
         let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
         frame.unread_ipv6 = 1;
         frame.unread_teredo = 120;
-        let text = frame.render(NOW, |_| Location::default());
+        let text = frame.render(0);
         assert!(
             text.contains(
                 "\n0 peers, 1 IPv6 packet Sniffer can't read yet, \
@@ -503,7 +362,7 @@ mod tests {
         );
         frame.unread_ipv6 = 120;
         frame.unread_teredo = 0;
-        let text = frame.render(NOW, |_| Location::default());
+        let text = frame.render(0);
         assert!(
             text.contains("\n0 peers, 120 IPv6 packets Sniffer can't read yet\n"),
             "{text}"
@@ -517,16 +376,12 @@ mod tests {
             is_following_adapters: true,
             offer: None,
             state: CaptureState::Stopped,
-            peers: Peers::default(),
+            peer_count: 0,
             packets_before_console_sent: 0,
             addresses_before_console_sent: 0,
             left_out: 0,
             unread_ipv6: 0,
             unread_teredo: 0,
-            sessions: None,
-            joined: None,
-            devices: Vec::new(),
-            makers: None,
         }
     }
 
@@ -544,7 +399,7 @@ mod tests {
         }
         .check();
         assert_eq!(
-            stopped(Some(outdated), Source::Unchecked).render(NOW, |_| Location::default()),
+            stopped(Some(outdated), Source::Unchecked).render(0),
             "Npcap 1.85 is too old. Sniffer needs Npcap 1.86 or newer, so install the newest Npcap from https://npcap.com/#download over this one.\n"
         );
     }
@@ -552,8 +407,7 @@ mod tests {
     #[test]
     fn points_to_the_repair_of_a_broken_npcap() {
         assert_eq!(
-            stopped(Some(Err(NpcapProblem::Broken)), Source::Unchecked)
-                .render(NOW, |_| Location::default()),
+            stopped(Some(Err(NpcapProblem::Broken)), Source::Unchecked).render(0),
             "Npcap is installed, but Sniffer can't load it. Repair it with FixInstall.bat in Npcap's folder, or reinstall it from https://npcap.com/#download.\n"
         );
     }
@@ -563,7 +417,7 @@ mod tests {
         let frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter));
         assert!(
             frame
-                .render(NOW, |_| Location::default())
+                .render(0)
                 .starts_with("Npcap 1.86, each capture start asks for administrator approval\n")
         );
     }
@@ -571,12 +425,11 @@ mod tests {
     #[test]
     fn says_what_it_is_still_checking() {
         assert_eq!(
-            stopped(None, Source::Unchecked).render(NOW, |_| Location::default()),
+            stopped(None, Source::Unchecked).render(0),
             "Sniffer is checking Npcap.\n"
         );
         assert_eq!(
-            stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked)
-                .render(NOW, |_| Location::default()),
+            stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked).render(0),
             "Npcap 1.86, each capture start asks for administrator approval\nSniffer is listing the network adapters.\nStopped\n0 peers\n"
         );
     }
@@ -591,7 +444,7 @@ mod tests {
             origin: Origin::Chosen,
         };
         let frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter));
-        assert!(frame.render(NOW, |_| Location::default()).ends_with(
+        assert!(frame.render(0).ends_with(
             "Adapter: {6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}, Your choice, 10.0.0.0/8\nStopped\n0 peers\n"
         ));
     }
@@ -607,47 +460,5 @@ mod tests {
         assert!(!stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter.clone())).is_over());
         assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter)).is_over());
         assert!(stopped(Some(Err(NpcapProblem::Missing)), Source::Found(adapter)).is_over());
-    }
-
-    #[test]
-    fn writes_sizes_in_bytes_kilobytes_megabytes_and_gigabytes_with_packets() {
-        let written = |bytes, packets| traffic(Traffic { packets, bytes });
-        assert_eq!(written(0, 0), "0 B, 0 packets");
-        assert_eq!(written(999, 1), "999 B, 1 packet");
-        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
-        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
-        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
-        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
-        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
-        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
-        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
-    }
-
-    #[test]
-    fn writes_the_seconds_since_the_last_packet() {
-        let ago = |seconds| since(NOW, NOW + Duration::from_secs(seconds));
-        assert_eq!(ago(0), "0 s ago");
-        assert_eq!(since(NOW + Duration::from_secs(2), NOW), "0 s ago");
-        assert_eq!(ago(1), "1 s ago");
-        assert_eq!(ago(95), "95 s ago");
-        assert_eq!(ago(7_300), "7300 s ago");
-    }
-
-    #[test]
-    fn names_a_network_without_a_name_by_its_number() {
-        assert_eq!(
-            network(&Network {
-                number: 64_512,
-                name: String::new()
-            }),
-            "AS64512"
-        );
-        assert_eq!(
-            network(&Network {
-                number: 15_169,
-                name: "Google LLC".to_owned()
-            }),
-            "Google LLC (AS15169)"
-        );
     }
 }
