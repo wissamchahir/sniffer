@@ -51,6 +51,11 @@ impl FileName {
             && has_room_for_a_partial_file)
             .then_some(Self(name))
     }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
 }
 
 #[cfg(not(windows))]
@@ -204,12 +209,27 @@ impl Shelf {
             .truncate(false)
             .open(self.folder.join(&name.0))?;
         file.try_lock()?;
-        Ok(Held { _file: file })
+        Ok(Held { file })
     }
 }
 
 pub struct Held {
-    _file: File,
+    file: File,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
+impl Held {
+    #[cfg(test)]
+    fn forked(&self) -> io::Result<Self> {
+        Ok(Self {
+            file: self.file.try_clone()?,
+        })
+    }
 }
 
 struct Partial {
@@ -909,6 +929,21 @@ mod tests {
         let _second = shelf
             .hold(&held)
             .expect("the second holder once the first left");
+        assert_eq!(files_in(&scratch.shelf_folder()), ["ledger.lock"]);
+    }
+
+    #[test]
+    fn drops_a_held_file_even_while_a_fork_keeps_its_handle() {
+        let scratch = Scratch::new("forked-hold");
+        let shelf = scratch.shelf();
+        let held = name("ledger.lock");
+        let first = shelf.hold(&held).expect("the first holder");
+        let forked = first.forked().expect("the handle a fork keeps");
+        drop(first);
+        let _second = shelf
+            .hold(&held)
+            .expect("the second holder once the first left");
+        drop(forked);
         assert_eq!(files_in(&scratch.shelf_folder()), ["ledger.lock"]);
     }
 

@@ -304,15 +304,16 @@ impl Lists {
 
     fn registered(&self, network: u32) -> Option<Typing<'static>> {
         let category = self.found(|index| match index {
-            Index::Categories(categories) => categories.of(network),
+            Index::Categories(categories) => categories.of(&network).copied(),
             _ => None,
         });
         let share = self.found(|index| match index {
-            Index::Shares(shares) => Some(shares.highest(network)),
+            Index::Shares(shares) => Some(shares.of(&network).copied()),
             _ => None,
         });
         let flagged = self.found(|index| {
-            matches!(index, Index::Networks(networks) if networks.has(network)).then_some(())
+            matches!(index, Index::Networks(networks) if networks.of(&network).is_some())
+                .then_some(())
         });
         let is_flagged = flagged.is_some();
         let is_network_list_stale = self.is_network_list_stale();
@@ -515,7 +516,7 @@ mod tests {
                 ),
                 (
                     "ipverse",
-                    Index::Categories(Categories::new(vec![
+                    Index::Categories(Categories::keeping_the_first(vec![
                         (SOME_HOSTING, Category::Hosting),
                         (HOSTING_UNDER_THE_CAP, Category::Hosting),
                         (HOSTING_AT_THE_CAP, Category::Hosting),
@@ -526,7 +527,7 @@ mod tests {
                 ),
                 (
                     "apnic",
-                    Index::Shares(Shares::new(vec![
+                    Index::Shares(Shares::keeping_the_highest(vec![
                         (HOSTING_UNDER_THE_CAP, 99),
                         (HOSTING_AT_THE_CAP, 100),
                         (FLAGGED_AT_ITS_CAP, 300),
@@ -536,10 +537,10 @@ mod tests {
                 ),
                 (
                     "brianhama",
-                    Index::Networks(Networks::new(vec![
-                        FLAGGED_AT_ITS_CAP,
-                        FLAGGED_OVER_ITS_CAP,
-                        FLAGGED_ONLY,
+                    Index::Networks(Networks::keeping_the_first(vec![
+                        (FLAGGED_AT_ITS_CAP, ()),
+                        (FLAGGED_OVER_ITS_CAP, ()),
+                        (FLAGGED_ONLY, ()),
                     ])),
                 ),
             ],
@@ -665,7 +666,10 @@ mod tests {
         let without_apnic = shelves(
             vec![(
                 "ipverse",
-                Index::Categories(Categories::new(vec![(SOME_HOSTING, Category::Hosting)])),
+                Index::Categories(Categories::keeping_the_first(vec![(
+                    SOME_HOSTING,
+                    Category::Hosting,
+                )])),
             )],
             &[],
         );
@@ -857,7 +861,7 @@ mod tests {
         let mut lists = shelves(
             vec![(
                 "ipverse",
-                Index::Categories(Categories::new(vec![(64_500, Category::Isp)])),
+                Index::Categories(Categories::keeping_the_first(vec![(64_500, Category::Isp)])),
             )],
             &[],
         );

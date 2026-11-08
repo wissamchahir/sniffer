@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 
+use super::ranges::Range;
 use crate::json::Json;
 use crate::lists::ip_types;
 
@@ -74,8 +75,16 @@ impl Registration {
     }
 
     #[must_use]
+    pub(crate) fn range(&self) -> Range {
+        Range {
+            first: self.first,
+            last: self.last,
+        }
+    }
+
+    #[must_use]
     pub fn contains(&self, address: Ipv4Addr) -> bool {
-        (self.first..=self.last).contains(&address)
+        self.range().contains(address)
     }
 
     #[must_use]

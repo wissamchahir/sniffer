@@ -1,6 +1,7 @@
 mod bootstrap;
 mod hostname;
 mod kept;
+mod ranges;
 mod registration;
 mod registry;
 mod service;
@@ -17,6 +18,8 @@ use crate::http::{Exchange, Incoming, Outgoing};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
 use crate::special;
+
+use ranges::Ranges;
 
 pub use bootstrap::Bootstrap;
 pub use hostname::{Hostname, Question, Reply};
@@ -136,6 +139,7 @@ pub(crate) enum Admission {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lookups {
     found: HashMap<Ipv4Addr, StoredAnswers>,
+    registrations: Ranges<Registration>,
     link: Link,
     problem: Option<String>,
 }
@@ -187,6 +191,13 @@ impl Lookups {
         }
         let registration = kept
             .registration
+            .or_else(|| {
+                self.registrations
+                    .covering(address)
+                    .next()
+                    .cloned()
+                    .map(Settled::Found)
+            })
             .map_or(Stored::Pending(Pending::Queued), Stored::Settled);
         let hostname = kept
             .hostname
@@ -218,11 +229,39 @@ impl Lookups {
         }
     }
 
+    pub(crate) fn registration(&self, address: Ipv4Addr) -> Option<Settled<Registration>> {
+        match self
+            .found
+            .get(&address)
+            .map(|answers| &answers.registration)
+        {
+            Some(Stored::Settled(settled)) => Some(settled.clone()),
+            _ => self
+                .registrations
+                .covering(address)
+                .next()
+                .cloned()
+                .map(Settled::Found),
+        }
+    }
+
     pub(crate) fn settle_registration(
         &mut self,
         address: Ipv4Addr,
         settled: Settled<Registration>,
     ) {
+        if let Settled::Found(registration) = &settled {
+            self.registrations
+                .insert(registration.range(), registration.clone());
+            for (peer, answers) in &mut self.found {
+                if *peer != address
+                    && matches!(answers.registration, Stored::Pending(_))
+                    && registration.contains(*peer)
+                {
+                    answers.registration = Stored::Settled(Settled::Found(registration.clone()));
+                }
+            }
+        }
         if let Some(answers) = self.found.get_mut(&address) {
             answers.registration = Stored::Settled(settled);
         }
@@ -329,7 +368,7 @@ mod tests {
 
     use super::{
         Answered, Answers, Hostname, KeptAnswers, Lookup, LookupSystem, Lookups, Pending, Question,
-        Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED, Unplugged,
+        Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED, Unplugged, ranges::Ranges,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{HttpsAddress, Outgoing};
@@ -364,6 +403,7 @@ mod tests {
         let mobile_name = Hostname::Verified("host-7.mobile.example.net".to_owned());
         let fixed_name = Hostname::Unverified("host-8.ftth.example.net".to_owned());
         Lookups {
+            registrations: Ranges::default(),
             found: HashMap::from([
                 (
                     MOBILE,
@@ -630,6 +670,43 @@ mod tests {
         assert!(!is_settled(&lookups));
         lookups.settle_registration(address, Settled::Nothing);
         assert!(is_settled(&lookups));
+    }
+
+    #[test]
+    fn one_answer_serves_every_address_in_its_range() {
+        let first = Ipv4Addr::new(8, 8, 8, 8);
+        let second = Ipv4Addr::new(8, 8, 8, 9);
+        let third = Ipv4Addr::new(8, 8, 8, 10);
+        let registration = Registration {
+            first: Ipv4Addr::new(8, 8, 8, 0),
+            last: Ipv4Addr::new(8, 8, 8, 255),
+            name: Some("GOGL".to_owned()),
+            organization: Some("Google LLC".to_owned()),
+            country: None,
+            abuse: None,
+            remarks: vec![],
+        };
+        let mut lookups = Lookups::default();
+        lookups.admit(first, KeptAnswers::default());
+        lookups.admit(second, KeptAnswers::default());
+        lookups.settle_registration(first, Settled::Found(registration.clone()));
+        assert_eq!(
+            lookups.answers(second).map(|answers| answers.registration),
+            Some(Lookup::Found(registration.clone()))
+        );
+        assert_eq!(
+            lookups.registration(second),
+            Some(Settled::Found(registration.clone()))
+        );
+        assert_eq!(
+            lookups.registration(third),
+            Some(Settled::Found(registration.clone()))
+        );
+        lookups.admit(third, KeptAnswers::default());
+        assert_eq!(
+            lookups.answers(third).map(|answers| answers.registration),
+            Some(Lookup::Found(registration))
+        );
     }
 
     #[test]

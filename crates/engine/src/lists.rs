@@ -894,7 +894,7 @@ fn record(
         }
         Err(failure) => {
             let told = match &failure {
-                Failure::Fetch(FetchError::Status { retry_after, .. }) => *retry_after,
+                Failure::Fetch(FetchError::Status { wait, .. }) => *wait,
                 _ => None,
             };
             let memory = shelved.memory_mut();

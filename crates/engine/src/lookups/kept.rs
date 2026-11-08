@@ -1,6 +1,7 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::ranges::{Range, Ranges};
 use super::{Hostname, Registration, Settled};
 use crate::cache::{Durability, FileName, Shelf};
 
@@ -10,6 +11,7 @@ const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() 
 pub(crate) struct Kept {
     shelf: Shelf,
     problem: Option<String>,
+    registrations: Ranges<FileName>,
 }
 
 impl Kept {
@@ -17,8 +19,14 @@ impl Kept {
         let mut kept = Self {
             shelf,
             problem: None,
+            registrations: Ranges::default(),
         };
         kept.sweep(now);
+        for name in kept.shelf.names().unwrap_or_default() {
+            if let Some((range, name)) = registration_file(&name) {
+                kept.registrations.insert(range, name);
+            }
+        }
         kept
     }
 
@@ -47,35 +55,15 @@ impl Kept {
         address: Ipv4Addr,
         now: SystemTime,
     ) -> Option<Settled<Registration>> {
-        let text = self.load(&name("registration", address)?, now, REGISTRATION_LIFETIME)?;
-        let lines = lines(&text);
-        if lines == [("nothing", "")] {
-            return Some(Settled::Nothing);
-        }
-        let mut found = Registration {
-            first: Ipv4Addr::UNSPECIFIED,
-            last: Ipv4Addr::UNSPECIFIED,
-            name: None,
-            organization: None,
-            country: None,
-            abuse: None,
-            remarks: Vec::new(),
-        };
-        let (mut has_first, mut has_last) = (false, false);
-        for (key, text) in lines {
-            let owned = Some(text.to_owned());
-            match key {
-                "first" => (found.first, has_first) = (text.parse().ok()?, true),
-                "last" => (found.last, has_last) = (text.parse().ok()?, true),
-                "name" => found.name = owned,
-                "organization" => found.organization = owned,
-                "country" => found.country = owned,
-                "abuse" => found.abuse = owned,
-                "remark" => found.remarks.push(text.to_owned()),
-                _ => return None,
+        let names: Vec<FileName> = self.registrations.covering(address).cloned().collect();
+        for name in names {
+            if let Some(text) = self.load(&name, now, REGISTRATION_LIFETIME)
+                && let Some(registration) = read_registration(&text, address)
+            {
+                return Some(registration);
             }
         }
-        (has_first && has_last && found.contains(address)).then_some(Settled::Found(found))
+        None
     }
 
     pub(crate) fn keep_hostname(
@@ -103,31 +91,26 @@ impl Kept {
         registration: &Settled<Registration>,
         now: SystemTime,
     ) {
-        let lines = match registration {
-            Settled::Found(found) => [
-                Some(format!("first {}", found.first)),
-                Some(format!("last {}", found.last)),
-                found.name.as_ref().map(|text| format!("name {text}")),
-                found
-                    .organization
-                    .as_ref()
-                    .map(|text| format!("organization {text}")),
-                found.country.as_ref().map(|text| format!("country {text}")),
-                found.abuse.as_ref().map(|text| format!("abuse {text}")),
-            ]
-            .into_iter()
-            .flatten()
-            .chain(
-                found
-                    .remarks
-                    .iter()
-                    .map(|remark| format!("remark {remark}")),
-            )
-            .collect(),
-            Settled::Nothing => vec!["nothing".to_owned()],
-        };
-        if let Some(name) = name("registration", address) {
-            self.store(&name, &lines, now.checked_add(REGISTRATION_LIFETIME));
+        let until = now.checked_add(REGISTRATION_LIFETIME);
+        match registration {
+            Settled::Found(found) => {
+                if let Some(name) = range_name(found.range()) {
+                    self.store(&name, &found_lines(found), until);
+                    self.registrations.insert(found.range(), name);
+                }
+            }
+            Settled::Nothing => {
+                if let Some(name) = name("registration", address) {
+                    self.store(&name, &["nothing".to_owned()], until);
+                    self.registrations.insert(
+                        Range {
+                            first: address,
+                            last: address,
+                        },
+                        name,
+                    );
+                }
+            }
         }
     }
 
@@ -201,14 +184,90 @@ fn expiry(text: &str) -> Option<SystemTime> {
         .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
 }
 
-fn lines(text: &str) -> Vec<(&str, &str)> {
-    text.lines()
-        .map(|line| line.split_once(' ').unwrap_or((line, "")))
-        .collect()
+fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registration>> {
+    let lines = lines(text);
+    if lines == [("nothing", "")] {
+        return Some(Settled::Nothing);
+    }
+    let mut found = Registration {
+        first: Ipv4Addr::UNSPECIFIED,
+        last: Ipv4Addr::UNSPECIFIED,
+        name: None,
+        organization: None,
+        country: None,
+        abuse: None,
+        remarks: Vec::new(),
+    };
+    let (mut has_first, mut has_last) = (false, false);
+    for (key, text) in lines {
+        let owned = Some(text.to_owned());
+        match key {
+            "first" => (found.first, has_first) = (text.parse().ok()?, true),
+            "last" => (found.last, has_last) = (text.parse().ok()?, true),
+            "name" => found.name = owned,
+            "organization" => found.organization = owned,
+            "country" => found.country = owned,
+            "abuse" => found.abuse = owned,
+            "remark" => found.remarks.push(text.to_owned()),
+            _ => return None,
+        }
+    }
+    (has_first && has_last && found.contains(address)).then_some(Settled::Found(found))
+}
+
+fn found_lines(found: &Registration) -> Vec<String> {
+    [
+        Some(format!("first {}", found.first)),
+        Some(format!("last {}", found.last)),
+        found.name.as_ref().map(|text| format!("name {text}")),
+        found
+            .organization
+            .as_ref()
+            .map(|text| format!("organization {text}")),
+        found.country.as_ref().map(|text| format!("country {text}")),
+        found.abuse.as_ref().map(|text| format!("abuse {text}")),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(
+        found
+            .remarks
+            .iter()
+            .map(|remark| format!("remark {remark}")),
+    )
+    .collect()
+}
+
+fn registration_file(name: &FileName) -> Option<(Range, FileName)> {
+    let rest = name.text().strip_prefix("registration-")?;
+    if let Some((first, last)) = rest.split_once('-') {
+        let first: Ipv4Addr = first.parse().ok()?;
+        let last: Ipv4Addr = last.parse().ok()?;
+        (first <= last).then(|| (Range { first, last }, name.clone()))
+    } else {
+        let address: Ipv4Addr = rest.parse().ok()?;
+        Some((
+            Range {
+                first: address,
+                last: address,
+            },
+            name.clone(),
+        ))
+    }
+}
+
+fn range_name(range: Range) -> Option<FileName> {
+    FileName::new(&format!("registration-{}-{}", range.first, range.last))
 }
 
 fn name(kind: &str, address: Ipv4Addr) -> Option<FileName> {
     FileName::new(&format!("{kind}-{address}"))
+}
+
+fn lines(text: &str) -> Vec<(&str, &str)> {
+    text.lines()
+        .map(|line| line.split_once(' ').unwrap_or((line, "")))
+        .collect()
 }
 
 #[cfg(test)]
@@ -334,6 +393,76 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn serves_one_answer_to_every_address_in_its_range() {
+        let scratch = Scratch::new("range");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let now = at(NOW);
+        let day = Duration::from_secs(72_883);
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
+        kept.keep_hostname(
+            GOOGLE,
+            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
+            day,
+            now,
+        );
+        let neighbour = Ipv4Addr::new(8, 8, 8, 9);
+        let later = at(NOW + Duration::from_hours(1));
+        assert_eq!(
+            kept.registration(neighbour, later),
+            Some(Settled::Found(google()))
+        );
+        let mut restarted = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(
+            restarted.registration(neighbour, later),
+            Some(Settled::Found(google()))
+        );
+        assert_eq!(
+            scratch.shelf().names().expect("the names"),
+            [
+                FileName::new("hostname-8.8.8.8").expect("a plain name"),
+                FileName::new("registration-8.8.8.0-8.8.8.255").expect("a plain name")
+            ]
+        );
+    }
+
+    #[test]
+    fn prefers_the_narrower_range_for_an_address_inside_both() {
+        let scratch = Scratch::new("narrow");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let now = at(NOW);
+        let narrow = Registration {
+            first: GOOGLE,
+            last: GOOGLE,
+            organization: Some("Narrow".to_owned()),
+            ..google()
+        };
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
+        kept.keep_registration(GOOGLE, &Settled::Found(narrow.clone()), now);
+        assert_eq!(kept.registration(GOOGLE, now), Some(Settled::Found(narrow)));
+    }
+
+    #[test]
+    fn falls_back_to_a_wider_answer_when_a_narrower_one_expired() {
+        let scratch = Scratch::new("fallback");
+        let valid = at(NOW + Duration::from_hours(1))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        scratch.write(
+            "registration-8.8.8.8",
+            &format!("until {valid}\nfirst 8.8.8.8\nlast 8.8.8.8\n"),
+        );
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let now = at(NOW);
+        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
+        let later = at(NOW + Duration::from_hours(2));
+        assert_eq!(
+            kept.registration(GOOGLE, later),
+            Some(Settled::Found(google()))
+        );
+    }
+
+    #[test]
     fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
         let scratch = Scratch::new("expiry");
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
@@ -363,7 +492,6 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_record_it_cannot_trust() {
         let scratch = Scratch::new("garbled");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         for (name, text) in [
             ("hostname-8.8.8.8", "until soon\nverified dns.google\n"),
@@ -393,6 +521,7 @@ pub(crate) mod tests {
         ] {
             scratch.write(name, text);
         }
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         for address in [GOOGLE, Ipv4Addr::new(8, 8, 4, 4), Ipv4Addr::new(1, 1, 1, 1)] {
             assert_eq!(kept.hostname(address, now), None, "{address}");
         }

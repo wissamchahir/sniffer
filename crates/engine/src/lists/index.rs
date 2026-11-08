@@ -3,12 +3,10 @@ use std::net::Ipv4Addr;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Blocks {
     ranges: Vec<(u32, u32)>,
-    records: usize,
 }
 
 impl Blocks {
     pub(crate) fn new(mut ranges: Vec<(u32, u32)>) -> Self {
-        let records = ranges.len();
         ranges.sort_unstable();
         let mut merged: Vec<(u32, u32)> = Vec::with_capacity(ranges.len());
         for (first, last) in ranges {
@@ -17,14 +15,11 @@ impl Blocks {
                 _ => merged.push((first, last)),
             }
         }
-        Self {
-            ranges: merged,
-            records,
-        }
+        Self { ranges: merged }
     }
 
     pub(crate) fn records(&self) -> usize {
-        self.records
+        self.ranges.len()
     }
 
     pub(crate) fn contains(&self, address: Ipv4Addr) -> bool {
@@ -43,97 +38,47 @@ pub(crate) enum Category {
     Isp,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Categories(Vec<(u32, Category)>);
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Sorted<K, V> {
+    rows: Vec<(K, V)>,
+}
 
-impl Categories {
-    pub(crate) fn new(mut networks: Vec<(u32, Category)>) -> Self {
-        networks.sort_unstable_by_key(|(network, _)| *network);
-        networks.dedup_by_key(|(network, _)| *network);
-        Self(networks)
+pub(crate) type Categories = Sorted<u32, Category>;
+pub(crate) type Networks = Sorted<u32, ()>;
+pub(crate) type Shares = Sorted<u32, u32>;
+pub(crate) type Makers = Sorted<[u8; 3], Box<str>>;
+
+impl<K: Ord, V> Sorted<K, V> {
+    pub(crate) fn keeping_the_first(mut rows: Vec<(K, V)>) -> Self {
+        rows.sort_by(|(first, _), (second, _)| first.cmp(second));
+        rows.dedup_by(|(first, _), (second, _)| first == second);
+        Self { rows }
     }
 
-    pub(crate) fn of(&self, network: u32) -> Option<Category> {
-        self.0
-            .binary_search_by_key(&network, |(listed, _)| *listed)
+    pub(crate) fn of(&self, key: &K) -> Option<&V> {
+        self.rows
+            .binary_search_by(|(listed, _)| listed.cmp(key))
             .ok()
-            .and_then(|index| self.0.get(index))
-            .map(|(_, category)| *category)
+            .and_then(|index| self.rows.get(index))
+            .map(|(_, stored)| stored)
     }
 
     pub(crate) fn records(&self) -> usize {
-        self.0.len()
+        self.rows.len()
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = &(u32, Category)> {
-        self.0.iter()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Networks(Vec<u32>);
-
-impl Networks {
-    pub(crate) fn new(mut networks: Vec<u32>) -> Self {
-        networks.sort_unstable();
-        networks.dedup();
-        Self(networks)
-    }
-
-    pub(crate) fn has(&self, network: u32) -> bool {
-        self.0.binary_search(&network).is_ok()
-    }
-
-    pub(crate) fn records(&self) -> usize {
-        self.0.len()
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &(K, V)> {
+        self.rows.iter()
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Shares(Vec<(u32, u32)>);
-
-impl Shares {
-    pub(crate) fn new(mut rows: Vec<(u32, u32)>) -> Self {
-        rows.sort_unstable_by(|(first, share), (second, other)| {
-            first.cmp(second).then(other.cmp(share))
+impl<K: Ord, V: Ord> Sorted<K, V> {
+    pub(crate) fn keeping_the_highest(mut rows: Vec<(K, V)>) -> Self {
+        rows.sort_unstable_by(|(first, held), (second, other)| {
+            first.cmp(second).then_with(|| other.cmp(held))
         });
-        rows.dedup_by_key(|(network, _)| *network);
-        Self(rows)
-    }
-
-    pub(crate) fn highest(&self, network: u32) -> Option<u32> {
-        self.0
-            .binary_search_by_key(&network, |(listed, _)| *listed)
-            .ok()
-            .and_then(|index| self.0.get(index))
-            .map(|(_, share)| *share)
-    }
-
-    pub(crate) fn records(&self) -> usize {
-        self.0.len()
-    }
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Makers(Vec<([u8; 3], Box<str>)>);
-
-impl Makers {
-    pub(crate) fn new(mut makers: Vec<([u8; 3], Box<str>)>) -> Self {
-        makers.sort_unstable_by_key(|(prefix, _)| *prefix);
-        makers.dedup_by_key(|(prefix, _)| *prefix);
-        Self(makers)
-    }
-
-    pub(crate) fn of(&self, prefix: [u8; 3]) -> Option<&str> {
-        self.0
-            .binary_search_by_key(&prefix, |(listed, _)| *listed)
-            .ok()
-            .and_then(|index| self.0.get(index))
-            .map(|(_, maker)| &**maker)
-    }
-
-    pub(crate) fn records(&self) -> usize {
-        self.0.len()
+        rows.dedup_by(|(first, _), (second, _)| first == second);
+        Self { rows }
     }
 }
 
@@ -156,38 +101,68 @@ mod tests {
 
     #[test]
     fn finds_a_network_in_each_kind_of_network_list() {
-        let categories = Categories::new(vec![
+        let categories = Categories::keeping_the_first(vec![
             (24_940, Category::Hosting),
             (1, Category::Isp),
             (24_940, Category::Isp),
         ]);
         assert_eq!(categories.records(), 2);
-        assert_eq!(categories.of(24_940), Some(Category::Hosting));
-        assert_eq!(categories.of(1), Some(Category::Isp));
-        assert_eq!(categories.of(2), None);
-        let networks = Networks::new(vec![3223, 1442, 3223]);
+        assert_eq!(categories.of(&24_940).copied(), Some(Category::Hosting));
+        assert_eq!(categories.of(&1).copied(), Some(Category::Isp));
+        assert_eq!(categories.of(&2).copied(), None);
+        let networks = Networks::keeping_the_first(vec![(3223, ()), (1442, ()), (3223, ())]);
         assert_eq!(networks.records(), 2);
-        assert!(networks.has(1442) && networks.has(3223) && !networks.has(1443));
-        let shares = Shares::new(vec![
+        assert!(
+            networks.of(&1442).is_some()
+                && networks.of(&3223).is_some()
+                && networks.of(&1443).is_none()
+        );
+        let shares = Shares::keeping_the_highest(vec![
             (24_940, 7),
             (55_836, 4856),
             (24_940, 146),
             (24_940, 9),
         ]);
         assert_eq!(shares.records(), 2);
-        assert_eq!(shares.highest(24_940), Some(146));
-        assert_eq!(shares.highest(55_836), Some(4856));
-        assert_eq!(shares.highest(1), None);
-        let makers = Makers::new(vec![
+        assert_eq!(shares.of(&24_940).copied(), Some(146));
+        assert_eq!(shares.of(&55_836).copied(), Some(4856));
+        assert_eq!(shares.of(&1).copied(), None);
+        let makers = Makers::keeping_the_first(vec![
             ([0xE8, 0x0A, 0xB9], "Cisco Systems, Inc".into()),
             ([0x28, 0x6F, 0xB9], "Nokia Shanghai Bell Co., Ltd.".into()),
         ]);
         assert_eq!(makers.records(), 2);
         assert_eq!(
-            makers.of([0x28, 0x6F, 0xB9]),
+            makers.of(&[0x28, 0x6F, 0xB9]).map(|maker| &**maker),
             Some("Nokia Shanghai Bell Co., Ltd.")
         );
-        assert_eq!(makers.of([0x28, 0x6F, 0xBA]), None);
+        assert_eq!(makers.of(&[0x28, 0x6F, 0xBA]), None);
+    }
+
+    #[test]
+    fn states_which_row_wins_when_a_key_repeats() {
+        let categories = Categories::keeping_the_first(vec![
+            (7, Category::Hosting),
+            (7, Category::Isp),
+            (7, Category::Isp),
+            (8, Category::Isp),
+            (8, Category::Hosting),
+        ]);
+        assert_eq!(categories.records(), 2);
+        assert_eq!(categories.of(&7).copied(), Some(Category::Hosting));
+        assert_eq!(categories.of(&8).copied(), Some(Category::Isp));
+        let shares = Shares::keeping_the_highest(vec![(7, 1), (7, 9), (7, 4), (8, 30), (8, 12)]);
+        assert_eq!(shares.records(), 2);
+        assert_eq!(shares.of(&7).copied(), Some(9));
+        assert_eq!(shares.of(&8).copied(), Some(30));
+        let makers = Makers::keeping_the_first(vec![
+            ([1, 2, 3], "First".into()),
+            ([1, 2, 3], "Second".into()),
+            ([4, 5, 6], "Third".into()),
+        ]);
+        assert_eq!(makers.records(), 2);
+        assert_eq!(makers.of(&[1, 2, 3]).map(|maker| &**maker), Some("First"));
+        assert_eq!(makers.of(&[4, 5, 6]).map(|maker| &**maker), Some("Third"));
     }
 
     #[test]
@@ -225,7 +200,7 @@ mod tests {
             .map(|text| range(text).expect("a test block"))
             .collect(),
         );
-        assert_eq!(blocks.records(), 6);
+        assert_eq!(blocks.records(), 4);
         assert_eq!(
             blocks.ranges,
             vec![
@@ -254,5 +229,14 @@ mod tests {
             );
         }
         assert!(!Blocks::default().contains(Ipv4Addr::new(1, 1, 1, 1)));
+    }
+
+    #[test]
+    fn counts_the_rows_a_list_holds_after_duplicates_collapse() {
+        let blocks = Blocks::new(vec![(10, 20), (21, 30), (25, 40), (100, 100), (100, 100)]);
+        assert_eq!(blocks.records(), 2);
+        assert!(blocks.contains(Ipv4Addr::from(40)));
+        assert!(blocks.contains(Ipv4Addr::from(100)));
+        assert!(!blocks.contains(Ipv4Addr::from(41)));
     }
 }

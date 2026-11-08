@@ -2,7 +2,6 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::catalogue::Every;
 use super::ledger::Memory;
-use crate::http::RetryAfter;
 
 const FIRST_RETRY: Duration = Duration::from_secs(60);
 const LAST_RETRY: Duration = Duration::from_hours(6);
@@ -106,18 +105,14 @@ pub(crate) fn backoff(streak: u32) -> Duration {
 
 pub(crate) fn retry(
     previous: Option<Retry>,
-    told: Option<RetryAfter>,
+    told: Option<Duration>,
     every: Every,
     now: SystemTime,
 ) -> Retry {
     let streak = previous.map_or(1, |retry| retry.streak.saturating_add(1));
     let ours = later(now, backoff(streak));
     let longest = later(now, interval(every));
-    let theirs = match told {
-        Some(RetryAfter::Delay(delay)) => later(now, delay.min(interval(every))),
-        Some(RetryAfter::At(time)) => time,
-        None => ours,
-    };
+    let theirs = told.map_or(ours, |delay| later(now, delay.min(interval(every))));
     Retry {
         not_before: ours.max(theirs.min(longest)),
         streak,
@@ -178,7 +173,6 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{Month, Retry, backoff, date_name, is_due, is_stale, retry};
-    use crate::http::RetryAfter;
     use crate::lists::catalogue::Every;
     use crate::lists::ledger::Memory;
 
@@ -233,29 +227,20 @@ mod tests {
             }
         );
         for (told, not_before) in [
-            (
-                RetryAfter::Delay(Duration::from_secs(2 * HOUR)),
-                NOW + 2 * HOUR,
-            ),
-            (RetryAfter::Delay(Duration::from_secs(365 * DAY)), NOW + DAY),
-            (RetryAfter::At(at(NOW + 3 * HOUR)), NOW + 3 * HOUR),
-            (RetryAfter::At(at(NOW - HOUR)), NOW + 60),
-            (RetryAfter::Delay(Duration::MAX), NOW + DAY),
+            (Some(Duration::from_secs(2 * HOUR)), NOW + 2 * HOUR),
+            (Some(Duration::from_secs(365 * DAY)), NOW + DAY),
+            (Some(Duration::from_secs(3 * HOUR)), NOW + 3 * HOUR),
+            (Some(Duration::ZERO), NOW + 60),
+            (Some(Duration::MAX), NOW + DAY),
         ] {
             assert_eq!(
-                retry(None, Some(told), Every::Days(1), now).not_before,
+                retry(None, told, Every::Days(1), now).not_before,
                 at(not_before),
                 "{told:?}"
             );
         }
         assert_eq!(
-            retry(
-                None,
-                Some(RetryAfter::Delay(Duration::from_secs(90 * DAY))),
-                Every::Month,
-                now
-            )
-            .not_before,
+            retry(None, Some(Duration::from_secs(90 * DAY)), Every::Month, now).not_before,
             at(NOW + 31 * DAY)
         );
     }

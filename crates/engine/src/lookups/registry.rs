@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
-    RetryAfter, Validators,
+    Validators,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::special;
@@ -148,13 +148,12 @@ pub(crate) fn spacing(host: &str) -> Duration {
 
 pub(crate) fn pause_after_refusal(
     host: &str,
-    retry_after: Option<RetryAfter>,
+    wait: Option<Duration>,
     schedule: Duration,
     now: Moment,
 ) -> Instant {
-    let wait = match retry_after {
-        Some(RetryAfter::Delay(delay)) => delay,
-        Some(RetryAfter::At(time)) => time.duration_since(now.wall).unwrap_or(Duration::ZERO),
+    let wait = match wait {
+        Some(wait) => wait,
         None if host.eq_ignore_ascii_case(RIPE) => until_midnight(now.wall),
         None => Duration::ZERO,
     };
@@ -198,10 +197,10 @@ pub(crate) fn describe(error: &FetchError) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, UNIX_EPOCH};
 
     use super::{Job, base, describe, pause_after_refusal, rdap, spacing};
-    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, RetryAfter};
+    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress};
     use crate::service::Moment;
 
     fn address(text: &str) -> HttpsAddress {
@@ -277,29 +276,11 @@ mod tests {
     fn pauses_for_the_later_of_retry_after_and_the_retry_schedule() {
         let now = at(10 * 86_400 + 86_000);
         let minute = Duration::from_mins(1);
-        let pause =
-            |host, retry_after| pause_after_refusal(host, retry_after, minute, now) - now.instant;
+        let pause = |host, wait| pause_after_refusal(host, wait, minute, now) - now.instant;
         let hour = Duration::from_hours(1);
-        assert_eq!(pause("rdap.arin.net", Some(RetryAfter::Delay(hour))), hour);
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::At(now.wall + hour))),
-            hour
-        );
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::Delay(Duration::ZERO))),
-            minute
-        );
-        assert_eq!(
-            pause(
-                "rdap.arin.net",
-                Some(RetryAfter::At(SystemTime::UNIX_EPOCH))
-            ),
-            minute
-        );
-        assert_eq!(
-            pause("rdap.arin.net", Some(RetryAfter::Delay(Duration::MAX))),
-            minute
-        );
+        assert_eq!(pause("rdap.arin.net", Some(hour)), hour);
+        assert_eq!(pause("rdap.arin.net", Some(Duration::ZERO)), minute);
+        assert_eq!(pause("rdap.arin.net", Some(Duration::MAX)), minute);
         assert_eq!(pause("rdap.db.ripe.net", None), Duration::from_secs(400));
         assert_eq!(pause("rdap.apnic.net", None), minute);
     }
@@ -333,7 +314,7 @@ mod tests {
             (
                 FetchError::Status {
                     code: 503,
-                    retry_after: None,
+                    wait: None,
                 },
                 "The registry answered 503",
             ),

@@ -696,6 +696,7 @@ mod tests {
             let ranges = (0..records)
                 .map(|index| {
                     let address = u32::try_from(index).expect("a small index");
+                    let address = address.saturating_mul(2);
                     (address, address)
                 })
                 .collect();
@@ -901,7 +902,7 @@ mod tests {
                 &calm,
                 Failure::Fetch(FetchError::Status {
                     code: 503,
-                    retry_after: None,
+                    wait: None,
                 }),
             ),
             (200, CLOUDFLARE, 4, &stopped, Failure::Stopped),
@@ -1305,7 +1306,7 @@ mod tests {
         let busy = || {
             Failure::Fetch(FetchError::Status {
                 code: 503,
-                retry_after: None,
+                wait: None,
             })
         };
         for (key, answers) in [

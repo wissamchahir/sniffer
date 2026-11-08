@@ -98,7 +98,7 @@ mod tests {
             (
                 Failure::Fetch(FetchError::Status {
                     code: 503,
-                    retry_after: None,
+                    wait: None,
                 }),
                 "the server answered 503",
             ),
