@@ -5,6 +5,7 @@ mod notebook;
 
 use std::fmt;
 use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime};
 
@@ -29,6 +30,7 @@ pub enum Problem {
     Held,
     Newer { found: i64, known: i64 },
     Edit(EditError),
+    Corrupt { file: String, kept_as: String },
     Failed(String),
     Stopped,
 }
@@ -38,6 +40,7 @@ impl From<Unopened> for Problem {
         match unopened {
             Unopened::Held => Self::Held,
             Unopened::Newer { found, known } => Self::Newer { found, known },
+            Unopened::Corrupt => Self::Failed("a storage file is unreadable".to_owned()),
             Unopened::Failed(reason) => Self::Failed(reason),
         }
     }
@@ -72,6 +75,10 @@ impl fmt::Display for Problem {
                 "A newer Sniffer saved this storage, in layout {found}; this one knows up to layout {known}, so it leaves the file as it is."
             ),
             Self::Edit(error) => write!(formatter, "{error}"),
+            Self::Corrupt { file, kept_as } => write!(
+                formatter,
+                "Sniffer couldn't read {file}, so it kept it as {kept_as} and started a new one."
+            ),
             Self::Failed(reason) => write!(formatter, "Sniffer couldn't use its storage: {reason}"),
             Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
         }
@@ -86,6 +93,7 @@ pub struct Stored {
     pub history: Option<Problem>,
     pub final_save: Option<Problem>,
     pub saved: Option<SystemTime>,
+    pub warnings: Vec<Problem>,
 }
 
 pub struct Reply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
@@ -212,27 +220,39 @@ struct Storage {
     notebook: Result<Database, Problem>,
     history: Result<Database, Problem>,
     recorder: Recorder,
+    warnings: Vec<Problem>,
 }
 
 impl Storage {
     fn open(folders: Result<Folders, FolderError>) -> Self {
-        let (notebook, history) = match folders {
-            Ok(folders) => (
-                File::Notebook
-                    .move_from(folders.roaming(), folders.local())
-                    .and_then(|()| File::Notebook.open(folders.local()))
-                    .map_err(Problem::from),
-                File::History.open(folders.local()).map_err(Problem::from),
-            ),
+        let (notebook, history, warnings) = match folders {
+            Ok(folders) => {
+                let moved = File::Notebook.move_from(folders.roaming(), folders.local());
+                let (notebook, notebook_warning) = match moved {
+                    Ok(()) => open_file(File::Notebook, folders.local()),
+                    Err(problem) => (Err(problem.into()), None),
+                };
+                let (history, history_warning) = open_file(File::History, folders.local());
+                (
+                    notebook,
+                    history,
+                    notebook_warning
+                        .into_iter()
+                        .chain(history_warning)
+                        .collect(),
+                )
+            }
             Err(FolderError(reason)) => (
                 Err(Problem::NoFolders(reason.clone())),
                 Err(Problem::NoFolders(reason)),
+                Vec::new(),
             ),
         };
         Self {
             notebook,
             history,
             recorder: Recorder::default(),
+            warnings,
         }
     }
 
@@ -276,6 +296,23 @@ impl Storage {
     }
 }
 
+fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
+    match file.open(folder) {
+        Ok(database) => (Ok(database), None),
+        Err(Unopened::Corrupt) => match file.set_aside(folder) {
+            Ok(kept_as) => {
+                let warning = Problem::Corrupt {
+                    file: file.name().to_owned(),
+                    kept_as,
+                };
+                (file.open(folder).map_err(Problem::from), Some(warning))
+            }
+            Err(problem) => (Err(problem.into()), None),
+        },
+        Err(problem) => (Err(problem.into()), None),
+    }
+}
+
 pub struct StorageService {
     stored: Publisher<Stored>,
     storage: Storage,
@@ -287,8 +324,10 @@ impl StorageService {
         let storage = Storage::open(folders);
         let loaded = storage.load();
         let history = storage.history.as_ref().err().cloned();
+        let warnings = storage.warnings.clone();
         stored.update(|stored| {
             stored.history = history;
+            stored.warnings = warnings;
             match loaded {
                 Ok(loaded) => {
                     stored.notebook = loaded.notebook;
@@ -727,9 +766,75 @@ mod tests {
         let opened = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         assert_eq!(
             opened.storage.read(|stored| stored.unavailable.clone()),
-            Some(Problem::Newer { found: 9, known: 2 })
+            Some(Problem::Newer { found: 9, known: 3 })
         );
         assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
+    }
+
+    #[test]
+    fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
+        let scratch = Scratch::new("service-corrupt");
+        let folders = folders(&scratch);
+        std::fs::create_dir_all(folders.local()).expect("a folder");
+        std::fs::write(folders.local().join("Sniffer.sqlite"), "not a database")
+            .expect("a corrupt file");
+        let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
+        let (unavailable, warnings) = opened
+            .storage
+            .read(|stored| (stored.unavailable.clone(), stored.warnings.clone()));
+        assert_eq!(unavailable, None);
+        assert_eq!(
+            warnings,
+            [Problem::Corrupt {
+                file: "Sniffer.sqlite".to_owned(),
+                kept_as: "Sniffer.sqlite.corrupt".to_owned()
+            }]
+        );
+        assert_eq!(
+            std::fs::read(folders.local().join("Sniffer.sqlite.corrupt")).ok(),
+            Some(b"not a database".to_vec())
+        );
+        assert_eq!(
+            ask(&opened.storage, |reply| Command::Edit(
+                label("Friend"),
+                reply
+            )),
+            Ok(())
+        );
+        assert!(opened.stop().is_ok());
+        let again = sniffer(Ok(folders), OnePc::quiet());
+        assert_eq!(again.storage.read(|stored| stored.warnings.clone()), []);
+        let kept = again.storage.read(|stored| {
+            stored
+                .notebook
+                .peer(FRIEND)
+                .and_then(|notes| notes.label.clone())
+        });
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn refuses_a_corrupt_file_it_cannot_set_aside() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("service-corrupt-read-only");
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+        let mut permissions = std::fs::metadata(&folder)
+            .expect("the folder")
+            .permissions();
+        permissions.set_mode(0o555);
+        std::fs::set_permissions(&folder, permissions.clone()).expect("a read-only folder");
+        let (database, warning) = super::open_file(File::Notebook, &folder);
+        assert!(matches!(
+            database.err(),
+            Some(Problem::Failed(reason)) if !reason.is_empty()
+        ));
+        assert_eq!(warning, None);
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&folder, permissions).expect("the folder again");
     }
 
     #[test]
@@ -859,6 +964,10 @@ mod tests {
 
     #[test]
     fn says_each_problem_in_words() {
+        assert_eq!(
+            Problem::from(super::Unopened::Corrupt),
+            Problem::Failed("a storage file is unreadable".to_owned())
+        );
         let words: Vec<String> = [
             Problem::NoFolders("Element not found.".to_owned()),
             Problem::Held,
@@ -867,6 +976,10 @@ mod tests {
             Problem::Edit(EditError::NotOnList),
             Problem::Edit(EditError::DuplicateRule),
             Problem::Edit(EditError::NoSuchRule),
+            Problem::Corrupt {
+                file: "Sniffer.sqlite".to_owned(),
+                kept_as: "Sniffer.sqlite.corrupt".to_owned(),
+            },
             Problem::Failed("disk I/O error".to_owned()),
             Problem::Stopped,
         ]
@@ -883,6 +996,7 @@ mod tests {
                 "That peer isn't on that list.",
                 "That hide rule already exists.",
                 "There is no such hide rule.",
+                "Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.",
                 "Sniffer couldn't use its storage: disk I/O error",
                 "Sniffer's storage service stopped.",
             ]
