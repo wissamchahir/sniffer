@@ -51,7 +51,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 ## Storage
 
 - Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` refuse to run.
-- History keeps one entry per peer per capture, and counts 0 rejoins for every peer.
+- History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
 - The beta has no retention, size cap, backup, export or import.
@@ -60,5 +60,6 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 - The beta is a command-line program, with no window.
 - Ctrl+C stops a command at once, so a recording loses up to its last second, and has no end line.
-- Sniffer downloads DB-IP City Lite and the IEEE OUI list, and no command shows a region, a city or a device's maker.
+- A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
+- The City column says `Unknown` until DB-IP City Lite is downloaded, and a device shows no maker until the IEEE OUI list is downloaded.
 - From 19 January 2038, Npcap's 32-bit packet times turn negative, and Sniffer will drop every packet without a word.

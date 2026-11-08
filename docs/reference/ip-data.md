@@ -92,7 +92,7 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 | ----- | --------------------------------------------------------------------------------- | --------- |
 | DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite), a new file each month | Monthly   |
 
-No command shows a peer's region or city.
+`sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 
 ### Continent
 
@@ -106,7 +106,7 @@ No command shows a peer's region or city.
 | ----- | ----------------------------------------------------------- | ------------- |
 | IEEE  | [OUI registry](https://standards-oui.ieee.org/oui/oui.csv)  | Every 30 days |
 
-No command shows a device's maker, since no captured packet carries a device's hardware address.
+`sniffer watch` names the maker of each device on the PC's side above the peer table, since only a frame that never crossed a router carries a device's hardware address.
 
 ### Organization, address block and abuse contact
 

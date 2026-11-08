@@ -165,6 +165,13 @@ pub(crate) fn follow(
     loop {
         let stored = sniffer.storage.read(Clone::clone);
         frame.joined = Some(lists::joined(sniffer, &book, &frame.peers, &stored));
+        frame.makers = Some(sniffer.lists.read(|lists| {
+            frame
+                .devices
+                .iter()
+                .map(|device| lists.maker(device.hardware))
+                .collect()
+        }));
         let text = frame.render((host.clock)(), location::locate)
             + &storage::lines(&frame.peers, &stored)
             + &sniffer
@@ -560,8 +567,8 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
-                 Country  Address         Network               Sent             Received        Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received        Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -571,6 +578,7 @@ pub(crate) mod tests {
         CaptureEvent::Datagram(Datagram {
             remote,
             local: WI_FI_ADDRESS,
+            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
@@ -601,9 +609,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
-                 Country  Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unmeasured\n"
+                 Country  City     Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              No      Unmeasured\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unmeasured\n"
             )
         );
     }
@@ -653,9 +661,9 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
-                 Country  Address         Network               Sent              Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
-                 US       74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Unknown (provisional)  Unknown              No      Player, active\n\
-                 Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unconfirmed, active\n"
+                 Country  City     Address         Network               Sent              Received          Last packet  Type                   Organization  Label  Hidden  Session\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  120 s ago    Unknown (provisional)  Unknown              No      Player, active\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    120 s ago    Local, IANA            Unknown              No      Unconfirmed, active\n"
             )
         );
     }

@@ -450,6 +450,7 @@ mod tests {
             Some(&CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(162, 159, 207, 0),
                 local: Ipv4Addr::new(192, 168, 18, 17),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 57_365,
                     remote: 3478
@@ -669,6 +670,7 @@ mod tests {
             [CaptureEvent::Datagram(Datagram {
                 remote: Ipv4Addr::new(74, 125, 250, 129),
                 local: Ipv4Addr::new(192, 168, 18, 17),
+                hardware: None,
                 ports: Ports {
                     local: 50_000,
                     remote: 3478

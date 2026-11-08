@@ -1158,6 +1158,7 @@ pub(crate) mod tests {
                 },
                 remote: Ipv4Addr::new(185, 56, 65, 22),
                 local: THIS_PC,
+                hardware: None,
                 direction: Direction::Received,
                 bytes: 120,
                 time: SystemTime::now(),

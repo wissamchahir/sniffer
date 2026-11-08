@@ -270,6 +270,7 @@ fn datagram(time: SystemTime, direction: Direction, fields: &str) -> Option<Data
     Some(Datagram {
         remote: *remote.ip(),
         local: *local.ip(),
+        hardware: None,
         ports: Ports {
             local: local.port(),
             remote: remote.port(),
@@ -408,6 +409,7 @@ mod tests {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
             local: Ipv4Addr::new(192, 168, 18, 17),
+            hardware: None,
             ports: Ports {
                 local: 57_365,
                 remote: remote_port,

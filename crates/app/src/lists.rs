@@ -10,6 +10,7 @@ use sniffer_engine::block::AddressBlock;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::http::HttpsAddress;
+use sniffer_engine::lists::details::Place;
 use sniffer_engine::lists::hiding::{Approved, Observed, Proposal, RuleBook, Target};
 use sniffer_engine::lists::ip_types::{Classification, IpType, Lookups, Matched};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
@@ -274,17 +275,23 @@ pub(crate) fn joined(
     book: &RuleBook,
     peers: &Peers,
     stored: &Stored,
-) -> HashMap<Ipv4Addr, [String; 4]> {
+) -> HashMap<Ipv4Addr, [String; 5]> {
     let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
     let answered = sniffer
         .lookups
         .read(|lookups| lookups.answered(addresses.iter().copied()));
-    let observed: Vec<Observed> = sniffer.lists.read(|lists| {
-        addresses
-            .iter()
-            .map(|address| lists.observe(*address, &answered))
-            .collect()
-    });
+    let (observed, places): (Vec<Observed>, HashMap<Ipv4Addr, String>) =
+        sniffer.lists.read(|lists| {
+            let observed = addresses
+                .iter()
+                .map(|address| lists.observe(*address, &answered))
+                .collect();
+            let places = addresses
+                .iter()
+                .map(|address| (*address, place_text(lists.place(*address))))
+                .collect();
+            (observed, places)
+        });
     let sorted = book.sort(observed);
     let shown = sorted.shown.iter().map(|peer| (peer, "No".to_owned()));
     let hidden = sorted.hidden.iter().map(|(peer, rule)| {
@@ -303,6 +310,10 @@ pub(crate) fn joined(
             (
                 peer.address,
                 [
+                    places
+                        .get(&peer.address)
+                        .cloned()
+                        .unwrap_or("Unknown".to_owned()),
                     typed(peer.classification),
                     peer.organization
                         .as_deref()
@@ -313,6 +324,17 @@ pub(crate) fn joined(
             )
         })
         .collect()
+}
+
+pub(crate) fn place_text(place: Option<Place>) -> String {
+    match place {
+        Some(Place { region, city }) => match (city, region) {
+            (Some(city), Some(region)) => format!("{city}, {region}"),
+            (Some(text), None) | (None, Some(text)) => text,
+            (None, None) => "Unknown".to_owned(),
+        },
+        None => "Unknown".to_owned(),
+    }
 }
 
 fn typed_rows(lists: &Lists, addresses: Vec<Ipv4Addr>, lookups: &dyn Lookups) -> String {
@@ -597,13 +619,16 @@ pub(crate) mod tests {
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
 
+    use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::Target;
 
-    use super::{describe, row, span, typed};
+    use super::{describe, place_text, row, span, typed};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{now, run_with};
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
+    const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
+    const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
 
     pub(crate) struct Unplugged;
 
@@ -655,6 +680,10 @@ pub(crate) mod tests {
             let address = outgoing.address.text().to_owned();
             let (status, body): (u16, Box<dyn Read>) = if address.contains("ips-v4") {
                 (200, Box::new(CLOUDFLARE))
+            } else if address.contains("dbip-city-lite") {
+                (200, Box::new(CITIES))
+            } else if address.contains("oui.csv") {
+                (200, Box::new(REGISTRY))
             } else if address.contains("example.com/slow") {
                 (200, Box::new(Slow))
             } else if address.contains("example.com") {
@@ -737,6 +766,83 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn names_a_place_by_its_city_and_region_or_unknown() {
+        let place = |region: Option<&str>, city: Option<&str>| {
+            place_text(Some(Place {
+                region: region.map(str::to_owned),
+                city: city.map(str::to_owned),
+            }))
+        };
+        assert_eq!(
+            [
+                place(Some("Île-de-France"), Some("Paris")),
+                place(None, Some("Singapore (Bishan)")),
+                place(Some("Uusimaa"), None),
+                place(None, None),
+            ],
+            [
+                "Paris, Île-de-France",
+                "Singapore (Bishan)",
+                "Uusimaa",
+                "Unknown"
+            ]
+            .map(str::to_owned)
+        );
+        assert_eq!(place_text(None), "Unknown");
+    }
+
+    #[test]
+    fn shows_each_peers_city_and_each_local_devices_maker() {
+        let root = fresh("city-maker");
+        assert_eq!(
+            run_with(&["lists"], kept(root.clone(), vec![wi_fi()], Vec::new())).code,
+            0
+        );
+        let from = |local: [u8; 4], hardware: [u8; 6], remote: [u8; 4]| {
+            CaptureEvent::Datagram(Datagram {
+                ports: sniffer_engine::datagram::Ports {
+                    local: 6672,
+                    remote: 6672,
+                },
+                remote: Ipv4Addr::from(remote),
+                local: Ipv4Addr::from(local),
+                hardware: Some(hardware),
+                direction: Direction::Sent,
+                bytes: 100,
+                time: now(),
+            })
+        };
+        let outcome = run_with(
+            &["watch", "--for", "1"],
+            kept(
+                root,
+                vec![wi_fi()],
+                vec![
+                    from(
+                        [192, 168, 137, 23],
+                        [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
+                        [1, 2, 3, 4],
+                    ),
+                    from(
+                        [192, 168, 137, 50],
+                        [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+                        [9, 9, 9, 9],
+                    ),
+                ],
+            ),
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        for expected in [
+            "Country  City",
+            "Helsinki, Uusimaa",
+            "Device 192.168.137.23, Nokia Shanghai Bell Co., Ltd.\n",
+            "Device 192.168.137.50\n",
+        ] {
+            assert!(outcome.output.contains(expected), "{}", outcome.output);
+        }
+    }
+
+    #[test]
     fn types_every_peer_of_a_capture() {
         let root = fresh("types");
         assert_eq!(
@@ -750,6 +856,7 @@ pub(crate) mod tests {
             },
             remote: Ipv4Addr::new(173, 245, 48, 1),
             local: Ipv4Addr::new(192, 168, 18, 17),
+            hardware: None,
             direction: Direction::Sent,
             bytes: 100,
             time: now(),
@@ -807,6 +914,7 @@ pub(crate) mod tests {
             },
             remote: Ipv4Addr::from(remote),
             local: Ipv4Addr::new(192, 168, 18, 17),
+            hardware: None,
             direction: Direction::Sent,
             bytes: 100,
             time: now(),

@@ -6,8 +6,8 @@ use crate::lists::{Lists, ListsService, ListsSystem};
 use crate::lookups::{self, LookupService, LookupSystem, Lookups};
 use crate::service::Sink;
 use crate::service::{Changes, Handle, StartError, start};
-use crate::session::{Numbers, Owners, Session, SessionService};
-use crate::storage::{Event, Reply, StorageService, Stored};
+use crate::session::{self, Numbers, Owners, Session, SessionService};
+use crate::storage::{self, Event, Reply, StorageService, Stored};
 
 pub struct Parts {
     pub capture: Box<dyn CaptureSystem>,
@@ -33,7 +33,7 @@ pub struct Sniffer {
     pub changes: Changes,
     pub capture: Handle<CaptureService>,
     pub storage: Handle<StorageService>,
-    flush: Option<Sink<Event>>,
+    flush: Option<Arc<Sink<Event>>>,
     pub session: Option<Handle<SessionService>>,
     pub lookups: Handle<LookupService>,
     pub lists: Handle<ListsService>,
@@ -63,7 +63,7 @@ impl Sniffer {
                 move |publisher, mailbox| {
                     let service = StorageService::new(publisher, folders);
                     feed.send(Command::Subscribe(mailbox.sink(Event::Feed)));
-                    *slot = Some(mailbox.sink(|event| event));
+                    *slot = Some(Arc::new(mailbox.sink(|event| event)));
                     service
                 },
             )
@@ -123,10 +123,21 @@ impl Sniffer {
 
     pub fn measure(&mut self, numbers: Numbers, owners: Box<dyn Owners>) -> Result<(), StartError> {
         let capture = self.capture.commands();
+        let events = self.flush.as_ref().map(Arc::clone);
         start(
             Session::new(numbers),
             &self.changes.doorbell(),
-            move |publisher, mailbox| SessionService::new(publisher, owners, &capture, &mailbox),
+            move |publisher, mailbox| {
+                let rejoins = Sink::new(move |rejoin: session::Rejoin| {
+                    events.as_ref().is_some_and(|events| {
+                        events.deliver(Event::Rejoin(storage::Rejoin {
+                            datagram: rejoin.datagram,
+                            previous_last: rejoin.previous_last,
+                        }))
+                    })
+                });
+                SessionService::new(publisher, owners, &capture, &mailbox, rejoins)
+            },
         )
         .map(|session| self.session = Some(session))
     }
@@ -196,6 +207,7 @@ mod tests {
                 },
                 remote: GOOGLE,
                 local: THIS_PC,
+                hardware: None,
                 direction: Direction::Sent,
                 bytes: 100,
                 time: SystemTime::UNIX_EPOCH,

@@ -185,6 +185,7 @@ mod tests {
         Datagram {
             remote: std::net::Ipv4Addr::new(74, 125, 250, 129),
             local: std::net::Ipv4Addr::new(192, 168, 18, 17),
+            hardware: None,
             ports: Ports {
                 local: 50_000,
                 remote: 3478,

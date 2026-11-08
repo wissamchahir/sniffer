@@ -40,6 +40,7 @@ fn filled(count: u32) -> Peers {
             },
             remote: Ipv4Addr::from(0x5100_0000 + host),
             local: Ipv4Addr::new(192, 168, 137, 23),
+            hardware: None,
             direction: Direction::Sent,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH,

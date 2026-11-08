@@ -69,6 +69,7 @@ mod tests {
                     Entry::Datagram(Datagram {
                         remote: Ipv4Addr::from(remote),
                         local: Ipv4Addr::new(192, 168, 18, 17),
+                        hardware: None,
                         ports: Ports {
                             local: 6672,
                             remote: 6672,

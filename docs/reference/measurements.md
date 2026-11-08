@@ -27,16 +27,16 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 
 ## Lists
 
-| Number                                 | Value                                     | From                                                      |
-| -------------------------------------- | ----------------------------------------- | --------------------------------------------------------- |
-| How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says |
-| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-07, and the factor chosen   |
-| How often Sniffer checks for due lists | Every hour                                | Chosen                                                    |
-| The largest download during a capture  | 5 MB                                      | Chosen                                                    |
-| A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                    |
-| Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen                                                    |
-| A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                    |
-| Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks              |
+| Number                                 | Value                                     | From                                                                                  |
+| -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------- |
+| How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says                             |
+| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-07, and the factor chosen                               |
+| How often Sniffer checks for due lists | Every hour                                | Chosen                                                                                |
+| The largest download during a capture  | 5 MB                                      | Chosen, and the largest list under it, 4.57 MB, cost no kernel drops during a capture |
+| A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                                |
+| Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110                    |
+| A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                                |
+| Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks                                          |
 
 ## Lookups
 
@@ -46,9 +46,9 @@ Every time and count behind a peer's kind and state comes from an analyser's rep
 | An RDAP answer's ceiling          | 73,904 bytes                     | 4 times the largest answer measured, 18,476 bytes from RIPE                         |
 | Time between two LACNIC requests  | 6 seconds                        | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms |
 | RIPE's pause after it answers 429 | Until midnight UTC               | RIPE's docs, since RIPE sends no `Retry-After`                                      |
-| How long an RDAP answer is kept   | 24 hours                         | Chosen, since no registry publishes one                                             |
+| How long an RDAP answer is kept   | 24 hours                         | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08              |
 | How long a hostname is kept       | Its DNS record's lifetime        | RFC 2181                                                                            |
-| Retries after a failed lookup     | 1 minute, doubling up to 6 hours | Chosen                                                                              |
+| Retries after a failed lookup     | 1 minute, doubling up to 6 hours | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                |
 | The longest hostname, and label   | 253 and 63 characters            | DNS's limits                                                                        |
 
 ## Storage and downloads
