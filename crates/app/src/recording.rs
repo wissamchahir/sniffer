@@ -11,8 +11,10 @@ use sniffer_engine::location;
 use sniffer_engine::recorder::{self, Command as RecorderCommand, Progress};
 use sniffer_engine::recording::{MARKERS, Note};
 
-use crate::capture::{follow, watching};
-use crate::command::{Command, Failure, Host, options, unable_to_start, unwritable, with_engine};
+use crate::capture::follow;
+use crate::command::{
+    Command, Failure, Host, chosen, options, seconds, unable_to_start, unwritable, with_engine,
+};
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -38,7 +40,9 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         .split_first()
         .filter(|(path, _)| !path.starts_with("--"))
         .ok_or_else(|| Failure::Usage("Name a new file to record to.".to_owned()))?;
-    let (choice, duration) = watching(&options(rest, &["--adapter", "--for"])?)?;
+    let options = options(rest, &["--adapter", "--for"])?;
+    let duration = seconds(&options)?;
+    let choice = chosen(&options);
     let file = (host.create)(path)
         .map_err(|error| Failure::Unable(format!("Sniffer couldn't create {path}: {error}")))?;
     with_engine(host, |sniffer| {

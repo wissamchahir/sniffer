@@ -11,6 +11,7 @@ use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::{Peer, Peers, Traffic};
 
 use crate::session::{self, Sessions};
+use crate::table;
 
 const DOWNLOAD: &str = "https://npcap.com/#download";
 const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
@@ -67,12 +68,11 @@ impl Frame {
     }
 
     pub(crate) fn is_settled(&self) -> bool {
-        self.npcap
-            .is_some_and(|npcap| npcap.is_err() || self.source != Source::Unchecked)
+        is_settled(self.npcap, &self.source)
     }
 
     pub(crate) fn can_capture(&self) -> bool {
-        matches!(self.npcap, Some(Ok(_))) && matches!(self.source, Source::Found(_))
+        can_capture(self.npcap, &self.source)
     }
 
     pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
@@ -154,7 +154,7 @@ impl Frame {
             cells
         });
         if !shown.is_empty() {
-            lines.extend(table(iter::once(self.header()).chain(rows)));
+            lines.extend(table::lines(iter::once(self.header()).chain(rows)));
         }
         format!("{}\n", lines.join("\n"))
     }
@@ -235,6 +235,14 @@ impl Frame {
     }
 }
 
+pub(crate) fn is_settled(npcap: Option<Result<Npcap, NpcapProblem>>, source: &Source) -> bool {
+    npcap.is_some_and(|npcap| npcap.is_err() || *source != Source::Unchecked)
+}
+
+pub(crate) fn can_capture(npcap: Option<Result<Npcap, NpcapProblem>>, source: &Source) -> bool {
+    matches!(npcap, Some(Ok(_))) && matches!(source, Source::Found(_))
+}
+
 fn trouble(problem: NpcapProblem) -> String {
     match problem {
         NpcapProblem::Missing => format!(
@@ -301,7 +309,7 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
     let mut lines = if listed.is_empty() {
         vec!["Npcap lists no adapter.".to_owned()]
     } else {
-        table(iter::once(header.map(str::to_owned).to_vec()).chain(rows))
+        table::lines(iter::once(header.map(str::to_owned).to_vec()).chain(rows))
     };
     if automatic.is_none() {
         lines.push(
@@ -395,30 +403,6 @@ fn since(last_packet: SystemTime, now: SystemTime) -> String {
         .duration_since(last_packet)
         .map_or(0, |elapsed| elapsed.as_secs());
     format!("{seconds} s ago")
-}
-
-fn table(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
-    let rows: Vec<Vec<String>> = rows.collect();
-    let mut widths: Vec<usize> = Vec::new();
-    for row in &rows {
-        for (column, cell) in row.iter().enumerate() {
-            let width = cell.chars().count();
-            match widths.get_mut(column) {
-                Some(widest) => *widest = (*widest).max(width),
-                None => widths.push(width),
-            }
-        }
-    }
-    rows.iter()
-        .map(|row| {
-            let cells: Vec<String> = row
-                .iter()
-                .zip(&widths)
-                .map(|(cell, &width)| format!("{cell:width$}"))
-                .collect();
-            cells.join("  ").trim_end().to_owned()
-        })
-        .collect()
 }
 
 #[cfg(test)]

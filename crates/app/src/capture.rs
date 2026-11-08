@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::net::Ipv4Addr;
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{iter, thread};
 
-use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
 use sniffer_engine::lists::hiding::RuleBook;
@@ -12,12 +12,13 @@ use sniffer_engine::location;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
-use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
+use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
 use crate::frame::{self, Frame};
 use crate::lists;
 use crate::lookups;
 use crate::session;
 use crate::storage;
+use crate::waiting;
 
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
@@ -46,12 +47,6 @@ fn choice(options: &HashMap<&str, &str>, sniffer: &Sniffer) -> Choice {
     chosen(options).unwrap_or_else(|| stored(sniffer))
 }
 
-fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
-    options
-        .get("--adapter")
-        .map(|id| Choice::Named(AdapterId::of(id)))
-}
-
 fn stored(sniffer: &Sniffer) -> Choice {
     sniffer
         .storage
@@ -59,18 +54,11 @@ fn stored(sniffer: &Sniffer) -> Choice {
 }
 
 fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
-    let is_ready = |frame: &Frame| frame.is_settled() && is_done(frame);
-    iter::repeat_with(|| {
-        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-        (
-            sniffer.capture.read(Frame::of),
-            sniffer.capture.is_running(),
-        )
+    waiting::until(&sniffer.changes, &sniffer.capture, None, |capturing| {
+        let frame = Frame::of(capturing);
+        (frame.is_settled() && is_done(&frame)).then_some(frame)
     })
-    .find(|(frame, is_running)| !is_running || is_ready(frame))
-    .map(|(frame, _)| frame)
-    .filter(is_ready)
-    .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))
+    .ready(STOPPED)
 }
 
 fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -114,25 +102,10 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     })
 }
 
-pub(crate) fn watching(
-    options: &HashMap<&str, &str>,
-) -> Result<(Option<Choice>, Option<Duration>), Failure> {
-    let duration = options
-        .get("--for")
-        .map(|seconds| {
-            seconds.parse().map(Duration::from_secs).map_err(|_| {
-                Failure::Usage(format!(
-                    "--for takes a whole number of seconds, not {seconds}."
-                ))
-            })
-        })
-        .transpose()?;
-    Ok((chosen(options), duration))
-}
-
 fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--adapter", "--for", "--numbers"])?;
-    let (choice, duration) = watching(&options)?;
+    let duration = seconds(&options)?;
+    let choice = chosen(&options);
     with_engine(host, |sniffer| {
         if let Some(report) = options.get("--numbers") {
             session::measure(sniffer, report)?;
