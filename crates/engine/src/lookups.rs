@@ -22,7 +22,7 @@ pub use bootstrap::Bootstrap;
 pub use hostname::{Hostname, Question, Reply};
 pub use registration::Registration;
 pub use registry::{Fetch, Job, Wanted};
-pub use service::{Command, Event, LookupService};
+pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsLookups;
 
@@ -107,6 +107,13 @@ pub struct Answers {
     pub hostname: Lookup<Hostname>,
 }
 
+impl Answers {
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        !self.registration.is_in_progress() && !self.hostname.is_in_progress()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StoredAnswers {
     registration: Stored<Registration>,
@@ -117,6 +124,13 @@ struct StoredAnswers {
 pub(crate) struct KeptAnswers {
     pub(crate) registration: Option<Settled<Registration>>,
     pub(crate) hostname: Option<Settled<Hostname>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Admission {
+    Open,
+    NotPublic,
+    AlreadyKnown,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,8 +166,19 @@ impl Lookups {
     }
 
     #[must_use]
+    pub(crate) fn admission(&self, address: Ipv4Addr) -> Admission {
+        if !special::is_public(address) {
+            Admission::NotPublic
+        } else if self.found.contains_key(&address) {
+            Admission::AlreadyKnown
+        } else {
+            Admission::Open
+        }
+    }
+
+    #[must_use]
     pub(crate) fn can_admit(&self, address: Ipv4Addr) -> bool {
-        special::is_public(address) && !self.found.contains_key(&address)
+        self.admission(address) == Admission::Open
     }
 
     pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers) {
@@ -581,6 +606,26 @@ mod tests {
             Some(Lookup::Nothing)
         );
         assert!(!lookups.can_admit(Ipv4Addr::new(192, 168, 1, 1)));
+    }
+
+    #[test]
+    fn a_lookup_is_settled_only_when_neither_half_is_still_working() {
+        let address = Ipv4Addr::new(81, 2, 69, 167);
+        let mut lookups = Lookups::default();
+        lookups.admit(address, KeptAnswers::default());
+        let is_settled = |lookups: &Lookups| {
+            lookups
+                .answers(address)
+                .expect("the address was admitted")
+                .is_settled()
+        };
+        assert!(!is_settled(&lookups));
+        lookups.work_hostname(address, Pending::InFlight);
+        assert!(!is_settled(&lookups));
+        lookups.settle_hostname(address, Settled::Nothing);
+        assert!(!is_settled(&lookups));
+        lookups.settle_registration(address, Settled::Nothing);
+        assert!(is_settled(&lookups));
     }
 
     #[test]

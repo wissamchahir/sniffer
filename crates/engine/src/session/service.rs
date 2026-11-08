@@ -439,7 +439,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         sniffer
     }
 
@@ -466,7 +466,7 @@ mod tests {
             .session()
             .expect("the session starts with the others");
         assert_eq!(session.read(Session::phase), Phase::Idle);
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live));
         assert!(seen(&sniffer, |session| session.peer(PLAYER).is_some()));
     }
@@ -613,7 +613,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
     }
@@ -638,7 +638,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
         assert!(pc.deliver(packet(PLAYER, Direction::Sent, 60)));
         assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
@@ -725,7 +725,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::Start));
+        assert!(sniffer.capture.send(Command::start()));
         assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),

@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
+use crate::microseconds::{DECIMALS, Microseconds, millionths, whole};
+
 pub(crate) const HEADING: &str = "## Session numbers";
 pub(crate) const RECORDING: &str = "Recording";
 pub(crate) const NOT_MEASURED: &str = "not measured, ";
-const DECIMALS: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Number {
@@ -318,32 +319,10 @@ fn number_is_required(number: Number) -> bool {
     )
 }
 
-fn whole(text: &str) -> Option<u64> {
-    (!text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
-}
-
-fn millionths(text: &str) -> Option<u64> {
-    let (whole_part, fraction) = text.split_once('.').unwrap_or((text, ""));
-    let digits = u32::try_from(fraction.len()).ok()?;
-    if digits > DECIMALS || (text.contains('.') && digits == 0) {
-        return None;
-    }
-    let fraction = if fraction.is_empty() {
-        0
-    } else {
-        whole(fraction)?
-    };
-    whole(whole_part)?
-        .checked_mul(10_u64.pow(DECIMALS))?
-        .checked_add(fraction.checked_mul(10_u64.pow(DECIMALS - digits))?)
-}
-
 fn seconds(text: &str) -> Option<Duration> {
     text.strip_suffix(" s")
-        .and_then(millionths)
-        .map(Duration::from_micros)
+        .and_then(|text| text.parse().ok())
+        .map(Microseconds::as_duration)
 }
 
 fn amount<T: TryFrom<u64>>(text: &str, unit: &str) -> Option<T> {
@@ -492,7 +471,7 @@ impl Numbers {
 pub(crate) mod tests {
     use std::time::Duration;
 
-    use super::{Contradiction, Number, Numbers, Recording, Refusal};
+    use super::{Contradiction, HEADING, Number, Numbers, Recording, Refusal};
 
     pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -519,11 +498,15 @@ Prose the model skips.
 ";
 
     pub(crate) fn report_with(number: &str, line: Option<&str>) -> String {
+        let prefix = format!("- {number}: ");
+        let mut is_inside = false;
         REPORT
             .lines()
             .filter_map(|text| {
-                if text.starts_with(&format!("- {number}: ")) && text.len() < 160 {
-                    line.map(|line| format!("- {number}: {line}"))
+                is_inside &= !text.starts_with('#');
+                is_inside |= text.trim_end() == HEADING;
+                if is_inside && text.starts_with(&prefix) {
+                    line.map(|line| format!("{prefix}{line}"))
                 } else {
                     Some(text.to_owned())
                 }
@@ -537,6 +520,16 @@ Prose the model skips.
             .err()
             .map(|refusal| refusal.to_string())
             .unwrap_or_default()
+    }
+
+    #[test]
+    fn rewrites_only_the_lines_inside_the_section() {
+        let report = report_with("Quiet after", Some("1 s, from 1 gap, why"));
+        assert!(report.contains("- Quiet after: 1 s, from 1 gap, why"));
+        assert!(
+            report.contains("- Quiet after: 99 s, from 1 line outside the section"),
+            "{report}"
+        );
     }
 
     #[test]

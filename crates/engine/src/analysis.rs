@@ -7,8 +7,10 @@ use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use crate::capture::Statistics;
+use crate::capturing::RunNumber;
 use crate::datagram::{Datagram, Direction};
 use crate::location::Location;
+use crate::microseconds::Microseconds;
 use crate::recording::{Entry, ReadError, entries};
 use crate::session::Owner;
 
@@ -92,8 +94,8 @@ pub struct Facts {
     pub first: Option<u64>,
     pub last: Option<u64>,
     pub observed: u64,
-    pub runs: Vec<u64>,
-    pub statistics: Vec<(u64, Statistics)>,
+    pub runs: Vec<RunNumber>,
+    pub statistics: Vec<(RunNumber, Statistics)>,
     pub notes: Vec<(u64, String)>,
     pub ending: Ending,
     pub packets: u64,
@@ -233,18 +235,6 @@ pub fn gather(
 }
 
 #[must_use]
-pub fn seconds(microseconds: u64) -> impl fmt::Display {
-    fmt::from_fn(move |formatter| {
-        write!(
-            formatter,
-            "{}.{:06}",
-            microseconds / 1_000_000,
-            microseconds % 1_000_000
-        )
-    })
-}
-
-#[must_use]
 pub fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u64)> {
     let mut counted = packets.iter().filter(|packet| is_counted(packet));
     let mut gaps = Vec::new();
@@ -263,13 +253,13 @@ impl Facts {
     #[must_use]
     pub fn render(&self) -> String {
         let start = self.first.unwrap_or_default();
-        let since = |time: u64| seconds(time.saturating_sub(start));
+        let since = |time: u64| Microseconds::of(time.saturating_sub(start));
         let mut text = String::new();
         let _ = writeln!(text, "# Recording {}\n\n## Recording\n", self.name);
         let _ = writeln!(
             text,
             "- Observed for {} s, in {} runs, {} packets, {}",
-            seconds(self.observed),
+            Microseconds::of(self.observed),
             self.runs.len(),
             self.packets,
             match self.ending {
@@ -311,7 +301,7 @@ impl Facts {
 }
 
 fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
-    let since = |time: u64| seconds(time.saturating_sub(start));
+    let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let network = series.location.network.as_ref().map_or_else(
         || "unknown network".to_owned(),
         |network| format!("{} (AS{})", network.name, network.number),
@@ -362,7 +352,7 @@ fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
                             spread.upper_quartile,
                             spread.maximum
                         ]
-                        .map(|gap| seconds(gap).to_string())
+                        .map(|gap| Microseconds::of(gap).to_string())
                         .join(", ")
                     )
                 }
@@ -387,6 +377,7 @@ pub(crate) mod tests {
 
     use super::{Ending, Facts, Owner, Packet, Spread, gaps, gather, owner};
     use crate::capture::Statistics;
+    use crate::capturing::RunNumber;
     use crate::datagram::Direction;
     use crate::location::{Location, Network};
 
@@ -458,14 +449,14 @@ pub(crate) mod tests {
         ]);
         let facts = facts(&text);
         assert_eq!(facts.observed, 6_000_000);
-        assert_eq!(facts.runs, [1, 2]);
+        assert_eq!(facts.runs, [RunNumber::of(1), RunNumber::of(2)]);
         assert_eq!(facts.packets, 4);
         assert_eq!(facts.ending, Ending::Ended);
         assert_eq!(facts.notes, [(1_793_999_003_000_000, "playing".to_owned())]);
         assert_eq!(
             facts.statistics,
             [(
-                1,
+                RunNumber::of(1),
                 Statistics {
                     received: 530,
                     dropped: 2

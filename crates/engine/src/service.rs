@@ -559,6 +559,15 @@ impl<T: Send + 'static> Reply<T> {
         }
     }
 
+    #[must_use]
+    pub fn channel(lost: T) -> (Self, Receiver<T>) {
+        let (sender, answers) = mpsc::channel();
+        (
+            Self::new(Sink::new(move |answer| sender.send(answer).is_ok()), lost),
+            answers,
+        )
+    }
+
     pub fn send(mut self, answer: T) {
         if let Some((sink, _)) = self.answer.take() {
             sink.deliver(answer);
@@ -695,8 +704,8 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Service, Sink, StartError,
-        View, Wake, cause_of, start, start_on,
+        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, Sink,
+        StartError, View, Wake, cause_of, start, start_on,
     };
 
     const PATIENCE: Duration = Duration::from_secs(1);
@@ -1400,6 +1409,18 @@ pub(crate) mod tests {
         drop(cancel);
         assert!(!sink.deliver("after"));
         assert_eq!(receiver.try_iter().collect::<Vec<_>>(), ["before"]);
+    }
+
+    #[test]
+    fn an_unanswered_reply_says_what_was_lost_and_an_answered_one_does_not() {
+        let (reply, answers) = Reply::channel("lost");
+        drop(reply);
+        assert_eq!(answers.recv_timeout(PATIENCE), Ok("lost"));
+
+        let (reply, answers) = Reply::channel("lost");
+        reply.send("found");
+        assert_eq!(answers.recv_timeout(PATIENCE), Ok("found"));
+        assert!(answers.recv_timeout(Duration::from_millis(10)).is_err());
     }
 
     #[test]
