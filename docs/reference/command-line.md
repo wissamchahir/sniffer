@@ -188,8 +188,8 @@ Captures like `watch` for N seconds, prints its last frame, then one type line p
 | `--hide-organization NAME`    | That RDAP registers to that organization |
 | `--hide-type hosting`         | Of that type                             |
 
-A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`.
-Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite`, so later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
+A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`, and the name Sniffer shows, such as `Hosting`, reads too.
+Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the number it was given, so a removed rule leaves the other numbers as they are and later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
 
 ```text
 162.159.207.0    Hosting, Cloudflare

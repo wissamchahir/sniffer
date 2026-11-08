@@ -234,6 +234,7 @@ pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::mpsc::Sender;
     use std::thread;
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
@@ -310,6 +311,7 @@ pub(crate) mod tests {
         pub(crate) opening: Opening,
         pub(crate) watch: Mutex<Option<Sink<()>>>,
         pub(crate) gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
+        pub(crate) opening_reporter: Option<Mutex<Sender<()>>>,
         pub(crate) folder: Folder,
     }
 
@@ -339,6 +341,7 @@ pub(crate) mod tests {
                 opening,
                 watch: Mutex::new(None),
                 gate: None,
+                opening_reporter: None,
                 folder: Folder::unique(),
             }
         }
@@ -382,6 +385,9 @@ pub(crate) mod tests {
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
         ) -> Result<(), String> {
+            if let Some(reporter) = &self.opening_reporter {
+                let _ = reporter.lock().expect("the opening reporter").send(());
+            }
             match &self.opening {
                 Opening::Delivers(delivered) => {
                     for event in delivered {

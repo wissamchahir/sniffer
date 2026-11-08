@@ -6,17 +6,16 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::block::AddressBlock;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::details::Place;
-use sniffer_engine::lists::hiding::{Approved, Observed, Proposal, RuleBook, Sorted, Target};
-use sniffer_engine::lists::ip_types::{Classification, IpType, Lookups, Matched};
+use sniffer_engine::lists::hiding::{Observed, Proposal, RuleBook, Sorted, Target};
+use sniffer_engine::lists::ip_types::{Classification, Lookups, Matched};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial};
 use sniffer_engine::location;
 use sniffer_engine::peers::Peers;
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{Stored, StoredRules};
+use sniffer_engine::storage::{RuleKey, RuleKind, Stored, StoredRules};
 
 use crate::capture::STOPPED;
 use crate::command::{
@@ -59,34 +58,6 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
         summary: "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it",
         run: unhide,
     },
-];
-
-const HIDES: [&str; 5] = [
-    "--hide-address",
-    "--hide-block",
-    "--hide-network",
-    "--hide-organization",
-    "--hide-type",
-];
-const OPTIONS: [&str; 8] = [
-    "--adapter",
-    "--for",
-    "--hide-address",
-    "--hide-block",
-    "--hide-network",
-    "--hide-organization",
-    "--hide-type",
-    "--confirm",
-];
-const TYPE_NAMES: [(&str, IpType); 8] = [
-    ("local", IpType::Local),
-    ("game-server", IpType::GameServer),
-    ("vpn", IpType::Vpn),
-    ("satellite", IpType::Satellite),
-    ("hosting", IpType::Hosting),
-    ("mobile", IpType::Mobile),
-    ("isp", IpType::Isp),
-    ("unknown", IpType::Unknown),
 ];
 
 fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -145,10 +116,13 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
 }
 
 fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
-    let options = options(arguments, &OPTIONS)?;
+    let mut names = vec!["--adapter", "--for", "--confirm"];
+    names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
+    let options = options(arguments, &names)?;
     let longest = seconds(&options)?
         .ok_or_else(|| Failure::Usage("--for is needed, in seconds.".to_owned()))?;
-    let approvals = approvals(arguments, &options)?;
+    let confirmed = confirmed(&options);
+    let approvals = approvals(arguments, &options, &confirmed)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(
@@ -156,11 +130,8 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 .map_err(|problem| Failure::Unable(problem.to_string()))?,
         ))
         .map_err(Failure::Unable)?;
-        for (target, approved) in approvals {
-            if !book.rules().iter().any(|kept| kept.target == target) {
-                book.add(approved).map_err(Failure::Unable)?;
-            }
-        }
+        wait(sniffer, host, None, Lists::is_loaded);
+        approve(&mut book, approvals, confirmed)?;
         sniffer.capture.send(CaptureCommand::Choose(choice));
         sniffer.capture.send(CaptureCommand::Start);
         let deadline = Some(deadline_after(longest)?);
@@ -179,7 +150,6 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         if !sniffer.capture.is_running() {
             return Err(Failure::Unable(STOPPED.to_owned()));
         }
-        wait(sniffer, host, None, Lists::is_loaded);
         let frame = sniffer.capture.read(Frame::of);
         let sorted = sorted(sniffer, &book, &frame.peers);
         let mut rows = sorted.shown.iter().fold(String::new(), |mut rows, peer| {
@@ -208,19 +178,18 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
             "unhide takes a kind and its rule, as a hidden peer's rule names them.".to_owned(),
         ));
     };
-    let name = format!("--hide-{kind}");
-    if !HIDES.contains(&name.as_str()) {
-        return Err(Failure::Usage(format!(
+    let kind = RuleKind::named(kind).ok_or_else(|| {
+        Failure::Usage(format!(
             "{kind} is no kind of rule: address, block, network, organization or type."
-        )));
-    }
-    let target = TYPE_NAMES
-        .iter()
-        .find(|(_, ip_type)| kind == "type" && type_name(*ip_type).eq_ignore_ascii_case(given))
-        .map_or_else(
-            || target(&name, given),
-            |(_, ip_type)| Ok(Target::Type(*ip_type)),
-        )?;
+        ))
+    })?;
+    let (key, target) = RuleKey::parse(kind, given).ok_or_else(|| {
+        Failure::Usage(format!(
+            "unhide {} takes {}, not {given}.",
+            kind.name(),
+            kind.expects()
+        ))
+    })?;
     with_engine(host, |sniffer| {
         if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
             return Err(Failure::Unable(problem.to_string()));
@@ -235,16 +204,10 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
-            .ok_or_else(|| {
-                Failure::Unable(format!("No kept hide rule hides {}.", describe(&target)))
-            })?;
+            .ok_or_else(|| Failure::Unable(format!("No kept hide rule hides {key}.")))?;
         book.remove(id).map_err(Failure::Unable)?;
-        writeln!(
-            output,
-            "The rule for {} hides no peer from now on.",
-            describe(&target)
-        )
-        .map_err(|error| unwritable(&error))
+        writeln!(output, "The rule for {key} hides no peer from now on.")
+            .map_err(|error| unwritable(&error))
     })
 }
 
@@ -347,27 +310,75 @@ fn typed_row(peer: &Observed) -> String {
     )
 }
 
+struct Approval {
+    named: String,
+    key: RuleKey,
+    target: Target,
+}
+
 fn approvals(
     arguments: &[String],
     options: &HashMap<&str, &str>,
-) -> Result<Vec<(Target, Approved)>, Failure> {
-    let mut unconfirmed: Vec<&str> = options
+    confirmed: &[&str],
+) -> Result<Vec<Approval>, Failure> {
+    let approvals: Vec<Approval> = arguments
+        .iter()
+        .filter_map(|argument| {
+            RuleKind::of_option(argument)
+                .and_then(|kind| options.get(argument.as_str()).map(|given| (kind, *given)))
+        })
+        .map(|(kind, given)| {
+            let refused = || {
+                Failure::Usage(format!(
+                    "{} takes {}, not {given}.",
+                    kind.option(),
+                    kind.expects()
+                ))
+            };
+            let (key, target) = RuleKey::parse(kind, given).ok_or_else(refused)?;
+            Ok(Approval {
+                named: format!("{} {given}", kind.option()),
+                key,
+                target,
+            })
+        })
+        .collect::<Result<_, Failure>>()?;
+    match confirmed.iter().find(|rule| {
+        !approvals
+            .iter()
+            .any(|approval| RuleKey::from_entry(rule).as_ref() == Some(&approval.key))
+    }) {
+        Some(stray) => Err(Failure::Usage(format!(
+            "--confirm {stray} confirms no rule that warns."
+        ))),
+        None => Ok(approvals),
+    }
+}
+
+fn confirmed<'options>(options: &'options HashMap<&str, &str>) -> Vec<&'options str> {
+    options
         .get("--confirm")
         .map(|confirmed| confirmed.split(',').collect())
-        .unwrap_or_default();
-    let mut approvals = Vec::new();
-    for (name, given) in arguments.iter().filter_map(|argument| {
-        HIDES
-            .iter()
-            .find(|name| *name == argument)
-            .and_then(|name| options.get(name).map(|given| (*name, *given)))
-    }) {
-        let rule = format!("{}:{given}", name.trim_start_matches("--hide-"));
-        let target = target(name, given)?;
-        let approved = match RuleBook::propose(target.clone(), None) {
+        .unwrap_or_default()
+}
+
+fn approve(
+    book: &mut RuleBook,
+    approvals: Vec<Approval>,
+    confirmed: Vec<&str>,
+) -> Result<(), Failure> {
+    let mut confirmed = confirmed;
+    for approval in approvals {
+        let approved = match RuleBook::propose(approval.target.clone(), None) {
             Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) if unconfirmed.contains(&rule.as_str()) => {
-                unconfirmed.retain(|confirmed| *confirmed != rule);
+            Proposal::Warn(warned)
+                if confirmed.iter().any(|confirmed| {
+                    RuleKey::from_entry(confirmed).as_ref() == Some(&approval.key)
+                }) =>
+            {
+                confirmed.retain(|confirmed| {
+                    RuleKey::from_entry(confirmed).as_ref() != Some(&approval.key)
+                });
                 warned.confirm()
             }
             Proposal::Warn(warned) => {
@@ -377,81 +388,43 @@ fn approvals(
                     .map(|(company, network)| format!("{company} AS{network}"))
                     .collect();
                 return Err(Failure::Usage(format!(
-                    "{name} {given} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {rule} to --confirm.",
-                    networks.join(", ")
+                    "{} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
+                    approval.named,
+                    networks.join(", "),
+                    approval.key.entry()
                 )));
             }
         };
-        approvals.push((target, approved));
+        match book
+            .rules()
+            .iter()
+            .find(|kept| kept.target == approval.target)
+        {
+            Some(kept) if kept.is_on => {}
+            Some(kept) => {
+                let id = kept.id;
+                book.switch(id, true).map_err(Failure::Unable)?;
+            }
+            None => {
+                book.add(approved).map_err(Failure::Unable)?;
+            }
+        }
     }
-    match unconfirmed.first() {
+    match confirmed.first() {
         Some(stray) => Err(Failure::Usage(format!(
             "--confirm {stray} confirms no rule that warns."
         ))),
-        None => Ok(approvals),
+        None => Ok(()),
     }
-}
-
-fn target(name: &str, given: &str) -> Result<Target, Failure> {
-    let refused = |what: &str| Failure::Usage(format!("{name} takes {what}, not {given}."));
-    match name {
-        "--hide-address" => given
-            .parse()
-            .map(Target::Address)
-            .map_err(|_| refused("an IPv4 address")),
-        "--hide-block" => AddressBlock::try_from(given)
-            .map(Target::Block)
-            .map_err(|_| refused("an IPv4 block like 203.0.113.0/24")),
-        "--hide-network" => given
-            .strip_prefix("AS")
-            .unwrap_or(given)
-            .parse()
-            .map(Target::Network)
-            .map_err(|_| refused("an AS number like AS46555")),
-        "--hide-organization" if given.trim().is_empty() => Err(refused("an organization's name")),
-        "--hide-organization" => Ok(Target::Organization(given.to_owned())),
-        _ => TYPE_NAMES
-            .iter()
-            .find(|(typed, _)| *typed == given)
-            .map(|(_, ip_type)| Target::Type(*ip_type))
-            .ok_or_else(|| refused(&format!("one of {}", type_list()))),
-    }
-}
-
-fn type_list() -> String {
-    TYPE_NAMES
-        .iter()
-        .map(|(name, _)| *name)
-        .collect::<Vec<_>>()
-        .join(", ")
 }
 
 fn describe(target: &Target) -> String {
-    match target {
-        Target::Address(address) => format!("address {address}"),
-        Target::Block(block) => format!("block {block}"),
-        Target::Network(network) => format!("network AS{network}"),
-        Target::Organization(organization) => format!("organization {organization}"),
-        Target::Type(ip_type) => format!("type {}", type_name(*ip_type)),
-    }
-}
-
-fn type_name<'name>(ip_type: IpType) -> &'name str {
-    match ip_type {
-        IpType::Local => "Local",
-        IpType::GameServer => "Game server",
-        IpType::Vpn => "VPN",
-        IpType::Satellite => "Satellite",
-        IpType::Hosting => "Hosting",
-        IpType::Mobile => "Mobile",
-        IpType::Isp => "ISP",
-        IpType::Unknown => "Unknown",
-    }
+    RuleKey::of(target).to_string()
 }
 
 fn typed(classification: Classification<'_>) -> String {
     let typing = classification.typing();
-    let name = type_name(typing.ip_type);
+    let name = typing.ip_type.name();
     let matched = match typing.matched {
         Matched::List(owner) => format!(", {owner}"),
         Matched::Company { name, network } => format!(", {name} AS{network}"),
@@ -586,7 +559,7 @@ pub(crate) mod tests {
     use std::io::{self, Read};
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, SystemTime};
     use std::{env, fs, thread};
 
@@ -768,6 +741,75 @@ pub(crate) mod tests {
 
     fn served(test: &str) -> impl Fn() -> Parts + Send + 'static {
         kept(fresh(test), Vec::new(), Vec::new())
+    }
+
+    struct Held {
+        folders: PathBuf,
+        entered: Mutex<mpsc::Sender<()>>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl ListsSystem for Held {
+        fn folders(&self) -> Result<Folders, String> {
+            let _ = self.entered.lock().expect("the entry reporter").send(());
+            let _ = self.release.lock().expect("the release").recv();
+            Ok(Folders::under(
+                &self.folders.join("Roaming"),
+                &self.folders.join("Local"),
+            ))
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the tests reach no server".to_owned())
+        }
+
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+            None
+        }
+
+        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            None
+        }
+    }
+
+    #[test]
+    fn types_waits_for_the_lists_before_it_starts_capturing() {
+        let root = fresh("lists-before-capture");
+        let (entered_sender, entered) = mpsc::channel();
+        let (release, release_receiver) = mpsc::channel();
+        let (opened_sender, opened) = mpsc::channel();
+        let held = Arc::new(Held {
+            folders: root.clone(),
+            entered: Mutex::new(entered_sender),
+            release: Mutex::new(release_receiver),
+        });
+        let lists = Arc::clone(&held);
+        let parts = move || Parts {
+            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            capture: Box::new(Pc {
+                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+            }),
+            lists: lists.clone(),
+        };
+        let runner = thread::spawn(move || {
+            run_with(&["types", "--for", "1", "--hide-address", "9.9.9.9"], parts)
+        });
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the lists load starts");
+        assert_eq!(
+            opened.recv_timeout(Duration::from_secs(1)).err(),
+            Some(mpsc::RecvTimeoutError::Timeout)
+        );
+        release.send(()).expect("the lists load continues");
+        opened
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the capture starts after the lists load");
+        let outcome = runner.join().expect("the command ends");
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(held.sha256(b"abc"), None);
     }
 
     #[test]
@@ -1037,7 +1079,7 @@ pub(crate) mod tests {
 
     #[test]
     fn warns_before_hiding_a_game_server_network_until_confirmed() {
-        for (rule, confirmation, warning) in [
+        for (case, (rule, confirmation, warning)) in [
             (
                 ["--hide-network", "AS46555"],
                 "network:AS46555",
@@ -1048,10 +1090,13 @@ pub(crate) mod tests {
                 "type:game-server",
                 "--hide-type game-server would hide Game server networks: Rockstar AS46555, Rockstar AS202021,",
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            let warned = run_with(&arguments, served(&format!("warned-network-{case}")));
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)
@@ -1081,6 +1126,26 @@ pub(crate) mod tests {
             served("both-confirmed"),
         );
         assert!(both.errors.is_empty(), "{}", both.errors);
+        let unneeded = run_with(
+            &[
+                "types",
+                "--for",
+                "0",
+                "--hide-address",
+                "1.1.1.1",
+                "--confirm",
+                "address:1.1.1.1",
+            ],
+            served("unneeded-confirm"),
+        );
+        assert_eq!(unneeded.code, 2);
+        assert!(
+            unneeded
+                .errors
+                .starts_with("--confirm address:1.1.1.1 confirms no rule that warns."),
+            "{}",
+            unneeded.errors
+        );
         for (rule, error) in [
             (
                 ["--hide-address", "nowhere"],
@@ -1116,8 +1181,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reads_types_and_confirmations_through_one_grammar() {
+        for typed in ["hosting", "Hosting"] {
+            let accepted = run_with(
+                &["types", "--for", "0", "--hide-type", typed],
+                served("typed"),
+            );
+            assert_eq!(accepted.code, 1, "{}", accepted.errors);
+            assert!(accepted.errors.is_empty(), "{}", accepted.errors);
+        }
+        let confirmed = run_with(
+            &[
+                "types",
+                "--for",
+                "0",
+                "--hide-network",
+                "46555",
+                "--confirm",
+                "network:AS46555",
+            ],
+            served("confirmed-bare-network"),
+        );
+        assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
+        assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
+    }
+
+    #[test]
+    fn names_unhide_when_the_rule_is_not_one() {
+        let refused = run_with(&["unhide", "address", "nowhere"], served("unhide-nowhere"));
+        assert_eq!(refused.code, 2);
+        assert!(
+            refused
+                .errors
+                .starts_with("unhide address takes an IPv4 address, not nowhere."),
+            "{}",
+            refused.errors
+        );
+    }
+
+    #[test]
     fn warns_before_hiding_a_game_server_block_or_organization_until_confirmed() {
-        for (rule, confirmation, warning) in [
+        for (case, (rule, confirmation, warning)) in [
             (
                 ["--hide-block", "104.255.104.0/24"],
                 "block:104.255.104.0/24",
@@ -1128,10 +1232,13 @@ pub(crate) mod tests {
                 "organization:Rockstar",
                 "--hide-organization Rockstar would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
             ),
-        ] {
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            let warned = run_with(&arguments, served(&format!("warned-block-{case}")));
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)

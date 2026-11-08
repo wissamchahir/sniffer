@@ -236,13 +236,13 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
-        Answer, Classification, IpType, Lookups, Matched, Registered, Typing,
+        Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
     };
 
     struct Registry(Answer<Registered>);
 
     impl Lookups for Registry {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<&str> {
+        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
             Answer::Nothing
         }
 

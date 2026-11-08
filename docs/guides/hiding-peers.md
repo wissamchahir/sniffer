@@ -33,6 +33,8 @@ The rule is added only once you confirm it.
 ## On the command line
 
 `sniffer types --for N` takes `--hide-address`, `--hide-block`, `--hide-network`, `--hide-organization` and `--hide-type`, each once.
-A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`.
-Rules are numbered in the order you give them, and Sniffer keeps them, so `sniffer watch` and `sniffer types` leave hidden peers out of their lists and say how many they hide and by which rule, until `sniffer unhide KIND RULE` removes it.
+A type is one of `local`, `game-server`, `vpn`, `satellite`, `hosting`, `mobile`, `isp` or `unknown`, and Sniffer reads the name it shows, such as `Hosting`, too.
+Rules are numbered in the order you give them, and a rule keeps its number for life, so removing one leaves the others' numbers as they are.
+Sniffer keeps them, so `sniffer watch` and `sniffer types` leave hidden peers out of their lists and say how many they hide and by which rule, until `sniffer unhide KIND RULE` removes it.
+A rule also keeps whether it is on, and `sniffer types` with the same rule turns it back on.
 A rule that warns runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.

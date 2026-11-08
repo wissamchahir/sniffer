@@ -56,6 +56,54 @@ pub enum IpType {
     Unknown,
 }
 
+impl IpType {
+    pub const ALL: [Self; 8] = [
+        Self::Local,
+        Self::GameServer,
+        Self::Vpn,
+        Self::Satellite,
+        Self::Hosting,
+        Self::Mobile,
+        Self::Isp,
+        Self::Unknown,
+    ];
+
+    #[must_use]
+    pub fn key<'key>(self) -> &'key str {
+        match self {
+            Self::Local => "local",
+            Self::GameServer => "game-server",
+            Self::Vpn => "vpn",
+            Self::Satellite => "satellite",
+            Self::Hosting => "hosting",
+            Self::Mobile => "mobile",
+            Self::Isp => "isp",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    #[must_use]
+    pub fn name<'name>(self) -> &'name str {
+        match self {
+            Self::Local => "Local",
+            Self::GameServer => "Game server",
+            Self::Vpn => "VPN",
+            Self::Satellite => "Satellite",
+            Self::Hosting => "Hosting",
+            Self::Mobile => "Mobile",
+            Self::Isp => "ISP",
+            Self::Unknown => "Unknown",
+        }
+    }
+
+    #[must_use]
+    pub fn of(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|ip_type| {
+            ip_type.key().eq_ignore_ascii_case(text) || ip_type.name().eq_ignore_ascii_case(text)
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matched<'list> {
     List(&'list str),
@@ -97,6 +145,12 @@ pub enum Answer<T> {
     Found(T),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HostName<'list> {
+    pub name: &'list str,
+    pub is_verified: bool,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Registered {
     pub name: Option<String>,
@@ -105,7 +159,7 @@ pub struct Registered {
 }
 
 pub trait Lookups {
-    fn host_name(&self, address: Ipv4Addr) -> Answer<&str>;
+    fn host_name(&self, address: Ipv4Addr) -> Answer<HostName<'_>>;
 
     fn registered(&self, address: Ipv4Addr) -> Answer<&Registered>;
 }
@@ -140,8 +194,13 @@ impl Lists {
             return Classification::Known(typing);
         }
         let host_name = lookups.host_name(address);
-        let is_named_fixed = reading(host_name, names_a_fixed_line);
-        let is_named_mobile = reading(host_name, names_a_mobile_line);
+        let names = |says: fn(&str) -> bool| {
+            reading(host_name, |host_name| {
+                host_name.is_verified && says(host_name.name)
+            })
+        };
+        let is_named_fixed = names(names_a_fixed_line);
+        let is_named_mobile = names(names_a_mobile_line);
         let is_registered_mobile = reading(lookups.registered(address), |registered| {
             registered
                 .name
@@ -347,8 +406,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Answer, Classification, IpType, Lookups, Matched, Registered, Typing, names_a_fixed_line,
-        names_a_mobile_line, registers_a_mobile_network,
+        Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
+        names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
     };
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::index::{self, Blocks, Categories, Category, Networks, Shares};
@@ -368,13 +427,13 @@ mod tests {
     const COUNTED_BY_APNIC: u32 = 3_007;
 
     struct Heard {
-        host_name: Answer<String>,
+        host_name: Answer<HostName<'static>>,
         registered: Answer<Box<Registered>>,
     }
 
     impl Lookups for Heard {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<&str> {
-            lent(&self.host_name)
+        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
+            self.host_name
         }
 
         fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
@@ -390,6 +449,10 @@ mod tests {
             Answer::Nothing => Answer::Nothing,
             Answer::Found(found) => Answer::Found(found),
         }
+    }
+
+    fn named(name: &str, is_verified: bool) -> Answer<HostName<'_>> {
+        Answer::Found(HostName { name, is_verified })
     }
 
     const SILENT: Heard = Heard {
@@ -608,33 +671,49 @@ mod tests {
             matched: by("ipverse", SOME_HOSTING),
             is_stale: false,
         };
-        let named = Typing {
+        let by_name = Typing {
             ip_type: IpType::Mobile,
             matched: Matched::HostName,
             is_stale: false,
         };
-        let registered = Typing {
+        let by_registration = Typing {
             matched: Matched::Registration,
-            ..named
+            ..by_name
+        };
+        let mobile_by_registration = || {
+            Answer::Found(Box::new(Registered {
+                name: Some("H3GUK".to_owned()),
+                ..Registered::default()
+            }))
         };
         for (host_name, answer, expected) in [
             (
-                Answer::Found("109.56.0.1.mobile.3.dk".to_owned()),
+                named("109.56.0.1.mobile.3.dk", true),
                 Answer::Nothing,
-                Classification::Known(named),
+                Classification::Known(by_name),
             ),
             (
-                Answer::Found("abts-north-dynamic-78.145.186.223.airtelbroadband.in".to_owned()),
+                named("109.56.0.1.mobile.3.dk", false),
+                Answer::Nothing,
+                Classification::Known(hosting),
+            ),
+            (
+                named("abts-north-dynamic-78.145.186.223.airtelbroadband.in", true),
                 Answer::Found(Box::new(mobile_pool.clone())),
                 Classification::Known(hosting),
             ),
             (
+                named(
+                    "abts-north-dynamic-78.145.186.223.airtelbroadband.in",
+                    false,
+                ),
+                mobile_by_registration(),
+                Classification::Known(by_registration),
+            ),
+            (
                 Answer::Nothing,
-                Answer::Found(Box::new(Registered {
-                    name: Some("H3GUK".to_owned()),
-                    ..Registered::default()
-                })),
-                Classification::Known(registered),
+                mobile_by_registration(),
+                Classification::Known(by_registration),
             ),
             (
                 Answer::Failed,
@@ -647,14 +726,19 @@ mod tests {
                 Classification::Provisional(hosting),
             ),
             (
-                Answer::Found("x.example.net".to_owned()),
+                Answer::Nothing,
+                Answer::Waiting,
+                Classification::Provisional(hosting),
+            ),
+            (
+                named("x.example.net", false),
                 Answer::Offline,
                 Classification::Provisional(hosting),
             ),
             (
                 Answer::Waiting,
                 Answer::Found(Box::new(mobile_pool.clone())),
-                Classification::Provisional(registered),
+                Classification::Provisional(by_registration),
             ),
         ] {
             let heard = Heard {
@@ -666,18 +750,22 @@ mod tests {
                 expected
             );
         }
+        assert_eq!(Classification::Provisional(hosting).typing(), hosting);
+    }
+
+    #[test]
+    fn reads_a_listed_type_before_a_mobile_name() {
         assert_eq!(
-            lists.classify_on(
+            world(&[]).classify_on(
                 Ipv4Addr::new(6, 6, 6, 6),
                 None,
                 &Heard {
-                    host_name: Answer::Found("109.56.0.1.mobile.3.dk".to_owned()),
+                    host_name: named("109.56.0.1.mobile.3.dk", true),
                     registered: Answer::Nothing,
                 }
             ),
             known(IpType::Hosting, Matched::List("AWS"))
         );
-        assert_eq!(Classification::Provisional(hosting).typing(), hosting);
     }
 
     #[test]

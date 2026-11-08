@@ -402,8 +402,9 @@ let is_final = matches!(classification, Classification::Known(_));              
 
 Hiding only changes what a window lists: hidden peers are still captured, counted, recorded and kept in history.
 Rules are kept in `Sniffer.sqlite` through `storage::StoredRules`, saved the moment they change, in the order they were added.
-`StoredRules::open` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule book as no rules.
-Rule numbers are given again at each start, so a window names a rule by its target, as `sniffer unhide` does.
+`StoredRules::open` refuses with the notebook's `Problem` when the notebook didn't open or a saved rule can't be read, so a window can't read an empty rule book as no rules.
+Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
+`storage::RuleKey` parses and prints a rule's kind and pattern, so the command line, the saved row and the shown line share one grammar.
 
 ```rust
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};

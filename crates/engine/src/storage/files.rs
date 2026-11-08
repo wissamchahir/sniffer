@@ -26,7 +26,7 @@ impl From<DatabaseError> for Unopened {
     }
 }
 
-const NOTEBOOK_LAYOUTS: &[&str] = &["
+const NOTEBOOK_LAYOUT_1: &str = "
     CREATE TABLE peers(
         address INTEGER PRIMARY KEY,
         label TEXT,
@@ -49,7 +49,36 @@ const NOTEBOOK_LAYOUTS: &[&str] = &["
         PRIMARY KEY(kind, value)
     ) STRICT;
     CREATE TABLE settings(name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-"];
+";
+
+const NOTEBOOK_LAYOUT_2: &str = "
+    CREATE TABLE rules_with_id(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        value TEXT NOT NULL,
+        note TEXT,
+        is_on INTEGER NOT NULL,
+        changed INTEGER NOT NULL,
+        UNIQUE(kind, value)
+    ) STRICT;
+    INSERT INTO rules_with_id(kind, value, note, is_on, changed)
+        SELECT kind, value, note, is_on, changed FROM rules ORDER BY rowid;
+    UPDATE rules_with_id SET value = CASE value
+        WHEN 'Local' THEN 'local'
+        WHEN 'Game server' THEN 'game-server'
+        WHEN 'VPN' THEN 'vpn'
+        WHEN 'Satellite' THEN 'satellite'
+        WHEN 'Hosting' THEN 'hosting'
+        WHEN 'Mobile' THEN 'mobile'
+        WHEN 'ISP' THEN 'isp'
+        WHEN 'Unknown' THEN 'unknown'
+        ELSE value
+    END WHERE kind = 'type';
+    DROP TABLE rules;
+    ALTER TABLE rules_with_id RENAME TO rules;
+";
+
+const NOTEBOOK_LAYOUTS: &[&str] = &[NOTEBOOK_LAYOUT_1, NOTEBOOK_LAYOUT_2];
 
 const HISTORY_LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
@@ -185,7 +214,7 @@ mod tests {
             Some("wal".to_owned())
         );
         assert_eq!(number(&notebook, "PRAGMA synchronous"), Ok(2));
-        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(1));
+        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(2));
         assert_eq!(number(&notebook, "PRAGMA foreign_keys"), Ok(1));
         let history = File::History.open(&folder).expect("History.sqlite opens");
         assert!(folder.join("History.sqlite").is_file());
@@ -262,6 +291,64 @@ mod tests {
             )
             .expect("a second join at the same first");
         assert_eq!(number(&history, "SELECT count(*) FROM joins"), Ok(2));
+    }
+
+    #[test]
+    fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
+        let scratch = Scratch::new("files-rule-number");
+        let notebook = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+        notebook
+            .execute(super::NOTEBOOK_LAYOUT_1)
+            .expect("the first layout");
+        notebook
+            .execute("PRAGMA user_version = 1;")
+            .expect("an older version");
+        notebook
+            .execute(
+                "INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('type', 'Game server', 'Kept', 0, 5); \
+                 INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('network', 'AS46555', NULL, 1, 6);",
+            )
+            .expect("old rules");
+        drop(notebook);
+        let notebook = File::Notebook.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(2));
+        let mut rows = Vec::new();
+        notebook
+            .prepare("SELECT id, kind, value, note, is_on FROM rules ORDER BY id")
+            .expect("a query")
+            .rows(&[], |row| {
+                rows.push((
+                    row.required_integer(0)?,
+                    row.required_text(1)?,
+                    row.required_text(2)?,
+                    row.text(3)?,
+                    row.required_integer(4)?,
+                ));
+                Ok(())
+            })
+            .expect("the old rules");
+        assert_eq!(
+            rows,
+            [
+                (
+                    1,
+                    "type".to_owned(),
+                    "game-server".to_owned(),
+                    Some("Kept".to_owned()),
+                    0
+                ),
+                (2, "network".to_owned(), "AS46555".to_owned(), None, 1),
+            ]
+        );
+        notebook
+            .execute(
+                "INSERT INTO rules(kind, value, note, is_on, changed) \
+                 VALUES ('address', '203.0.113.7', NULL, 1, 7);",
+            )
+            .expect("a new rule");
+        assert_eq!(number(&notebook, "SELECT max(id) FROM rules"), Ok(3));
     }
 
     #[test]
