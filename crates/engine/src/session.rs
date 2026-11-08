@@ -891,6 +891,21 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_stamped_before_the_last_one_does_not_rewind_the_silence_clock() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        let quiet_at = at(9_900) + Duration::from_millis(4_218) + Duration::from_micros(1);
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Received,
+            9_000,
+            Owner::Unlisted,
+        );
+        assert_eq!(session.next_change(), Some(quiet_at));
+    }
+
+    #[test]
     fn a_peer_the_timer_showed_as_left_stays_left_across_a_pause() {
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);

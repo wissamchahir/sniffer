@@ -53,7 +53,7 @@ The Session column says `Unmeasured` until you give `sniffer watch --numbers REP
 | `Couldn't look up: Couldn't reach the registry: REASON, trying again`     | Windows couldn't connect, and REASON is its own message, so Sniffer tries again                    |
 | `Couldn't look up: The registry didn't answer in time`                    | The registry didn't finish its answer within 30 seconds                                            |
 | `Couldn't look up: Windows didn't answer the DNS query within 10 seconds` | Windows' DNS client didn't answer within 10 seconds, and Sniffer tries again later                 |
-| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so nothing can be looked up and Sniffer doesn't retry              |
+| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so RDAP lookups can't run, and Sniffer doesn't retry               |
 | `ADDRESS is not a public IPv4 address.`                                   | `sniffer details` looks up public addresses only                                                   |
 
 A lookup that may pass tries again after 1 minute, then waits twice as long each time, up to 6 hours.
@@ -96,6 +96,7 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | Message                                                               | Fix                                                                               |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `Sniffer couldn't create FILE: REASON`                                | Name a file that doesn't exist yet, in a folder you can write                     |
+| `Sniffer couldn't read a note: REASON`                                | Run `sniffer record` from a console window that stays open                        |
 | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.` | Give `sniffer analyse` a file `sniffer record` made                               |
 | `cut short, its last line left out`, in the report                    | The recording stopped mid-line, and the report still reads every whole line       |
 | `Sniffer won't run the session model on REPORT: REFUSAL.`             | The report misses a number the model needs, until a console recording measures it |

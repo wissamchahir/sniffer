@@ -13,6 +13,43 @@ use crate::storage::columns::{address, millis, number, time};
 
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Health {
+    #[default]
+    Clean,
+    Unsaved {
+        since: Instant,
+    },
+    Failing {
+        since: Instant,
+        error: DatabaseError,
+    },
+}
+
+impl Health {
+    pub(crate) fn error(&self) -> Option<&DatabaseError> {
+        match self {
+            Self::Failing { error, .. } => Some(error),
+            Self::Clean | Self::Unsaved { .. } => None,
+        }
+    }
+
+    fn due(&self) -> Option<Instant> {
+        match self {
+            Self::Clean => None,
+            Self::Unsaved { since } | Self::Failing { since, .. } => {
+                since.checked_add(SAVE_INTERVAL)
+            }
+        }
+    }
+
+    fn mark_unsaved(&mut self, now: Moment) {
+        if matches!(self, Self::Clean) {
+            *self = Self::Unsaved { since: now.instant };
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
     pub sniff: i64,
@@ -39,25 +76,50 @@ impl PeerHistory {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinState {
+    Unsaved,
+    Saved(i64),
+    Changed(i64),
+}
+
+impl JoinState {
+    fn is_dirty(self) -> bool {
+        !matches!(self, Self::Saved(_))
+    }
+
+    fn number(self) -> Option<i64> {
+        match self {
+            Self::Unsaved => None,
+            Self::Saved(number) | Self::Changed(number) => Some(number),
+        }
+    }
+
+    fn changed(self) -> Self {
+        match self {
+            Self::Unsaved => Self::Unsaved,
+            Self::Saved(number) | Self::Changed(number) => Self::Changed(number),
+        }
+    }
+}
+
 struct OpenJoin {
-    number: Option<i64>,
+    state: JoinState,
     first: SystemTime,
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
-    is_dirty: bool,
     is_rejoin: bool,
 }
 
 impl OpenJoin {
     fn starting(datagram: &Datagram) -> Self {
         Self {
-            number: None,
+            state: JoinState::Unsaved,
             first: datagram.time,
             last: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
-            is_dirty: true,
             is_rejoin: false,
         }
     }
@@ -84,15 +146,11 @@ impl Joins {
     }
 
     fn is_dirty(&self) -> bool {
-        self.latest.is_dirty || self.earlier.iter().any(|open| open.is_dirty)
+        self.latest.state.is_dirty() || self.earlier.iter().any(|open| open.state.is_dirty())
     }
 
     fn each(&self) -> impl Iterator<Item = &OpenJoin> {
         self.earlier.iter().chain(iter::once(&self.latest))
-    }
-
-    fn each_mut(&mut self) -> impl Iterator<Item = &mut OpenJoin> {
-        self.earlier.iter_mut().chain(iter::once(&mut self.latest))
     }
 
     fn at_mut(&mut self, index: usize) -> Option<&mut OpenJoin> {
@@ -128,39 +186,35 @@ impl Sniff {
 pub(crate) struct Recorder {
     open: Option<Sniff>,
     closed: Vec<Sniff>,
-    unsaved_since: Option<Instant>,
+    health: Health,
 }
 
 impl Recorder {
-    pub(crate) fn due(&self) -> Option<Instant> {
-        self.unsaved_since
-            .and_then(|since| since.checked_add(SAVE_INTERVAL))
+    pub(crate) fn health(&self) -> &Health {
+        &self.health
     }
 
-    pub(crate) fn feed(
-        &mut self,
-        feed: &Feed,
-        history: &Database,
-        now: Moment,
-    ) -> Result<(), DatabaseError> {
+    pub(crate) fn due(&self) -> Option<Instant> {
+        self.health.due()
+    }
+
+    pub(crate) fn feed(&mut self, feed: &Feed, history: &Database, now: Moment) {
         match feed {
             Feed::Started(_) => {
                 self.end_sniff();
                 self.open = Some(Sniff::new(now.wall));
-                self.save(history, now)
+                let _ = self.save(history, now);
             }
             Feed::Resumed(_) => {
                 self.open.get_or_insert_with(|| Sniff::new(now.wall));
-                Ok(())
             }
-            Feed::Datagram(datagram) => {
-                self.heard(*datagram, false, now);
-                Ok(())
+            Feed::Datagram(datagram) => self.heard(*datagram, false, now),
+            Feed::Paused(_) => {
+                let _ = self.save(history, now);
             }
-            Feed::Paused(_) => self.save(history, now),
             Feed::Closed(_) => {
                 self.end_sniff();
-                self.save(history, now)
+                let _ = self.save(history, now);
             }
         }
     }
@@ -192,14 +246,14 @@ impl Recorder {
         traffic.bytes = traffic.bytes.saturating_add(u64::from(datagram.bytes));
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
-        open.is_dirty = true;
-        self.unsaved_since.get_or_insert(now.instant);
+        open.state = open.state.changed();
+        self.health.mark_unsaved(now);
     }
 
     pub(crate) fn save(&mut self, history: &Database, now: Moment) -> Result<(), DatabaseError> {
         let is_open_unsaved = self.open.as_ref().is_some_and(Sniff::is_dirty);
         if self.closed.is_empty() && !is_open_unsaved {
-            self.unsaved_since = None;
+            self.health = Health::Clean;
             return Ok(());
         }
         let mut failure = None;
@@ -224,12 +278,7 @@ impl Recorder {
                             .get_mut(&saved.peer)
                             .and_then(|joins| joins.at_mut(saved.index))
                         {
-                            open.number = Some(saved.number);
-                        }
-                    }
-                    for joins in sniff.joins.values_mut() {
-                        for open in joins.each_mut() {
-                            open.is_dirty = false;
+                            open.state = JoinState::Saved(saved.number);
                         }
                     }
                 }
@@ -239,10 +288,13 @@ impl Recorder {
             }
         }
         if let Some(error) = failure {
-            self.unsaved_since = Some(now.instant);
+            self.health = Health::Failing {
+                since: now.instant,
+                error: error.clone(),
+            };
             Err(error)
         } else {
-            self.unsaved_since = None;
+            self.health = Health::Clean;
             Ok(())
         }
     }
@@ -337,7 +389,11 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
     let mut written = Vec::new();
     for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
         let address = Value::Integer(number(*peer));
-        for (index, open) in joins.each().enumerate().filter(|(_, open)| open.is_dirty) {
+        for (index, open) in joins
+            .each()
+            .enumerate()
+            .filter(|(_, open)| open.state.is_dirty())
+        {
             let first = Value::Integer(millis(open.first));
             let last = Value::Integer(millis(open.last));
             let row = JoinRow {
@@ -348,7 +404,7 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
                 sent: open.sent,
                 received: open.received,
             };
-            match open.number {
+            match open.state.number() {
                 None => {
                     let join_number = insert_join(&mut insert, &row)?;
                     written.push(WrittenJoin {
@@ -363,14 +419,16 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
                     }
                 }
                 Some(join_number) => {
-                    if update.run_named(&row.updating(join_number))? == 0 {
-                        let inserted = insert_join(&mut insert, &row)?;
-                        written.push(WrittenJoin {
-                            peer: *peer,
-                            index,
-                            number: inserted,
-                        });
-                    }
+                    let number = if update.run_named(&row.updating(join_number))? == 0 {
+                        insert_join(&mut insert, &row)?
+                    } else {
+                        join_number
+                    };
+                    written.push(WrittenJoin {
+                        peer: *peer,
+                        index,
+                        number,
+                    });
                     touch.run(&[address, first, last])?;
                 }
             }
@@ -456,7 +514,7 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Join, Recorder, SAVE_INTERVAL, everyone, peer};
+    use super::{Health, Join, Recorder, SAVE_INTERVAL, everyone, peer};
     use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
@@ -616,9 +674,11 @@ pub(crate) mod tests {
     }
 
     fn feed(recorder: &mut Recorder, history: &Database, heard: &Feed, moment: Moment) {
-        recorder
-            .feed(heard, history, moment)
-            .expect("history takes it");
+        recorder.feed(heard, history, moment);
+    }
+
+    fn is_failing(recorder: &Recorder) -> bool {
+        matches!(recorder.health(), Health::Failing { .. })
     }
 
     #[test]
@@ -944,18 +1004,16 @@ pub(crate) mod tests {
         history.execute("DROP TABLE joins;").expect("a broken file");
         assert!(recorder.save(&history, clock.at(6)).is_err());
         assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
-        assert!(
-            recorder
-                .feed(
-                    &Feed::Closed(Closing {
-                        run: real_run().number,
-                        statistics: None
-                    }),
-                    &history,
-                    clock.at(7)
-                )
-                .is_err()
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Closed(Closing {
+                run: real_run().number,
+                statistics: None,
+            }),
+            clock.at(7),
         );
+        assert!(is_failing(&recorder));
         history
             .execute("CREATE TABLE joins(number INTEGER PRIMARY KEY, sniff INTEGER NOT NULL, address INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, packets_sent INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, packets_received INTEGER NOT NULL, bytes_received INTEGER NOT NULL) STRICT;")
             .expect("the table again");
@@ -1022,6 +1080,59 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
+        let scratch = Scratch::new("history-failure-resumed");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let run = real_run();
+        let mut recorder = Recorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 1),
+            clock.at(1),
+        );
+        refuse_joins(&history);
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Paused(Closing {
+                run: run.number,
+                statistics: None,
+            }),
+            clock.at(2),
+        );
+        assert!(is_failing(&recorder));
+        assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Resumed(run.clone()),
+            clock.at(3),
+        );
+        assert!(is_failing(&recorder));
+        assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Received, 20, 4),
+            clock.at(4),
+        );
+        assert!(is_failing(&recorder));
+        assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
+        make_room(&history);
+        recorder.save(&history, clock.at(7)).expect("it saves now");
+        assert_eq!(recorder.health(), &Health::Clean);
+        assert_eq!(recorder.due(), None);
+    }
+
+    #[test]
     fn a_failed_save_at_the_end_of_a_sniff_keeps_the_next_sniff_apart() {
         let scratch = Scratch::new("history-failed-close");
         let history = File::History.open(scratch.path()).expect("it opens");
@@ -1041,23 +1152,23 @@ pub(crate) mod tests {
             clock.at(1),
         );
         refuse_joins(&history);
-        assert!(
-            recorder
-                .feed(
-                    &Feed::Closed(Closing {
-                        run: run.number,
-                        statistics: None
-                    }),
-                    &history,
-                    clock.at(2)
-                )
-                .is_err()
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Closed(Closing {
+                run: run.number,
+                statistics: None,
+            }),
+            clock.at(2),
         );
-        assert!(
-            recorder
-                .feed(&Feed::Started(run.clone()), &history, clock.at(3))
-                .is_err()
+        assert!(is_failing(&recorder));
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(3),
         );
+        assert!(is_failing(&recorder));
         feed(
             &mut recorder,
             &history,
@@ -1105,18 +1216,16 @@ pub(crate) mod tests {
             &datagram(FRIEND, Direction::Sent, 10, 1),
             clock.at(1),
         );
-        assert!(
-            recorder
-                .feed(
-                    &Feed::Paused(Closing {
-                        run: run.number,
-                        statistics: None
-                    }),
-                    &history,
-                    clock.at(2)
-                )
-                .is_err()
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Paused(Closing {
+                run: run.number,
+                statistics: None,
+            }),
+            clock.at(2),
         );
+        assert!(is_failing(&recorder));
         assert_eq!(recorder.due(), Some(clock.at(2).instant + SAVE_INTERVAL));
         make_room(&history);
         feed(
@@ -1151,29 +1260,29 @@ pub(crate) mod tests {
             &datagram(FRIEND, Direction::Sent, 10, 1),
             clock.at(1),
         );
-        assert!(
-            recorder
-                .feed(&Feed::Started(run.clone()), &history, clock.at(2))
-                .is_err()
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(2),
         );
+        assert!(is_failing(&recorder));
         feed(
             &mut recorder,
             &history,
             &datagram(SERVER, Direction::Received, 20, 3),
             clock.at(3),
         );
-        assert!(
-            recorder
-                .feed(
-                    &Feed::Paused(Closing {
-                        run: run.number,
-                        statistics: None,
-                    }),
-                    &history,
-                    clock.at(4)
-                )
-                .is_err()
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Paused(Closing {
+                run: run.number,
+                statistics: None,
+            }),
+            clock.at(4),
         );
+        assert!(is_failing(&recorder));
         assert_eq!(join_spans(&history, FRIEND), []);
         assert_eq!(join_spans(&history, SERVER), [(wall(3), wall(3), 0, 1)]);
         make_room(&history);

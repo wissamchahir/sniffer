@@ -513,13 +513,20 @@ mod tests {
     fn shows_what_a_lookup_is_doing_and_hides_pending_work_offline() {
         let address = Ipv4Addr::new(81, 2, 69, 167);
         let mut lookups = Lookups::default();
+        let is_in_progress = |lookups: &Lookups| {
+            lookups
+                .answers(address)
+                .is_some_and(|answers| answers.hostname.is_in_progress())
+        };
         assert!(lookups.can_admit(address));
         lookups.admit(address, KeptAnswers::default());
+        assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::Queued))
         );
         lookups.work_hostname(address, Pending::InFlight);
+        assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::InFlight))
@@ -531,6 +538,7 @@ mod tests {
                 reason: reason.clone(),
             },
         );
+        assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::Retrying {
@@ -538,16 +546,19 @@ mod tests {
             }))
         );
         lookups.set_link(Link::Down);
+        assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Offline)
         );
         lookups.set_link(Link::Up);
+        assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::Retrying { reason }))
         );
         lookups.settle_hostname(address, Settled::Nothing);
+        assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)

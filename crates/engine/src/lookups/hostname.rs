@@ -127,10 +127,7 @@ impl Resolution {
                         lifetime: shortest,
                     };
                 }
-                let fallback = fallback.unwrap_or(Fallback::Unverified {
-                    name,
-                    lifetime: shortest,
-                });
+                let fallback = answer_fallback(fallback, name, shortest);
                 continue_names(peer, lifetime, remaining, fallback)
             }
             (
@@ -144,10 +141,7 @@ impl Resolution {
                 Reply::Missing { lifetime: forward },
             ) => {
                 let shortest = lifetime.min(forward);
-                let fallback = fallback.unwrap_or(Fallback::Unverified {
-                    name,
-                    lifetime: shortest,
-                });
+                let fallback = answer_fallback(fallback, name, shortest);
                 continue_names(peer, lifetime, remaining, fallback)
             }
             (
@@ -160,7 +154,7 @@ impl Resolution {
                 },
                 Reply::Failed(reason),
             ) => {
-                let fallback = fallback.unwrap_or(Fallback::Failed(reason));
+                let fallback = failed_fallback(fallback, reason);
                 continue_names(peer, lifetime, remaining, fallback)
             }
             (Self::Pointer { peer }, Reply::Addresses { .. })
@@ -192,6 +186,17 @@ fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> Progress
             lifetime,
         }
     }
+}
+
+fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration) -> Fallback {
+    match fallback {
+        Some(fallback @ Fallback::Unverified { .. }) => fallback,
+        Some(Fallback::Failed(_)) | None => Fallback::Unverified { name, lifetime },
+    }
+}
+
+fn failed_fallback(fallback: Option<Fallback>, reason: String) -> Fallback {
+    fallback.unwrap_or(Fallback::Failed(reason))
 }
 
 fn continue_names(
@@ -699,6 +704,49 @@ mod tests {
             Progress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("a.example".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_a_missing_name_after_a_failed_forward_query() {
+        let broken = Resolution::Address {
+            peer: GOOGLE,
+            name: "a.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::from(["b.example".to_owned()]),
+            fallback: None,
+        };
+        let next = broken.advance(Reply::Failed("DNS status 9002".to_owned()));
+        let missing = Resolution::Address {
+            peer: GOOGLE,
+            name: "b.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: Some(Fallback::Failed("DNS status 9002".to_owned())),
+        };
+        assert_eq!(
+            next,
+            Progress::Ask {
+                resolution: missing.clone(),
+                question: Question::Address("b.example".to_owned())
+            }
+        );
+        let unverified = Progress::Done {
+            peer: GOOGLE,
+            hostname: Some(Hostname::Unverified("b.example".to_owned())),
+            lifetime: MINUTE,
+        };
+        assert_eq!(
+            missing.clone().advance(Reply::Missing { lifetime: MINUTE }),
+            unverified
+        );
+        assert_eq!(
+            missing.advance(addresses(&[ELSEWHERE], MINUTE)),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Unverified("b.example".to_owned())),
                 lifetime: MINUTE
             }
         );
