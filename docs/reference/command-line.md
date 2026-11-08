@@ -75,7 +75,9 @@ Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can cap
 
 ### `sniffer watch`
 
-Checks the frame every second, and prints it when it changed, with a blank line between frames.
+Prints the frame when something changed, with a blank line between frames.
+Each frame is checked whenever a service reports a change, and once a second besides.
+A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 
 ```text

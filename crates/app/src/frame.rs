@@ -60,8 +60,26 @@ impl Frame {
         }
     }
 
+    pub(crate) fn is_over(&self) -> bool {
+        match &self.state {
+            CaptureState::Failed { .. } => true,
+            CaptureState::Stopped => {
+                !matches!(self.npcap, Some(Ok(_))) || !matches!(self.source, Source::Found(_))
+            }
+            CaptureState::Capturing { .. } | CaptureState::Paused { .. } => false,
+        }
+    }
+
     pub(crate) fn render(&self, now: SystemTime, locate: impl Fn(Ipv4Addr) -> Location) -> String {
         self.render_shown(now, locate, |_| true)
+    }
+
+    pub(crate) fn render_without_ages(
+        &self,
+        locate: impl Fn(Ipv4Addr) -> Location,
+        is_shown: impl Fn(Ipv4Addr) -> bool,
+    ) -> String {
+        self.render_shown(SystemTime::UNIX_EPOCH, locate, is_shown)
     }
 
     pub(crate) fn render_shown(
@@ -576,6 +594,19 @@ mod tests {
         assert!(frame.render(NOW, |_| Location::default()).ends_with(
             "Adapter: {6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}, Your choice, 10.0.0.0/8\nStopped\n0 peers\n"
         ));
+    }
+
+    #[test]
+    fn a_stopped_frame_is_over_once_no_adapter_is_left_to_capture() {
+        let adapter = CaptureAdapter {
+            name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
+            description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+            network: AddressBlock::new(Ipv4Addr::new(192, 168, 18, 17), 24).expect("a /24 block"),
+            origin: Origin::ThisPc,
+        };
+        assert!(!stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter.clone())).is_over());
+        assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter)).is_over());
+        assert!(stopped(Some(Err(NpcapProblem::Missing)), Source::Found(adapter)).is_over());
     }
 
     #[test]
