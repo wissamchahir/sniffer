@@ -989,6 +989,7 @@ pub(crate) mod tests {
         has_no_watch: bool,
         pub(crate) can_exchange: bool,
         has_folders: bool,
+        folders_problem: Option<String>,
     }
 
     impl Pc {
@@ -1015,6 +1016,7 @@ pub(crate) mod tests {
                 has_no_watch: false,
                 can_exchange: true,
                 has_folders: true,
+                folders_problem: None,
             }
         }
 
@@ -1057,6 +1059,9 @@ pub(crate) mod tests {
 
     impl ListsSystem for Pc {
         fn folders(&self) -> Result<Folders, String> {
+            if let Some(problem) = &self.folders_problem {
+                return Err(problem.clone());
+            }
             if self.has_folders {
                 Ok(Folders::under(
                     &self.root.join("Roaming"),
@@ -1510,6 +1515,26 @@ pub(crate) mod tests {
                         .is_some_and(|extension| extension.eq_ignore_ascii_case("mmdb"))
             }),
             "{names:?}"
+        );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn escapes_a_lists_problem_before_the_screen_shows_it() {
+        let pc = Pc {
+            folders_problem: Some("a folder said \u{1b}[31mred".to_owned()),
+            ..Pc::new("escaped-problem")
+        };
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        let problem = refresher
+            .handle
+            .read(|lists| lists.problem().map(str::to_owned))
+            .unwrap_or_default();
+        assert_eq!(
+            problem,
+            "Sniffer couldn't find its cache folder: a folder said \\u{1b}[31mred"
         );
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);

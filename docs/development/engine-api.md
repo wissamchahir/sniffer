@@ -230,6 +230,7 @@ History records itself from the capture feed; a window only reads it.
 | `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
 | `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
+| `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
 
 ```rust
@@ -241,14 +242,14 @@ sniffer.storage.read(|stored| {
 });
 ```
 
-| Type                 | Fields                                                                                                                                                                                                    |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                              |
-| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                             |
-| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                           |
-| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                     |
-| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                    |
+| Type                 | Fields                                                                                                                                                                                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                     |
+| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                    |
+| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                                                                                                  |
+| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                            |
+| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
+| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                           |
 
 ### Commands
 
@@ -405,6 +406,7 @@ if let Some(answers) = answers {
 `Command::LookUp(Ipv4Addr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
 It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
+`Lookups::problem()` says why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use.
 
 ## IP types and lists
 
