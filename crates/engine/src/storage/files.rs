@@ -172,7 +172,7 @@ impl File {
                 database.execute(layout)?;
                 database.execute(&format!("PRAGMA user_version = {version}"))?;
             }
-            Ok(())
+            Ok::<(), DatabaseError>(())
         })?;
         Ok(database)
     }

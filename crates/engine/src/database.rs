@@ -165,13 +165,14 @@ impl Database {
         }
     }
 
-    pub(crate) fn transaction<T>(
+    pub(crate) fn transaction<T, E: From<DatabaseError>>(
         &self,
-        work: impl FnOnce(&Self) -> Result<T, DatabaseError>,
-    ) -> Result<T, DatabaseError> {
-        self.execute("BEGIN IMMEDIATE")?;
+        work: impl FnOnce(&Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        self.execute("BEGIN IMMEDIATE").map_err(E::from)?;
         self.is_in_transaction.set(true);
-        let outcome = work(self).and_then(|done| self.execute("COMMIT").map(|()| done));
+        let outcome =
+            work(self).and_then(|done| self.execute("COMMIT").map(|()| done).map_err(E::from));
         if outcome.is_err() && self.execute("ROLLBACK").is_err() && !self.is_autocommit() {
             self.is_broken.set(true);
         }
@@ -682,7 +683,7 @@ pub(crate) mod tests {
         database
             .execute("PRAGMA foreign_keys = ON; CREATE TABLE uses(word INTEGER REFERENCES words(number) DEFERRABLE INITIALLY DEFERRED);")
             .expect("a table with a deferred reference");
-        let kept = database.transaction(|database| {
+        let kept: Result<&str, DatabaseError> = database.transaction(|database| {
             database.execute("INSERT INTO words VALUES (1, 'one');")?;
             Ok("kept")
         });
@@ -697,7 +698,11 @@ pub(crate) mod tests {
         });
         assert!(unfinished.is_err_and(|error| error.is_constraint()));
         assert_eq!(words(&database), [(1, Some("one".to_owned()))]);
-        assert!(database.transaction(|_| Ok(())).is_ok());
+        assert!(
+            database
+                .transaction(|_| Ok::<(), DatabaseError>(()))
+                .is_ok()
+        );
     }
 
     #[test]

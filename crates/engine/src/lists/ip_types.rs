@@ -260,7 +260,7 @@ impl Lists {
             Typing {
                 ip_type: IpType::Local,
                 matched: Matched::List(held.map_or("IANA", |(entry, _)| entry.owner)),
-                is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale),
+                is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
             }
         })
     }
@@ -269,20 +269,18 @@ impl Lists {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
-            .find_map(
-                |(entry, shelved)| match (&entry.kind, shelved.index.as_deref()) {
-                    (Kind::Addresses { role, .. }, Some(Index::Blocks(blocks)))
-                        if *role == wanted && blocks.contains(address) =>
-                    {
-                        Some(Typing {
-                            ip_type: ip_type(wanted),
-                            matched: Matched::List(entry.owner),
-                            is_stale: shelved.is_stale,
-                        })
-                    }
-                    _ => None,
-                },
-            )
+            .find_map(|(entry, shelved)| match (&entry.kind, shelved.index()) {
+                (Kind::Addresses { role, .. }, Some(Index::Blocks(blocks)))
+                    if *role == wanted && blocks.contains(address) =>
+                {
+                    Some(Typing {
+                        ip_type: ip_type(wanted),
+                        matched: Matched::List(entry.owner),
+                        is_stale: shelved.is_stale(),
+                    })
+                }
+                _ => None,
+            })
     }
 
     fn company<'list>(
@@ -300,7 +298,7 @@ impl Lists {
             matched: Matched::Company { name, network },
             is_stale: self
                 .held(|kind| matches!(kind, Kind::Networks))
-                .is_some_and(|(_, shelved)| shelved.is_stale),
+                .is_some_and(|(_, shelved)| shelved.is_stale()),
         })
     }
 
@@ -319,7 +317,7 @@ impl Lists {
             })
             .is_some();
         let is_stale = CATALOGUE.iter().zip(&self.shelved).any(|(entry, shelved)| {
-            shelved.is_stale
+            shelved.is_stale()
                 && matches!(
                     entry.kind,
                     Kind::Networks | Kind::Categories | Kind::Shares | Kind::HostingNetworks
@@ -483,13 +481,13 @@ mod tests {
         Lists {
             shelved: CATALOGUE
                 .iter()
-                .map(|entry| Shelved {
-                    index: held
-                        .iter()
-                        .position(|(key, _)| *key == entry.key)
-                        .map(|position| Arc::new(held.swap_remove(position).1)),
-                    is_stale: stale.contains(&entry.key),
-                    ..Shelved::default()
+                .map(|entry| {
+                    let mut shelved = Shelved::default();
+                    if let Some(position) = held.iter().position(|(key, _)| *key == entry.key) {
+                        shelved.hold(Arc::new(held.swap_remove(position).1));
+                    }
+                    shelved.upkeep_mut().is_stale = stale.contains(&entry.key);
+                    shelved
                 })
                 .collect(),
             ..Lists::default()

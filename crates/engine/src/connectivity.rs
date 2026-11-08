@@ -26,16 +26,35 @@ impl Reach {
             _ => Self::Unknown,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Link {
+    #[default]
+    Unsure,
+    Down,
+    Up,
+}
+
+impl Link {
+    #[must_use]
+    pub fn from_reach(reach: Reach) -> Self {
+        match reach {
+            Reach::Internet => Self::Up,
+            Reach::Unknown => Self::Unsure,
+            Reach::Offline | Reach::LocalOnly | Reach::CaptivePortal | Reach::Hidden => Self::Down,
+        }
+    }
 
     #[must_use]
-    pub fn is_online(self) -> bool {
-        self == Self::Internet
+    pub fn can_download(self) -> bool {
+        self == Self::Up
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Reach;
+    use super::{Link, Reach};
 
     #[test]
     fn reads_each_level_windows_reports_and_any_newer_one_as_unknown() {
@@ -55,8 +74,8 @@ mod tests {
     }
 
     #[test]
-    fn counts_only_internet_access_as_online_not_a_captive_portal() {
-        let online: Vec<Reach> = [
+    fn downloads_only_once_windows_says_the_pc_has_internet() {
+        let links = [
             Reach::Unknown,
             Reach::Offline,
             Reach::LocalOnly,
@@ -64,9 +83,21 @@ mod tests {
             Reach::CaptivePortal,
             Reach::Hidden,
         ]
-        .into_iter()
-        .filter(|reach| reach.is_online())
-        .collect();
-        assert_eq!(online, [Reach::Internet]);
+        .map(Link::from_reach);
+        assert_eq!(
+            links,
+            [
+                Link::Unsure,
+                Link::Down,
+                Link::Down,
+                Link::Up,
+                Link::Down,
+                Link::Down,
+            ]
+        );
+        assert_eq!(
+            links.map(Link::can_download),
+            [false, false, false, true, false, false]
+        );
     }
 }

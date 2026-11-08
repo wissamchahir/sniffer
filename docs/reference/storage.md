@@ -34,5 +34,5 @@ History is counted in memory, and saved within 5 seconds of a change, when a cap
 A save that fails is retried in 5 seconds, and a sniff that can't be written doesn't stop later sniffs from saving.
 A command exits 1 and says why when that last save failed.
 Sniffer never writes per packet, and never stores packet contents.
-A saved count or time that Sniffer can't read is reported as a storage problem, not shown as zero or as 1970.
+A saved label, note, list, rule or setting that Sniffer can't read is skipped and counted, so one bad row doesn't hide the rest of the notebook.
 A database that can't roll back a failed write is reported as a storage problem, and later reads and writes are refused instead of lost.

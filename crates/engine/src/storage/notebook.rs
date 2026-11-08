@@ -5,7 +5,7 @@ use std::time::SystemTime;
 
 use crate::adapter::{AdapterId, Choice};
 use crate::block::AddressBlock;
-use crate::database::{Database, DatabaseError, Value};
+use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::storage::columns::{address, millis, number, time};
@@ -76,11 +76,66 @@ pub enum Edit {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Refusal {
+pub enum EditError {
     EmptyListName,
     NotOnList,
     DuplicateRule,
     NoSuchRule,
+    Failed(String),
+}
+
+impl fmt::Display for EditError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyListName => formatter.write_str("A list needs a name."),
+            Self::NotOnList => formatter.write_str("That peer isn't on that list."),
+            Self::DuplicateRule => formatter.write_str("That hide rule already exists."),
+            Self::NoSuchRule => formatter.write_str("There is no such hide rule."),
+            Self::Failed(reason) => {
+                write!(formatter, "Sniffer couldn't use its storage: {reason}")
+            }
+        }
+    }
+}
+
+impl From<DatabaseError> for EditError {
+    fn from(error: DatabaseError) -> Self {
+        Self::Failed(error.to_string())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Change {
+    Label {
+        peer: Ipv4Addr,
+        text: Option<Stamped>,
+    },
+    Note {
+        peer: Ipv4Addr,
+        text: Option<Stamped>,
+    },
+    AddedToList {
+        list: String,
+        peer: Ipv4Addr,
+    },
+    RemovedFromList {
+        list: String,
+        peer: Ipv4Addr,
+    },
+    AddedRule(Rule),
+    ChangedRule(Rule),
+    RemovedRule(RuleId),
+    Chose(Choice),
+}
+
+pub(crate) struct Loaded {
+    pub notebook: Notebook,
+    pub skipped: usize,
+}
+
+#[must_use]
+pub fn has_words(text: &str) -> bool {
+    !text.trim().is_empty()
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -248,132 +303,327 @@ impl Notebook {
         &self.choice
     }
 
-    pub(crate) fn load(database: &Database) -> Result<Self, DatabaseError> {
+    pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
         let mut notebook = Self::default();
-        database.prepare("SELECT address, label, label_changed, note, note_changed FROM peers WHERE label IS NOT NULL OR note IS NOT NULL")?.rows(&[], |row| {
-            let notes = notebook.peers.entry(address(row.required_integer(0)?)?).or_default();
-            notes.label = stamped(row.text(1)?, row.integer(2)?)?;
-            notes.note = stamped(row.text(3)?, row.integer(4)?)?;
-            Ok(())
+        let mut skipped = 0;
+        let peers = read(
+            database,
+            "SELECT address, label, label_changed, note, note_changed FROM peers WHERE label IS NOT NULL OR note IS NOT NULL",
+            &[],
+            |row| {
+                Ok((
+                    address(row.required_integer(0)?)?,
+                    PeerNotes {
+                        label: stamped(row.text(1)?, row.integer(2)?)?,
+                        note: stamped(row.text(3)?, row.integer(4)?)?,
+                        lists: BTreeSet::new(),
+                    },
+                ))
+            },
+        )?;
+        skipped += peers.skipped;
+        for (peer, notes) in peers.rows {
+            notebook.peers.insert(peer, notes);
+        }
+        let lists = read(database, "SELECT name FROM lists", &[], |row| {
+            row.required_text(0)
         })?;
-        database
-            .prepare("SELECT name FROM lists")?
-            .rows(&[], |row| {
-                notebook.lists.insert(row.required_text(0)?);
-                Ok(())
-            })?;
-        database
-            .prepare("SELECT list, address FROM members")?
-            .rows(&[], |row| {
-                let peer = address(row.required_integer(1)?)?;
-                notebook
-                    .peers
-                    .entry(peer)
-                    .or_default()
-                    .lists
-                    .insert(row.required_text(0)?);
-                Ok(())
-            })?;
-        database
-            .prepare("SELECT id, kind, value, note, is_on FROM rules ORDER BY id")?
-            .rows(&[], |row| {
-                let id = u64::try_from(row.required_integer(0)?).map_err(|_| {
-                    DatabaseError::refused("the storage holds a hide rule without a number")
-                })?;
-                let kind = RuleKind::named(&row.required_text(1)?).ok_or_else(|| {
-                    DatabaseError::refused("the storage holds a hide rule of an unknown kind")
-                })?;
-                let key = RuleKey {
-                    kind,
-                    pattern: row.required_text(2)?,
-                };
-                let target = key.target().ok_or_else(|| {
-                    DatabaseError::refused("the storage holds a hide rule Sniffer can't read")
-                })?;
-                notebook.rules.push(Rule {
-                    id: RuleId(id),
-                    target,
-                    note: row.text(3)?,
-                    is_on: row.required_integer(4)? != 0,
-                });
-                Ok(())
-            })?;
-        database
-            .prepare("SELECT value FROM settings WHERE name = ?")?
-            .rows(&[Value::Text(ADAPTER)], |row| {
-                notebook.choice = match row.required_text(0)?.as_str() {
-                    AUTOMATIC => Choice::Automatic,
-                    id => Choice::Named(AdapterId::of(id)),
-                };
-                Ok(())
-            })?;
-        Ok(notebook)
+        skipped += lists.skipped;
+        notebook.lists.extend(lists.rows);
+        let members = read(database, "SELECT list, address FROM members", &[], |row| {
+            Ok((row.required_text(0)?, address(row.required_integer(1)?)?))
+        })?;
+        skipped += members.skipped;
+        for (list, peer) in members.rows {
+            notebook.peers.entry(peer).or_default().lists.insert(list);
+        }
+        let rules = read(
+            database,
+            "SELECT id, kind, value, note, is_on FROM rules ORDER BY id",
+            &[],
+            read_rule,
+        )?;
+        skipped += rules.skipped;
+        notebook.rules.extend(rules.rows);
+        let settings = read(
+            database,
+            "SELECT value FROM settings WHERE name = ?",
+            &[Value::Text(ADAPTER)],
+            |row| row.required_text(0),
+        )?;
+        skipped += settings.skipped;
+        if let Some(id) = settings.rows.last() {
+            notebook.choice = match id.as_str() {
+                AUTOMATIC => Choice::Automatic,
+                id => Choice::Named(AdapterId::of(id)),
+            };
+        }
+        Ok(Loaded { notebook, skipped })
     }
+
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::Label { peer, text } => {
+                self.notes(peer).label = text;
+                self.forget_empty(peer);
+            }
+            Change::Note { peer, text } => {
+                self.notes(peer).note = text;
+                self.forget_empty(peer);
+            }
+            Change::AddedToList { list, peer } => {
+                self.lists.insert(list.clone());
+                self.notes(peer).lists.insert(list);
+            }
+            Change::RemovedFromList { list, peer } => {
+                if let Some(notes) = self.peers.get_mut(&peer) {
+                    notes.lists.remove(&list);
+                }
+                self.forget_empty(peer);
+            }
+            Change::AddedRule(rule) => self.rules.push(rule),
+            Change::ChangedRule(rule) => {
+                if let Some(found) = self.rules.iter_mut().find(|found| found.id == rule.id) {
+                    found.note = rule.note;
+                    found.is_on = rule.is_on;
+                }
+            }
+            Change::RemovedRule(id) => self.rules.retain(|rule| rule.id != id),
+            Change::Chose(choice) => self.choice = choice,
+        }
+    }
+
+    fn notes(&mut self, peer: Ipv4Addr) -> &mut PeerNotes {
+        self.peers.entry(peer).or_default()
+    }
+
+    fn forget_empty(&mut self, peer: Ipv4Addr) {
+        let is_empty = self.peers.get(&peer).is_some_and(|notes| {
+            notes.label.is_none() && notes.note.is_none() && notes.lists.is_empty()
+        });
+        if is_empty {
+            self.peers.remove(&peer);
+        }
+    }
+}
+
+struct Read<T> {
+    rows: Vec<T>,
+    skipped: usize,
+}
+
+impl<T> Read<T> {
+    fn new() -> Self {
+        Self {
+            rows: Vec::new(),
+            skipped: 0,
+        }
+    }
+}
+
+fn read<T>(
+    database: &Database,
+    sql: &str,
+    values: &[Value<'_>],
+    mut parse: impl FnMut(&Row<'_>) -> Result<T, DatabaseError>,
+) -> Result<Read<T>, DatabaseError> {
+    let mut found = Read::new();
+    database.prepare(sql)?.rows(values, |row| {
+        match parse(row) {
+            Ok(row) => found.rows.push(row),
+            Err(_) => found.skipped += 1,
+        }
+        Ok(())
+    })?;
+    Ok(found)
+}
+
+fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
+    let id = u64::try_from(row.required_integer(0)?)
+        .map_err(|_| DatabaseError::refused("the storage holds a hide rule without a number"))?;
+    let kind = RuleKind::named(&row.required_text(1)?).ok_or_else(|| {
+        DatabaseError::refused("the storage holds a hide rule of an unknown kind")
+    })?;
+    let key = RuleKey {
+        kind,
+        pattern: row.required_text(2)?,
+    };
+    let target = key.target().ok_or_else(|| {
+        DatabaseError::refused("the storage holds a hide rule Sniffer can't read")
+    })?;
+    Ok(Rule {
+        id: RuleId(id),
+        target,
+        note: row.text(3)?,
+        is_on: row.required_integer(4)? != 0,
+    })
 }
 
 pub(crate) fn apply(
     database: &Database,
     edit: &Edit,
     now: SystemTime,
-) -> Result<Result<(), Refusal>, DatabaseError> {
+) -> Result<Change, EditError> {
     let changed = Value::Integer(millis(now));
     database.transaction(|database| match edit {
-        Edit::Label { peer, text } => set(database, SET_LABEL, *peer, text.as_deref(), changed),
-        Edit::Note { peer, text } => set(database, SET_NOTE, *peer, text.as_deref(), changed),
-        Edit::AddToList { list, .. } | Edit::RemoveFromList { list, .. } if list.trim().is_empty() => {
-            Ok(Err(Refusal::EmptyListName))
-        }
-        Edit::AddToList { list, peer } => {
-            database.prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?.run(&[Value::Text(list)])?;
-            database
-                .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
-                .run(&[Value::Text(list), Value::Integer(number(*peer))])?;
-            Ok(Ok(()))
-        }
-        Edit::RemoveFromList { list, peer } => {
-            let count = database
-                .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
-                .run(&[Value::Text(list), Value::Integer(number(*peer))])?;
-            Ok(if count == 0 { Err(Refusal::NotOnList) } else { Ok(()) })
-        }
-        Edit::AddRule(rule) => match database
-            .prepare("INSERT INTO rules(kind, value, note, is_on, changed) VALUES (?, ?, ?, ?, ?)")?
-            .run(&rule_values(rule, changed))
-        {
-            Err(error) if error.is_constraint() => Ok(Err(Refusal::DuplicateRule)),
-            added => added.map(|_| Ok(())),
-        },
-        Edit::ChangeRule(rule) => {
-            let [kind, pattern, note, is_on, changed] = rule_values(rule, changed);
-            let count = database
-                .prepare("UPDATE rules SET note = ?, is_on = ?, changed = ? WHERE kind = ? AND value = ?")?
-                .run(&[note, is_on, changed, kind, pattern])?;
-            Ok(if count == 0 { Err(Refusal::NoSuchRule) } else { Ok(()) })
-        }
-        Edit::DeleteRule { key } => {
-            let count = database
-                .prepare("DELETE FROM rules WHERE kind = ? AND value = ?")?
-                .run(&[
-                    Value::Text(key.kind.name()),
-                    Value::Text(&key.pattern),
-                ])?;
-            Ok(if count == 0 { Err(Refusal::NoSuchRule) } else { Ok(()) })
-        }
-        Edit::Choose(choice) => {
-            let id = match choice {
-                Choice::Automatic => AUTOMATIC.to_owned(),
-                Choice::Named(id) => format!("{DEVICE}{id}"),
-            };
-            database
-                .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
-                .run(&[Value::Text(ADAPTER), Value::Text(&id)])?;
-            Ok(Ok(()))
-        }
+        Edit::Label { peer, text } => label(database, *peer, text.as_deref(), now, changed),
+        Edit::Note { peer, text } => note(database, *peer, text.as_deref(), now, changed),
+        Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
+        Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
+        Edit::AddRule(rule) => add_rule(database, rule, changed),
+        Edit::ChangeRule(rule) => change_rule(database, rule, changed),
+        Edit::DeleteRule { key } => delete_rule(database, key),
+        Edit::Choose(choice) => choose(database, choice),
     })
+}
+
+fn label(
+    database: &Database,
+    peer: Ipv4Addr,
+    text: Option<&str>,
+    now: SystemTime,
+    changed: Value<'_>,
+) -> Result<Change, EditError> {
+    let text = written(text, now);
+    save_text(database, SET_LABEL, peer, text.as_ref(), changed)?;
+    Ok(Change::Label { peer, text })
+}
+
+fn note(
+    database: &Database,
+    peer: Ipv4Addr,
+    text: Option<&str>,
+    now: SystemTime,
+    changed: Value<'_>,
+) -> Result<Change, EditError> {
+    let text = written(text, now);
+    save_text(database, SET_NOTE, peer, text.as_ref(), changed)?;
+    Ok(Change::Note { peer, text })
+}
+
+fn save_text(
+    database: &Database,
+    sql: &str,
+    peer: Ipv4Addr,
+    text: Option<&Stamped>,
+    changed: Value<'_>,
+) -> Result<(), EditError> {
+    set(
+        database,
+        sql,
+        peer,
+        text.map(|stamped| stamped.text.as_str()),
+        changed,
+    )?;
+    Ok(())
+}
+
+fn add_to_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<Change, EditError> {
+    if !has_words(list) {
+        return Err(EditError::EmptyListName);
+    }
+    database
+        .prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?
+        .run(&[Value::Text(list)])?;
+    database
+        .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
+        .run(&[Value::Text(list), Value::Integer(number(peer))])?;
+    Ok(Change::AddedToList {
+        list: list.to_owned(),
+        peer,
+    })
+}
+
+fn remove_from_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<Change, EditError> {
+    if !has_words(list) {
+        return Err(EditError::EmptyListName);
+    }
+    let count = database
+        .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
+        .run(&[Value::Text(list), Value::Integer(number(peer))])?;
+    if count == 0 {
+        Err(EditError::NotOnList)
+    } else {
+        Ok(Change::RemovedFromList {
+            list: list.to_owned(),
+            peer,
+        })
+    }
+}
+
+fn add_rule(database: &Database, rule: &HideRule, changed: Value<'_>) -> Result<Change, EditError> {
+    let mut added = None;
+    let outcome = database
+        .prepare("INSERT INTO rules(kind, value, note, is_on, changed) VALUES (?, ?, ?, ?, ?) RETURNING id, kind, value, note, is_on")?
+        .rows(&rule_values(rule, changed), |row| {
+            added = Some(read_rule(row)?);
+            Ok(())
+        });
+    match outcome {
+        Err(error) if error.is_constraint() => Err(EditError::DuplicateRule),
+        written => {
+            written?;
+            added
+                .map(Change::AddedRule)
+                .ok_or_else(|| EditError::Failed("the stored rule came back empty".to_owned()))
+        }
+    }
+}
+
+fn change_rule(
+    database: &Database,
+    rule: &HideRule,
+    changed: Value<'_>,
+) -> Result<Change, EditError> {
+    let [kind, pattern, note, is_on, changed] = rule_values(rule, changed);
+    let mut found = None;
+    database
+        .prepare("UPDATE rules SET note = ?, is_on = ?, changed = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on")?
+        .rows(&[note, is_on, changed, kind, pattern], |row| {
+            found = Some(read_rule(row)?);
+            Ok(())
+        })?;
+    found.map(Change::ChangedRule).ok_or(EditError::NoSuchRule)
+}
+
+fn delete_rule(database: &Database, key: &RuleKey) -> Result<Change, EditError> {
+    let mut removed = None;
+    database
+        .prepare(
+            "DELETE FROM rules WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on",
+        )?
+        .rows(
+            &[Value::Text(key.kind.name()), Value::Text(&key.pattern)],
+            |row| {
+                removed = Some(read_rule(row)?);
+                Ok(())
+            },
+        )?;
+    removed
+        .map(|rule| Change::RemovedRule(rule.id))
+        .ok_or(EditError::NoSuchRule)
+}
+
+fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
+    let id = match choice {
+        Choice::Automatic => AUTOMATIC.to_owned(),
+        Choice::Named(id) => format!("{DEVICE}{id}"),
+    };
+    database
+        .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
+        .run(&[Value::Text(ADAPTER), Value::Text(&id)])?;
+    Ok(Change::Chose(choice.clone()))
 }
 
 const SET_LABEL: &str = "INSERT INTO peers(address, label, label_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET label = excluded.label, label_changed = excluded.label_changed";
 const SET_NOTE: &str = "INSERT INTO peers(address, note, note_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET note = excluded.note, note_changed = excluded.note_changed";
+
+fn written(text: Option<&str>, changed: SystemTime) -> Option<Stamped> {
+    text.filter(|text| has_words(text)).map(|text| Stamped {
+        text: text.to_owned(),
+        changed,
+    })
+}
 
 fn set(
     database: &Database,
@@ -381,14 +631,13 @@ fn set(
     peer: Ipv4Addr,
     text: Option<&str>,
     changed: Value<'_>,
-) -> Result<Result<(), Refusal>, DatabaseError> {
-    let text = text
-        .filter(|text| !text.is_empty())
-        .map_or(Value::Null, Value::Text);
-    database
-        .prepare(sql)?
-        .run(&[Value::Integer(number(peer)), text, changed])?;
-    Ok(Ok(()))
+) -> Result<(), DatabaseError> {
+    database.prepare(sql)?.run(&[
+        Value::Integer(number(peer)),
+        text.map_or(Value::Null, Value::Text),
+        changed,
+    ])?;
+    Ok(())
 }
 
 fn rule_values<'rule>(rule: &'rule HideRule, changed: Value<'rule>) -> [Value<'rule>; 5] {
@@ -420,7 +669,9 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
-    use super::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKey, RuleKind, Stamped, apply};
+    use super::{
+        Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, apply,
+    };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
     use crate::database::tests::Scratch;
@@ -436,8 +687,12 @@ mod tests {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
     }
 
-    fn edit(database: &Database, change: &Edit, seconds: u64) -> Result<(), Refusal> {
-        apply(database, change, at(seconds)).expect("SQLite takes the change")
+    fn edit(database: &Database, change: &Edit, seconds: u64) -> Result<(), EditError> {
+        apply(database, change, at(seconds)).map(|_| ())
+    }
+
+    fn loaded(database: &Database) -> Notebook {
+        Notebook::load(database).expect("it reads back").notebook
     }
 
     fn rule(kind: RuleKind, pattern: &str, note: Option<&str>, is_on: bool) -> HideRule {
@@ -487,8 +742,7 @@ mod tests {
             assert_eq!(edit(&database, &change, seconds), Ok(()));
         }
         drop(database);
-        let notebook = Notebook::load(&File::Notebook.open(scratch.path()).expect("it reopens"))
-            .expect("it reads back");
+        let notebook = loaded(&File::Notebook.open(scratch.path()).expect("it reopens"));
         assert_eq!(
             notebook.peer(FRIEND),
             Some(&PeerNotes {
@@ -564,7 +818,7 @@ mod tests {
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
-        let notebook = Notebook::load(&database).expect("it reads back");
+        let notebook = loaded(&database);
         let friend = notebook.peer(FRIEND).expect("the friend stays");
         assert_eq!(friend.label, None);
         assert_eq!(
@@ -578,10 +832,7 @@ mod tests {
             &Choice::Named(AdapterId::of("\\Device\\NPF_\\Device\\NPF_{X}"))
         );
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
-        assert_eq!(
-            Notebook::load(&database).expect("it reads back").choice(),
-            &Choice::Automatic
-        );
+        assert_eq!(loaded(&database).choice(), &Choice::Automatic);
         assert_eq!(
             edit(
                 &database,
@@ -604,7 +855,7 @@ mod tests {
             ),
             Ok(())
         );
-        let notebook = Notebook::load(&database).expect("it reads back");
+        let notebook = loaded(&database);
         assert_eq!(notebook.peer(FRIEND), None);
         assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends"]);
     }
@@ -622,8 +873,8 @@ mod tests {
             at(1),
         );
         assert_eq!(
-            added.err().map(|error| error.to_string()),
-            Some("no such table: rules".to_owned())
+            added.err(),
+            Some(EditError::Failed("no such table: rules".to_owned()))
         );
     }
 
@@ -635,12 +886,12 @@ mod tests {
         assert_eq!(edit(&database, &Edit::AddRule(address.clone()), 1), Ok(()));
         assert_eq!(
             edit(&database, &Edit::AddRule(address), 2),
-            Err(Refusal::DuplicateRule)
+            Err(EditError::DuplicateRule)
         );
         let quiet = rule(RuleKind::Address, "203.0.113.7", Some("A server"), false);
         assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
         assert_eq!(
-            kept(&Notebook::load(&database).expect("it reads back")),
+            kept(&loaded(&database)),
             [(
                 RuleId(1),
                 Target::Address(Ipv4Addr::new(203, 0, 113, 7)),
@@ -651,7 +902,7 @@ mod tests {
         let missing = rule(RuleKind::Block, "203.0.113.0/24", None, true);
         assert_eq!(
             edit(&database, &Edit::ChangeRule(missing), 4),
-            Err(Refusal::NoSuchRule)
+            Err(EditError::NoSuchRule)
         );
         let delete = |pattern: &str| Edit::DeleteRule {
             key: RuleKey::parse(RuleKind::Address, pattern)
@@ -660,13 +911,10 @@ mod tests {
         };
         assert_eq!(
             edit(&database, &delete("203.0.113.8"), 5),
-            Err(Refusal::NoSuchRule)
+            Err(EditError::NoSuchRule)
         );
         assert_eq!(edit(&database, &delete("203.0.113.7"), 6), Ok(()));
-        assert_eq!(
-            Notebook::load(&database).expect("it reads back").rules(),
-            []
-        );
+        assert_eq!(loaded(&database).rules(), []);
         assert_eq!(
             edit(
                 &database,
@@ -676,7 +924,7 @@ mod tests {
                 },
                 7
             ),
-            Err(Refusal::EmptyListName)
+            Err(EditError::EmptyListName)
         );
         assert_eq!(
             edit(
@@ -687,7 +935,7 @@ mod tests {
                 },
                 7
             ),
-            Err(Refusal::EmptyListName)
+            Err(EditError::EmptyListName)
         );
         assert_eq!(
             edit(
@@ -698,7 +946,7 @@ mod tests {
                 },
                 7
             ),
-            Err(Refusal::NotOnList)
+            Err(EditError::NotOnList)
         );
         for (kind, pattern) in [
             (RuleKind::Block, "198.51.100.0/24"),
@@ -713,8 +961,7 @@ mod tests {
                 Ok(())
             );
         }
-        let targets: Vec<Target> = Notebook::load(&database)
-            .expect("it reads back")
+        let targets: Vec<Target> = loaded(&database)
             .rules()
             .iter()
             .map(|rule| rule.target.clone())
@@ -780,19 +1027,49 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_saved_rule_sniffer_cannot_read() {
-        for (kind, value, problem) in [
-            (
-                "colour",
-                "red",
-                "the storage holds a hide rule of an unknown kind",
-            ),
-            (
-                "type",
-                "robots",
-                "the storage holds a hide rule Sniffer can't read",
-            ),
-        ] {
+    fn skips_and_counts_a_bad_row_in_every_table() {
+        let scratch = Scratch::new("notebook-bad-rows");
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        database
+            .execute(&format!(
+                "INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Friend', 0); \
+                 INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Bad', 0); \
+                 INSERT INTO lists(name) VALUES ('Friends'); \
+                 INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
+                 INSERT INTO members(list, address) VALUES ('Friends', {}); \
+                 INSERT INTO members(list, address) VALUES ('Friends', -1); \
+                 INSERT INTO rules(kind, value, note, is_on, changed) VALUES ('address', '203.0.113.7', NULL, 1, 0); \
+                 INSERT INTO rules(kind, value, note, is_on, changed) VALUES ('colour', 'red', NULL, 1, 0); \
+                 INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'ff' AS TEXT));",
+                u32::from(FRIEND),
+                1_i64 << 33,
+                u32::from(FRIEND),
+            ))
+            .expect("the rows");
+        let loaded = Notebook::load(&database).expect("it reads the good rows");
+        assert_eq!(loaded.skipped, 5);
+        assert_eq!(
+            loaded.notebook.peer(FRIEND),
+            Some(&PeerNotes {
+                label: Some(Stamped {
+                    text: "Friend".to_owned(),
+                    changed: SystemTime::UNIX_EPOCH,
+                }),
+                note: None,
+                lists: BTreeSet::from(["Friends".to_owned()]),
+            })
+        );
+        assert_eq!(loaded.notebook.lists().collect::<Vec<_>>(), ["Friends"]);
+        assert_eq!(
+            kept(&loaded.notebook),
+            [(RuleId(1), Target::Address(FRIEND), None, true)]
+        );
+        assert_eq!(loaded.notebook.choice(), &Choice::Automatic);
+    }
+
+    #[test]
+    fn skips_a_saved_rule_sniffer_cannot_read() {
+        for (kind, value) in [("colour", "red"), ("type", "robots")] {
             let scratch = Scratch::new("notebook-unreadable-rule");
             let database = File::Notebook.open(scratch.path()).expect("it opens");
             database
@@ -802,17 +1079,14 @@ mod tests {
                 .expect("an insert")
                 .run(&[Value::Text(kind), Value::Text(value)])
                 .expect("SQLite stores the row");
-            assert_eq!(
-                Notebook::load(&database)
-                    .err()
-                    .map(|error| error.to_string()),
-                Some(problem.to_owned())
-            );
+            let loaded = Notebook::load(&database).expect("it skips the row");
+            assert_eq!(loaded.skipped, 1);
+            assert_eq!(loaded.notebook.rules(), []);
         }
     }
 
     #[test]
-    fn refuses_a_saved_rule_without_a_number() {
+    fn skips_a_saved_rule_without_a_number() {
         let scratch = Scratch::new("notebook-rule-number");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
@@ -822,16 +1096,13 @@ mod tests {
             .expect("an insert")
             .run(&[])
             .expect("SQLite stores a negative number");
-        assert_eq!(
-            Notebook::load(&database)
-                .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a hide rule without a number".to_owned())
-        );
+        let loaded = Notebook::load(&database).expect("it skips the row");
+        assert_eq!(loaded.skipped, 1);
+        assert_eq!(loaded.notebook.rules(), []);
     }
 
     #[test]
-    fn refuses_a_saved_label_without_the_time_it_changed() {
+    fn skips_a_saved_label_without_the_time_it_changed() {
         let scratch = Scratch::new("notebook-changed-time");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
@@ -839,16 +1110,13 @@ mod tests {
             .expect("an insert")
             .run(&[Value::Integer(i64::from(u32::from(FRIEND)))])
             .expect("SQLite stores a label without a time");
-        assert_eq!(
-            Notebook::load(&database)
-                .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a label or note without the time it changed".to_owned())
-        );
+        let loaded = Notebook::load(&database).expect("it skips the row");
+        assert_eq!(loaded.skipped, 1);
+        assert_eq!(loaded.notebook.peers().count(), 0);
     }
 
     #[test]
-    fn refuses_a_stored_number_that_is_not_an_address() {
+    fn skips_a_stored_number_that_is_not_an_address() {
         let scratch = Scratch::new("notebook-address");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
@@ -856,11 +1124,77 @@ mod tests {
             .expect("an insert")
             .run(&[Value::Integer(1 << 33)])
             .expect("SQLite stores any number");
+        let loaded = Notebook::load(&database).expect("it skips the row");
+        assert_eq!(loaded.skipped, 1);
+        assert_eq!(loaded.notebook.peers().count(), 0);
+    }
+
+    #[test]
+    fn a_missing_table_still_fails_the_load() {
+        for table in ["peers", "rules", "settings"] {
+            let scratch = Scratch::new("notebook-missing-table");
+            let database = File::Notebook.open(scratch.path()).expect("it opens");
+            database
+                .execute(&format!("DROP TABLE {table};"))
+                .expect("a broken file");
+            assert_eq!(
+                Notebook::load(&database)
+                    .err()
+                    .map(|error| error.to_string()),
+                Some(format!("no such table: {table}"))
+            );
+        }
+    }
+
+    #[test]
+    fn an_edit_reports_a_missing_table() {
+        let scratch = Scratch::new("notebook-edit-missing-table");
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        database
+            .execute("DROP TABLE peers;")
+            .expect("a broken file");
+        for edit in [
+            Edit::Label {
+                peer: FRIEND,
+                text: Some("Friend".to_owned()),
+            },
+            Edit::Note {
+                peer: FRIEND,
+                text: Some("Note".to_owned()),
+            },
+        ] {
+            assert_eq!(
+                apply(&database, &edit, at(1)).err(),
+                Some(EditError::Failed("no such table: peers".to_owned()))
+            );
+        }
+        database
+            .execute("DROP TABLE rules;")
+            .expect("a broken file");
+        let key = RuleKey::parse(RuleKind::Address, "203.0.113.7")
+            .expect("a rule")
+            .0;
         assert_eq!(
-            Notebook::load(&database)
-                .err()
-                .map(|error| error.to_string()),
-            Some("the storage holds a number that isn't an address".to_owned())
+            apply(&database, &Edit::DeleteRule { key }, at(1)).err(),
+            Some(EditError::Failed("no such table: rules".to_owned()))
+        );
+    }
+
+    #[test]
+    fn deleting_an_unreadable_rule_reports_a_storage_failure() {
+        let scratch = Scratch::new("notebook-delete-unreadable");
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        database
+            .execute("INSERT INTO rules(id, kind, value, note, is_on, changed) VALUES (-1, 'address', '203.0.113.7', NULL, 1, 0);")
+            .expect("a bad rule");
+        let key = RuleKey::parse(RuleKind::Address, "203.0.113.7")
+            .expect("a rule")
+            .0;
+        assert_eq!(
+            apply(&database, &Edit::DeleteRule { key }, at(1)).err(),
+            Some(EditError::Failed(
+                "the storage holds a hide rule without a number".to_owned()
+            ))
         );
     }
 }

@@ -103,19 +103,28 @@ pub enum Feed {
     Closed(Closing),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Phase {
-    Idle,
-    Live(RunNumber),
-    Paused(RunNumber),
-    Failed(RunNumber),
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Transition {
+    Opened { run: Run, is_new_list: bool },
+    Paused(Closing),
+    Closed(Closing),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Mark {
-    phase: Phase,
-    list: u64,
-    statistics: Option<(RunNumber, Statistics)>,
+impl Transition {
+    fn feed(&self) -> Feed {
+        match self {
+            Self::Opened {
+                run,
+                is_new_list: true,
+            } => Feed::Started(run.clone()),
+            Self::Opened {
+                run,
+                is_new_list: false,
+            } => Feed::Resumed(run.clone()),
+            Self::Paused(closing) => Feed::Paused(closing.clone()),
+            Self::Closed(closing) => Feed::Closed(closing.clone()),
+        }
+    }
 }
 
 pub enum Command {
@@ -152,9 +161,36 @@ impl Listing {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum Environment {
+    Unchecked,
+    Broken(NpcapProblem),
+    Detected(Npcap),
+    Listed { npcap: Npcap, listing: Listing },
+    Unlisted { npcap: Npcap, reason: String },
+}
+
+impl Environment {
+    fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
+        match self {
+            Self::Unchecked => None,
+            Self::Broken(problem) => Some(Err(*problem)),
+            Self::Detected(npcap) | Self::Listed { npcap, .. } | Self::Unlisted { npcap, .. } => {
+                Some(Ok(*npcap))
+            }
+        }
+    }
+
+    fn listing(&self) -> Option<&Listing> {
+        match self {
+            Self::Listed { listing, .. } => Some(listing),
+            Self::Unchecked | Self::Broken(_) | Self::Detected(_) | Self::Unlisted { .. } => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Capturing {
-    npcap: Option<Result<Npcap, NpcapProblem>>,
-    listing: Option<Result<Listing, String>>,
+    environment: Environment,
     is_following_adapters: bool,
     choice: Choice,
     state: CaptureState,
@@ -165,14 +201,12 @@ pub struct Capturing {
     unread_ipv6: u64,
     unread_teredo: u64,
     last_run: u64,
-    list: u64,
 }
 
 impl Default for Capturing {
     fn default() -> Self {
         Self {
-            npcap: None,
-            listing: None,
+            environment: Environment::Unchecked,
             is_following_adapters: false,
             choice: Choice::Automatic,
             state: CaptureState::Stopped,
@@ -183,7 +217,6 @@ impl Default for Capturing {
             unread_ipv6: 0,
             unread_teredo: 0,
             last_run: 0,
-            list: 0,
         }
     }
 }
@@ -191,7 +224,7 @@ impl Default for Capturing {
 impl Capturing {
     #[must_use]
     pub fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
-        self.npcap
+        self.environment.npcap()
     }
 
     #[must_use]
@@ -241,30 +274,32 @@ impl Capturing {
 
     #[must_use]
     pub fn adapters(&self) -> &[Adapter] {
-        match &self.listing {
-            Some(Ok(listing)) => &listing.adapters,
-            Some(Err(_)) | None => &[],
+        match self.environment.listing() {
+            Some(listing) => &listing.adapters,
+            None => &[],
         }
     }
 
     #[must_use]
     pub fn automatic(&self) -> Option<CaptureAdapter> {
-        let Some(Ok(listing)) = &self.listing else {
-            return None;
-        };
-        choose(&listing.adapters, listing.internet_address)
+        self.environment
+            .listing()
+            .and_then(|listing| choose(&listing.adapters, listing.internet_address))
     }
 
     #[must_use]
     pub fn source(&self) -> Source {
-        match (&self.listing, &self.choice) {
-            (None, _) => Source::Unchecked,
-            (Some(Err(reason)), _) => Source::Unlisted(reason.clone()),
-            (Some(Ok(_)), Choice::Automatic) => {
-                self.automatic().map_or(Source::Absent, Source::Found)
-            }
-            (Some(Ok(listing)), Choice::Named(id)) => {
-                chosen(&listing.adapters, id).map_or(Source::Absent, Source::Found)
+        match &self.environment {
+            Environment::Listed { listing, .. } => match &self.choice {
+                Choice::Automatic => choose(&listing.adapters, listing.internet_address)
+                    .map_or(Source::Absent, Source::Found),
+                Choice::Named(id) => {
+                    chosen(&listing.adapters, id).map_or(Source::Absent, Source::Found)
+                }
+            },
+            Environment::Unlisted { reason, .. } => Source::Unlisted(reason.clone()),
+            Environment::Unchecked | Environment::Broken(_) | Environment::Detected(_) => {
+                Source::Unchecked
             }
         }
     }
@@ -275,9 +310,7 @@ impl Capturing {
         else {
             return None;
         };
-        let Some(Ok(listing)) = &self.listing else {
-            return None;
-        };
+        let listing = self.environment.listing()?;
         (run.adapter.origin == Origin::ThisPc)
             .then(|| console(&listing.adapters))
             .flatten()
@@ -292,153 +325,145 @@ impl Capturing {
         }
     }
 
-    fn mark(&self) -> Mark {
-        Mark {
-            phase: match &self.state {
-                CaptureState::Stopped => Phase::Idle,
-                CaptureState::Capturing { run, .. } => Phase::Live(run.number),
-                CaptureState::Paused { run } => Phase::Paused(run.number),
-                CaptureState::Failed { run, .. } => Phase::Failed(run.number),
-            },
-            list: self.list,
-            statistics: match &self.state {
-                CaptureState::Capturing {
-                    run,
-                    statistics: Some(statistics),
-                } => Some((run.number, *statistics)),
-                CaptureState::Stopped
-                | CaptureState::Capturing {
-                    statistics: None, ..
-                }
-                | CaptureState::Paused { .. }
-                | CaptureState::Failed { .. } => None,
-            },
-        }
+    fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
+        self.environment = match detection {
+            Ok(npcap) => Environment::Detected(npcap),
+            Err(problem) => Environment::Broken(problem),
+        };
     }
 
-    fn announcements(&self, before: Mark) -> Vec<Feed> {
-        let after = self.mark();
-        let is_new_list = after.list != before.list;
-        let ended = match (before.phase, after.phase) {
-            (Phase::Live(old), Phase::Paused(_) | Phase::Live(_))
-                if !is_new_list && after.phase != before.phase =>
-            {
-                Some(Feed::Paused(Closing {
-                    run: old,
-                    statistics: before
-                        .statistics
-                        .filter(|(run, _)| *run == old)
-                        .map(|(_, statistics)| statistics),
-                }))
-            }
-            (Phase::Live(old) | Phase::Paused(old), Phase::Live(_)) if is_new_list => {
-                Some(Feed::Closed(Closing {
-                    run: old,
-                    statistics: before
-                        .statistics
-                        .filter(|(run, _)| *run == old)
-                        .map(|(_, statistics)| statistics),
-                }))
-            }
-            (Phase::Live(old) | Phase::Paused(old), Phase::Idle | Phase::Failed(_)) => {
-                Some(Feed::Closed(Closing {
-                    run: old,
-                    statistics: before
-                        .statistics
-                        .filter(|(run, _)| *run == old)
-                        .map(|(_, statistics)| statistics),
-                }))
-            }
-            _ => None,
-        };
-        let is_new = |run: &Run| match before.phase {
-            Phase::Live(number) | Phase::Paused(number) | Phase::Failed(number) => {
-                number != run.number
-            }
-            Phase::Idle => true,
-        };
-        let opened = match &self.state {
-            CaptureState::Capturing { run, .. } | CaptureState::Failed { run, .. }
-                if is_new(run) =>
-            {
-                Some(run)
-            }
+    fn closing(&self) -> Option<Closing> {
+        match &self.state {
             CaptureState::Stopped
-            | CaptureState::Capturing { .. }
-            | CaptureState::Paused { .. }
-            | CaptureState::Failed { .. } => None,
-        }
-        .map(|run| {
-            if is_new_list {
-                Feed::Started(run.clone())
-            } else {
-                Feed::Resumed(run.clone())
-            }
-        });
-        let failed = match &self.state {
-            CaptureState::Failed { run, .. } if is_new(run) => Some(Feed::Closed(Closing {
+            | CaptureState::Failed {
+                reason: CaptureFailure::Unopened(_),
+                ..
+            } => None,
+            CaptureState::Capturing { run, statistics } => Some(Closing {
+                run: run.number,
+                statistics: *statistics,
+            }),
+            CaptureState::Paused { run } | CaptureState::Failed { run, .. } => Some(Closing {
                 run: run.number,
                 statistics: None,
-            })),
-            CaptureState::Stopped
-            | CaptureState::Capturing { .. }
-            | CaptureState::Paused { .. }
-            | CaptureState::Failed { .. } => None,
-        };
-        ended.into_iter().chain(opened).chain(failed).collect()
+            }),
+        }
     }
 
-    fn start(&mut self) {
-        if !matches!(self.npcap, Some(Ok(_))) {
-            return;
-        }
+    fn close(&mut self) -> Vec<Transition> {
+        let closing = self.closing();
+        self.state = CaptureState::Stopped;
+        closing.into_iter().map(Transition::Closed).collect()
+    }
+
+    fn start(&mut self) -> Vec<Transition> {
         let Source::Found(adapter) = self.source() else {
-            return;
+            return Vec::new();
         };
+        let mut transitions = self.close();
         self.peers = Peers::default();
         self.devices = Devices::default();
         self.packets_before_console_sent = PacketsBeforeConsoleSent::default();
         self.left_out = 0;
         self.unread_ipv6 = 0;
         self.unread_teredo = 0;
-        self.list = self.list.saturating_add(1);
+        let run = self.next_run(adapter);
         self.state = CaptureState::Capturing {
-            run: self.next_run(adapter),
+            run: run.clone(),
             statistics: None,
         };
+        transitions.push(Transition::Opened {
+            run,
+            is_new_list: true,
+        });
+        transitions
     }
 
-    fn stop(&mut self) {
-        self.state = CaptureState::Stopped;
+    fn stop(&mut self) -> Vec<Transition> {
+        self.close()
     }
 
-    fn listed(&mut self, listing: Result<Listing, String>) {
-        if let Ok(listing) = &listing {
-            let following = match &self.state {
-                CaptureState::Capturing { run, .. } | CaptureState::Failed { run, .. }
-                    if !listing.holds(&run.adapter) =>
-                {
-                    Some(run.clone())
-                }
-                CaptureState::Paused { run } => Some(run.clone()),
-                CaptureState::Stopped
-                | CaptureState::Capturing { .. }
-                | CaptureState::Failed { .. } => None,
-            };
-            if let Some(run) = following {
-                self.state = match find(&listing.adapters, &run.adapter, listing.internet_address) {
-                    Some(adapter) => CaptureState::Capturing {
-                        run: self.next_run(adapter),
-                        statistics: None,
-                    },
-                    None => CaptureState::Paused { run },
-                };
+    fn listed(&mut self, listing: Result<Listing, String>) -> Vec<Transition> {
+        let Some(Ok(npcap)) = self.environment.npcap() else {
+            return Vec::new();
+        };
+        let listing = match listing {
+            Ok(listing) => listing,
+            Err(reason) => {
+                self.environment = Environment::Unlisted { npcap, reason };
+                return Vec::new();
             }
+        };
+        let mut transitions = Vec::new();
+        match &self.state {
+            CaptureState::Capturing { run, statistics } if !listing.holds(&run.adapter) => {
+                let closing = Closing {
+                    run: run.number,
+                    statistics: *statistics,
+                };
+                let held = run.clone();
+                if let Some(adapter) =
+                    find(&listing.adapters, &held.adapter, listing.internet_address)
+                {
+                    let next = self.next_run(adapter);
+                    self.state = CaptureState::Capturing {
+                        run: next.clone(),
+                        statistics: None,
+                    };
+                    transitions.push(Transition::Paused(closing));
+                    transitions.push(Transition::Opened {
+                        run: next,
+                        is_new_list: false,
+                    });
+                } else {
+                    self.state = CaptureState::Paused { run: held };
+                    transitions.push(Transition::Paused(closing));
+                }
+            }
+            CaptureState::Failed { run, reason } if !listing.holds(&run.adapter) => {
+                let held = run.clone();
+                let is_new_list = matches!(reason, CaptureFailure::Unopened(_));
+                match find(&listing.adapters, &held.adapter, listing.internet_address) {
+                    Some(adapter) => {
+                        let next = self.next_run(adapter);
+                        self.state = CaptureState::Capturing {
+                            run: next.clone(),
+                            statistics: None,
+                        };
+                        transitions.push(Transition::Opened {
+                            run: next,
+                            is_new_list,
+                        });
+                    }
+                    None if is_new_list => {}
+                    None => self.state = CaptureState::Paused { run: held },
+                }
+            }
+            CaptureState::Paused { run } => {
+                let held = run.clone();
+                if let Some(adapter) =
+                    find(&listing.adapters, &held.adapter, listing.internet_address)
+                {
+                    let next = self.next_run(adapter);
+                    self.state = CaptureState::Capturing {
+                        run: next.clone(),
+                        statistics: None,
+                    };
+                    transitions.push(Transition::Opened {
+                        run: next,
+                        is_new_list: false,
+                    });
+                }
+            }
+            CaptureState::Capturing { .. }
+            | CaptureState::Failed { .. }
+            | CaptureState::Stopped => {}
         }
-        self.listing = Some(listing);
+        self.environment = Environment::Listed { npcap, listing };
+        transitions
     }
 
-    fn captured(&mut self, number: RunNumber, event: CaptureEvent) -> bool {
+    fn captured(&mut self, number: RunNumber, event: &CaptureEvent) -> bool {
         let CaptureState::Capturing { run, statistics } = &mut self.state else {
             return false;
         };
@@ -457,25 +482,16 @@ impl Capturing {
                         return false;
                     }
                 }
-                self.peers.record(datagram);
-                self.devices.record(datagram);
+                self.peers.record(*datagram);
+                self.devices.record(*datagram);
             }
             CaptureEvent::Unread(unread) => match unread {
                 Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),
                 Unread::Teredo => self.unread_teredo = self.unread_teredo.saturating_add(1),
             },
-            CaptureEvent::Statistics(latest) => *statistics = Some(latest),
+            CaptureEvent::Statistics(latest) => *statistics = Some(*latest),
             CaptureEvent::Idle => {}
-            CaptureEvent::Ended(end) => {
-                let reason = match end {
-                    CaptureEnd::Failed(failure) => failure,
-                    CaptureEnd::Finished | CaptureEnd::Stopped => CaptureFailure::EndedOnItsOwn,
-                };
-                self.state = CaptureState::Failed {
-                    run: run.clone(),
-                    reason,
-                };
-            }
+            CaptureEvent::Ended(_) => return false,
         }
         true
     }
@@ -485,12 +501,37 @@ impl Capturing {
         number: RunNumber,
         end: CaptureEnd,
         listing: Option<Result<Listing, String>>,
-    ) {
-        if self.captured(number, CaptureEvent::Ended(end))
-            && let Some(listing) = listing
-        {
-            self.listed(listing);
+    ) -> Vec<Transition> {
+        let CaptureState::Capturing { run, statistics } = &self.state else {
+            return Vec::new();
+        };
+        if run.number != number {
+            return Vec::new();
         }
+        let (reason, is_closed) = match end {
+            CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => {
+                (CaptureFailure::Unopened(reason), true)
+            }
+            CaptureEnd::Failed(failure) => (failure, false),
+            CaptureEnd::Finished | CaptureEnd::Stopped => (CaptureFailure::EndedOnItsOwn, false),
+        };
+        let closing = Closing {
+            run: number,
+            statistics: *statistics,
+        };
+        self.state = CaptureState::Failed {
+            run: run.clone(),
+            reason,
+        };
+        let mut transitions = vec![if is_closed {
+            Transition::Closed(closing)
+        } else {
+            Transition::Paused(closing)
+        }];
+        if let Some(listing) = listing {
+            transitions.extend(self.listed(listing));
+        }
+        transitions
     }
 
     fn next_run(&mut self, adapter: CaptureAdapter) -> Run {
@@ -545,7 +586,7 @@ impl CaptureService {
     fn check_npcap(&mut self) {
         let detection = self.system.detect_npcap();
         self.capturing
-            .update(|capturing| capturing.npcap = Some(detection));
+            .update(|capturing| capturing.detected(detection));
         if detection.is_ok() && self.watch.is_none() {
             self.watch = self
                 .system
@@ -573,25 +614,23 @@ impl CaptureService {
         }
     }
 
-    fn apply(&mut self, change: impl FnOnce(&mut Capturing)) {
-        let before = self.capturing.read(Capturing::mark);
-        self.capturing.update(change);
-        while self.settle_once() {}
+    fn apply(&mut self, change: impl FnOnce(&mut Capturing) -> Vec<Transition>) {
+        let mut transitions = self.capturing.update(change);
+        while let Some(mut more) = self.settle_once() {
+            transitions.append(&mut more);
+        }
         let live = self
             .capturing
             .read(|capturing| capturing.live_run().map(|run| run.number));
         if self.open_run.as_ref().map(|(number, _)| *number) != live {
             self.open_run = None;
         }
-        let announcements = self
-            .capturing
-            .read(|capturing| capturing.announcements(before));
-        for item in &announcements {
-            self.feed(item);
+        for transition in &transitions {
+            self.feed(&transition.feed());
         }
     }
 
-    fn settle_once(&mut self) -> bool {
+    fn settle_once(&mut self) -> Option<Vec<Transition>> {
         let open = self.open_run.as_ref().map(|(number, _)| *number);
         let unopened = self.capturing.read(|capturing| {
             capturing
@@ -599,10 +638,10 @@ impl CaptureService {
                 .filter(|run| Some(run.number) != open)
                 .cloned()
         });
-        unopened.is_some_and(|run| self.open(&run))
+        unopened.map(|run| self.open(&run))
     }
 
-    fn open(&mut self, run: &Run) -> bool {
+    fn open(&mut self, run: &Run) -> Vec<Transition> {
         let number = run.number;
         let (events, cancel) = self
             .mailbox
@@ -610,7 +649,7 @@ impl CaptureService {
             .cancellable();
         self.open_run = Some((number, cancel));
         let Some(reason) = self.system.open(&run.adapter, events).err() else {
-            return false;
+            return Vec::new();
         };
         let listing = self.listing();
         self.capturing.update(|capturing| {
@@ -618,9 +657,8 @@ impl CaptureService {
                 number,
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
                 listing,
-            );
-        });
-        true
+            )
+        })
     }
 
     fn feed(&mut self, item: &Feed) {
@@ -667,7 +705,10 @@ impl Service for CaptureService {
 
     fn command(&mut self, command: Command, _now: Moment) {
         match command {
-            Command::Choose(choice) => self.apply(|capturing| capturing.choice = choice),
+            Command::Choose(choice) => self.apply(|capturing| {
+                capturing.choice = choice;
+                Vec::new()
+            }),
             Command::Start => self.apply(Capturing::start),
             Command::Stop => self.apply(Capturing::stop),
             Command::Settle(settled) => {
@@ -702,7 +743,10 @@ impl Service for CaptureService {
                     | CaptureEvent::Ended(_) => None,
                 };
                 let mut is_accepted = false;
-                self.apply(|capturing| is_accepted = capturing.captured(run, event));
+                self.apply(|capturing| {
+                    is_accepted = capturing.captured(run, &event);
+                    Vec::new()
+                });
                 if let Some(datagram) = datagram.filter(|_| is_accepted) {
                     self.feed(&Feed::Datagram(datagram));
                 }
@@ -722,8 +766,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
-        PEER_LIMIT, Run, RunNumber, Source,
+        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Environment,
+        Feed, Listing, PEER_LIMIT, Run, RunNumber, Source, Transition,
     };
     use crate::adapter::{
         Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -789,7 +833,7 @@ mod tests {
 
     fn ready(adapters: Vec<Adapter>) -> Capturing {
         let mut capturing = Capturing {
-            npcap: Some(Ok(npcap())),
+            environment: Environment::Detected(npcap()),
             ..Capturing::default()
         };
         capturing.listed(Ok(listing(adapters, HOME)));
@@ -840,7 +884,7 @@ mod tests {
     #[test]
     fn starts_nothing_without_npcap_or_an_adapter() {
         let mut missing = ready(pc(HOME, SHARED, IDLE));
-        missing.npcap = Some(Err(NpcapProblem::Missing));
+        missing.environment = Environment::Broken(NpcapProblem::Missing);
         missing.start();
         assert_eq!(missing.state(), &CaptureState::Stopped);
         let mut unchecked = Capturing::default();
@@ -891,17 +935,17 @@ mod tests {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
         for _ in 0..3 {
-            assert!(!capturing.captured(RunNumber(1), datagram(Direction::Received)));
+            assert!(!capturing.captured(RunNumber(1), &datagram(Direction::Received)));
         }
         for host in 0..1000_u32 {
             let stranger = Ipv4Addr::from(0x5100_0000 + host);
-            assert!(!capturing.captured(RunNumber(1), from(stranger, Direction::Received)));
+            assert!(!capturing.captured(RunNumber(1), &from(stranger, Direction::Received)));
         }
         assert_eq!(capturing.peers().count(), 0);
         let before = capturing.packets_before_console_sent();
         assert_eq!((before.packets(), before.addresses()), (1003, 1001));
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Received)));
+        assert!(capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
+        assert!(capturing.captured(RunNumber(1), &datagram(Direction::Received)));
         assert_eq!(
             capturing
                 .peers()
@@ -925,7 +969,7 @@ mod tests {
         for host in 0..=limit {
             assert!(!capturing.captured(
                 RunNumber(1),
-                from(Ipv4Addr::from(first + host), Direction::Received)
+                &from(Ipv4Addr::from(first + host), Direction::Received)
             ));
         }
         let counted = capturing.packets_before_console_sent();
@@ -939,9 +983,9 @@ mod tests {
     fn counts_what_it_cannot_read_and_starts_again_with_a_new_run() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Ipv6)));
-        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Teredo)));
-        assert!(capturing.captured(RunNumber(1), CaptureEvent::Unread(Unread::Teredo)));
+        assert!(capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Ipv6)));
+        assert!(capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)));
+        assert!(capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)));
         assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (1, 2));
         assert_eq!(capturing.peers().count(), 0);
         capturing.start();
@@ -957,7 +1001,7 @@ mod tests {
         for host in 0..=limit {
             capturing.captured(
                 RunNumber(1),
-                from(Ipv4Addr::from(first + host), Direction::Sent),
+                &from(Ipv4Addr::from(first + host), Direction::Sent),
             );
         }
         assert_eq!(capturing.peers().count(), PEER_LIMIT);
@@ -968,7 +1012,7 @@ mod tests {
         );
         assert!(!capturing.captured(
             RunNumber(1),
-            from(Ipv4Addr::from(first + limit + 1), Direction::Received)
+            &from(Ipv4Addr::from(first + limit + 1), Direction::Received)
         ));
         let counted = capturing.packets_before_console_sent();
         assert_eq!(
@@ -977,7 +1021,7 @@ mod tests {
         );
         assert!(capturing.captured(
             RunNumber(1),
-            from(Ipv4Addr::from(first), Direction::Received)
+            &from(Ipv4Addr::from(first), Direction::Received)
         ));
         capturing.start();
         assert_eq!(capturing.left_out(), 0);
@@ -997,7 +1041,7 @@ mod tests {
             (console, sony, Direction::Sent),
             (console, sony, Direction::Received),
         ] {
-            assert!(capturing.captured(RunNumber(1), from_device(local, hardware, direction)));
+            assert!(capturing.captured(RunNumber(1), &from_device(local, hardware, direction)));
         }
         assert_eq!(
             capturing
@@ -1031,7 +1075,7 @@ mod tests {
     fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        assert!(capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(
             capturing.state(),
@@ -1045,7 +1089,7 @@ mod tests {
     fn resumes_when_the_hotspot_comes_back_on_another_adapter() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        assert!(capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
@@ -1082,8 +1126,7 @@ mod tests {
             "Intel(R) Ethernet Connection (10) I219-LM",
             cable,
         ));
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(adapters, cable)));
+        let transitions = capturing.listed(Ok(listing(adapters, cable)));
         assert_eq!(
             running(&capturing),
             Some((
@@ -1092,13 +1135,19 @@ mod tests {
             ))
         );
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
+            transitions.as_slice(),
             [
-                Feed::Paused(Closing {
+                Transition::Paused(Closing {
                     run: RunNumber(1),
                     statistics: None
                 }),
-                Feed::Resumed(_)
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(2),
+                        ..
+                    },
+                    is_new_list: false
+                }
             ]
         ));
     }
@@ -1146,15 +1195,17 @@ mod tests {
         capturing.listed(Ok(listing(without_wifi, SHARED)));
         assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
         assert_eq!(capturing.offer(), None);
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
+        let transitions = capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
         assert_eq!(running(&capturing), Some((RunNumber(2), WIFI.to_owned())));
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
-            [Feed::Resumed(Run {
-                number: RunNumber(2),
-                ..
-            })]
+            transitions.as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: false
+            }]
         ));
     }
 
@@ -1200,12 +1251,11 @@ mod tests {
     fn a_failure_on_a_listed_adapter_waits_for_start() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(
+        capturing.end(
             RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
-        ));
+            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            None,
+        );
         capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
         assert!(matches!(
             capturing.state(),
@@ -1222,12 +1272,11 @@ mod tests {
     fn a_failure_whose_adapter_then_vanishes_is_a_pause() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(
+        capturing.end(
             RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
-        ));
+            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            None,
+        );
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
         capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
@@ -1242,16 +1291,28 @@ mod tests {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
-        assert!(!capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        assert!(!capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
         capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
-        assert!(!capturing.captured(RunNumber(1), datagram(Direction::Sent)));
-        assert!(!capturing.captured(
-            RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap("late".to_owned())))
-        ));
+        assert!(!capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
+        assert_eq!(
+            capturing.end(
+                RunNumber(1),
+                CaptureEnd::Failed(CaptureFailure::Npcap("late".to_owned())),
+                None,
+            ),
+            []
+        );
         assert_eq!(run_of(&capturing), RunNumber(2));
         capturing.stop();
-        assert!(!capturing.captured(RunNumber(2), datagram(Direction::Sent)));
+        assert!(!capturing.captured(RunNumber(2), &datagram(Direction::Sent)));
+        assert_eq!(
+            capturing.end(
+                RunNumber(2),
+                CaptureEnd::Failed(CaptureFailure::Npcap("later".to_owned())),
+                None,
+            ),
+            []
+        );
         assert_eq!(capturing.peers().count(), 0);
         assert_eq!(capturing.state(), &CaptureState::Stopped);
     }
@@ -1261,7 +1322,7 @@ mod tests {
         for end in [CaptureEnd::Finished, CaptureEnd::Stopped] {
             let mut capturing = ready(pc(HOME, SHARED, IDLE));
             capturing.start();
-            assert!(capturing.captured(RunNumber(1), CaptureEvent::Ended(end)));
+            capturing.end(RunNumber(1), end, None);
             assert!(matches!(
                 capturing.state(),
                 CaptureState::Failed { reason, .. } if *reason == CaptureFailure::EndedOnItsOwn
@@ -1277,8 +1338,8 @@ mod tests {
             received: 9,
             dropped: 7,
         };
-        assert!(capturing.captured(RunNumber(1), CaptureEvent::Statistics(statistics)));
-        assert!(capturing.captured(RunNumber(1), CaptureEvent::Idle));
+        assert!(capturing.captured(RunNumber(1), &CaptureEvent::Statistics(statistics)));
+        assert!(capturing.captured(RunNumber(1), &CaptureEvent::Idle));
         assert!(matches!(
             capturing.state(),
             CaptureState::Capturing { statistics: Some(latest), .. } if *latest == statistics
@@ -1298,7 +1359,7 @@ mod tests {
     fn start_begins_a_new_list_and_stop_keeps_it() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        assert!(capturing.captured(RunNumber(1), datagram(Direction::Sent)));
+        assert!(capturing.captured(RunNumber(1), &datagram(Direction::Sent)));
         capturing.stop();
         assert_eq!(capturing.peers().count(), 1);
         capturing.start();
@@ -1326,77 +1387,130 @@ mod tests {
     #[test]
     fn announces_a_new_list_apart_from_a_carried_on_one() {
         let mut capturing = ready(pc(HOME, IDLE, IDLE));
-        let before = capturing.mark();
-        capturing.start();
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
-            [Feed::Started(Run {
-                number: RunNumber(1),
-                ..
-            })]
+            capturing.start().as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(1),
+                    ..
+                },
+                is_new_list: true
+            }]
         ));
-        let before = capturing.mark();
         let moved = [10, 0, 0, 5];
-        capturing.listed(Ok(listing(pc(moved, IDLE, IDLE), moved)));
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
+            capturing
+                .listed(Ok(listing(pc(moved, IDLE, IDLE), moved)))
+                .as_slice(),
             [
-                Feed::Paused(Closing {
+                Transition::Paused(Closing {
                     run: RunNumber(1),
                     statistics: None
                 }),
-                Feed::Resumed(Run {
-                    number: RunNumber(2),
-                    ..
-                })
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(2),
+                        ..
+                    },
+                    is_new_list: false
+                }
             ]
         ));
-        let before = capturing.mark();
-        capturing.start();
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
+            capturing.start().as_slice(),
             [
-                Feed::Closed(Closing {
+                Transition::Closed(Closing {
                     run: RunNumber(2),
                     statistics: None
                 }),
-                Feed::Started(Run {
-                    number: RunNumber(3),
-                    ..
-                })
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(3),
+                        ..
+                    },
+                    is_new_list: true
+                }
             ]
         ));
-        let before = capturing.mark();
-        assert!(capturing.captured(RunNumber(3), datagram(Direction::Sent)));
-        assert_eq!(capturing.announcements(before), []);
+        assert!(capturing.captured(RunNumber(3), &datagram(Direction::Sent)));
+    }
+
+    #[test]
+    fn a_failed_open_that_loses_its_adapter_starts_a_new_list_when_it_returns() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        assert!(matches!(
+            capturing
+                .end(
+                    RunNumber(1),
+                    CaptureEnd::Failed(CaptureFailure::Unopened("no thread".to_owned())),
+                    Some(Ok(listing(pc(HOME, SHARED, IDLE), HOME))),
+                )
+                .as_slice(),
+            [Transition::Closed(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })]
+        ));
+        assert_eq!(
+            capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME))),
+            []
+        );
+        assert!(matches!(capturing.state(), CaptureState::Failed { .. }));
+        assert!(matches!(
+            capturing
+                .listed(Ok(listing(pc(HOME, IDLE, SHARED), HOME)))
+                .as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: true
+            }]
+        ));
+    }
+
+    #[test]
+    fn a_capture_end_is_not_a_datagram_and_changes_nothing() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        capturing.start();
+        assert!(!capturing.captured(
+            RunNumber(1),
+            &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
+        ));
+        assert!(matches!(capturing.state(), CaptureState::Capturing { .. }));
     }
 
     #[test]
     fn announces_a_run_that_fails_to_open_as_started_and_closed() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
-        let before = capturing.mark();
-        capturing.start();
-        capturing.end(
+        let mut transitions = capturing.start();
+        transitions.extend(capturing.end(
             RunNumber(1),
             CaptureEnd::Failed(CaptureFailure::Unopened("no thread".to_owned())),
             Some(Ok(listing(pc(HOME, SHARED, IDLE), HOME))),
-        );
-        let announced = capturing.announcements(before);
+        ));
         assert!(
             matches!(
-                announced.as_slice(),
+                transitions.as_slice(),
                 [
-                    Feed::Started(Run {
-                        number: RunNumber(1),
-                        ..
-                    }),
-                    Feed::Closed(Closing {
+                    Transition::Opened {
+                        run: Run {
+                            number: RunNumber(1),
+                            ..
+                        },
+                        is_new_list: true
+                    },
+                    Transition::Closed(Closing {
                         run: RunNumber(1),
                         statistics: None
                     })
                 ]
             ),
-            "{announced:?}"
+            "{transitions:?}"
         );
     }
 
@@ -1404,40 +1518,41 @@ mod tests {
     fn closes_a_paused_run_when_stopped_or_started_again() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
-        assert_eq!(
-            capturing.announcements(before),
-            [Feed::Paused(Closing {
-                run: RunNumber(1),
-                statistics: None
-            })]
-        );
-        let mut stopped = capturing.clone();
-        let before = stopped.mark();
-        stopped.stop();
-        assert_eq!(
-            stopped.announcements(before),
-            [Feed::Closed(Closing {
-                run: RunNumber(1),
-                statistics: None
-            })]
-        );
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
-        assert_eq!(capturing.announcements(before), []);
-        capturing.start();
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
+            capturing
+                .listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)))
+                .as_slice(),
+            [Transition::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })]
+        ));
+        let mut stopped = capturing.clone();
+        assert!(matches!(
+            stopped.stop().as_slice(),
+            [Transition::Closed(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })]
+        ));
+        assert_eq!(
+            capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME))),
+            []
+        );
+        assert!(matches!(
+            capturing.start().as_slice(),
             [
-                Feed::Closed(Closing {
+                Transition::Closed(Closing {
                     run: RunNumber(1),
                     statistics: None
                 }),
-                Feed::Started(Run {
-                    number: RunNumber(2),
-                    ..
-                })
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(2),
+                        ..
+                    },
+                    is_new_list: true
+                }
             ]
         ));
     }
@@ -1447,38 +1562,41 @@ mod tests {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
-            [Feed::Resumed(Run {
-                number: RunNumber(2),
-                ..
-            })]
+            capturing
+                .listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)))
+                .as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: false
+            }]
         ));
-        let before = capturing.mark();
-        assert!(capturing.captured(
+        let transitions = capturing.end(
             RunNumber(2),
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
-        ));
-        assert_eq!(
-            capturing.announcements(before),
-            [Feed::Closed(Closing {
+            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            None,
+        );
+        assert!(matches!(
+            transitions.as_slice(),
+            [Transition::Paused(Closing {
                 run: RunNumber(2),
                 statistics: None
             })]
-        );
-        let before = capturing.mark();
-        capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
-        capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
+        ));
+        let mut transitions = capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
+        transitions.extend(capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME))));
         assert!(matches!(
-            capturing.announcements(before).as_slice(),
-            [Feed::Resumed(Run {
-                number: RunNumber(3),
-                ..
-            })]
+            transitions.as_slice(),
+            [Transition::Opened {
+                run: Run {
+                    number: RunNumber(3),
+                    ..
+                },
+                is_new_list: false
+            }]
         ));
     }
 
@@ -1919,6 +2037,95 @@ mod tests {
                 ])
             ),
             "{feeds:?}"
+        );
+    }
+
+    #[test]
+    fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_either_order() {
+        let statistics = Statistics {
+            received: 5,
+            dropped: 1,
+        };
+        let mut feeds = Vec::new();
+        for is_failure_first in [false, true] {
+            let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+            let heard = subscribed(&bench);
+            assert!(bench.handle.send(Command::Start));
+            assert!(bench.opened(1));
+            assert!(bench.capture(0, CaptureEvent::Statistics(statistics)));
+            assert!(bench.settle(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing {
+                    statistics: Some(latest),
+                    ..
+                } if *latest == statistics
+            )));
+            if is_failure_first {
+                assert!(bench.capture(
+                    0,
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                        "read error".to_owned()
+                    )))
+                ));
+                assert!(
+                    bench.settle(|capturing| matches!(
+                        capturing.state(),
+                        CaptureState::Failed { .. }
+                    ))
+                );
+                bench.change_addresses(pc(HOME, IDLE, SHARED));
+            } else {
+                bench.with(|machine| machine.adapters = Some(Ok(pc(HOME, IDLE, SHARED))));
+                assert!(bench.capture(
+                    0,
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                        "read error".to_owned()
+                    )))
+                ));
+            }
+            assert!(bench.opened(2));
+            assert!(bench.settle(|capturing| running(capturing).is_some()));
+            feeds.push(
+                (0..3)
+                    .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
+                    .collect::<Vec<_>>(),
+            );
+        }
+        assert_eq!(feeds.first(), feeds.last());
+        assert!(
+            matches!(
+                feeds.first().map(Vec::as_slice),
+                Some([
+                    Feed::Started(Run {
+                        number: RunNumber(1),
+                        ..
+                    }),
+                    Feed::Paused(Closing {
+                        run: RunNumber(1),
+                        statistics: Some(latest)
+                    }),
+                    Feed::Resumed(Run {
+                        number: RunNumber(2),
+                        ..
+                    })
+                ]) if *latest == statistics
+            ),
+            "{feeds:?}"
+        );
+    }
+
+    #[test]
+    fn a_broken_npcap_hides_the_adapters_found_before() {
+        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        assert!(bench.settle(|capturing| matches!(capturing.source(), Source::Found(_))));
+        bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
+        assert!(bench.handle.send(Command::CheckNpcap));
+        assert!(bench.settle(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
+        assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
+        assert!(
+            bench
+                .handle
+                .read(|capturing| capturing.adapters().is_empty())
         );
     }
 

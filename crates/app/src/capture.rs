@@ -90,6 +90,18 @@ fn settle_within(
     }
 }
 
+pub(crate) fn await_started(
+    sniffer: &Sniffer,
+    is_interrupted: &dyn Fn() -> bool,
+    choice: &Choice,
+) -> Result<Frame, Failure> {
+    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+    sniffer.capture.send(CaptureCommand::Start);
+    settle_within(sniffer, is_interrupted, STARTUP_PATIENCE, |frame| {
+        frame.choice == *choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
+    })
+}
+
 fn unsettled(patience: Duration) -> String {
     format!(
         "Sniffer's capture service didn't finish starting within {} seconds.",
@@ -162,17 +174,13 @@ pub(crate) fn follow(
     extra: &mut dyn FnMut() -> Result<String, Failure>,
 ) -> Result<(), Failure> {
     let choice = choice.unwrap_or_else(|| stored(sniffer));
-    sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
-    sniffer.capture.send(CaptureCommand::Start);
-    settle(sniffer, host, |frame| {
-        frame.choice == choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
-    })?;
+    await_started(sniffer, host.is_interrupted, &choice)?;
     let book = RuleBook::open(Box::new(
         StoredRules::open(&sniffer.storage)
             .map_err(|problem| Failure::Unable(problem.to_string()))?,
     ))
     .map_err(Failure::Unable)?;
-    lists::wait_loaded(sniffer, host);
+    lists::wait_loaded(sniffer, host)?;
     let mut frame = sniffer.capture.read(Frame::of);
     frame.sessions = session::sessions(sniffer);
     let deadline = duration.map(deadline_after).transpose()?;
@@ -243,10 +251,12 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
-    use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
+    use sniffer_engine::adapter::{Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEvent, Statistics};
-    use sniffer_engine::capturing::CaptureSystem;
+    use sniffer_engine::capturing::{
+        CaptureState, CaptureSystem, Command as CaptureCommand, Source,
+    };
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lookups::Unplugged;
@@ -254,7 +264,7 @@ pub(crate) mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{STARTUP_PATIENCE, STOPPED, settle_within};
+    use super::{STARTUP_PATIENCE, STOPPED, await_started, settle_within};
     use crate::command::Failure;
     use crate::command::tests::{Outcome, now, run_with, run_without_engine};
 
@@ -1011,6 +1021,53 @@ pub(crate) mod tests {
             ))
         );
         let _ = release.send(());
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn waits_for_the_capture_it_asked_for_before_it_answers() {
+        let (release, gate) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc {
+                gate: Some(Mutex::new(gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+            }
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let missing = Choice::Named(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
+        assert!(
+            sniffer
+                .capture
+                .send(CaptureCommand::Choose(missing.clone()))
+        );
+        assert!(sniffer.capture.send(CaptureCommand::CheckNpcap));
+        release.send(()).expect("the first Npcap check continues");
+        assert_eq!(
+            crate::waiting::until(
+                &sniffer.changes,
+                &sniffer.capture,
+                Some(Instant::now() + Duration::from_secs(5)),
+                &is_never_interrupted,
+                |capturing| {
+                    (capturing.choice() == &missing
+                        && !matches!(capturing.source(), Source::Unchecked))
+                    .then_some(())
+                },
+            ),
+            crate::waiting::Waited::Ready(())
+        );
+        sniffer.changes.doorbell().ring();
+        let releaser = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            release.send(()).expect("the second Npcap check continues");
+        });
+        let frame = await_started(&sniffer, &is_never_interrupted, &Choice::Automatic)
+            .expect("the capture starts");
+        assert!(releaser.join().is_ok());
+        assert_eq!(frame.choice, Choice::Automatic);
+        assert!(matches!(frame.state, CaptureState::Capturing { .. }));
         assert!(sniffer.stop().is_ok());
     }
 

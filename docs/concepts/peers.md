@@ -23,17 +23,17 @@ No shipped command ever shows the `Behind relay` state, because none names a rel
 
 ## Peer states
 
-| State        | When                                                              |
-| ------------ | ----------------------------------------------------------------- |
-| Active       | Packets keep arriving                                             |
-| Quiet        | No packet for longer than an active player's gaps                 |
-| Behind relay | Went quiet together with many others while a relay stream started |
-| Left         | No packet for longer than any player still in the session         |
-| Paused       | The capture adapter is down                                       |
+| State        | When                                                                      |
+| ------------ | ------------------------------------------------------------------------- |
+| Active       | Packets keep arriving either way                                          |
+| Quiet        | No packet either way for longer than an active player's gaps              |
+| Behind relay | Went quiet together with many others while a relay stream started         |
+| Left         | No packet either way for longer than any player still in the session      |
+| Paused       | The capture adapter is down                                               |
 
-A peer's state follows the packets your console receives, while Last packet counts both directions, so a server your console keeps sending to can show Left with a recent Last packet.
-A packet from a quiet or behind-relay peer makes it active again, without counting a rejoin.
-Only a packet after left counts as a rejoin.
+A peer's state follows the packets in both directions, so a server your console keeps sending to stays active.
+A packet either way from a quiet or behind-relay peer makes it active again, without counting a rejoin.
+A packet either way after left starts a new join and counts a rejoin.
 A peer behind a relay also counts as left when its relay leaves.
 
 ## Relays

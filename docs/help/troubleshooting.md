@@ -74,6 +74,7 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 | `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's        |
 
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.
+When the lists thread ends by surprise, every command that reads the lists stops and says `Sniffer's lists service stopped.` before it prints anything.
 
 ## Storage
 

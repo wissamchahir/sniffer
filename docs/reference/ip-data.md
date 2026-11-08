@@ -148,6 +148,7 @@ So country, AS number, continent and Local work on a first run offline.
 - `sniffer lists` shows each list's age, like "Updated 3 hours ago".
 - Sniffer retries after 1 minute, doubling up to 6 hours.
 - A list never downloaded yet shows "Not downloaded yet".
+- A list whose file outlived the ledger entry that dated it shows "Downloaded, age unknown".
 - A list counts as stale after three missed refreshes, and `sniffer type` marks its matches stale.
 - RDAP and reverse DNS for a peer show "Not looked up, offline" and run when the network returns.
 

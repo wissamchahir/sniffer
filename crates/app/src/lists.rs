@@ -6,7 +6,7 @@ use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
+use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lists::hiding::{Observed, Proposal, RuleBook, Sorted, Target};
@@ -17,11 +17,11 @@ use sniffer_engine::peers::Peers;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{RuleKey, RuleKind, Stored, StoredRules};
 
-use crate::capture::STOPPED;
+use crate::capture::{STOPPED, await_started};
 use crate::command::{
     Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
 };
-use crate::frame::{self, Frame};
+use crate::frame::Frame;
 use crate::lookups::settle;
 use crate::table;
 use crate::waiting;
@@ -32,6 +32,8 @@ const UNITS: [(u64, &str); 4] = [
     (60, "minute"),
     (1, "second"),
 ];
+
+const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -75,13 +77,13 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     };
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
-        wait(sniffer, host, deadline, Lists::is_idle);
+        wait(sniffer, host, deadline, Lists::is_idle)?.ready(LISTS_STOPPED)?;
         if let Some((key, from)) = &trial {
             sniffer.lists.send(ListsCommand::Try {
                 key: key.clone(),
                 from: from.clone(),
             });
-            wait(sniffer, host, deadline, |lists| lists.trial().is_some());
+            wait(sniffer, host, deadline, |lists| lists.trial().is_some())?.ready(LISTS_STOPPED)?;
         }
         Ok(sniffer
             .lists
@@ -103,7 +105,7 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         return Err(Failure::Usage("Give at least one IPv4 address.".to_owned()));
     }
     let text = with_engine(host, |sniffer| {
-        wait_loaded(sniffer, host);
+        wait_loaded(sniffer, host)?;
         settle(sniffer, host, addresses.iter().copied())?;
         let answered = sniffer
             .lookups
@@ -130,23 +132,22 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
                 .map_err(|problem| Failure::Unable(problem.to_string()))?,
         ))
         .map_err(Failure::Unable)?;
-        wait_loaded(sniffer, host);
+        wait_loaded(sniffer, host)?;
         approve(&mut book, approvals, confirmed)?;
-        sniffer.capture.send(CaptureCommand::Choose(choice));
-        sniffer.capture.send(CaptureCommand::Start);
-        let deadline = Some(deadline_after(longest)?);
-        let _ = waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
-            deadline,
-            host.is_interrupted,
-            |capturing| {
-                let (npcap, source) = (capturing.npcap(), capturing.source());
-                ((frame::is_settled(npcap, &source) && !frame::can_capture(npcap, &source))
-                    || matches!(capturing.state(), CaptureState::Failed { .. }))
-                .then_some(())
-            },
-        );
+        let started = await_started(sniffer, host.is_interrupted, &choice)?;
+        if !matches!(
+            started.state,
+            CaptureState::Stopped | CaptureState::Failed { .. }
+        ) {
+            let deadline = Some(deadline_after(longest)?);
+            let _ = waiting::until(
+                &sniffer.changes,
+                &sniffer.capture,
+                deadline,
+                host.is_interrupted,
+                |capturing| matches!(capturing.state(), CaptureState::Failed { .. }).then_some(()),
+            );
+        }
         if !sniffer.capture.is_running() {
             return Err(Failure::Unable(STOPPED.to_owned()));
         }
@@ -450,25 +451,47 @@ fn typed(classification: Classification<'_>) -> String {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Waited {
+    Done,
+    Stopped,
+    TimedOut,
+}
+
+impl Waited {
+    fn ready(self, stopped: &str) -> Result<(), Failure> {
+        match self {
+            Self::Stopped => Err(Failure::Unable(stopped.to_owned())),
+            Self::Done | Self::TimedOut => Ok(()),
+        }
+    }
+}
+
 fn wait(
     sniffer: &Sniffer,
     host: &Host<'_>,
     deadline: Option<Instant>,
     is_done: impl Fn(&Lists) -> bool,
-) {
-    let _ = waiting::until(
+) -> Result<Waited, Failure> {
+    match waiting::until(
         &sniffer.changes,
         &sniffer.lists,
         deadline,
         host.is_interrupted,
         |lists| is_done(lists).then_some(()),
-    );
+    ) {
+        waiting::Waited::Ready(()) => Ok(Waited::Done),
+        waiting::Waited::Stopped => Ok(Waited::Stopped),
+        waiting::Waited::Late => Ok(Waited::TimedOut),
+        waiting::Waited::Interrupted => Err(Failure::Reported),
+    }
 }
 
-pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) {
+pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Failure> {
     if !sniffer.lists.read(Lists::is_loaded) {
-        wait(sniffer, host, None, Lists::is_loaded);
+        wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
     }
+    Ok(())
 }
 
 fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>) -> String {
@@ -517,6 +540,7 @@ fn row(status: &ListStatus<'_>, now: SystemTime) -> [String; 5] {
             "Updated {} ago",
             span(now.duration_since(updated).unwrap_or_default())
         ),
+        Age::Unknown => "Downloaded, age unknown".to_owned(),
     };
     let stale = if status.is_stale { ", stale" } else { "" };
     let fetching = if status.is_fetching {
@@ -575,7 +599,7 @@ pub(crate) mod tests {
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
     use sniffer_engine::lookups::{LookupSystem, Question, Reply};
     use sniffer_engine::service::Sink;
-    use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
@@ -585,8 +609,9 @@ pub(crate) mod tests {
     use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::Target;
 
-    use super::{describe, place_text, row, span, typed};
+    use super::{describe, place_text, row, span, typed, wait};
     use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -600,6 +625,26 @@ pub(crate) mod tests {
     impl ListsSystem for Unplugged {
         fn folders(&self) -> Result<Folders, String> {
             Err("the tests keep no cache".to_owned())
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the tests reach no server".to_owned())
+        }
+
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+            None
+        }
+
+        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            None
+        }
+    }
+
+    struct Died;
+
+    impl ListsSystem for Died {
+        fn folders(&self) -> Result<Folders, String> {
+            panic!("the lists service died")
         }
 
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
@@ -1625,6 +1670,50 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_interrupt_ends_the_wait_with_no_reason() {
+        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
+            .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("no engine") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_always_interrupted,
+        };
+        sniffer.changes.doorbell().ring();
+        assert_eq!(
+            wait(&sniffer, &host, None, |_| false),
+            Err(crate::command::Failure::Reported)
+        );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    fn is_always_interrupted() -> bool {
+        true
+    }
+
+    #[test]
+    fn stops_with_the_reason_its_lists_service_stopped() {
+        for arguments in [
+            vec!["lists"],
+            vec!["type", "192.168.1.1"],
+            vec!["types", "--for", "0"],
+            vec!["watch", "--for", "0"],
+        ] {
+            let outcome = run_with(&arguments, || Parts {
+                lists: Arc::new(Died),
+                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
+            });
+            assert_eq!(outcome.code, 1, "{}", outcome.errors);
+            assert_eq!(outcome.output, "");
+            assert_eq!(outcome.errors, "Sniffer's lists service stopped.\n");
+        }
+        assert!(Died.exchange().is_err());
+        assert_eq!(Died.sha256(b"abc"), None);
+    }
+
+    #[test]
     fn says_what_keeps_it_from_refreshing() {
         let outcome = run_with(
             &[
@@ -1682,6 +1771,18 @@ pub(crate) mod tests {
                 ""
             ]
             .map(str::to_owned)
+        );
+        assert_eq!(
+            row(
+                &ListStatus {
+                    age: Age::Unknown,
+                    is_stale: false,
+                    is_fetching: false,
+                    ..status
+                },
+                now()
+            )[2],
+            "Downloaded, age unknown"
         );
         assert_eq!(span(Duration::from_secs(3_600)), "1 hour");
         assert_eq!(span(Duration::from_mins(121)), "2 hours");
