@@ -40,6 +40,8 @@ if let Err(why) = sniffer.stop() {
 `Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
 Each service handles every command and event already queued in it, runs `end`, and is joined.
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
+`sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
+`StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -210,7 +212,7 @@ History records itself from the capture feed; a window only reads it.
 | `notebook: Notebook`           | labels, notes, your own lists, hide rules and the adapter choice, as saved |
 | `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
-| `history: Option<Problem>`     | why `History.sqlite` can't be used, if it can't                            |
+| `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
 
 ```rust

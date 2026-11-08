@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
-use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
+use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
@@ -100,6 +100,19 @@ pub(crate) fn with_session<T>(
     let stopped = sniffer.stop();
     #[cfg(all(windows, not(test)))]
     interrupt::stop_listening();
+    finished(outcome, stopped)
+}
+
+pub(crate) fn with_storage<T>(
+    host: &Host<'_>,
+    work: impl FnOnce(&StorageOnly) -> Result<T, Failure>,
+) -> Result<T, Failure> {
+    let Parts { folders, .. } = (host.parts)();
+    let storage = StorageOnly::open(folders).map_err(|error| unable_to_start(&error))?;
+    finished(work(&storage), storage.stop())
+}
+
+fn finished<T>(outcome: Result<T, Failure>, stopped: Result<(), StopError>) -> Result<T, Failure> {
     match (outcome, stopped) {
         (Ok(result), Ok(())) => Ok(result),
         (Ok(_), Err(why)) => Err(Failure::Unable(why.to_string())),
@@ -232,12 +245,14 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capture::STATISTICS_INTERVAL;
-    use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::lists::hiding::Target;
+    use sniffer_engine::sniffer::{Parts, StorageOnly};
+    use sniffer_engine::storage::{Command as StorageCommand, Edit, HideRule, RuleKey, ask};
 
     use sniffer_engine::service::StartError;
 
     use super::{Failure, Host, commands, deadline_after, options, run, unable_to_start};
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -511,18 +526,38 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_command_that_succeeded_fails_when_a_service_stopped() {
+    fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
+        let folder = Folder::unique();
+        let folders = folder.folders();
+        let address = "203.0.113.7";
+        let peer = address.parse().expect("an address");
+        let rule = HideRule {
+            key: RuleKey::of(&Target::Address(peer)),
+            note: None,
+            is_on: true,
+        };
+        let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
+        assert_eq!(
+            ask(&storage.storage, |reply| StorageCommand::Edit(
+                Edit::AddRule(rule),
+                reply
+            )),
+            Ok(())
+        );
+        assert!(storage.stop().is_ok());
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
-        let parts = move || {
-            Pc {
+        let parts = move || Parts {
+            capture: Box::new(Pc {
                 npcap: None,
                 gate: Some(Mutex::new(
                     gate.lock().expect("the gate").take().expect("one Sniffer"),
                 )),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
-            }
-            .parts()
+            }),
+            folders: Ok(folders.clone()),
+            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
         };
         let host = Host {
             parts: &parts,
@@ -537,7 +572,7 @@ pub(crate) mod tests {
         };
         let mut errors = Vec::new();
         let code = run(
-            &given(&["label", "--peer", "203.0.113.7", "--text", "Friend"]),
+            &given(&["unhide", "address", address]),
             &mut output,
             &mut errors,
             &host,
@@ -546,7 +581,7 @@ pub(crate) mod tests {
         output.flush().expect("the output flushes");
         assert_eq!(
             String::from_utf8(output.written).expect("the output is text"),
-            "Saved 203.0.113.7's label, Friend.\n"
+            format!("The rule for address {address} hides no peer from now on.\n")
         );
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),

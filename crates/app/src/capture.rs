@@ -326,6 +326,7 @@ pub(crate) mod tests {
         pub(crate) watch: Mutex<Option<Sink<()>>>,
         pub(crate) gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
         pub(crate) opening_reporter: Option<Mutex<Sender<()>>>,
+        pub(crate) touched: std::sync::Arc<AtomicBool>,
         pub(crate) folder: Folder,
     }
 
@@ -356,6 +357,7 @@ pub(crate) mod tests {
                 watch: Mutex::new(None),
                 gate: None,
                 opening_reporter: None,
+                touched: std::sync::Arc::new(AtomicBool::new(false)),
                 folder: Folder::unique(),
             }
         }
@@ -373,6 +375,7 @@ pub(crate) mod tests {
 
     impl CaptureSystem for Pc {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            self.touched.store(true, Ordering::Relaxed);
             if let Some(gate) = &self.gate {
                 let _ = gate.lock().expect("the gate").recv();
             }

@@ -1,5 +1,6 @@
 use std::io::{self, Write};
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
@@ -14,7 +15,7 @@ use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::schedule::{Month, date_name};
 use crate::cache::{FileName, Shelf, Written};
 use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
-use crate::location::{Database, Layout};
+use crate::location::{self, Database, Layout};
 use crate::special::SpecialBlocks;
 
 const CITIES: &str = "DBIP-City-Lite";
@@ -30,7 +31,31 @@ pub(crate) enum Index {
     Makers(Makers),
     Special(SpecialBlocks),
     Database(Arc<Database>),
-    Cities(Arc<Reader<Vec<u8>>>),
+    Cities(Cities),
+}
+
+pub(crate) struct Cities {
+    pub(crate) reader: Arc<Reader<Vec<u8>>>,
+    records: OnceLock<usize>,
+}
+
+impl Cities {
+    fn open(download: Vec<u8>) -> Result<Self, ParseError> {
+        let reader = Reader::from_source(download)
+            .map_err(|error| ParseError(format!("the file isn't a GeoIP database: {error}")))?;
+        let found = &reader.metadata().database_type;
+        if found != CITIES {
+            return Err(ParseError(format!("the database is {found}, not {CITIES}")));
+        }
+        Ok(Self {
+            reader: Arc::new(reader),
+            records: OnceLock::new(),
+        })
+    }
+
+    fn records(&self) -> usize {
+        *self.records.get_or_init(|| location::count(&self.reader))
+    }
 }
 
 impl Index {
@@ -42,17 +67,15 @@ impl Index {
             Self::Shares(shares) => shares.records(),
             Self::Makers(makers) => makers.records(),
             Self::Special(blocks) => blocks.records(),
-            Self::Database(database) => usize::try_from(database.nodes()).unwrap_or(usize::MAX),
-            Self::Cities(reader) => {
-                usize::try_from(reader.metadata().node_count).unwrap_or(usize::MAX)
-            }
+            Self::Database(database) => database.records(),
+            Self::Cities(cities) => cities.records(),
         }
     }
 
     pub(crate) fn built(&self) -> u64 {
         match self {
             Self::Database(database) => database.built(),
-            Self::Cities(reader) => reader.metadata().build_epoch,
+            Self::Cities(cities) => cities.reader.metadata().build_epoch,
             _ => 0,
         }
     }
@@ -96,15 +119,7 @@ pub(crate) fn parse(kind: &Kind<'_>, download: Vec<u8>) -> Result<Index, ParseEr
             .ok_or_else(|| ParseError("the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned())),
         Kind::Countries => database(download, Layout::Countries),
         Kind::Networks => database(download, Layout::Networks),
-        Kind::Cities => {
-            let reader = Reader::from_source(download)
-                .map_err(|error| ParseError(format!("the file isn't a GeoIP database: {error}")))?;
-            let found = &reader.metadata().database_type;
-            if found != CITIES {
-                return Err(ParseError(format!("the database is {found}, not {CITIES}")));
-            }
-            Ok(Index::Cities(Arc::new(reader)))
-        }
+        Kind::Cities => Cities::open(download).map(Index::Cities),
     }
 }
 
@@ -114,14 +129,35 @@ fn database(download: Vec<u8>, layout: Layout) -> Result<Index, ParseError> {
         .map_err(ParseError)
 }
 
-pub(crate) fn load(entry: &Entry<'_>, shelf: &Shelf, stamp: Option<&str>) -> Option<Index> {
+pub(crate) fn load(
+    entry: &Entry<'_>,
+    shelf: &Shelf,
+    stamp: Option<&str>,
+) -> Result<Option<Index>, String> {
     if matches!(entry.source, Source::BuiltIn) {
-        return parse(&entry.kind, Vec::new()).ok();
+        return Ok(parse(&entry.kind, Vec::new()).ok());
     }
-    let name = stored_name(entry, stamp)?;
-    parse(&entry.kind, shelf.read(&name).ok()??)
-        .ok()
-        .filter(|index| index.records() > 0)
+    let Some(name) = stored_name(entry, stamp) else {
+        return Ok(None);
+    };
+    let Some(download) = shelf
+        .read(&name)
+        .map_err(|error| unreadable(entry, &error.to_string()))?
+    else {
+        return Ok(None);
+    };
+    let index = parse(&entry.kind, download).map_err(|error| unreadable(entry, &error.0))?;
+    if index.records() == 0 {
+        return Err(unreadable(entry, "it holds no records"));
+    }
+    Ok(Some(index))
+}
+
+fn unreadable(entry: &Entry<'_>, reason: &str) -> String {
+    format!(
+        "Sniffer couldn't read the saved {} list: {reason}",
+        entry.key
+    )
 }
 
 pub(crate) fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<FileName> {
@@ -302,10 +338,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         let key = self.order.entry.key;
         let this = Month::of(self.order.now);
         let held = self.order.held;
-        let months = if held.stamp.and_then(Month::parse).is_some() {
-            vec![this]
-        } else {
-            vec![this, this.previous()]
+        let previous = this.previous();
+        let months = match held.stamp.and_then(Month::parse) {
+            Some(held) if held >= previous => vec![this],
+            _ => vec![this, previous],
         };
         for month in months {
             let stamp = month.name();
@@ -456,7 +492,7 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    use super::{Capped, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
+    use super::{Capped, Cities, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{Exchange, FetchError, Header, Http, Incoming, Outgoing, Validators};
@@ -464,6 +500,7 @@ mod tests {
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
     use crate::lists::index::Blocks;
+    use crate::location::{Database, Layout};
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
@@ -752,10 +789,49 @@ mod tests {
         assert_eq!(validators.entity_tag.as_deref(), Some("\"seven\""));
         assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
         assert_eq!(
-            load(entry("cloudflare"), &shelf, None).map(|index| index.records()),
+            load(entry("cloudflare"), &shelf, None)
+                .expect("the cache reads")
+                .map(|index| index.records()),
             Some(4)
         );
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn says_when_a_saved_list_cannot_be_read() {
+        let scratch = Scratch::new("broken");
+        let shelf = scratch.shelf();
+        let origin = entry("origin-asn");
+        let name = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+        let mut staged = shelf.stage(&name).expect("the shelf stages");
+        io::Write::write_all(&mut staged, b"not a database").expect("the broken file writes");
+        staged
+            .written()
+            .expect("the broken file syncs")
+            .commit()
+            .expect("the broken file commits");
+        let problem = load(origin, &shelf, Some("20200101"))
+            .err()
+            .expect("the broken file is named");
+        assert!(problem.contains("saved origin-asn list"), "{problem}");
+        assert!(problem.contains("GeoIP database"), "{problem}");
+        assert!(
+            load(origin, &shelf, Some("20200102"))
+                .expect("a missing file is no problem")
+                .is_none()
+        );
+        let empty = FileName::new("cloudflare").expect("a file name");
+        let mut staged = shelf.stage(&empty).expect("the shelf stages");
+        io::Write::write_all(&mut staged, b"# nothing\n").expect("the empty file writes");
+        staged
+            .written()
+            .expect("the empty file syncs")
+            .commit()
+            .expect("the empty file commits");
+        assert_eq!(
+            load(entry("cloudflare"), &shelf, None).err(),
+            Some("Sniffer couldn't read the saved cloudflare list: it holds no records".to_owned())
+        );
     }
 
     #[test]
@@ -915,7 +991,9 @@ mod tests {
             Some(br#"[{"asn":1,"metadata":{"category":"isp"}}]"#.as_slice())
         );
         assert_eq!(
-            load(entry("ipverse"), &shelf, None).map(|index| index.records()),
+            load(entry("ipverse"), &shelf, None)
+                .expect("the cache reads")
+                .map(|index| index.records()),
             Some(1)
         );
     }
@@ -929,7 +1007,7 @@ mod tests {
         ];
         for (kind, fixture) in &kinds {
             let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
-            assert_eq!(index.records(), 24);
+            assert_eq!(index.records(), 1);
             for (other, wrong) in &kinds {
                 if !std::ptr::eq(fixture, wrong) {
                     assert!(parse(other, fixture.to_vec()).is_err());
@@ -959,6 +1037,20 @@ mod tests {
     }
 
     #[test]
+    fn counts_the_networks_a_database_holds_not_its_tree_nodes() {
+        let database =
+            Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
+        assert_eq!(database.records(), 1);
+        assert_eq!(database.nodes(), 24);
+        let countries = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
+            .expect("the fixture opens");
+        assert_eq!(countries.records(), 1);
+        let cities = Cities::open(FIXTURE_CITIES.to_vec()).expect("the fixture opens");
+        assert_eq!(cities.records(), 1);
+        assert_eq!(cities.reader.metadata().node_count, 24);
+    }
+
+    #[test]
     fn refuses_a_database_older_than_the_one_in_use() {
         let scratch = Scratch::new("older");
         let shelf = scratch.shelf();
@@ -976,7 +1068,12 @@ mod tests {
             refresh(&later, &mut http, &shelf).err(),
             Some(Failure::Older { built: 0, held: 1 })
         );
-        assert_eq!(load(iana, &shelf, None).map(|index| index.records()), None);
+        assert_eq!(
+            load(iana, &shelf, None)
+                .expect("the cache reads")
+                .map(|index| index.records()),
+            None
+        );
     }
 
     #[test]
@@ -1050,11 +1147,15 @@ mod tests {
         assert_eq!(stamp.as_deref(), Some("20261107"));
         assert_eq!(kept.entity_tag.as_deref(), Some("\"seven\""));
         assert_eq!(
-            load(origin, &shelf, Some("20261107")).map(|index| index.records()),
-            Some(24)
+            load(origin, &shelf, Some("20261107"))
+                .expect("the cache reads")
+                .map(|index| index.records()),
+            Some(1)
         );
         assert_eq!(
-            load(origin, &shelf, None).map(|index| index.records()),
+            load(origin, &shelf, None)
+                .expect("the cache reads")
+                .map(|index| index.records()),
             None
         );
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
@@ -1067,7 +1168,7 @@ mod tests {
             Some(Failure::Checksum)
         );
         let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
-        let mut conditional = order(origin, 24, &stop, &kept);
+        let mut conditional = order(origin, 1, &stop, &kept);
         conditional.held.stamp = Some("20261107");
         assert!(matches!(
             refresh(&conditional, &mut http, &shelf),
@@ -1114,7 +1215,7 @@ mod tests {
             ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
-        let mut held = order(origin, 24, &stop, &validators);
+        let mut held = order(origin, 1, &stop, &validators);
         held.held.stamp = Some("20200101");
         assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
         let names = shelf.names().expect("the shelf lists");
@@ -1140,10 +1241,12 @@ mod tests {
         let (stamp, _) = kept(refreshed).expect("last month's file is kept");
         assert_eq!(stamp.as_deref(), Some("2026-10"));
         assert_eq!(
-            load(cities, &shelf, Some("2026-10")).map(|index| index.records()),
-            Some(24)
+            load(cities, &shelf, Some("2026-10"))
+                .expect("the cache reads")
+                .map(|index| index.records()),
+            Some(1)
         );
-        let mut held = order(cities, 24, &stop, &validators);
+        let mut held = order(cities, 1, &stop, &validators);
         held.held.stamp = Some("2026-10");
         let (mut http, _) = serving(vec![
             ("2026-11", answer(404, b"")),
@@ -1153,6 +1256,15 @@ mod tests {
             refresh(&held, &mut http, &shelf).err(),
             Some(Failure::NotPublished("2026-11".to_owned()))
         );
+        let mut older = order(cities, 1, &stop, &validators);
+        older.held.stamp = Some("2026-09");
+        let (mut http, _) = serving(vec![
+            ("2026-11", answer(404, b"")),
+            ("2026-10", answer(200, &packed)),
+        ]);
+        let (stamp, _) =
+            kept(refresh(&older, &mut http, &shelf)).expect("last month's file is kept");
+        assert_eq!(stamp.as_deref(), Some("2026-10"));
         let cut = packed.get(..packed.len() - 9).expect("a long file");
         let (mut http, _) = serving(vec![("2026-11", answer(200, cut))]);
         assert!(matches!(

@@ -195,7 +195,12 @@ impl File {
         if target.exists() || !source.exists() {
             return Ok(());
         }
-        fs::rename(source, target).map_err(|error| Unopened::Failed(error.to_string()))
+        if fs::rename(&source, &target).is_ok() {
+            return Ok(());
+        }
+        fs::copy(&source, &target).map_err(|error| Unopened::Failed(error.to_string()))?;
+        let _ = fs::remove_file(&source);
+        Ok(())
     }
 }
 
@@ -288,6 +293,50 @@ mod tests {
             );
             assert!(!old.join(name).exists());
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn moves_a_notebook_from_a_folder_it_cannot_write_to() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("files-move-unwritable");
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555))
+            .expect("a folder without writes");
+        let moved = File::Notebook.move_from(&old, &new);
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755))
+            .expect("writes again");
+        moved.expect("the notebook moves without renaming");
+        assert_eq!(
+            std::fs::read(new.join("Sniffer.sqlite")).ok(),
+            Some(b"notebook".to_vec())
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn says_why_it_cannot_move_a_notebook_into_a_folder_it_cannot_write_to() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("files-move-blocked");
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        std::fs::create_dir_all(&new).expect("the new folder");
+        std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o555))
+            .expect("a folder without writes");
+        let moved = File::Notebook.move_from(&old, &new);
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))
+            .expect("writes again");
+        assert!(matches!(
+            moved,
+            Err(Unopened::Failed(reason)) if !reason.is_empty()
+        ));
     }
 
     #[test]

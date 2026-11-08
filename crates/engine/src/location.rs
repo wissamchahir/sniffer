@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, LazyLock, PoisonError, RwLock};
+use std::sync::{Arc, LazyLock, OnceLock, PoisonError, RwLock};
 
 use ipnetwork::{IpNetwork, Ipv4Network};
 use maxminddb::{Reader, WithinOptions, geoip2};
@@ -90,6 +90,7 @@ pub(crate) enum Layout {
 
 pub(crate) struct Database {
     reader: Reader<Cow<'static, [u8]>>,
+    records: OnceLock<usize>,
 }
 
 impl Database {
@@ -100,6 +101,7 @@ impl Database {
         };
         Some(Self {
             reader: Reader::from_source(Cow::Borrowed(bytes)).ok()?,
+            records: OnceLock::new(),
         })
     }
 
@@ -120,16 +122,30 @@ impl Database {
                 found.0, found.1, expected.0, expected.1
             ));
         }
-        Ok(Self { reader })
+        Ok(Self {
+            reader,
+            records: OnceLock::new(),
+        })
     }
 
     pub(crate) fn built(&self) -> u64 {
         self.reader.metadata().build_epoch
     }
 
+    #[cfg(test)]
     pub(crate) fn nodes(&self) -> u32 {
         self.reader.metadata().node_count
     }
+
+    pub(crate) fn records(&self) -> usize {
+        *self.records.get_or_init(|| count(&self.reader))
+    }
+}
+
+pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> usize {
+    reader
+        .networks(WithinOptions::default())
+        .map_or(0, |networks| networks.flatten().count())
 }
 
 pub(crate) struct Atlas {

@@ -53,7 +53,7 @@ The Session column says `Unmeasured` until you give `sniffer watch --numbers REP
 | `Couldn't look up: Couldn't reach the registry: REASON, trying again`     | Windows couldn't connect, and REASON is its own message, so Sniffer tries again                    |
 | `Couldn't look up: The registry didn't answer in time`                    | The registry didn't finish its answer within 30 seconds                                            |
 | `Couldn't look up: Windows didn't answer the DNS query within 10 seconds` | Windows' DNS client didn't answer within 10 seconds, and Sniffer tries again later                 |
-| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so nothing can be looked up and Sniffer doesn't retry              |
+| `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so RDAP lookups can't run, and Sniffer doesn't retry               |
 | `ADDRESS is not a public IPv4 address.`                                   | `sniffer details` looks up public addresses only                                                   |
 
 A lookup that may pass tries again after 1 minute, then waits twice as long each time, up to 6 hours.
@@ -63,15 +63,16 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 
 `sniffer lists` names each list's last error in its last column.
 
-| Last error                                                      | Means                                                                        |
-| --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `a capture started, so the download waits`                      | Lists whose size ceiling would pass 5 MB download only while no capture runs |
-| `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                |
-| `the server didn't answer in time`                              | The download passed its 1-hour budget, and Sniffer keeps the last good copy  |
-| `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy             |
-| `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused            |
-| `Sniffer couldn't hash the download to check it`                | Windows couldn't compute the file's SHA-256, and Sniffer keeps the last copy |
-| `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's        |
+| Last error                                                      | Means                                                                           |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `a capture started, so the download waits`                      | Lists whose size ceiling would pass 5 MB download only while no capture runs    |
+| `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                   |
+| `the server didn't answer in time`                              | The download passed its 1-hour budget, and Sniffer keeps the last good copy     |
+| `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy                |
+| `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused               |
+| `Sniffer couldn't hash the download to check it`                | Windows couldn't compute the file's SHA-256, and Sniffer keeps the last copy    |
+| `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's           |
+| `Sniffer couldn't read the saved LIST list: REASON`             | The saved copy was unreadable or corrupt, and Sniffer downloads that list again |
 
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.
 When the lists thread ends by surprise, every command that reads the lists stops and says `Sniffer's lists service stopped.` before it prints anything.
@@ -96,6 +97,7 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | Message                                                               | Fix                                                                               |
 | --------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `Sniffer couldn't create FILE: REASON`                                | Name a file that doesn't exist yet, in a folder you can write                     |
+| `Sniffer couldn't read a note: REASON`                                | Run `sniffer record` from a console window that stays open                        |
 | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.` | Give `sniffer analyse` a file `sniffer record` made                               |
 | `cut short, its last line left out`, in the report                    | The recording stopped mid-line, and the report still reads every whole line       |
 | `Sniffer won't run the session model on REPORT: REFUSAL.`             | The report misses a number the model needs, until a console recording measures it |

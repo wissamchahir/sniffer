@@ -68,7 +68,7 @@ impl Failure {
     }
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     text.chars()
         .flat_map(|character| {
             let shown = character.is_control().then(|| character.escape_default());

@@ -19,7 +19,7 @@ impl Lists {
     #[must_use]
     pub fn place(&self, address: Ipv4Addr) -> Option<Place> {
         let (reader, ..) = self.found(|index| match index {
-            Index::Cities(reader) => Some(reader),
+            Index::Cities(cities) => Some(&cities.reader),
             _ => None,
         })?;
         let record = reader

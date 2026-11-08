@@ -20,6 +20,12 @@ Sniffer finds its folders through Windows' known folders, not environment variab
 It never writes its own data next to the .exe, or to Documents, Desktop or Temp, so nothing is uploaded to OneDrive by accident.
 A recording goes only where you name it.
 
+## One Sniffer at a time
+
+Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
+Another Sniffer, or any other tool, can't read or write them until it closes.
+While `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` say another Sniffer is using the storage.
+
 ## Format
 
 Both databases are SQLite, the copy that comes with Windows.
@@ -31,7 +37,8 @@ Both databases are SQLite, the copy that comes with Windows.
 
 A label, list or note is saved the moment you change it.
 History is counted in memory, and saved within 5 seconds of a change, when a capture starts, pauses or closes, and when Sniffer stops.
-A save that fails is retried in 5 seconds, and a sniff that can't be written doesn't stop later sniffs from saving.
+A save that fails is retried in 5 seconds, and its problem stays on screen until a save succeeds.
+A sniff that can't be written doesn't stop later sniffs from saving.
 A command exits 1 and says why when that last save failed.
 Sniffer never writes per packet, and never stores packet contents.
 A saved label, note, list, rule or setting that Sniffer can't read is skipped and counted, so one bad row doesn't hide the rest of the notebook.

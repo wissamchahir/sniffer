@@ -5,12 +5,12 @@ use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::peers::Traffic;
-use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
     Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask, has_words,
 };
 
-use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
+use crate::command::{Command, Failure, Host, options, unwritable, with_storage};
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -61,8 +61,8 @@ fn address(options: &HashMap<&str, &str>) -> Result<Ipv4Addr, Failure> {
 }
 
 fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Result<(), Failure> {
-    with_engine(host, |sniffer| {
-        ask(&sniffer.storage, |reply| StorageCommand::Edit(edit, reply))
+    with_storage(host, |storage| {
+        ask(&storage.storage, |reply| StorageCommand::Edit(edit, reply))
             .map_err(|problem| Failure::Unable(problem.to_string()))?;
         writeln!(output, "{done}").map_err(|error| unwritable(&error))
     })
@@ -141,8 +141,8 @@ fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     save(host, Edit::Choose(choice), output, &done)
 }
 
-fn histories(sniffer: &Sniffer, query: Query) -> Result<Vec<PeerHistory>, Failure> {
-    ask(&sniffer.storage, |reply| {
+fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Failure> {
+    ask(&storage.storage, |reply| {
         StorageCommand::History(query, reply)
     })
     .map_err(|problem| Failure::Unable(problem.to_string()))
@@ -151,8 +151,8 @@ fn histories(sniffer: &Sniffer, query: Query) -> Result<Vec<PeerHistory>, Failur
 fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let options = options(arguments, &["--peer"])?;
     let peer = address(&options)?;
-    let text = with_engine(host, |sniffer| {
-        let (notes, unavailable) = sniffer.storage.read(|stored| {
+    let text = with_storage(host, |storage| {
+        let (notes, unavailable) = storage.storage.read(|stored| {
             (
                 stored.notebook.peer(peer).cloned().unwrap_or_default(),
                 stored.unavailable.clone(),
@@ -183,7 +183,7 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
                 lists.join(", ")
             }
         ));
-        match histories(sniffer, Query::Peer(peer))?.pop() {
+        match histories(storage, Query::Peer(peer))?.pop() {
             None => lines.push("Never seen.".to_owned()),
             Some(found) => {
                 lines.push(summary(&found));
@@ -206,8 +206,8 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
 
 fn history(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
-    let text = with_engine(host, |sniffer| {
-        let found = histories(sniffer, Query::Everyone)?;
+    let text = with_storage(host, |storage| {
+        let found = histories(storage, Query::Everyone)?;
         Ok(if found.is_empty() {
             "Your history is empty.".to_owned()
         } else {
@@ -295,6 +295,8 @@ fn civil(days: u64) -> (u64, u64, u64) {
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, SystemTime};
     use std::{env, fs, process};
 
@@ -328,7 +330,7 @@ mod tests {
         fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
             let folder = self.0.clone();
             run_with(arguments, move || Parts {
-                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
                 folders: Ok(Folders::under(
@@ -355,6 +357,29 @@ mod tests {
 
     fn is_never_interrupted() -> bool {
         false
+    }
+
+    #[test]
+    fn a_notebook_command_starts_only_the_storage_service() {
+        let touched = Arc::new(AtomicBool::new(false));
+        let is_touched = Arc::clone(&touched);
+        let parts = move || {
+            let mut pc = Pc::with(vec![wi_fi()], Opening::Panics);
+            pc.touched = Arc::clone(&is_touched);
+            pc.parts()
+        };
+        for arguments in [
+            &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
+            &["peer", "--peer", "203.0.113.7"],
+            &["history"],
+        ] {
+            let outcome = run_with(arguments, parts.clone());
+            assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
+        }
+        assert!(
+            !touched.load(Ordering::Relaxed),
+            "a notebook command started the capture service"
+        );
     }
 
     #[test]
@@ -651,7 +676,7 @@ mod tests {
         let scratch = Scratch::new("failing");
         let folder = scratch.0.clone();
         let parts = || Parts {
-            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            lists: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
             folders: Ok(Folders::under(
@@ -700,7 +725,7 @@ mod tests {
         let folder = scratch.0.clone();
         let sniffer = sniffer_engine::sniffer::Sniffer::assemble(
             Parts {
-                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(
@@ -747,7 +772,7 @@ mod tests {
         let folder = scratch.0.clone();
         let holder = sniffer_engine::sniffer::Sniffer::assemble(
             Parts {
-                lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(

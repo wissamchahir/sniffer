@@ -15,7 +15,7 @@ use crate::folders::{FolderError, Folders};
 use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
 use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink, View};
 use files::{File, Unopened};
-use history::Recorder;
+use history::{Health, Recorder};
 
 pub use history::{Join, PeerHistory};
 use notebook::{Change, Loaded};
@@ -236,6 +236,10 @@ impl Storage {
         }
     }
 
+    fn health(&self) -> Health {
+        self.recorder.health().clone()
+    }
+
     fn load(&self) -> Result<Loaded, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
         Ok(Notebook::load(database)?)
@@ -255,15 +259,11 @@ impl Storage {
         })
     }
 
-    fn hear(&mut self, feed: &Feed, now: Moment) -> Option<Result<(), Problem>> {
-        let heard = match &self.history {
-            Ok(database) => self
-                .recorder
-                .feed(feed, database, now)
-                .map_err(Problem::from),
-            Err(problem) => Err(problem.clone()),
-        };
-        (!matches!(feed, Feed::Datagram(_))).then_some(heard)
+    fn hear(&mut self, feed: &Feed, now: Moment) -> Option<Health> {
+        if let Ok(database) = &self.history {
+            self.recorder.feed(feed, database, now);
+        }
+        (!matches!(feed, Feed::Datagram(_))).then(|| self.health())
     }
 
     fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
@@ -303,16 +303,20 @@ impl StorageService {
         Self { stored, storage }
     }
 
-    fn report(&mut self, outcome: Result<(), Problem>) {
-        self.stored.update(|stored| stored.history = outcome.err());
+    fn report(&mut self, health: &Health) {
+        let problem = match &self.storage.history {
+            Err(problem) => Some(problem.clone()),
+            Ok(_) => health.error().cloned().map(Problem::from),
+        };
+        self.stored.update(|stored| stored.history = problem);
     }
 
     fn save(&mut self, now: Moment) -> Result<(), Problem> {
         let saved = self.storage.save(now);
         self.stored.update(|stored| {
             stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-            stored.history = saved.clone().err();
         });
+        self.report(&self.storage.health());
         saved
     }
 
@@ -323,9 +327,9 @@ impl StorageService {
         let saved = self.storage.save(now);
         self.stored.update(|stored| {
             stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-            stored.history = saved.clone().err();
             stored.final_save = saved.err();
         });
+        self.report(&self.storage.health());
     }
 }
 
@@ -347,7 +351,7 @@ impl Service for StorageService {
             },
             Command::History(query, reply) => {
                 let found = self.storage.history(&query, now);
-                self.report(found.as_ref().map(|_| ()).map_err(Clone::clone));
+                self.report(&self.storage.health());
                 reply.send(found);
             }
         }
@@ -356,8 +360,8 @@ impl Service for StorageService {
     fn event(&mut self, event: Event, now: Moment) {
         match event {
             Event::Feed(feed) => {
-                if let Some(heard) = self.storage.hear(&feed, now) {
-                    self.report(heard);
+                if let Some(health) = self.storage.hear(&feed, now) {
+                    self.report(&health);
                 }
             }
             Event::Datagram {
@@ -386,15 +390,19 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{Command, Edit, EditError, File, Problem, Query, Reply, Stored, StoredRules, ask};
+    use super::{
+        Command, Edit, EditError, Event, File, Problem, Query, Reply, StorageService, Stored,
+        StoredRules, ask,
+    };
     use crate::block::AddressBlock;
-    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand};
+    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
     use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::service::tests::until;
+    use crate::service::{Changes, Sink, Wake, start};
     use crate::sniffer::{Parts, Sniffer, StopError};
     use crate::storage::history::tests::{OnePc, datagram_at};
 
@@ -767,9 +775,9 @@ mod tests {
         assert!(
             sniffer
                 .capture
-                .send(CaptureCommand::Subscribe(crate::service::Sink::new(
-                    move |feed| feeds.send(feed).is_ok()
-                )))
+                .send(CaptureCommand::Subscribe(Sink::new(move |feed| feeds
+                    .send(feed)
+                    .is_ok())))
         );
         assert!(sniffer.capture.send(CaptureCommand::Start));
         assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
@@ -784,7 +792,7 @@ mod tests {
         assert!(
             receiver
                 .try_iter()
-                .any(|feed| matches!(feed, crate::capturing::Feed::Closed(_)))
+                .any(|feed| matches!(feed, Feed::Closed(_)))
         );
     }
 
@@ -844,9 +852,7 @@ mod tests {
         drop(reply);
         assert_eq!(answer.recv(), Ok(Err(Problem::Stopped)));
         let (sender, heard) = mpsc::channel();
-        let reply = Reply::to(crate::service::Sink::new(move |answer| {
-            sender.send(answer).is_ok()
-        }));
+        let reply = Reply::to(Sink::new(move |answer| sender.send(answer).is_ok()));
         reply.send(Ok(7));
         assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7)]);
     }
@@ -903,8 +909,8 @@ mod tests {
         let run = crate::storage::history::tests::real_run();
         let packet = crate::storage::history::tests::datagram(FRIEND, Direction::Sent, 10, 1);
         assert_eq!(
-            storage.hear(&crate::capturing::Feed::Started(run.clone()), clock.at(0)),
-            Some(Ok(()))
+            storage.hear(&Feed::Started(run.clone()), clock.at(0)),
+            Some(super::history::Health::Clean)
         );
         assert_eq!(storage.hear(&packet, clock.at(1)), None);
         storage
@@ -916,15 +922,67 @@ mod tests {
         assert!(storage.save(clock.at(6)).is_err());
         assert_eq!(storage.hear(&packet, clock.at(7)), None);
         assert!(matches!(
+            storage.health(),
+            super::history::Health::Failing { .. }
+        ));
+        assert!(matches!(
             storage.hear(
-                &crate::capturing::Feed::Paused(Closing {
+                &Feed::Paused(Closing {
                     run: run.number,
                     statistics: None
                 }),
                 clock.at(8)
             ),
-            Some(Err(Problem::Failed(_)))
+            Some(super::history::Health::Failing { .. })
         ));
+    }
+
+    #[test]
+    fn a_resumed_capture_keeps_a_failed_history_save_visible() {
+        let scratch = Scratch::new("service-resumed-history");
+        let folders = folders(&scratch);
+        let database = File::History.open(folders.local()).expect("history opens");
+        database
+            .execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
+            )
+            .expect("a trigger that refuses");
+        drop(database);
+        let changes = Changes::default();
+        let (sender, receiver) = mpsc::channel::<Sink<Event>>();
+        let watching = start(
+            Stored::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                sender
+                    .send(mailbox.sink(|event| event))
+                    .expect("the test takes the sink");
+                StorageService::new(publisher, Ok(folders))
+            },
+        )
+        .expect("the storage service starts");
+        let events = receiver.recv().expect("a sink");
+        let run = crate::storage::history::tests::real_run();
+        assert!(events.deliver(Event::Feed(Feed::Started(run.clone()))));
+        assert!(events.deliver(Event::Datagram {
+            datagram: datagram_at(FRIEND, Direction::Sent, 100),
+            is_join_start: false,
+        }));
+        assert!(events.deliver(Event::Feed(Feed::Paused(Closing {
+            run: run.number,
+            statistics: None,
+        }))));
+        assert!(until(&changes, Duration::from_secs(1), || matches!(
+            watching.read(|stored| stored.history.clone()),
+            Some(Problem::Failed(_))
+        )));
+        assert!(events.deliver(Event::Feed(Feed::Resumed(run))));
+        assert_eq!(changes.wait(Duration::from_secs(1)), Wake::Changed);
+        assert!(matches!(
+            watching.read(|stored| stored.history.clone()),
+            Some(Problem::Failed(_))
+        ));
+        assert!(watching.stop());
     }
 
     #[test]
@@ -948,7 +1006,7 @@ mod tests {
         let watching = sniffer(Ok(folders(&scratch)), OnePc::delivering(datagrams));
         let (release, gate) = mpsc::channel::<()>();
         let gate = std::sync::Mutex::new(gate);
-        let busy = Reply::to(crate::service::Sink::new(move |_| {
+        let busy = Reply::to(Sink::new(move |_| {
             gate.lock().is_ok_and(|gate| gate.recv().is_ok())
         }));
         assert!(
