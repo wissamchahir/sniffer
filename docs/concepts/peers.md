@@ -19,6 +19,7 @@ An address becomes a player only after at least Packets to show packets go each 
 Every time and count behind the kinds and states, such as Packets to show, comes from an analyser's report of a real recording, as [recording.md](../guides/recording.md) says.
 `sniffer watch --numbers REPORT` shows each peer's kind and state in its Session column, and without a report the column says Unmeasured.
 While capturing live, Sniffer counts every address as outside the company lists, so `sniffer watch` names no peer a relay or a service; only `sniffer analyse` knows the company networks.
+No shipped command ever shows the `Behind relay` state, because none names a relay.
 
 ## Peer states
 
@@ -30,6 +31,7 @@ While capturing live, Sniffer counts every address as outside the company lists,
 | Left         | No packet for longer than any player still in the session         |
 | Paused       | The capture adapter is down                                       |
 
+A peer's state follows the packets your console receives, while Last packet counts both directions, so a server your console keeps sending to can show Left with a recent Last packet.
 A packet from a quiet or behind-relay peer makes it active again, without counting a rejoin.
 Only a packet after left counts as a rejoin.
 A peer behind a relay also counts as left when its relay leaves.

@@ -86,7 +86,7 @@ sniffer.capture.read(|capturing| {
 | `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                |
 | `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                      |
 | `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                     |
-| `capture::Statistics`     | `received` and `dropped`, the kernel's packet counts in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                   |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                    |
 | `capturing::Source`       | `Unchecked`; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Npcap couldn't list the adapters |
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
@@ -142,7 +142,7 @@ for item in receiver {
 }
 ```
 
-Packets from addresses never answered, packets left out of a full table, and the kernel's statistics never reach the feed.
+Packets from addresses before the console sent to them, with their distinct addresses, packets left out of a full table, and the kernel's statistics never reach the feed.
 A sink returning `false` unsubscribes itself.
 `Sink::cancellable()` also gives a `Cancel`, and dropping that `Cancel` unsubscribes the sink.
 
@@ -252,15 +252,21 @@ Choosing an adapter in a window sends both `storage` `Edit::Choose(choice)`, to 
 
 ## Limits on the peer table
 
-The peer table admits an address only once the console or PC sends to it, and holds at most `capturing::PEER_LIMIT`, 20,000, the most players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `capturing::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
 
-| Call                      | Meaning                                                         |
-| ------------------------- | --------------------------------------------------------------- |
-| `Capturing::unanswered()` | packets from addresses never answered, counted but never listed |
-| `Capturing::left_out()`   | packets to new addresses left out once the table is full        |
+| Call                                       | Meaning                                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `Capturing::packets_before_console_sent()` | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
+| `Capturing::left_out()`                    | packets to new addresses left out once the table is full                                                      |
+| `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't read, counted but never listed                                              |
+| `Capturing::unread_teredo()`               | UDP 3544 packets the reader can't read, counted but never listed                                              |
 
 ```rust
-let (unanswered, left_out) = sniffer.capture.read(|capturing| (capturing.unanswered(), capturing.left_out()));
+let (packets, addresses) = sniffer.capture.read(|capturing| {
+    let before = capturing.packets_before_console_sent();
+    (before.packets(), before.addresses())
+});
+let left_out = sniffer.capture.read(Capturing::left_out);
 ```
 
 ## Recording a session

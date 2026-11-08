@@ -1,5 +1,5 @@
 mod clock;
-mod numbers;
+pub(crate) mod numbers;
 mod replay;
 mod service;
 

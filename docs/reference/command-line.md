@@ -94,10 +94,11 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Adapter | Its name, why Sniffer picked it, and its network                                                                                         |
 | Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                            |
 | State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                            |
-| Peers   | How many, with the packets from addresses your console never answered, and those left out past 20000 peers                               |
+| Peers   | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers             |
 | Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                    |
 | Table   | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization and your label                         |
 
+The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.

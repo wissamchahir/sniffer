@@ -19,3 +19,4 @@ Sniffer captures on the adapter the console joins.
 | Internet Connection Sharing | A second network adapter for the cable to the console   |
 
 Both ways put the console behind the PC's own network address translation, which can make the console's NAT type stricter.
+A stricter NAT type makes the game fall back to a relay or Teredo more often, and Sniffer then sees the relay or the tunnel instead of the players.

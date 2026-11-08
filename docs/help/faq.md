@@ -38,7 +38,7 @@ A peer's kind and state rest on times and counts that only a recording of a real
 
 ## Why don't I see IPv6 peers?
 
-Sniffer captures IPv4 only.
+Sniffer lists peers from IPv4 only, and counts the IPv6 UDP packets it can't read in `sniffer status` and `sniffer watch` when there are any, so a session carried over IPv6 shows none of its players.
 
 ## Why does a phone or a VPN show as ISP or Hosting?
 
@@ -46,5 +46,5 @@ Some carriers' records don't say mobile, and some VPNs have no public server lis
 
 ## Why does the first run download so much?
 
-On its first run, Sniffer downloads every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, DB-IP's 60 MB file included, and a list over 5 MB waits until no capture runs.
+On its first run, Sniffer downloads every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, DB-IP's 60 MB file included, and a list whose size ceiling would pass 5 MB waits until no capture runs.
 After that, each list refreshes only when it is due.

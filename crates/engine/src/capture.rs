@@ -6,9 +6,9 @@ use std::time::Duration;
 use std::time::{Instant, SystemTime};
 
 use crate::block::AddressBlock;
-use crate::datagram::Datagram;
 #[cfg(any(windows, test))]
 use crate::datagram::Link;
+use crate::datagram::{Datagram, Unread};
 
 #[cfg(windows)]
 pub use windows::start;
@@ -40,6 +40,7 @@ pub enum CaptureEnd {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureEvent {
     Datagram(Datagram),
+    Unread(Unread),
     Statistics(Statistics),
     Idle,
     Ended(CaptureEnd),
@@ -139,9 +140,10 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
 #[must_use]
 pub fn filter(network: AddressBlock) -> String {
     format!(
-        "ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
+        "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
          ((src net {network} and not dst net {network}) or \
-         (dst net {network} and not src net {network}))"
+         (dst net {network} and not src net {network}))) or \
+         (ip6 and udp and not port 53 and not port 123)"
     )
 }
 
@@ -163,8 +165,11 @@ pub(crate) fn run(
     loop {
         match frames.next_frame() {
             Next::Frame { time, bytes } => {
-                if let Some(datagram) = Datagram::read(bytes, link, network, time)
-                    && !send(CaptureEvent::Datagram(datagram))
+                let reading = Datagram::read(bytes, link, network, time)
+                    .map(CaptureEvent::Datagram)
+                    .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread));
+                if let Some(reading) = reading
+                    && !send(reading)
                 {
                     return CaptureEnd::Stopped;
                 }
@@ -210,8 +215,8 @@ mod tests {
         CaptureEnd, CaptureEvent, Frames, Next, Reporter, Statistics, filter, filtered, run,
     };
     use crate::block::AddressBlock;
-    use crate::datagram::tests::{fixed, frame_of, spec};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
+    use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::peers::{Peers, Traffic};
 
     const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
@@ -413,6 +418,53 @@ mod tests {
         })
         .collect::<Vec<_>>();
         assert_eq!(kept, [1514]);
+    }
+
+    fn counted(events: &[CaptureEvent]) -> (u64, u64) {
+        events
+            .iter()
+            .fold((0, 0), |(ipv6, teredo), event| match event {
+                CaptureEvent::Unread(Unread::Ipv6) => (ipv6 + 1, teredo),
+                CaptureEvent::Unread(Unread::Teredo) => (ipv6, teredo + 1),
+                _ => (ipv6, teredo),
+            })
+    }
+
+    #[test]
+    fn counts_the_ipv6_and_teredo_packets_both_the_kernel_and_the_reader_refuse() {
+        let mut game = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+            .udp(50_000, 3478)
+            .write(&mut game, &[0; 20])
+            .expect("the frame is built");
+        let mut tunnel = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
+            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
+            .udp(3544, 50_001)
+            .write(&mut tunnel, &[0; 20])
+            .expect("the frame is built");
+        let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+        let frames: Vec<(u32, u32, Vec<u8>)> = [
+            ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),
+            ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10),
+            ipv6_udp(CONSOLE_V6, PLAYER_V6, (60_795, 53), 10),
+            ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
+            game,
+            tunnel,
+        ]
+        .into_iter()
+        .map(|frame| (1_793_999_534, 0, frame))
+        .collect();
+        let recording = Recording::of(&frames, 0);
+        let (events, end) = replay(&mut recording.open());
+        assert_eq!(end, CaptureEnd::Finished);
+        assert_eq!(counted(&events), (2, 1));
+        assert_eq!(peers(&events).count(), 1);
+        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let (events, _) = replay(&mut capture);
+        assert_eq!(counted(&events), (2, 1));
+        assert_eq!(peers(&events).count(), 1);
     }
 
     proptest::proptest! {
@@ -638,12 +690,13 @@ mod tests {
     }
 
     #[test]
-    fn filters_udp_crossing_the_console_network_without_domain_name_or_time() {
+    fn filters_udp_crossing_the_console_network_and_every_ipv6_udp_without_domain_name_or_time() {
         assert_eq!(
             filter(AddressBlock::try_from("192.168.137.0/24").expect("a block")),
-            "ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
+            "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
              ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
-             (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))"
+             (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))) or \
+             (ip6 and udp and not port 53 and not port 123)"
         );
     }
 

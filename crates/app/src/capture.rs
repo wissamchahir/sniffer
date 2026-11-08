@@ -225,7 +225,7 @@ pub(crate) mod tests {
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capture::{CaptureEvent, Statistics};
     use sniffer_engine::capturing::CaptureSystem;
-    use sniffer_engine::datagram::{Datagram, Direction, Ports};
+    use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lookups::Unplugged;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
@@ -602,6 +602,8 @@ pub(crate) mod tests {
                 vec![wi_fi()],
                 Opening::Delivers(vec![
                     datagram(Ipv4Addr::new(81, 2, 69, 160), Direction::Received, 64),
+                    datagram(Ipv4Addr::new(81, 2, 69, 160), Direction::Received, 64),
+                    datagram(Ipv4Addr::new(203, 0, 113, 9), Direction::Received, 64),
                     datagram(google, Direction::Sent, 480),
                     datagram(documentation, Direction::Sent, 100),
                     datagram(google, Direction::Received, 1_200),
@@ -612,11 +614,34 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 1 packet from an address your console never answered\n\
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
                  Country  City     Address         Network               Sent             Received          Last packet  Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  120 s ago    Unknown (provisional)  Unknown              Unmeasured\n\
                  Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    120 s ago    Local, IANA            Unknown              Unmeasured\n"
             )
+        );
+    }
+
+    #[test]
+    fn says_how_many_ipv6_and_teredo_packets_it_cannot_read() {
+        let outcome = watch(&["--for", "1"], || {
+            Pc::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![
+                    CaptureEvent::Unread(Unread::Ipv6),
+                    CaptureEvent::Unread(Unread::Ipv6),
+                    CaptureEvent::Unread(Unread::Teredo),
+                ]),
+            )
+        });
+        assert_eq!(outcome.code, 0);
+        assert!(
+            last_frame(&outcome.output).contains(
+                "Capturing, run 1\n0 peers, 2 IPv6 packets Sniffer can't read yet, \
+                 1 Teredo packet Sniffer can't read yet\n"
+            ),
+            "{}",
+            outcome.output
         );
     }
 

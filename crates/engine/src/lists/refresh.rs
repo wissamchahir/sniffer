@@ -8,7 +8,7 @@ use flate2::write::GzDecoder;
 
 use maxminddb::Reader;
 
-use super::catalogue::{Download, Entry, Expected, Kind, Link, Source};
+use super::catalogue::{Download, Entry, Expected, GROWTH, Kind, Link, Source};
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::schedule::{Month, date_name};
@@ -19,7 +19,6 @@ use crate::http::{
 use crate::location::{Database, Layout};
 use crate::special::SpecialBlocks;
 
-const GROWTH: u64 = 4;
 const CITIES: &str = "DBIP-City-Lite";
 const DATABASE: &str = ".mmdb";
 const NOT_FOUND: u16 = 404;
@@ -212,7 +211,7 @@ pub(crate) fn trial(
             address,
             validators: &Validators::default(),
             conditional: Conditional::Unconditional,
-            ceiling: Ceiling(expected.measured.saturating_mul(GROWTH)),
+            ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
         },
         &mut download,
@@ -461,7 +460,7 @@ fn fetch(
             address,
             validators,
             conditional: expected.conditional,
-            ceiling: Ceiling(expected.measured.saturating_mul(GROWTH)),
+            ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
         },
         &mut Stoppable {

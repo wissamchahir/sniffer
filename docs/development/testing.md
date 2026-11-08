@@ -28,11 +28,13 @@ Three ways a test once broke another test, or passed only by timing, and what to
 
 The maintainer's checks live in a private tooling repository, and run after each edit and on each commit.
 
-| Check     | Runs                                                                                                  |
-| --------- | ----------------------------------------------------------------------------------------------------- |
-| Fast      | Formatting, the comment, name and `bool` rules, Markdown, spelling, trailing white space, and secrets |
-| On commit | The fast check, Clippy for macOS and Windows, unused crates, licenses, and coverage with every test   |
-| Full      | The commit check, advisories, and mutation testing on the Windows PC                                  |
+| Check     | Runs                                                                                                    |
+| --------- | ------------------------------------------------------------------------------------------------------- |
+| Fast      | Formatting, the comment, name and `bool` rules, Markdown, spelling, trailing white space, and secrets   |
+| On commit | The fast check, Clippy for macOS and Windows, unused crates, licenses, and coverage with every Mac test |
+| Full      | The commit check, advisories, and mutation testing on the Windows PC                                    |
+
+The Windows-only tests run in the full check's mutation run on the PC, not in the on-commit check.
 
 Anyone can run the same Clippy lints:
 

@@ -7,7 +7,8 @@ Where each number comes from is in [measurements.md](measurements.md).
 
 | Limit                            | Because                                                                        |
 | -------------------------------- | ------------------------------------------------------------------------------ |
-| IPv4 only                        | The capture filter takes IPv4, and Sniffer reads only adapters' IPv4 addresses |
+| IPv4 peers only                  | Sniffer lists IPv4 UDP peers, and counts the IPv6 UDP packets it can't read    |
+| Teredo only counted              | UDP port 3544 carries IPv6 in an IPv4 tunnel, whose endpoint is not a player   |
 | UDP only                         | TCP carries the store, logins and updates, not the game's peers                |
 | No ports 53 and 123              | They carry DNS and NTP                                                         |
 | A datagram's first fragment only | It carries the ports, so a fragmented datagram counts once                     |
@@ -16,32 +17,41 @@ Where each number comes from is in [measurements.md](measurements.md).
 | Ethernet and raw IP links only   | Any other link type, like Npcap's loopback adapter, stops the capture          |
 | No packet contents               | Sniffer reads each packet's addresses, ports, size and time, and nothing else  |
 
+A session carried over IPv6 shows none of its players, and a relayed session shows the relay as one row and none of its players behind it.
+
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
-An address joins only once your console sends to it, so strangers' packets never fill the table, and Sniffer counts them instead.
-At 20,000 peers the table held 1,998,864 bytes, measured on the PC.
+An address joins only once your console sends to it, so strangers' packets never fill the table.
+Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
+At 20,000 peers the table held 1,998,864 bytes, and 3,946,656 bytes with one snapshot, measured on the PC on 2026-11-08 at commit `b881449` with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+That test fails above 2,098,807 bytes, 5% over the measured value.
 
 ## Throughput and kernel drops
 
-Measured on the PC, with Windows 11, 8 logical cores and Npcap 1.88, with three threads sending 64-byte UDP packets through Npcap's loopback adapter for 10 seconds each.
+Measured on the PC on 2026-11-08 at commit `b881449`, with Windows 11, 8 logical cores and Npcap 1.88, with `cargo test --workspace --locked --release -- --ignored --nocapture measures_throughput_and_kernel_drops_under_a_flood`.
 
-| Traffic                                   | Packets each second | Kernel drops |
-| ----------------------------------------- | ------------------- | ------------ |
-| Strangers your console never answered     | 150,473             | 0            |
-| A new peer in every packet, up to 20,000  | 174,591             | 0            |
-| Peers already in the table                | 208,899             | 0            |
+| Traffic                                  | Sent each second | Handled each second | Kernel drops | Largest backlog                                                                              |
+| ---------------------------------------- | ---------------- | ------------------- | ------------ | -------------------------------------------------------------------------------------------- |
+| Before the console sent to them          | 132,607          | 132,607             | 0            | 720 packets, in the peer table                                                               |
+| A new peer in every packet, up to 20,000 | 76,250           | 76,250              | 0            | 13,662 packets, in the session, and back to 0 by the 18th second                             |
+| Peers already in the table               | 110,372          | 110,372             | 0            | 1,084,975 packets, in the session, and still 1,073,595 ten seconds after the blast           |
 
-Those are the senders' rates, so Sniffer kept up with them, and its own ceiling is higher.
+Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap's loopback adapter for 10 seconds each, and the run reported every second until 10 seconds after the blast.
+Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
+Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
+The backlog is the number of events waiting in a service's queue, and the peer table, storage, lookups, lists and the recorder all returned to zero within the 10 seconds after the blast.
+The session model did not keep up with the known-peer shape, so Sniffer did not keep up with that traffic, and its queue held 1,073,595 events ten seconds after the senders stopped.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.
-Sniffer hands each packet to the engine through a queue with no bound, so an overload would show as memory growing, not as kernel drops.
-These runs were measured on the hardening branch before the merge into `main`, and not run again since.
+Sniffer hands each packet to every service through a queue with no bound, so an overload shows as that service's backlog and as memory growing, not as kernel drops; the table reports both.
+Npcap's drop count covers only its own buffer and resource limits, so `kernel drops 0` does not mean no packet was lost before it.
 
 ## Sessions
 
 The beta can't name a peer's kind or state yet, since only a console recording can measure the numbers behind them.
 The one report from a real recording, of this PC's own traffic, measured only Packets to show, so `sniffer watch --numbers` refuses it.
 While capturing live, Sniffer counts every address as outside the company lists, so even with a report it would name no peer a relay or a service.
+So no peer can reach the `Behind relay` state in any command.
 
 ## IP types
 
@@ -52,6 +62,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 - Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
+- Two joins of one peer can overlap in time, since a rejoin reaches history after the packets around it.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
 - The beta has no retention, size cap, backup, export or import.

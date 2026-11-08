@@ -19,7 +19,7 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 | `No console adapter, so Sniffer captures this PC's own traffic.`                                 | Neither Mobile Hotspot nor Internet Connection Sharing is on           | Share the PC's internet as [console-sharing.md](../getting-started/console-sharing.md) says, if you want a console's traffic |
 | `No console adapter and no internet connection.`                                                 | No adapter shares, and no adapter reaches the internet                 | Connect the PC, or turn on sharing                                                                                           |
 | `No adapter has the ID ID. Run sniffer adapters to see every adapter.`                           | The adapter you named or chose isn't there                             | Pick one from `sniffer adapters`, or `sniffer choose --adapter automatic`                                                    |
-| `The adapter ID has no IPv4 address, so Sniffer can't capture on it.`                            | Sniffer captures IPv4 only                                             | Pick an adapter with an IPv4 address                                                                                         |
+| `The adapter ID has no IPv4 address, so Sniffer can't capture on it.`                            | Sniffer names peers only by IPv4 address                               | Pick an adapter with an IPv4 address                                                                                         |
 | `NAME appeared for a console, with Mobile Hotspot. Run sniffer watch again to capture it.`       | Sharing came on while Sniffer captured this PC                         | Stop, and run `sniffer watch` again                                                                                          |
 | `Paused, run 1: the adapter went away, and Sniffer goes on when it comes back`                   | The hotspot stopped, or the adapter went away                          | Turn sharing back on, and Sniffer resumes in a new run                                                                       |
 | `Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.` | Windows refused to tell Sniffer when addresses change                  | Run the command again after a change                                                                                         |
@@ -27,13 +27,15 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 
 ## The capture
 
-| Message                                                      | Means                                                                            |
-| ------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `20000 peers, the most Sniffer keeps`                        | The table is full, and Sniffer counts the packets to new addresses it leaves out |
-| `N packets from addresses your console never answered`       | Strangers sent packets, and Sniffer left them out of the table                   |
-| `Capturing, run 1, kernel drops 5`                           | Npcap dropped 5 packets before Sniffer could read them                           |
-| `Stopped, run 1: Sniffer couldn't start the capture: REASON` | Npcap couldn't open the adapter, and REASON says why                             |
-| `Sniffer's capture service stopped.`                         | The capture thread ended by surprise, and the command stops                      |
+| Message                                                       | Means                                                                                                 |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `20000 peers, the most Sniffer keeps`                         | The table is full, and Sniffer counts the packets to new addresses it leaves out                      |
+| `N packets from M addresses before your console sent to them` | They arrived before your console sent to them, so Sniffer counted them and left them out of the table |
+| `120 IPv6 packets Sniffer can't read yet`                     | IPv6 UDP crossed the adapter, and Sniffer lists IPv4 peers only                                       |
+| `1 Teredo packet Sniffer can't read yet`                      | UDP port 3544 carried a tunnel whose endpoint is not a player                                         |
+| `Capturing, run 1, kernel drops 5`                            | Npcap's own buffer dropped 5 packets before Sniffer could read them                                   |
+| `Stopped, run 1: Sniffer couldn't start the capture: REASON`  | Npcap couldn't open the adapter, and REASON says why                                                  |
+| `Sniffer's capture service stopped.`                          | The capture thread ended by surprise, and the command stops                                           |
 
 The Session column says `Unmeasured` until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
 
@@ -53,13 +55,13 @@ A failed lookup tries again after 1 minute, then waits twice as long each time, 
 
 `sniffer lists` names each list's last error in its last column.
 
-| Last error                                                      | Means                                                                 |
-| --------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `a capture started, so the download waits`                      | Lists over 5 MB download only while no capture runs                   |
-| `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy         |
-| `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy      |
-| `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused     |
-| `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's |
+| Last error                                                      | Means                                                                        |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `a capture started, so the download waits`                      | Lists whose size ceiling would pass 5 MB download only while no capture runs |
+| `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                |
+| `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy             |
+| `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused            |
+| `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's        |
 
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.
 

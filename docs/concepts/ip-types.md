@@ -104,7 +104,8 @@ A mobile address on a console means a phone hotspot or a 4G or 5G router, and Sn
 
 ## Measured so far
 
-The reverse DNS rules were checked on 775 addresses from 31 carriers, and named no fixed line as mobile.
+The reverse DNS rules were checked by hand on a sample of carrier addresses, and named no fixed line as mobile.
 The RDAP rules also call some fixed lines mobile, like a Spanish cable network whose remarks mention mobile and Wi-Fi.
-The 1% and 3% caps were checked on 17 known networks.
+The 1% and 3% caps were checked by hand on a sample of known networks.
+The sample and the check are not in this repository, so the results can't be re-run.
 Both get checked again on real captures before Sniffer relies on them.

@@ -15,12 +15,15 @@ It only listens, and never sends, spoofs or redirects traffic.
 | Every UDP port                                | DNS on port 53 and NTP on port 123                   |
 | Rockstar, Sony and Microsoft networks         | Private, reserved, multicast and broadcast addresses |
 
-A fragmented datagram counts once, from its first fragment, which carries its ports.
+A fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
+IPv6 UDP is counted as packets Sniffer can't read and never becomes a peer, and UDP port 3544 is counted as Teredo rather than named as the endpoint it carries.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.
 
-An address joins the peer list only once your console sends to it, so a flood of made-up addresses never fills the list.
+An address joins the peer list only once a device on that adapter sends to it, so a flood of made-up addresses never fills the list.
+Sniffer counts the packets that arrive from an address before a device on that adapter sends to it, with the distinct addresses they came from, up to 20,000 addresses.
+Any device on the adapter counts as the console, so a phone or second PC that shares the hotspot adds its own peers to the table.
 Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leaves out.
 
 ## Finding the adapter
