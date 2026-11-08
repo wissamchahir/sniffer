@@ -297,8 +297,12 @@ mod tests {
     use std::collections::BTreeSet;
     use std::ffi::c_void;
     use std::io::Read;
+    use std::ptr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
     use std::time::Duration;
+
+    use windows::Win32::Foundation::E_INVALIDARG;
 
     use windows::Win32::Networking::WinHttp::{
         WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, WINHTTP_CALLBACK_STATUS_HANDLE_CREATED,
@@ -314,7 +318,7 @@ mod tests {
         Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http, HttpsAddress,
         Outgoing, Request, Validators,
     };
-    use super::{Body, Exchanged, WinHttp, milliseconds};
+    use super::{Body, Exchanged, WinHttp, milliseconds, text};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
     const RELEASE: &str =
@@ -383,6 +387,46 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_header_windows_sizes_then_fills() {
+        let header: Vec<u16> = "Sniffer/0.1\0".encode_utf16().collect();
+        let bytes = u32::try_from(header.len() * size_of::<u16>()).expect("a small header");
+        let is_sized = AtomicBool::new(false);
+        let is_filled = AtomicBool::new(false);
+        let read = text(|buffer, length| {
+            unsafe { *length = bytes };
+            match buffer {
+                None => is_sized.store(true, Ordering::Relaxed),
+                Some(buffer) => {
+                    is_filled.store(true, Ordering::Relaxed);
+                    unsafe {
+                        ptr::copy_nonoverlapping(header.as_ptr(), buffer.cast(), header.len());
+                    }
+                }
+            }
+            Ok(())
+        });
+        assert_eq!(read, Ok("Sniffer/0.1".to_owned()));
+        assert!(is_sized.load(Ordering::Relaxed));
+        assert!(is_filled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn reads_no_header_as_an_empty_string() {
+        let read = text(|_, length| {
+            unsafe { *length = 0 };
+            Ok(())
+        });
+        assert_eq!(read, Ok(String::new()));
+    }
+
+    #[test]
+    fn reports_a_missing_header_as_an_error() {
+        let error = text(|_, _| Err(windows::core::Error::from_hresult(E_INVALIDARG)))
+            .expect_err("a missing header is an error");
+        assert_eq!(error.code(), E_INVALIDARG);
+    }
+
+    #[test]
     fn times_each_http_stage_within_the_request_budget() {
         assert_eq!(milliseconds(Duration::from_millis(250)), 250);
         assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
@@ -420,7 +464,7 @@ mod tests {
     }
 
     #[test]
-    fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed() {
+    fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet() {
         let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
         let mut list = Vec::new();
         let Ok(Fetched::Changed { validators, bytes }) = fetch(
@@ -457,7 +501,7 @@ mod tests {
     }
 
     #[test]
-    fn stops_a_real_download_at_its_ceiling() {
+    fn stops_a_real_download_at_its_ceiling_over_the_internet() {
         let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
         let mut list = Vec::new();
         assert_eq!(
@@ -479,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn sends_the_query_of_an_address() {
+    fn sends_the_query_of_an_address_over_the_internet() {
         let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
         let mut relays = Vec::new();
         let fetched = http.fetch(
@@ -502,7 +546,7 @@ mod tests {
     }
 
     #[test]
-    fn downloads_compressed_and_hands_back_decoded_bytes() {
+    fn downloads_compressed_and_hands_back_decoded_bytes_over_the_internet() {
         let http = WinHttp::open().expect("WinHTTP opens");
         let mut body = Body(
             http.send(&Outgoing {
@@ -527,7 +571,7 @@ mod tests {
     }
 
     #[test]
-    fn names_sniffer_and_its_version_as_the_user_agent() {
+    fn names_sniffer_and_its_version_as_the_user_agent_over_the_internet() {
         let http = WinHttp::open().expect("WinHTTP opens");
         let exchanged = http
             .send(&Outgoing {
@@ -545,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn asks_for_rdap_json_when_told_to() {
+    fn asks_for_rdap_json_when_told_to_over_the_internet() {
         let http = WinHttp::open().expect("WinHTTP opens");
         let exchanged = http
             .send(&Outgoing {
@@ -563,7 +607,7 @@ mod tests {
     }
 
     #[test]
-    fn follows_a_release_download_to_its_final_https_address() {
+    fn follows_a_release_download_to_its_final_https_address_over_the_internet() {
         let mut http = WinHttp::open().expect("WinHTTP opens");
         let incoming = http
             .exchange(&Outgoing {
@@ -578,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn downloads_from_a_server_that_asks_for_a_certificate_it_does_not_need() {
+    fn downloads_from_a_server_that_asks_for_a_certificate_it_does_not_need_over_the_internet() {
         let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
         let mut relays = Vec::new();
         let fetched = http.fetch(
@@ -601,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_content_length_of_a_download_it_does_not_decode() {
+    fn reads_the_content_length_of_a_download_it_does_not_decode_over_the_internet() {
         let mut http = WinHttp::open().expect("WinHTTP opens");
         let mut incoming = http
             .exchange(&Outgoing {
@@ -621,7 +665,7 @@ mod tests {
     }
 
     #[test]
-    fn sends_no_cookie_a_server_set() {
+    fn sends_no_cookie_a_server_set_over_the_internet() {
         let page = address(GITHUB_PAGE);
         let without_cookies = request_headers_size(&WinHttp::open().expect("WinHTTP opens"), &page);
         let http = WinHttp::open().expect("WinHTTP opens");
@@ -630,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn closes_every_handle_it_opens() {
+    fn closes_every_handle_it_opens_over_the_internet() {
         static CLOSED: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
         static CLOSING: Condvar = Condvar::new();
         extern "system" fn note_closing(

@@ -16,7 +16,7 @@ use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::recording::RunLifecycle;
-use crate::service::{Cancel, Mailbox, Moment, Publisher, Reply, Service, Sink};
+use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
 
 #[cfg(windows)]
@@ -152,15 +152,19 @@ pub enum StartAnswer {
     Refused(StartRefusal),
 }
 
+pub enum Subscription {
+    Feed(Sink<Feed>),
+    History(Sink<Feed>),
+    Peers(Sink<Ipv4Addr>),
+}
+
 pub enum Command {
     Choose(Choice),
     Start(Reply<StartAnswer>),
     Stop,
     Settle(Sink<()>),
     CheckNpcap,
-    Subscribe(Sink<Feed>),
-    SubscribePeers(Sink<Ipv4Addr>),
-    RouteHistory(Sink<Feed>),
+    Subscribe(Subscription),
 }
 
 #[cfg(test)]
@@ -835,7 +839,15 @@ impl CaptureService {
             .retain(|subscriber| subscriber.deliver(item.clone()));
     }
 
-    fn subscribe(&mut self, subscriber: Sink<Feed>) {
+    fn join(&mut self, subscription: Subscription) {
+        match subscription {
+            Subscription::Feed(subscriber) => self.subscribe_feed(subscriber),
+            Subscription::History(history) => self.route_history(history),
+            Subscription::Peers(subscriber) => self.subscribe_peers(subscriber),
+        }
+    }
+
+    fn subscribe_feed(&mut self, subscriber: Sink<Feed>) {
         let live = self
             .capturing
             .read(|capturing| capturing.live_run().cloned());
@@ -855,6 +867,20 @@ impl CaptureService {
         if live.is_none_or(|run| history.deliver(Feed::Resumed(run))) {
             self.history = Some(history);
         }
+    }
+}
+
+impl Commands<CaptureService> {
+    #[must_use]
+    pub fn subscribe(&self, subscription: Subscription) -> bool {
+        self.send(Command::Subscribe(subscription))
+    }
+}
+
+impl Handle<CaptureService> {
+    #[must_use]
+    pub fn subscribe(&self, subscription: Subscription) -> bool {
+        self.commands().subscribe(subscription)
     }
 }
 
@@ -884,9 +910,7 @@ impl Service for CaptureService {
                 let _ = settled.deliver(());
             }
             Command::CheckNpcap => self.check_npcap(),
-            Command::Subscribe(subscriber) => self.subscribe(subscriber),
-            Command::SubscribePeers(subscriber) => self.subscribe_peers(subscriber),
-            Command::RouteHistory(history) => self.route_history(history),
+            Command::Subscribe(subscription) => self.join(subscription),
         }
     }
 
@@ -921,7 +945,7 @@ mod tests {
 
     use super::{
         CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
-        Run, RunNumber, Source, StartAnswer, StartRefusal, Transition,
+        Run, RunNumber, Source, StartAnswer, StartRefusal, Subscription, Transition,
     };
     use crate::adapter::{
         Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -2230,9 +2254,13 @@ mod tests {
     fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
-        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
-            feed.send(item).is_ok()
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    feed.send(item).is_ok()
+                })))
+        );
         assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Sent)));
@@ -2263,9 +2291,13 @@ mod tests {
     fn feeds_no_datagram_from_an_address_the_console_never_answered() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
-        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
-            feed.send(item).is_ok()
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    feed.send(item).is_ok()
+                })))
+        );
         assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(bench.capture(0, datagram(Direction::Received)));
@@ -2294,7 +2326,7 @@ mod tests {
         assert!(
             bench
                 .handle
-                .send(Command::SubscribePeers(Sink::new(move |address| {
+                .subscribe(Subscription::Peers(Sink::new(move |address| {
                     peers.send(address).is_ok()
                 })))
         );
@@ -2315,9 +2347,13 @@ mod tests {
     fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
-        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
-            feed.send(item).is_ok()
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    feed.send(item).is_ok()
+                })))
+        );
         assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         bench.change_addresses(pc(HOME, IDLE, IDLE));
@@ -2433,9 +2469,13 @@ mod tests {
 
     fn subscribed(bench: &Bench) -> std::sync::mpsc::Receiver<Feed> {
         let (feed, heard) = std::sync::mpsc::channel();
-        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
-            feed.send(item).is_ok()
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    feed.send(item).is_ok()
+                })))
+        );
         heard
     }
 
@@ -2629,7 +2669,7 @@ mod tests {
         assert!(
             bench
                 .handle
-                .send(Command::RouteHistory(Sink::new(move |item| {
+                .subscribe(Subscription::History(Sink::new(move |item| {
                     first_feed.send(item).is_ok()
                 })))
         );
@@ -2646,7 +2686,7 @@ mod tests {
         assert!(
             bench
                 .handle
-                .send(Command::RouteHistory(Sink::new(move |item| {
+                .subscribe(Subscription::History(Sink::new(move |item| {
                     second_feed.send(item).is_ok()
                 })))
         );
@@ -2670,10 +2710,14 @@ mod tests {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&visits);
-        assert!(bench.handle.send(Command::RouteHistory(Sink::new(move |_| {
-            counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-            false
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::History(Sink::new(move |_| {
+                    counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    false
+                })))
+        );
         assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));
         assert!(until(&bench.changes, PATIENCE, || visits
@@ -2683,7 +2727,7 @@ mod tests {
         assert!(
             bench
                 .handle
-                .send(Command::RouteHistory(Sink::new(move |item| {
+                .subscribe(Subscription::History(Sink::new(move |item| {
                     live_feed.send(item).is_ok()
                 })))
         );
@@ -2700,9 +2744,13 @@ mod tests {
     fn stops_feeding_a_subscriber_that_left() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
         let (feed, heard) = std::sync::mpsc::channel();
-        assert!(bench.handle.send(Command::Subscribe(Sink::new(move |item| {
-            feed.send(item).is_ok()
-        }))));
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    feed.send(item).is_ok()
+                })))
+        );
         drop(heard);
         assert!(bench.handle.send(Command::start()));
         assert!(bench.opened(1));

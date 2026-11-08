@@ -13,7 +13,7 @@ How the services run is in [architecture.md](architecture.md).
  sniffer.changes.wait(..)   ◄─ rings ── any service changed its state
  sniffer.capture.read(..)   ◄─ snapshot of the published state
  sniffer.capture.send(..)   ─► command, handled in order
- Command::Subscribe(sink)   ◄─ every Feed item, in order
+ sniffer.capture.subscribe(..) ◄─ every Feed item, in order
 ```
 
 - Each service publishes one state value; a window reads a snapshot and never blocks a service.
@@ -132,9 +132,11 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 | `Command::Settle(Sink<()>)`               | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
 | `Command::Choose(Choice)`                 | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
 | `Command::CheckNpcap`                     | Checks Npcap again, as after the user installs it                                                                                                                   |
-| `Command::Subscribe(Sink<Feed>)`          | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                                                             |
-| `Command::SubscribePeers(Sink<Ipv4Addr>)` | Delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed                               |
-| `Command::RouteHistory(Sink<Feed>)`       | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live                                              |
+| `Command::Subscribe(Subscription)`        | Joins one of the three streams below; `Handle::subscribe` and `Commands::subscribe` send it and return `false` once the service has stopped                         |
+
+`Subscription::Feed(Sink<Feed>)` delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live.
+`Subscription::History(Sink<Feed>)` sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live.
+`Subscription::Peers(Sink<Ipv4Addr>)` delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed.
 
 `StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(String)`.
 `Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
@@ -161,11 +163,11 @@ A run that is created and fails to open is announced as started and then closed,
 
 ```rust
 use std::sync::mpsc;
-use sniffer_engine::capturing::{Command, Feed};
+use sniffer_engine::capturing::{Feed, Subscription};
 use sniffer_engine::service::Sink;
 
 let (sender, receiver) = mpsc::channel();
-sniffer.capture.send(Command::Subscribe(Sink::new(move |item: Feed| sender.send(item).is_ok())));
+assert!(sniffer.capture.subscribe(Subscription::Feed(Sink::new(move |item: Feed| sender.send(item).is_ok()))));
 for item in receiver {
     if let Feed::Datagram(datagram) = item { /* ... */ }
 }
@@ -175,7 +177,7 @@ Packets from addresses before the console sent to them, with their distinct addr
 The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
 A sink returning `false` unsubscribes itself.
 `Sink::cancellable()` also gives a `Cancel`, and dropping that `Cancel` unsubscribes the sink.
-`Command::SubscribePeers` carries a second stream, one address when the peer table first keeps it, so its subscriber hears each new peer once instead of every packet.
+`Subscription::Peers` carries a second stream, one address when the peer table first keeps it, so its subscriber hears each new peer once instead of every packet.
 
 ## Peers
 

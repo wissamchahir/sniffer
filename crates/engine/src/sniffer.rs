@@ -1,7 +1,7 @@
 use std::fmt;
 use std::sync::{Arc, OnceLock};
 
-use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command};
+use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Subscription};
 use crate::folders::{FolderError, Folders};
 use crate::lists::{Lists, ListsService, ListsSystem, Sources};
 use crate::lookups::{self, LookupService, LookupSystem, Lookups};
@@ -19,10 +19,10 @@ use crate::storage::{Event, Problem, StorageService, Stored};
 struct Wiring(OnceLock<StartError>);
 
 impl Wiring {
-    fn join<S: Service>(&self, commands: &Commands<S>, command: S::Command, next: &str) {
-        if !commands.send(command) {
+    fn join(&self, is_joined: bool, next: &str) {
+        if !is_joined {
             let _ = self.0.set(StartError {
-                thread: S::THREAD.to_owned(),
+                thread: CaptureService::THREAD.to_owned(),
                 reason: format!("it stopped before {next}"),
             });
         }
@@ -89,8 +89,7 @@ fn start_session(
             let fallback = Sink::new(|_: Event| false);
             let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
             wiring.join(
-                &capture,
-                Command::RouteHistory(mailbox.sink(|feed| feed)),
+                capture.subscribe(Subscription::History(mailbox.sink(|feed| feed))),
                 "the session feed joined it",
             );
             SessionService::new(publisher, owners, history)
@@ -114,8 +113,7 @@ fn start_lookups(
         &changes.doorbell(),
         move |publisher, mailbox| {
             wire.join(
-                &feeds,
-                Command::SubscribePeers(mailbox.sink(lookups::Event::Peer)),
+                feeds.subscribe(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
                 "the lookup peers joined it",
             );
             LookupService::new(publisher, system, network, folders, mailbox, special)
@@ -174,8 +172,7 @@ impl Sniffer {
             move |publisher, mailbox| {
                 let service = StorageService::new(publisher, stored_folders);
                 wire.join(
-                    &feed,
-                    Command::RouteHistory(mailbox.sink(Event::Feed)),
+                    feed.subscribe(Subscription::History(mailbox.sink(Event::Feed))),
                     "the history feed joined it",
                 );
                 *slot = Some(mailbox);
@@ -184,8 +181,9 @@ impl Sniffer {
         );
         let storage = storage?;
         wiring.join(
-            &capture.commands(),
-            Command::Choose(storage.read(|stored| stored.notebook.choice().clone())),
+            capture.send(Command::Choose(
+                storage.read(|stored| stored.notebook.choice().clone()),
+            )),
             "the saved adapter choice was sent",
         );
         wiring.check()?;
@@ -217,8 +215,7 @@ impl Sniffer {
                     mailbox,
                     Box::new(move |feed| {
                         wire.join(
-                            &commands,
-                            Command::Subscribe(feed),
+                            commands.subscribe(Subscription::Feed(feed)),
                             "the list feed joined it",
                         );
                     }),
@@ -733,15 +730,13 @@ mod tests {
         let commands = capture.commands();
         let wiring = Wiring::default();
         wiring.join(
-            &commands,
-            Command::Choose(Choice::Automatic),
+            commands.send(Command::Choose(Choice::Automatic)),
             "the saved adapter choice was sent",
         );
         assert_eq!(wiring.check(), Ok(()));
         assert!(capture.stop().is_ok());
         wiring.join(
-            &commands,
-            Command::Choose(Choice::Automatic),
+            commands.send(Command::Choose(Choice::Automatic)),
             "the saved adapter choice was sent",
         );
         assert_eq!(

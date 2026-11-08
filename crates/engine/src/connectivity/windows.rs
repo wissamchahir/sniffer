@@ -110,7 +110,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_sniffer_running_when_its_callback_panics() {
+    fn keeps_sniffer_running_over_the_internet_when_its_callback_panics() {
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
             let _ = sender.send(reach);

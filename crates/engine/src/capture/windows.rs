@@ -121,7 +121,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reports_why_a_capture_could_not_start() {
+    fn reports_why_a_capture_could_not_start_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
@@ -145,7 +145,8 @@ pub(super) mod tests {
     const DISCARD_PORT: u16 = 9;
 
     #[test]
-    fn reports_the_kernel_count_of_captured_packets() {
+    fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_reaches_the_internet()
+     {
         let loaded = detect().expect("Npcap loads");
         let adapters = list(&loaded).expect("the system lists its adapters");
         let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
@@ -177,7 +178,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link() {
+    fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
@@ -740,7 +741,7 @@ pub(super) mod tests {
     const UNRESERVABLE_STACK_BYTES: usize = 1 << 50;
 
     #[test]
-    fn reports_a_capture_thread_that_windows_cannot_create() {
+    fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let started = start_on(
             loaded,

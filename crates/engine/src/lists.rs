@@ -966,7 +966,7 @@ pub(crate) mod tests {
     use crate::block::AddressBlock;
     use crate::cache::FileName;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed};
+    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
@@ -1719,7 +1719,7 @@ pub(crate) mod tests {
         let refresher = Refresher::start(
             &pc,
             Box::new(move |sink| {
-                commands.send(Command::Subscribe(sink));
+                assert!(commands.subscribe(Subscription::Feed(sink)));
             }),
             None,
         );

@@ -434,7 +434,7 @@ mod tests {
         StoredRules, ask,
     };
     use crate::block::AddressBlock;
-    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed};
+    use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
@@ -883,7 +883,7 @@ mod tests {
         assert!(
             sniffer
                 .capture
-                .send(CaptureCommand::Subscribe(Sink::new(move |feed| feeds
+                .subscribe(Subscription::Feed(Sink::new(move |feed| feeds
                     .send(feed)
                     .is_ok())))
         );
