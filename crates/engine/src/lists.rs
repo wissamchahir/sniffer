@@ -29,7 +29,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use self::catalogue::{CATALOGUE, Downloadable, Entry, Kind, Source};
-use self::failure::Failure;
+use self::failure::{Failure, escaped};
 use self::ledger::{Ledger, Memory};
 use self::refresh::{Held, Index, Order, Refresh, Refreshed};
 use self::schedule::Month;
@@ -320,6 +320,7 @@ pub struct ListsService {
     globals: Globals,
     place: Option<Place>,
     watch: Option<Box<dyn Send>>,
+    watch_problem: Option<String>,
     running: Option<Running>,
     link: Link,
     is_capturing: bool,
@@ -369,6 +370,7 @@ impl ListsService {
             globals,
             place: None,
             watch: None,
+            watch_problem: None,
             running: None,
             link: Link::Unsure,
             is_capturing: false,
@@ -380,10 +382,11 @@ impl ListsService {
 
     fn load(&mut self, place: &mut Place, now: Moment) {
         let cache = place.shelf();
+        let mut problems = Vec::new();
         let (mut memories, is_read) = match place.ledger.load(&cache) {
             Ok(memories) => (memories, true),
             Err(problem) => {
-                self.lists.update(|lists| lists.problem = Some(problem));
+                problems.push(problem);
                 (Vec::new(), false)
             }
         };
@@ -416,8 +419,8 @@ impl ListsService {
                     .map(|position| memories.swap_remove(position).1)
                     .unwrap_or_default();
                 match refresh::load(entry, &cache, memory.stamp.as_deref()) {
-                    Some(index) => (Some(index), memory),
-                    None => (
+                    Ok(Some(index)) => (Some(index), memory),
+                    Ok(None) => (
                         None,
                         Memory {
                             retry: memory.retry,
@@ -425,6 +428,17 @@ impl ListsService {
                             ..Memory::default()
                         },
                     ),
+                    Err(problem) => {
+                        problems.push(problem.clone());
+                        (
+                            None,
+                            Memory {
+                                retry: memory.retry,
+                                error: Some(escaped(&problem)),
+                                ..Memory::default()
+                            },
+                        )
+                    }
                 }
             })
             .collect();
@@ -448,6 +462,9 @@ impl ListsService {
                 })
                 .collect();
         });
+        if !problems.is_empty() {
+            self.publish_problem(Some(problems.join("; ")));
+        }
     }
 
     fn builder(&self, name: &str) -> thread::Builder {
@@ -610,8 +627,18 @@ impl ListsService {
             place.ledger.save(&cache, &memories).err()
         });
         let is_saved = self.place.is_some() && problem.is_none();
-        self.lists.update(|lists| lists.problem = problem);
+        self.publish_problem(problem);
         is_saved
+    }
+
+    fn publish_problem(&mut self, problem: Option<String>) {
+        let problem = match (&self.watch_problem, problem) {
+            (Some(watch), Some(problem)) => Some(format!("{watch}; {problem}")),
+            (Some(watch), None) => Some(watch.clone()),
+            (None, problem) => problem,
+        };
+        self.lists
+            .update(|lists| lists.problem = problem.map(|problem| escaped(&problem)));
     }
 
     fn restale(&mut self, now: Moment) {
@@ -639,6 +666,10 @@ impl Service for ListsService {
         );
         if self.watch.is_none() {
             self.link = Link::Up;
+            self.watch_problem = Some(
+                "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back"
+                    .to_owned(),
+            );
         }
         let names = FileName::new(SHELF).zip(Ledger::new());
         let place = self.system.folders().and_then(|folders| {
@@ -655,11 +686,15 @@ impl Service for ListsService {
                 self.place = Some(place);
                 self.pump(now);
             }
-            Err(reason) => self.lists.update(|lists| {
-                lists.shelved = vec![Shelved::default(); CATALOGUE.len()];
-                lists.problem = Some(format!("Sniffer couldn't find its cache folder: {reason}"));
-                lists.is_idle = true;
-            }),
+            Err(reason) => {
+                self.lists.update(|lists| {
+                    lists.shelved = vec![Shelved::default(); CATALOGUE.len()];
+                    lists.is_idle = true;
+                });
+                self.publish_problem(Some(format!(
+                    "Sniffer couldn't find its cache folder: {reason}"
+                )));
+            }
         }
     }
 
@@ -809,7 +844,9 @@ fn record(
             memory.stamp = stamp;
             confirm(memory, now);
         }
-        Err(Failure::Stopped) => {}
+        Err(Failure::Stopped) => {
+            shelved.memory_mut().error = Some(Failure::Stopped.to_string());
+        }
         Err(failure) => {
             let told = match &failure {
                 Failure::Fetch(FetchError::Status { retry_after, .. }) => *retry_after,
@@ -1191,8 +1228,8 @@ pub(crate) mod tests {
             (Age::BuiltIn, Some(1), None)
         );
         assert_eq!(refresher.status("iana").records, Some(1));
-        assert_eq!(refresher.status("origin-asn").records, Some(24));
-        assert_eq!(refresher.status("user-country").records, Some(24));
+        assert_eq!(refresher.status("origin-asn").records, Some(1));
+        assert_eq!(refresher.status("user-country").records, Some(1));
         let asked = pc.asked();
         assert!(refresher.handle.stop());
         let again = Refresher::start(&pc, unsubscribed(), None);
@@ -1294,7 +1331,7 @@ pub(crate) mod tests {
                 && !cloudflare.is_fetching
                 && cloudflare.error.as_deref()
                     == Some("the download thread stopped before it answered")
-                && status("user-country").records == Some(24)
+                && status("user-country").records == Some(1)
         }));
         assert!(refresher.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
@@ -1359,6 +1396,56 @@ pub(crate) mod tests {
                 })
         }));
         assert!(stackless.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn says_when_it_cannot_watch_whether_the_pc_is_online() {
+        let pc = Pc {
+            has_no_watch: true,
+            ..Pc::new("no-watch")
+        };
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| {
+            lists.is_idle()
+                && lists.problem().is_some_and(|problem| {
+                    problem.contains("watch whether the PC is online")
+                        && problem.contains("retrying when the network comes back")
+                })
+        }));
+        assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn replaces_a_saved_list_it_cannot_read() {
+        let pc = Pc::new("broken-cache");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let broken = "origin-asn-20200101.mmdb";
+        fs::write(pc.shelf().join(broken), b"not a database").expect("the broken file is kept");
+        fs::write(
+            pc.shelf().join("ledger.tsv"),
+            "ledger 1\norigin-asn\t1700000000\t\t\t\t\t\t20200101\n",
+        )
+        .expect("the ledger is kept");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| {
+            lists.is_idle()
+                && lists.statuses().iter().any(|status| {
+                    status.key == "origin-asn" && status.records.is_some() && status.error.is_none()
+                })
+        }));
+        let names = shelf_files(&pc);
+        assert!(
+            names.iter().any(|name| {
+                name.starts_with("origin-asn-")
+                    && std::path::Path::new(name)
+                        .extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("mmdb"))
+            }),
+            "{names:?}"
+        );
+        assert!(refresher.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1490,7 +1577,7 @@ pub(crate) mod tests {
         assert!(refresher.settle(|lists| lists.is_idle()
             && lists.statuses().iter().any(|status| status.key == "ipverse"
                 && !status.is_fetching
-                && status.error.is_none())));
+                && status.error.as_deref() == Some("a capture started, so the download waits"))));
         assert!(capture.send(Command::Stop));
         assert!(refresher.settle(|lists| {
             lists
@@ -1743,7 +1830,7 @@ pub(crate) mod tests {
         offline.can_exchange = false;
         let again = Refresher::start(&offline, unsubscribed(), None);
         assert!(again.settle(Lists::is_idle));
-        assert_eq!(again.status("origin-asn").records, Some(24));
+        assert_eq!(again.status("origin-asn").records, Some(1));
         let names = shelf_files(&pc);
         assert!(names.contains(&old.to_owned()), "{names:?}");
         assert!(!names.contains(&new), "{names:?}");

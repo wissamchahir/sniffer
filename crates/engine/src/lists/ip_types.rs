@@ -227,7 +227,7 @@ impl Lists {
             .unwrap_or(Typing {
                 ip_type: IpType::Unknown,
                 matched: Matched::Nothing,
-                is_stale: false,
+                is_stale: self.is_network_list_stale(),
             });
         let is_mobile = either(is_named_mobile, is_registered_mobile);
         let mobile = Typing {
@@ -311,19 +311,12 @@ impl Lists {
             Index::Shares(shares) => Some(shares.highest(network)),
             _ => None,
         });
-        let is_flagged = self
-            .found(|index| {
-                matches!(index, Index::Networks(networks) if networks.has(network)).then_some(())
-            })
-            .is_some();
-        let is_stale = CATALOGUE.iter().zip(&self.shelved).any(|(entry, shelved)| {
-            shelved.is_stale()
-                && matches!(
-                    entry.kind,
-                    Kind::Networks | Kind::Categories | Kind::Shares | Kind::HostingNetworks
-                )
+        let flagged = self.found(|index| {
+            matches!(index, Index::Networks(networks) if networks.has(network)).then_some(())
         });
-        let typing = |ip_type, entry: &Entry<'static>| Typing {
+        let is_flagged = flagged.is_some();
+        let is_network_list_stale = self.is_network_list_stale();
+        let typing = |ip_type, entry: &Entry<'static>, is_stale| Typing {
             ip_type,
             matched: Matched::Network {
                 owner: entry.owner,
@@ -332,17 +325,30 @@ impl Lists {
             is_stale,
         };
         match (category, share) {
-            (Some((Category::Hosting, entry, _)), Some((highest, ..)))
+            (Some((Category::Hosting, entry, shelved)), Some((highest, _, share_shelved)))
                 if highest.unwrap_or(0) < HOSTING_SHARE_BELOW
                     || (is_flagged && highest.unwrap_or(0) <= FLAGGED_HOSTING_SHARE_UP_TO) =>
             {
-                Some(typing(IpType::Hosting, entry))
+                let is_stale = is_network_list_stale
+                    || shelved.is_stale()
+                    || share_shelved.is_stale()
+                    || (is_flagged && flagged.is_some_and(|((), _, shelved)| shelved.is_stale()));
+                Some(typing(IpType::Hosting, entry, is_stale))
             }
-            (_, Some((Some(_), entry, _))) | (Some((Category::Isp, entry, _)), _) => {
-                Some(typing(IpType::Isp, entry))
+            (_, Some((Some(_), entry, shelved))) | (Some((Category::Isp, entry, shelved)), _) => {
+                Some(typing(
+                    IpType::Isp,
+                    entry,
+                    is_network_list_stale || shelved.is_stale(),
+                ))
             }
             _ => None,
         }
+    }
+
+    fn is_network_list_stale(&self) -> bool {
+        self.held(|kind| matches!(kind, Kind::Networks))
+            .is_some_and(|(_, shelved)| shelved.is_stale())
     }
 }
 
@@ -780,25 +786,37 @@ mod tests {
     }
 
     #[test]
-    fn marks_a_registered_network_stale_when_any_list_it_relied_on_is() {
-        for stale in ["origin-asn", "ipverse", "apnic", "brianhama"] {
-            let lists = world(&[stale]);
-            for network in [FLAGGED_AT_ITS_CAP, COUNTED_BY_APNIC] {
-                assert!(
-                    lists
-                        .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT)
-                        .typing()
-                        .is_stale,
-                    "{stale} {network}"
-                );
-            }
-        }
-        assert!(
-            !world(&["aws"])
-                .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(FLAGGED_AT_ITS_CAP), &SILENT)
+    fn marks_a_registered_network_stale_only_from_the_lists_that_decided_it() {
+        let is_stale = |stale: &str, network: u32| {
+            world(&[stale])
+                .classify_on(Ipv4Addr::new(7, 7, 7, 7), Some(network), &SILENT)
                 .typing()
                 .is_stale
-        );
+        };
+        for stale in ["origin-asn", "ipverse", "apnic", "brianhama"] {
+            assert!(is_stale(stale, FLAGGED_AT_ITS_CAP), "{stale}");
+        }
+        assert!(!is_stale("aws", FLAGGED_AT_ITS_CAP));
+        for stale in ["origin-asn", "apnic"] {
+            assert!(is_stale(stale, COUNTED_BY_APNIC), "{stale}");
+        }
+        for stale in ["ipverse", "brianhama"] {
+            assert!(!is_stale(stale, COUNTED_BY_APNIC), "{stale}");
+        }
+        for stale in ["origin-asn", "ipverse"] {
+            assert!(is_stale(stale, ISP_UNKNOWN_TO_APNIC), "{stale}");
+        }
+        for stale in ["apnic", "brianhama"] {
+            assert!(!is_stale(stale, ISP_UNKNOWN_TO_APNIC), "{stale}");
+        }
+        assert!(is_stale("origin-asn", FLAGGED_ONLY));
+        for stale in ["ipverse", "apnic", "brianhama"] {
+            assert!(!is_stale(stale, FLAGGED_ONLY), "{stale}");
+        }
+        for stale in ["ipverse", "apnic"] {
+            assert!(is_stale(stale, HOSTING_UNDER_THE_CAP), "{stale}");
+        }
+        assert!(!is_stale("brianhama", HOSTING_UNDER_THE_CAP));
     }
 
     #[test]
