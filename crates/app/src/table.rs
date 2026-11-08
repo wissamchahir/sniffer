@@ -1,0 +1,45 @@
+pub(crate) fn lines(rows: impl Iterator<Item = Vec<String>>) -> Vec<String> {
+    let rows: Vec<Vec<String>> = rows.collect();
+    let mut widths: Vec<usize> = Vec::new();
+    for row in &rows {
+        for (column, cell) in row.iter().enumerate() {
+            let width = cell.chars().count();
+            match widths.get_mut(column) {
+                Some(widest) => *widest = (*widest).max(width),
+                None => widths.push(width),
+            }
+        }
+    }
+    rows.iter()
+        .map(|row| {
+            let cells: Vec<String> = row
+                .iter()
+                .zip(&widths)
+                .map(|(cell, &width)| format!("{cell:width$}"))
+                .collect();
+            cells.join("  ").trim_end().to_owned()
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lines;
+
+    #[test]
+    fn lines_up_each_column_to_its_widest_cell_counted_in_characters() {
+        let rows = [
+            vec!["Country".to_owned(), "Name".to_owned(), "Size".to_owned()],
+            vec!["ÅX".to_owned(), "Zürich Network".to_owned()],
+            vec!["US".to_owned(), String::new(), "1.2 kB".to_owned()],
+        ];
+        assert_eq!(
+            lines(rows.into_iter()),
+            [
+                "Country  Name            Size",
+                "ÅX       Zürich Network",
+                "US                       1.2 kB",
+            ]
+        );
+    }
+}

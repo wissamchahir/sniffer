@@ -6,11 +6,14 @@ use std::sync::mpsc::Sender;
 
 use super::hostname::{Question, Reply, Step, after_address, after_pointer};
 use super::kept::Kept;
-use super::registry::{Fetch, Job, Wanted, describe, pause_after_refusal, spacing, start_courier};
+use super::registry::{
+    Fetch, Job, Wanted, describe, host, pause_after_refusal, spacing, start_courier,
+};
 use super::{Answers, Bootstrap, Lookup, LookupSystem, Lookups, Registration};
 use crate::capturing::Feed;
 use crate::connectivity::Reach;
 use crate::http::FetchError;
+use crate::json;
 use crate::service::{Mailbox, Moment, Publisher, Service};
 use crate::special;
 
@@ -168,25 +171,21 @@ impl LookupService {
     }
 
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
-        let bootstrap = self.bootstrap.clone()?;
-        let mut position = 0;
-        while let Some(waiting) = self.registrations.get(position) {
-            let address = waiting.address;
-            let job = bootstrap
+        loop {
+            let bootstrap = self.bootstrap.as_ref()?;
+            let position = self.registrations.iter().position(|waiting| {
+                waiting.not_before <= now.instant
+                    && bootstrap.base(waiting.address).is_none_or(|base| {
+                        self.paused
+                            .get(host(base))
+                            .is_none_or(|until| *until <= now.instant)
+                    })
+            })?;
+            let address = self.registrations.remove(position)?.address;
+            match bootstrap
                 .base(address)
-                .and_then(|base| Job::registration(base, address));
-            let is_due = waiting.not_before <= now.instant
-                && job.as_ref().is_none_or(|job| {
-                    self.paused
-                        .get(job.host())
-                        .is_none_or(|until| *until <= now.instant)
-                });
-            if !is_due {
-                position += 1;
-                continue;
-            }
-            self.registrations.remove(position);
-            match job {
+                .and_then(|base| Job::registration(base, address))
+            {
                 Some(job) => return Some(job),
                 None => self.show_registration(
                     address,
@@ -194,7 +193,6 @@ impl LookupService {
                 ),
             }
         }
-        None
     }
 
     fn fetched(&mut self, fetch: Fetch, now: Moment) {
@@ -216,7 +214,7 @@ impl LookupService {
         let read = outcome
             .as_ref()
             .ok()
-            .and_then(|bytes| self.system.parse(bytes))
+            .and_then(|bytes| json::parse(bytes))
             .and_then(|file| Bootstrap::read(&file));
         if let Some(bootstrap) = read {
             self.bootstrap = Some(bootstrap);
@@ -250,22 +248,20 @@ impl LookupService {
         now: Moment,
     ) {
         match outcome {
-            Ok(bytes) => match self
-                .system
-                .parse(&bytes)
-                .and_then(|answer| Registration::read(&answer, address))
-            {
-                Some(registration) => {
-                    self.registration_failures.remove(&address);
-                    self.refusals.remove(host);
-                    self.keep_registration(address, Lookup::Found(registration), now);
+            Ok(bytes) => {
+                match json::parse(&bytes).and_then(|answer| Registration::read(&answer, address)) {
+                    Some(registration) => {
+                        self.registration_failures.remove(&address);
+                        self.refusals.remove(host);
+                        self.keep_registration(address, Lookup::Found(registration), now);
+                    }
+                    None => self.registration_failed(
+                        address,
+                        "The registry's answer couldn't be read".to_owned(),
+                        now,
+                    ),
                 }
-                None => self.registration_failed(
-                    address,
-                    "The registry's answer couldn't be read".to_owned(),
-                    now,
-                ),
-            },
+            }
             Err(FetchError::Status { code: 404, .. }) => {
                 self.keep_registration(address, Lookup::Nothing, now);
             }
@@ -489,8 +485,7 @@ impl Service for LookupService {
                     .map(|waiting| {
                         bootstrap
                             .base(waiting.address)
-                            .and_then(|base| Job::registration(base, waiting.address))
-                            .and_then(|job| self.paused.get(job.host()).copied())
+                            .and_then(|base| self.paused.get(host(base)).copied())
                             .map_or(waiting.not_before, |until| until.max(waiting.not_before))
                     })
                     .min(),
@@ -521,10 +516,7 @@ pub(crate) mod tests {
     use crate::datagram::{Datagram, Direction};
     use crate::folders::Folders;
     use crate::http::{Exchange, Incoming, Outgoing};
-    use crate::json::Json;
-    use crate::lookups::bootstrap::tests::file;
     use crate::lookups::kept::tests::Scratch;
-    use crate::lookups::registration::tests::{answer, entity};
     use crate::lookups::{
         Answers, Hostname, Lookup, LookupSystem, Lookups, Question, Reply, Unplugged,
     };
@@ -546,7 +538,6 @@ pub(crate) mod tests {
         pub(crate) goes_offline_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
-        pub(crate) trees: Shared<HashMap<Vec<u8>, Json>>,
         pub(crate) has_broken_http: bool,
         pub(crate) shelf_root: Option<PathBuf>,
     }
@@ -609,17 +600,11 @@ pub(crate) mod tests {
             }
         }
 
-        pub(crate) fn serve(&self, address: &str, status: u16, body: &[u8], tree: Option<Json>) {
+        pub(crate) fn serve(&self, address: &str, status: u16, body: &[u8]) {
             self.pages
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(address.to_owned(), (status, body.to_vec()));
-            if let Some(tree) = tree {
-                self.trees
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .insert(body.to_vec(), tree);
-            }
         }
 
         pub(crate) fn fetched(&self) -> Vec<String> {
@@ -684,14 +669,6 @@ pub(crate) mod tests {
             let root = self.shelf_root.as_ref()?;
             let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
             Some(Shelf::open(&folders, &FileName::new("lookups")?))
-        }
-
-        fn parse(&self, bytes: &[u8]) -> Option<Json> {
-            self.trees
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .get(bytes)
-                .cloned()
         }
     }
 
@@ -886,11 +863,7 @@ pub(crate) mod tests {
         fake.serve(
             IANA,
             200,
-            b"bootstrap",
-            Some(file(&[
-                (&["8.0.0.0/8"], &["https://rdap.arin.net/registry/"]),
-                (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
-            ])),
+            br#"{"services":[[["8.0.0.0/8"],["https:\/\/rdap.arin.net\/registry\/"]],[["193.0.0.0/8"],["https:\/\/rdap.db.ripe.net\/"]]]}"#,
         );
     }
 
@@ -905,19 +878,11 @@ pub(crate) mod tests {
     fn finds_each_peer_registration_once_through_the_bootstrap() {
         let fake = Fake::default();
         bootstrap(&fake);
-        let google = answer(
-            "8.8.8.0",
-            "8.8.8.255",
-            vec![(
-                "entities",
-                Json::List(vec![entity(
-                    &["registrant"],
-                    &[("kind", "org"), ("fn", "Google LLC")],
-                    vec![],
-                )]),
-            )],
+        fake.serve(
+            ARIN,
+            200,
+            include_bytes!("../../samples/rdap-arin-8.8.8.8.json"),
         );
-        fake.serve(ARIN, 200, b"arin", Some(google));
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         running.feed.deliver(datagram(GOOGLE));
@@ -933,8 +898,8 @@ pub(crate) mod tests {
         bootstrap(&fake);
         let unregistered = Ipv4Addr::new(8, 8, 4, 4);
         let unlisted = Ipv4Addr::new(1, 1, 1, 1);
-        fake.serve("https://rdap.arin.net/registry/ip/8.8.4.4", 404, b"", None);
-        fake.serve(ARIN, 200, b"garbled", None);
+        fake.serve("https://rdap.arin.net/registry/ip/8.8.4.4", 404, b"");
+        fake.serve(ARIN, 200, b"garbled");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         for address in [unregistered, unlisted, GOOGLE] {
@@ -956,7 +921,7 @@ pub(crate) mod tests {
         let fake = Fake::default();
         bootstrap(&fake);
         let ripe = Ipv4Addr::new(193, 0, 6, 139);
-        fake.serve("https://rdap.db.ripe.net/ip/193.0.6.139", 429, b"", None);
+        fake.serve("https://rdap.db.ripe.net/ip/193.0.6.139", 429, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.send(Command::LookUp(ripe)));
@@ -969,7 +934,7 @@ pub(crate) mod tests {
             Some(Lookup::Failed("The registry answered 429".to_owned()))
         );
         let broken = Fake::default();
-        broken.serve(IANA, 200, b"not json", None);
+        broken.serve(IANA, 200, b"not json");
         let running = run(&broken);
         broken.set_reach(Reach::Internet);
         assert!(running.handle.send(Command::LookUp(GOOGLE)));
@@ -1005,26 +970,12 @@ pub(crate) mod tests {
         fake.serve(
             IANA,
             200,
-            b"bootstrap",
-            Some(file(&[(
-                &["200.0.0.0/8"],
-                &["https://rdap.lacnic.net/rdap/"],
-            )])),
+            br#"{"services":[[["200.0.0.0/8"],["https:\/\/rdap.lacnic.net\/rdap\/"]]]}"#,
         );
         let first = Ipv4Addr::new(200, 3, 14, 10);
         let second = Ipv4Addr::new(200, 160, 2, 3);
-        fake.serve(
-            "https://rdap.lacnic.net/rdap/ip/200.3.14.10",
-            404,
-            b"",
-            None,
-        );
-        fake.serve(
-            "https://rdap.lacnic.net/rdap/ip/200.160.2.3",
-            404,
-            b"",
-            None,
-        );
+        fake.serve("https://rdap.lacnic.net/rdap/ip/200.3.14.10", 404, b"");
+        fake.serve("https://rdap.lacnic.net/rdap/ip/200.160.2.3", 404, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.send(Command::LookUp(first)));
@@ -1101,7 +1052,7 @@ pub(crate) mod tests {
             ])
         };
         bootstrap(&first);
-        first.serve(ARIN, 404, b"", None);
+        first.serve(ARIN, 404, b"");
         let running = run(&first);
         first.set_reach(Reach::Internet);
         assert!(running.handle.send(Command::LookUp(GOOGLE)));

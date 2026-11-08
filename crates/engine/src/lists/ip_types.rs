@@ -117,11 +117,7 @@ impl Lists {
     }
 
     pub(crate) fn network(&self, address: Ipv4Addr) -> Option<u32> {
-        self.globals
-            .atlas
-            .locate(address)
-            .network
-            .map(|network| network.number)
+        self.globals.atlas.network_number(address)
     }
 
     pub(crate) fn classify_on(

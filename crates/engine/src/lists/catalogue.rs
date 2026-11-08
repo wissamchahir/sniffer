@@ -1,6 +1,6 @@
 use super::formats::{AddressFormat, After};
-use super::json::Part::{Any, Each, Key};
 use crate::http::Conditional;
+use crate::json::Part::{Any, Each, Key};
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;

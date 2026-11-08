@@ -19,7 +19,6 @@ use crate::cache::{FileName, Shelf};
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::folders::Folders;
 use crate::http::{Exchange, WinHttp};
-use crate::json::{self, Json};
 use crate::service::Sink;
 
 pub struct WindowsLookups;
@@ -38,10 +37,6 @@ impl LookupSystem for WindowsLookups {
 
     fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
         WinHttp::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
-    }
-
-    fn parse(&self, bytes: &[u8]) -> Option<Json> {
-        json::parse(bytes)
     }
 
     fn shelf(&self) -> Option<Shelf> {
@@ -205,7 +200,7 @@ mod tests {
     }
 
     #[test]
-    fn watches_connectivity_and_parses_json_through_windows() {
+    fn watches_connectivity_and_finds_its_cache_shelf_through_windows() {
         let (sender, receiver) = mpsc::channel();
         let watch = WindowsLookups.watch_reach(Sink::new(move |reach| sender.send(reach).is_ok()));
         assert!(watch.is_some());
@@ -213,7 +208,6 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(5)),
             Ok(Reach::Internet)
         );
-        assert!(WindowsLookups.parse(br#"{"a":1}"#).is_some());
         assert!(WindowsLookups.shelf().is_some());
         let (sender, receiver) = mpsc::channel();
         WindowsLookups.resolve(

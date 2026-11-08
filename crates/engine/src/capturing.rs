@@ -6,7 +6,7 @@ use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, Origin, choose, chosen, console, find};
-use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -76,7 +76,7 @@ pub enum CaptureState {
     },
     Failed {
         run: Run,
-        reason: String,
+        reason: CaptureFailure,
     },
 }
 
@@ -405,10 +405,8 @@ impl Capturing {
             CaptureEvent::Idle => {}
             CaptureEvent::Ended(end) => {
                 let reason = match end {
-                    CaptureEnd::Failed(reason) => reason,
-                    CaptureEnd::Finished | CaptureEnd::Stopped => {
-                        "The capture ended on its own".to_owned()
-                    }
+                    CaptureEnd::Failed(failure) => failure,
+                    CaptureEnd::Finished | CaptureEnd::Stopped => CaptureFailure::EndedOnItsOwn,
                 };
                 self.state = CaptureState::Failed {
                     run: run.clone(),
@@ -529,15 +527,14 @@ impl CaptureService {
     }
 
     fn settle_once(&mut self) -> bool {
-        let live = self
-            .capturing
-            .read(|capturing| capturing.live_run().cloned());
-        match live {
-            Some(run) if self.open_run.as_ref().map(|(number, _)| *number) != Some(run.number) => {
-                self.open(&run)
-            }
-            Some(_) | None => false,
-        }
+        let open = self.open_run.as_ref().map(|(number, _)| *number);
+        let unopened = self.capturing.read(|capturing| {
+            capturing
+                .live_run()
+                .filter(|run| Some(run.number) != open)
+                .cloned()
+        });
+        unopened.is_some_and(|run| self.open(&run))
     }
 
     fn open(&mut self, run: &Run) -> bool {
@@ -551,8 +548,13 @@ impl CaptureService {
             return false;
         };
         let listing = self.listing();
-        self.capturing
-            .update(|capturing| capturing.end(number, CaptureEnd::Failed(reason), listing));
+        self.capturing.update(|capturing| {
+            capturing.end(
+                number,
+                CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
+                listing,
+            );
+        });
         true
     }
 
@@ -638,7 +640,7 @@ mod tests {
         Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
     };
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, Statistics};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::tests::until;
@@ -1105,12 +1107,14 @@ mod tests {
         capturing.start();
         assert!(capturing.captured(
             RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         capturing.listed(Ok(listing(pc(HOME, SHARED, IDLE), HOME)));
         assert!(matches!(
             capturing.state(),
-            CaptureState::Failed { reason, .. } if reason == "read error"
+            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap("read error".to_owned())
         ));
         capturing.start();
         assert_eq!(
@@ -1125,7 +1129,9 @@ mod tests {
         capturing.start();
         assert!(capturing.captured(
             RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         capturing.listed(Ok(listing(pc(HOME, IDLE, IDLE), HOME)));
         assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
@@ -1146,7 +1152,7 @@ mod tests {
         assert!(!capturing.captured(RunNumber(1), datagram(Direction::Sent)));
         assert!(!capturing.captured(
             RunNumber(1),
-            CaptureEvent::Ended(CaptureEnd::Failed("late".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap("late".to_owned())))
         ));
         assert_eq!(run_of(&capturing), RunNumber(2));
         capturing.stop();
@@ -1163,7 +1169,7 @@ mod tests {
             assert!(capturing.captured(RunNumber(1), CaptureEvent::Ended(end)));
             assert!(matches!(
                 capturing.state(),
-                CaptureState::Failed { reason, .. } if reason == "The capture ended on its own"
+                CaptureState::Failed { reason, .. } if *reason == CaptureFailure::EndedOnItsOwn
             ));
         }
     }
@@ -1311,7 +1317,9 @@ mod tests {
         let before = capturing.mark();
         assert!(capturing.captured(
             RunNumber(2),
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         assert_eq!(
             capturing.announcements(before),
@@ -1632,7 +1640,7 @@ mod tests {
         assert!(bench.handle.send(Command::Start));
         assert!(bench.settle(|capturing| matches!(
             capturing.state(),
-            CaptureState::Failed { reason, .. } if reason == "Sniffer couldn't start the capture: no thread"
+            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned())
         )));
         bench.with(|machine| machine.refusal = None);
         assert!(bench.handle.send(Command::Start));
@@ -1668,7 +1676,9 @@ mod tests {
         });
         assert!(bench.capture(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
         assert_eq!(bench.with(|machine| machine.listings), listings + 1);
@@ -1686,7 +1696,9 @@ mod tests {
         });
         assert!(bench.capture(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Paused { .. })));
         let read = bench.with(|machine| machine.read_while_listing.clone());
@@ -1716,7 +1728,9 @@ mod tests {
                 bench.with(|machine| machine.adapters = Some(Ok(pc(HOME, IDLE, IDLE))));
                 assert!(bench.capture(
                     0,
-                    CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                        "read error".to_owned()
+                    )))
                 ));
             } else {
                 bench.change_addresses(pc(HOME, IDLE, IDLE));
@@ -1767,7 +1781,9 @@ mod tests {
         bench.change_addresses(pc(HOME, IDLE, IDLE));
         assert!(bench.capture(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed("read error".to_owned()))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
+                "read error".to_owned()
+            )))
         ));
         assert!(bench.settle(|capturing| matches!(capturing.state(), CaptureState::Failed { .. })));
         assert_eq!(bench.with(|machine| machine.listings), listings);

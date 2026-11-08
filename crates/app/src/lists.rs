@@ -5,9 +5,8 @@ use std::iter;
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant, SystemTime};
 
-use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::block::AddressBlock;
-use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::details::Place;
@@ -20,9 +19,11 @@ use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::{Stored, StoredRules};
 
 use crate::capture::STOPPED;
-use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
-use crate::frame::Frame;
+use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
+use crate::frame::{self, Frame};
 use crate::lookups::settle;
+use crate::table;
+use crate::waiting;
 
 const UNITS: [(u64, &str); 4] = [
     (24 * 60 * 60, "day"),
@@ -116,19 +117,6 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>, Failure> {
-    options
-        .get("--for")
-        .map(|seconds| {
-            seconds.parse().map(Duration::from_secs).map_err(|_| {
-                Failure::Usage(format!(
-                    "--for takes a whole number of seconds, not {seconds}."
-                ))
-            })
-        })
-        .transpose()
-}
-
 fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     let addresses = arguments
         .iter()
@@ -159,9 +147,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let longest = seconds(&options)?
         .ok_or_else(|| Failure::Usage("--for is needed, in seconds.".to_owned()))?;
     let approvals = approvals(arguments, &options)?;
-    let choice = options
-        .get("--adapter")
-        .map_or(Choice::Automatic, |id| Choice::Named(AdapterId::of(id)));
+    let choice = chosen(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)))
             .map_err(Failure::Unable)?;
@@ -173,15 +159,12 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         sniffer.capture.send(CaptureCommand::Choose(choice));
         sniffer.capture.send(CaptureCommand::Start);
         let deadline = Instant::now().checked_add(longest);
-        let _ = iter::repeat_with(|| {
-            let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-            let frame = sniffer.capture.read(Frame::of);
-            (frame.is_settled() && !frame.can_capture())
-                || matches!(frame.state, CaptureState::Failed { .. })
-                || !sniffer.capture.is_running()
-                || deadline.is_some_and(|deadline| Instant::now() >= deadline)
-        })
-        .find(|is_done| *is_done);
+        let _ = waiting::until(&sniffer.changes, &sniffer.capture, deadline, |capturing| {
+            let (npcap, source) = (capturing.npcap(), capturing.source());
+            ((frame::is_settled(npcap, &source) && !frame::can_capture(npcap, &source))
+                || matches!(capturing.state(), CaptureState::Failed { .. }))
+            .then_some(())
+        });
         if !sniffer.capture.is_running() {
             return Err(Failure::Unable(STOPPED.to_owned()));
         }
@@ -481,38 +464,19 @@ fn typed(classification: Classification<'_>) -> String {
 }
 
 fn wait(sniffer: &Sniffer, deadline: Option<Instant>, is_done: impl Fn(&Lists) -> bool) {
-    let _ = iter::repeat_with(|| {
-        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-        sniffer.lists.read(&is_done)
-            || !sniffer.lists.is_running()
-            || deadline.is_some_and(|deadline| Instant::now() >= deadline)
-    })
-    .find(|is_settled| *is_settled);
+    let _ = waiting::until(&sniffer.changes, &sniffer.lists, deadline, |lists| {
+        is_done(lists).then_some(())
+    });
 }
 
 fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>) -> String {
     let statuses = lists.statuses();
-    let rows: Vec<[String; 5]> =
-        iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
-            .chain(statuses.iter().map(|status| row(status, now)))
-            .collect();
-    let widths: Vec<usize> = (0..5)
-        .map(|column| {
-            rows.iter()
-                .filter_map(|row| row.get(column))
-                .map(|cell| cell.chars().count())
-                .max()
-                .unwrap_or(0)
-        })
-        .collect();
+    let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
+        .chain(statuses.iter().map(|status| row(status, now)))
+        .map(Vec::from);
     let mut text = String::new();
-    for row in &rows {
-        let cells: Vec<String> = row
-            .iter()
-            .zip(&widths)
-            .map(|(cell, width)| format!("{cell:width$}"))
-            .collect();
-        text.push_str(cells.join("  ").trim_end());
+    for line in table::lines(rows) {
+        text.push_str(&line);
         text.push('\n');
     }
     if let Some(problem) = lists.problem() {
@@ -772,10 +736,6 @@ pub(crate) mod tests {
             Err("the tests reach no registry".to_owned())
         }
 
-        fn parse(&self, _bytes: &[u8]) -> Option<sniffer_engine::json::Json> {
-            None
-        }
-
         fn shelf(&self) -> Option<sniffer_engine::cache::Shelf> {
             None
         }
@@ -824,7 +784,6 @@ pub(crate) mod tests {
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
-        assert!(Mobile.parse(b"{}").is_none());
     }
 
     #[test]

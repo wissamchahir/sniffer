@@ -10,6 +10,7 @@ use crate::special;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
+pub(crate) const LEFT_OUT_PORTS: [u16; 2] = [DOMAIN_NAME_PORT, NETWORK_TIME_PORT];
 const TEREDO_PORT: u16 = 3544;
 const RAW_IP: pcap::Linktype = pcap::Linktype(12);
 
@@ -98,7 +99,7 @@ impl Unread {
 fn is_kept_port(source: u16, destination: u16) -> bool {
     ![source, destination]
         .iter()
-        .any(|port| [DOMAIN_NAME_PORT, NETWORK_TIME_PORT].contains(port))
+        .any(|port| LEFT_OUT_PORTS.contains(port))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

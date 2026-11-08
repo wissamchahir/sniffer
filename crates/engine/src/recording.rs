@@ -11,13 +11,51 @@ use crate::datagram::{Datagram, Direction, Ports};
 
 pub const FIRST_LINE: &str = "sniffer-recording 1";
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    Home,
+    Joining,
+    Playing,
+    Idle,
+    PartyOn,
+    PartyOff,
+}
+
+impl Marker {
+    pub const ALL: [Self; 6] = [
+        Self::Home,
+        Self::Joining,
+        Self::Playing,
+        Self::Idle,
+        Self::PartyOn,
+        Self::PartyOff,
+    ];
+
+    #[must_use]
+    pub const fn word<'word>(self) -> &'word str {
+        match self {
+            Self::Home => "home",
+            Self::Joining => "joining",
+            Self::Playing => "playing",
+            Self::Idle => "idle",
+            Self::PartyOn => "party on",
+            Self::PartyOff => "party off",
+        }
+    }
+
+    #[must_use]
+    pub fn named(note: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|marker| marker.word() == note)
+    }
+}
+
 pub const MARKERS: [&str; 6] = [
-    "home",
-    "joining",
-    "playing",
-    "idle",
-    "party on",
-    "party off",
+    Marker::Home.word(),
+    Marker::Joining.word(),
+    Marker::Playing.word(),
+    Marker::Idle.word(),
+    Marker::PartyOn.word(),
+    Marker::PartyOff.word(),
 ];
 
 const ORIGINS: [(Origin, &str); 4] = [

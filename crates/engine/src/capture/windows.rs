@@ -1,39 +1,18 @@
 use super::{
-    CaptureEnd, CaptureEvent, Frames, Next, Reporter, STATISTICS_INTERVAL, Statistics, filtered,
-    run,
+    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, run,
 };
 use crate::block::AddressBlock;
 
 const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
 
-struct Live(pcap::Capture<pcap::Active>);
-
-impl Frames for Live {
-    fn link_type(&self) -> pcap::Linktype {
-        self.0.link_type()
-    }
-
-    fn next_frame(&mut self) -> Next<'_> {
-        self.0.next_frame()
-    }
-
-    fn statistics(&mut self) -> Option<Statistics> {
-        self.0.stats().ok().map(Statistics::from)
-    }
-}
-
-fn open(adapter: &str, network: AddressBlock) -> Result<Live, String> {
-    pcap::Capture::from_device(adapter)
-        .and_then(|inactive| {
-            inactive
-                .promisc(false)
-                .immediate_mode(true)
-                .timeout(READ_TIMEOUT_MILLISECONDS)
-                .open()
-        })
-        .and_then(|capture| filtered(capture, network))
-        .map(Live)
-        .map_err(|error| error.to_string())
+fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
+    pcap::Capture::from_device(adapter).and_then(|inactive| {
+        inactive
+            .promisc(false)
+            .immediate_mode(true)
+            .timeout(READ_TIMEOUT_MILLISECONDS)
+            .open()
+    })
 }
 
 pub fn start(
@@ -58,11 +37,16 @@ fn start_on(
     thread
         .spawn(move || {
             let mut reporter = Reporter::new(send);
-            let end = open(&adapter, network).map_or_else(CaptureEnd::Failed, |mut live| {
-                run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
-                    reporter.send(event)
-                })
-            });
+            let end = opened(&adapter)
+                .and_then(|capture| filtered(capture, network))
+                .map_or_else(
+                    |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
+                    |mut live| {
+                        run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
+                            reporter.send(event)
+                        })
+                    },
+                );
             reporter.finish(end);
         })
         .map(drop)
@@ -82,10 +66,10 @@ pub(super) mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
-    use super::{READ_TIMEOUT_MILLISECONDS, start, start_on};
+    use super::{READ_TIMEOUT_MILLISECONDS, opened, start, start_on};
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, STATISTICS_INTERVAL};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
     use crate::folders::Folders;
     use crate::lookups::Unplugged;
     use crate::recorder;
@@ -178,7 +162,7 @@ pub(super) mod tests {
         assert_eq!(
             receiver.recv_timeout(Duration::from_secs(5)).ok(),
             Some(CaptureEvent::Ended(CaptureEnd::Failed(
-                "Sniffer can't read this adapter's packets, whose link type is 0".to_owned()
+                CaptureFailure::UnreadableLink(0)
             )))
         );
     }
@@ -246,7 +230,7 @@ pub(super) mod tests {
         }
 
         fn statistics(&mut self) -> Option<crate::capture::Statistics> {
-            self.live.stats().ok().map(crate::capture::Statistics::from)
+            crate::capture::Frames::statistics(&mut self.live)
         }
     }
 
@@ -272,6 +256,10 @@ pub(super) mod tests {
                 time: std::time::SystemTime::now(),
                 bytes: &self.frame,
             }
+        }
+
+        fn statistics(&mut self) -> Option<crate::capture::Statistics> {
+            None
         }
     }
 
@@ -331,14 +319,7 @@ pub(super) mod tests {
             let shape = self.shape;
             match self.load {
                 Load::Loopback => {
-                    let live = pcap::Capture::from_device(adapter.name.as_str())
-                        .and_then(|inactive| {
-                            inactive
-                                .promisc(false)
-                                .immediate_mode(true)
-                                .timeout(READ_TIMEOUT_MILLISECONDS)
-                                .open()
-                        })
+                    let live = opened(&adapter.name)
                         .and_then(|capture| crate::capture::filtered(capture, network))
                         .map_err(|error| error.to_string())?;
                     let mut frames = Rewritten {

@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
-const HEADING: &str = "## Session numbers";
-const RECORDING: &str = "Recording";
-const NOT_MEASURED: &str = "not measured, ";
+pub(crate) const HEADING: &str = "## Session numbers";
+pub(crate) const RECORDING: &str = "Recording";
+pub(crate) const NOT_MEASURED: &str = "not measured, ";
 const DECIMALS: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,7 +22,7 @@ pub enum Number {
 }
 
 impl Number {
-    const ALL: [Self; 10] = [
+    pub(crate) const ALL: [Self; 10] = [
         Self::QuietAfter,
         Self::LeftAfter,
         Self::PacketsToShow,

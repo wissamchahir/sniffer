@@ -1,14 +1,13 @@
 use std::io::Write;
-use std::iter;
 use std::net::Ipv4Addr;
 
-use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::lists::details::Place;
 use sniffer_engine::lookups::{Answers, Command as LookupCommand, Hostname, Lookup, Registration};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::special;
 
 use crate::command::{Command, Failure, Host, unwritable, with_engine};
+use crate::waiting;
 
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 
@@ -54,22 +53,13 @@ pub(crate) fn settle(
     for address in &addresses {
         sniffer.lookups.send(LookupCommand::LookUp(*address));
     }
-    let has_settled = iter::repeat_with(|| {
-        let _ = sniffer.changes.wait(STATISTICS_INTERVAL);
-        (
-            sniffer.lookups.read(|lookups| {
-                addresses
-                    .iter()
-                    .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
-            }),
-            sniffer.lookups.is_running(),
-        )
+    waiting::until(&sniffer.changes, &sniffer.lookups, None, |lookups| {
+        addresses
+            .iter()
+            .all(|address| lookups.answers(*address).as_ref().is_some_and(is_settled))
+            .then_some(())
     })
-    .find(|(is_settled, is_running)| !is_running || *is_settled)
-    .is_some_and(|(is_settled, _)| is_settled);
-    has_settled
-        .then_some(())
-        .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))
+    .ready(STOPPED)
 }
 
 fn is_settled(answers: &Answers) -> bool {

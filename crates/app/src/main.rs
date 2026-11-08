@@ -14,6 +14,10 @@ mod recording;
 mod session;
 #[cfg(any(windows, test))]
 mod storage;
+#[cfg(any(windows, test))]
+mod table;
+#[cfg(any(windows, test))]
+mod waiting;
 #[cfg(windows)]
 mod windows;
 

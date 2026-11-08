@@ -2,7 +2,9 @@ use std::fmt::{self, Write as _};
 
 use super::{Facts, Owner, Packet, Series, seconds};
 use crate::datagram::Direction;
-use crate::recording::MARKERS;
+use crate::recording::Marker;
+use crate::session::Number;
+use crate::session::numbers::{HEADING, NOT_MEASURED, RECORDING};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
@@ -21,65 +23,36 @@ struct Segment {
     run: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Name {
-    QuietAfter,
-    LeftAfter,
-    PacketsToShow,
-    StreamGap,
-    StreamLasts,
-    TogetherWithin,
-    TogetherCount,
-    VoiceSmallest,
-    VoiceLargest,
-    RelayingAbove,
-}
-
-impl Name {
-    pub const ALL: [Self; 10] = [
-        Self::QuietAfter,
-        Self::LeftAfter,
-        Self::PacketsToShow,
-        Self::StreamGap,
-        Self::StreamLasts,
-        Self::TogetherWithin,
-        Self::TogetherCount,
-        Self::VoiceSmallest,
-        Self::VoiceLargest,
-        Self::RelayingAbove,
-    ];
-
-    fn how(self) -> String {
-        match self {
-            Self::QuietAfter => "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch",
-            Self::LeftAfter => "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches",
-            Self::PacketsToShow => "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home",
-            Self::StreamGap => "the longest gap both ways in the stream of the company address with the most packets in each playing stretch",
-            Self::StreamLasts => "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap",
-            Self::TogetherWithin => "the largest distance between the last packet received in a joining stretch from an unlisted address that then went silent and the first packet of the next playing stretch's relay",
-            Self::TogetherCount => "the fewest unlisted addresses that went silent after one joining stretch whose playing stretch had a relay",
-            Self::VoiceSmallest => "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on",
-            Self::VoiceLargest => "the largest packet of the Sony or Microsoft address with the most packets at home with party chat on",
-            Self::RelayingAbove => "nothing at the console tells which player relays others",
+fn how<'text>(number: Number) -> &'text str {
+    match number {
+        Number::QuietAfter => {
+            "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch"
         }
-        .to_owned()
-    }
-}
-
-impl fmt::Display for Name {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::QuietAfter => "Quiet after",
-            Self::LeftAfter => "Left after",
-            Self::PacketsToShow => "Packets to show",
-            Self::StreamGap => "Stream gap",
-            Self::StreamLasts => "Stream lasts",
-            Self::TogetherWithin => "Together within",
-            Self::TogetherCount => "Together count",
-            Self::VoiceSmallest => "Voice smallest",
-            Self::VoiceLargest => "Voice largest",
-            Self::RelayingAbove => "Relaying above",
-        })
+        Number::LeftAfter => {
+            "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches"
+        }
+        Number::PacketsToShow => {
+            "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home"
+        }
+        Number::StreamGap => {
+            "the longest gap both ways in the stream of the company address with the most packets in each playing stretch"
+        }
+        Number::StreamLasts => {
+            "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap"
+        }
+        Number::TogetherWithin => {
+            "the largest distance between the last packet received in a joining stretch from an unlisted address that then went silent and the first packet of the next playing stretch's relay"
+        }
+        Number::TogetherCount => {
+            "the fewest unlisted addresses that went silent after one joining stretch whose playing stretch had a relay"
+        }
+        Number::VoiceSmallest => {
+            "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on"
+        }
+        Number::VoiceLargest => {
+            "the largest packet of the Sony or Microsoft address with the most packets at home with party chat on"
+        }
+        Number::RelayingAbove => "nothing at the console tells which player relays others",
     }
 }
 
@@ -125,14 +98,14 @@ fn segments(notes: &[(u64, String)]) -> Vec<Segment> {
     let mut segments = vec![current];
     for (time, note) in notes {
         let previous = current;
-        match MARKERS.iter().position(|marker| marker == note) {
-            Some(0) => current.activity = Some(Activity::Home),
-            Some(1) => current.activity = Some(Activity::Joining),
-            Some(2) => current.activity = Some(Activity::Playing),
-            Some(3) => current.activity = Some(Activity::Idle),
-            Some(4) => current.is_party_on = true,
-            Some(5) => current.is_party_on = false,
-            _ => continue,
+        match Marker::named(note) {
+            Some(Marker::Home) => current.activity = Some(Activity::Home),
+            Some(Marker::Joining) => current.activity = Some(Activity::Joining),
+            Some(Marker::Playing) => current.activity = Some(Activity::Playing),
+            Some(Marker::Idle) => current.activity = Some(Activity::Idle),
+            Some(Marker::PartyOn) => current.is_party_on = true,
+            Some(Marker::PartyOff) => current.is_party_on = false,
+            None => continue,
         }
         current.start = *time;
         if !(is_in_play(previous.activity) && is_in_play(current.activity)) {
@@ -303,7 +276,7 @@ fn measured(longest: &Longest, unit: impl Fn(u64) -> Value, what: &str, sources:
 }
 
 #[must_use]
-pub fn measure(facts: &Facts) -> Vec<(Name, Outcome)> {
+pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
     let timeline = Timeline {
         segments: segments(&facts.notes),
     };
@@ -320,20 +293,22 @@ pub fn measure(facts: &Facts) -> Vec<(Name, Outcome)> {
     let stream_lasts = stream_lasts(facts, &timeline, stream_gap.value);
     let (within, together) = together(facts, &timeline);
     let voice = voice(facts, &timeline);
-    Name::ALL
+    Number::ALL
         .into_iter()
         .map(|name| {
             let outcome = match name {
-                Name::QuietAfter => measured(&quiet, Value::Seconds, "gaps", "players"),
-                Name::LeftAfter => measured(&left, Value::Seconds, "gaps", "players"),
-                Name::PacketsToShow => packets_to_show(facts, &timeline),
-                Name::StreamGap => measured(&stream_gap, Value::Seconds, "gaps", "relay streams"),
-                Name::StreamLasts => stream_lasts.clone(),
-                Name::TogetherWithin => measured(&within, Value::Seconds, "silent peers", "joins"),
-                Name::TogetherCount => together.clone(),
-                Name::VoiceSmallest => voice.0.clone(),
-                Name::VoiceLargest => voice.1.clone(),
-                Name::RelayingAbove => Outcome::NotMeasured(name.how()),
+                Number::QuietAfter => measured(&quiet, Value::Seconds, "gaps", "players"),
+                Number::LeftAfter => measured(&left, Value::Seconds, "gaps", "players"),
+                Number::PacketsToShow => packets_to_show(facts, &timeline),
+                Number::StreamGap => measured(&stream_gap, Value::Seconds, "gaps", "relay streams"),
+                Number::StreamLasts => stream_lasts.clone(),
+                Number::TogetherWithin => {
+                    measured(&within, Value::Seconds, "silent peers", "joins")
+                }
+                Number::TogetherCount => together.clone(),
+                Number::VoiceSmallest => voice.0.clone(),
+                Number::VoiceLargest => voice.1.clone(),
+                Number::RelayingAbove => Outcome::NotMeasured(how(name).to_owned()),
             };
             (name, outcome)
         })
@@ -551,7 +526,7 @@ pub fn section(facts: &Facts) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
-        "## Session numbers\n\n- Recording: {}, {} s, {} packets",
+        "{HEADING}\n\n- {RECORDING}: {}, {} s, {} packets",
         public_name(&facts.name),
         seconds(facts.observed),
         facts.packets
@@ -565,9 +540,9 @@ pub fn section(facts: &Facts) -> String {
             } => writeln!(
                 text,
                 "- {name}: {measured}, from {count} {counted}, {}",
-                name.how()
+                how(name)
             ),
-            Outcome::NotMeasured(why) => writeln!(text, "- {name}: not measured, {why}"),
+            Outcome::NotMeasured(why) => writeln!(text, "- {name}: {NOT_MEASURED}{why}"),
         };
     }
     text
@@ -577,8 +552,9 @@ pub fn section(facts: &Facts) -> String {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{Name, Outcome, Value, measure, section};
+    use super::{Outcome, Value, measure, section};
     use crate::analysis::tests::{PLAYER, RELAY, VOICE, facts, line, packet, recording};
+    use crate::session::Number;
 
     const STRAY: Ipv4Addr = Ipv4Addr::new(5, 5, 5, 5);
     const LONE: Ipv4Addr = Ipv4Addr::new(6, 6, 6, 6);
@@ -630,7 +606,7 @@ mod tests {
         ])
     }
 
-    fn outcome(name: Name) -> Outcome {
+    fn outcome(name: Number) -> Outcome {
         measure(&facts(&evening()))
             .into_iter()
             .find(|(measured, _)| *measured == name)
@@ -638,7 +614,7 @@ mod tests {
             .expect("every name is measured")
     }
 
-    fn value(name: Name) -> Option<(Value, usize, String)> {
+    fn value(name: Number) -> Option<(Value, usize, String)> {
         match outcome(name) {
             Outcome::Measured {
                 value,
@@ -653,50 +629,50 @@ mod tests {
     fn measures_each_number_inside_the_stretches_the_notes_mark() {
         let expected = [
             (
-                Name::QuietAfter,
+                Number::QuietAfter,
                 Value::Seconds(500_000),
                 2,
                 "gaps of 1 players",
             ),
             (
-                Name::LeftAfter,
+                Number::LeftAfter,
                 Value::Seconds(1_100_000),
                 4,
                 "gaps of 1 players",
             ),
             (
-                Name::PacketsToShow,
+                Number::PacketsToShow,
                 Value::Packets(2),
                 2,
                 "unlisted addresses at home",
             ),
             (
-                Name::StreamGap,
+                Number::StreamGap,
                 Value::Seconds(300_000),
                 2,
                 "gaps of 1 relay streams",
             ),
             (
-                Name::StreamLasts,
+                Number::StreamLasts,
                 Value::Seconds(200_000),
                 2,
                 "burst lengths of 1 company addresses",
             ),
             (
-                Name::TogetherWithin,
+                Number::TogetherWithin,
                 Value::Seconds(650_000),
                 2,
                 "silent peers of 1 joins",
             ),
-            (Name::TogetherCount, Value::Peers(2), 1, "joins"),
+            (Number::TogetherCount, Value::Peers(2), 1, "joins"),
             (
-                Name::VoiceSmallest,
+                Number::VoiceSmallest,
                 Value::Bytes(120),
                 3,
                 "packets of party chat",
             ),
             (
-                Name::VoiceLargest,
+                Number::VoiceLargest,
                 Value::Bytes(160),
                 3,
                 "packets of party chat",
@@ -709,7 +685,7 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(value(Name::RelayingAbove), None);
+        assert_eq!(value(Number::RelayingAbove), None);
     }
 
     #[test]
@@ -763,7 +739,7 @@ mod tests {
         assert!(evening.contains("note party on\n1793999004.4"));
         let measured = measure(&facts(&evening));
         assert!(measured.contains(&(
-            Name::TogetherCount,
+            Number::TogetherCount,
             Outcome::Measured {
                 value: Value::Peers(2),
                 count: 1,
@@ -817,12 +793,12 @@ mod tests {
         assert!(
             measured
                 .iter()
-                .any(|(name, outcome)| *name == Name::TogetherCount
+                .any(|(name, outcome)| *name == Number::TogetherCount
                     && matches!(outcome, Outcome::NotMeasured(_)))
         );
     }
 
-    fn found(text: &str, name: Name) -> Outcome {
+    fn found(text: &str, name: Number) -> Outcome {
         measure(&facts(text))
             .into_iter()
             .find(|(measured, _)| *measured == name)
@@ -841,7 +817,7 @@ mod tests {
     fn keeps_a_playing_stretch_whole_when_party_chat_starts_inside_it() {
         let evening = inserted(6500, "note idle", &line(5400, "note party on"));
         assert_eq!(
-            found(&evening, Name::StreamGap),
+            found(&evening, Number::StreamGap),
             Outcome::Measured {
                 value: Value::Seconds(300_000),
                 count: 2,
@@ -866,7 +842,7 @@ mod tests {
             line(3000, "closed 1"),
         ]);
         assert_eq!(
-            found(&text, Name::QuietAfter),
+            found(&text, Number::QuietAfter),
             Outcome::Measured {
                 value: Value::Seconds(200_000),
                 count: 1,
@@ -889,7 +865,7 @@ mod tests {
             line(4000, "closed 1"),
         ]);
         assert_eq!(
-            found(&text, Name::LeftAfter),
+            found(&text, Number::LeftAfter),
             Outcome::Measured {
                 value: Value::Seconds(100_000),
                 count: 1,
@@ -902,7 +878,7 @@ mod tests {
     fn ends_party_chat_at_party_off() {
         let evening = inserted(4000, "note joining", &packet(3600, "received", VOICE, 40));
         assert_eq!(
-            found(&evening, Name::VoiceSmallest),
+            found(&evening, Number::VoiceSmallest),
             Outcome::Measured {
                 value: Value::Bytes(120),
                 count: 3,
@@ -915,7 +891,7 @@ mod tests {
     fn hears_nothing_at_the_moment_the_next_session_starts() {
         let evening = inserted(9000, "note home", &packet(9000, "received", FIRST, 90));
         assert_eq!(
-            found(&evening, Name::TogetherCount),
+            found(&evening, Number::TogetherCount),
             Outcome::Measured {
                 value: Value::Peers(2),
                 count: 1,

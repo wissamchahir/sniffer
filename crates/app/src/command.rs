@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
+use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::lists::credits;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, Sniffer};
@@ -150,6 +151,25 @@ pub(crate) fn options<'given>(
         }
     }
     Ok(given)
+}
+
+pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>, Failure> {
+    options
+        .get("--for")
+        .map(|seconds| {
+            seconds.parse().map(Duration::from_secs).map_err(|_| {
+                Failure::Usage(format!(
+                    "--for takes a whole number of seconds, not {seconds}."
+                ))
+            })
+        })
+        .transpose()
+}
+
+pub(crate) fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
+    options
+        .get("--adapter")
+        .map(|id| Choice::Named(AdapterId::of(id)))
 }
 
 fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {

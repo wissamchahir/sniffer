@@ -10,6 +10,7 @@ use crate::capture::Statistics;
 use crate::datagram::{Datagram, Direction};
 use crate::location::Location;
 use crate::recording::{Entry, ReadError, entries};
+use crate::session::Owner;
 
 const COMPANIES: [(u32, Owner); 6] = [
     (46_555, Owner::Company),
@@ -20,26 +21,17 @@ const COMPANIES: [(u32, Owner); 6] = [
     (8068, Owner::PartyHost),
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Owner {
-    Unlisted,
-    Company,
-    PartyHost,
-}
-
-impl Owner {
-    #[must_use]
-    pub fn of(location: &Location) -> Self {
-        location
-            .network
-            .as_ref()
-            .and_then(|network| {
-                COMPANIES
-                    .iter()
-                    .find(|(number, _)| *number == network.number)
-            })
-            .map_or(Self::Unlisted, |(_, owner)| *owner)
-    }
+#[must_use]
+pub fn owner(location: &Location) -> Owner {
+    location
+        .network
+        .as_ref()
+        .and_then(|network| {
+            COMPANIES
+                .iter()
+                .find(|(number, _)| *number == network.number)
+        })
+        .map_or(Owner::Unlisted, |(_, owner)| *owner)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,7 +155,7 @@ impl Tally<'_> {
             let location = locate(datagram.remote);
             series.push(Series {
                 address: datagram.remote,
-                owner: Owner::of(&location),
+                owner: owner(&location),
                 location,
                 packets: Vec::new(),
             });
@@ -393,7 +385,7 @@ impl fmt::Display for Spread {
 pub(crate) mod tests {
     use std::net::Ipv4Addr;
 
-    use super::{Ending, Facts, Owner, Packet, Spread, gaps, gather};
+    use super::{Ending, Facts, Owner, Packet, Spread, gaps, gather, owner};
     use crate::capture::Statistics;
     use crate::datagram::Direction;
     use crate::location::{Location, Network};
@@ -551,8 +543,8 @@ pub(crate) mod tests {
 
     #[test]
     fn sorts_rockstar_sony_and_microsoft_networks() {
-        let owner = |number| {
-            Owner::of(&Location {
+        let owned = |number| {
+            owner(&Location {
                 country: None,
                 network: Some(Network {
                     number,
@@ -561,7 +553,7 @@ pub(crate) mod tests {
             })
         };
         assert_eq!(
-            [46_555, 202_021, 33_353, 25_562, 8075, 8068, 5089].map(owner),
+            [46_555, 202_021, 33_353, 25_562, 8075, 8068, 5089].map(owned),
             [
                 Owner::Company,
                 Owner::Company,
@@ -572,7 +564,7 @@ pub(crate) mod tests {
                 Owner::Unlisted
             ]
         );
-        assert_eq!(Owner::of(&Location::default()), Owner::Unlisted);
+        assert_eq!(owner(&Location::default()), Owner::Unlisted);
     }
 
     #[test]

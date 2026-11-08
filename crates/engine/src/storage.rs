@@ -1,3 +1,4 @@
+mod columns;
 mod files;
 mod history;
 mod notebook;

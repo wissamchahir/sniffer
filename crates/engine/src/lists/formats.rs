@@ -2,8 +2,9 @@ use std::fmt::Write;
 use std::net::Ipv6Addr;
 use std::str;
 
+use super::csv::fields;
 use super::index::{Blocks, Categories, Category, Makers, Networks, Shares, range};
-use super::json::{Part, Scalar, Step, texts_at, visit};
+use crate::json::{Part, Scalar, Step, texts_at, visit};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct ParseError(pub(crate) String);
@@ -237,26 +238,6 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
         .map(Makers::new)
 }
 
-fn fields(line: &str) -> Vec<String> {
-    let mut fields = Vec::new();
-    let mut field = String::new();
-    let mut is_quoted = false;
-    let mut characters = line.chars().peekable();
-    while let Some(character) = characters.next() {
-        match character {
-            '"' if is_quoted && characters.peek() == Some(&'"') => {
-                field.push('"');
-                characters.next();
-            }
-            '"' => is_quoted = !is_quoted,
-            ',' if !is_quoted => fields.push(std::mem::take(&mut field)),
-            other => field.push(other),
-        }
-    }
-    fields.push(field);
-    fields
-}
-
 fn prefix(digits: &str) -> Option<[u8; 3]> {
     if digits.len() != 6 || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
@@ -325,8 +306,8 @@ mod tests {
         AddressFormat, After, ParseError, addresses, categories, checksum, hosting_networks,
         kept_categories, link, makers, shares, text,
     };
+    use crate::json::Part::{Any, Each, Key};
     use crate::lists::index::Category;
-    use crate::lists::json::Part::{Any, Each, Key};
 
     const PIA: AddressFormat<'_> = AddressFormat::Json {
         paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],

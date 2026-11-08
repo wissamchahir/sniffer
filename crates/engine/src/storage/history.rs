@@ -9,7 +9,7 @@ use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::service::Moment;
 use crate::storage::Rejoin;
-use crate::storage::notebook::{address, millis, number, time};
+use crate::storage::columns::{address, millis, number, time};
 
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -1014,6 +1014,19 @@ pub(crate) mod tests {
             clock.at(7),
         );
         assert_eq!(spans(&history), [(1, wall(1), wall(1))]);
+    }
+
+    #[test]
+    fn refuses_a_saved_peer_whose_number_is_not_an_address() {
+        let scratch = Scratch::new("history-address");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute("INSERT INTO peers VALUES (8589934592, 0, 0, 1, 1)")
+            .expect("SQLite stores any number");
+        assert_eq!(
+            everyone(&history).err().map(|error| error.to_string()),
+            Some("the storage holds a number that isn't an address".to_owned())
+        );
     }
 
     #[test]

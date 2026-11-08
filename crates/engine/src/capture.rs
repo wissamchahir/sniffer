@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod windows;
 
+use std::fmt;
 use std::time::Duration;
 #[cfg(any(windows, test))]
 use std::time::{Instant, SystemTime};
@@ -8,7 +9,7 @@ use std::time::{Instant, SystemTime};
 use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
 use crate::datagram::Link;
-use crate::datagram::{Datagram, Unread};
+use crate::datagram::{Datagram, LEFT_OUT_PORTS, Unread};
 
 #[cfg(windows)]
 pub use windows::start;
@@ -31,10 +32,33 @@ impl From<pcap::Stat> for Statistics {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureFailure {
+    Npcap(String),
+    UnreadableLink(i32),
+    Unopened(String),
+    Vanished,
+    EndedOnItsOwn,
+}
+
+impl fmt::Display for CaptureFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Npcap(said) | Self::Unopened(said) => formatter.write_str(said),
+            Self::UnreadableLink(link_type) => write!(
+                formatter,
+                "Sniffer can't read this adapter's packets, whose link type is {link_type}"
+            ),
+            Self::Vanished => formatter.write_str("The capture stopped without saying why"),
+            Self::EndedOnItsOwn => formatter.write_str("The capture ended on its own"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureEnd {
     Finished,
     Stopped,
-    Failed(String),
+    Failed(CaptureFailure),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,7 +79,7 @@ pub(crate) enum Next<'frame> {
     },
     Idle,
     Finished,
-    Failed(String),
+    Failed(CaptureFailure),
 }
 
 #[cfg(any(windows, test))]
@@ -64,7 +88,7 @@ impl From<pcap::Error> for Next<'_> {
         match error {
             pcap::Error::TimeoutExpired => Self::Idle,
             pcap::Error::NoMorePackets => Self::Finished,
-            other => Self::Failed(other.to_string()),
+            other => Self::Failed(CaptureFailure::Npcap(other.to_string())),
         }
     }
 }
@@ -75,9 +99,7 @@ pub(crate) trait Frames {
 
     fn next_frame(&mut self) -> Next<'_>;
 
-    fn statistics(&mut self) -> Option<Statistics> {
-        None
-    }
+    fn statistics(&mut self) -> Option<Statistics>;
 }
 
 #[cfg(any(windows, test))]
@@ -94,6 +116,10 @@ impl<T: pcap::Activated> Frames for pcap::Capture<T> {
             }),
             Err(error) => Next::from(error),
         }
+    }
+
+    fn statistics(&mut self) -> Option<Statistics> {
+        self.stats().ok().map(Statistics::from)
     }
 }
 
@@ -130,20 +156,24 @@ impl<S: FnMut(CaptureEvent) -> bool> Reporter<S> {
 #[cfg(any(windows, test))]
 impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
     fn drop(&mut self) {
-        let end = self.end.take().unwrap_or_else(|| {
-            CaptureEnd::Failed("The capture stopped without saying why".to_owned())
-        });
+        let end = self
+            .end
+            .take()
+            .unwrap_or(CaptureEnd::Failed(CaptureFailure::Vanished));
         (self.send)(CaptureEvent::Ended(end));
     }
 }
 
 #[must_use]
 pub fn filter(network: AddressBlock) -> String {
+    let left_out = LEFT_OUT_PORTS
+        .map(|port| format!("not port {port}"))
+        .join(" and ");
     format!(
-        "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
+        "(ip and udp and ip[6:2] & 0x1fff = 0 and {left_out} and \
          ((src net {network} and not dst net {network}) or \
          (dst net {network} and not src net {network}))) or \
-         (ip6 and udp and not port 53 and not port 123)"
+         (ip6 and udp and {left_out})"
     )
 }
 
@@ -156,10 +186,7 @@ pub(crate) fn run(
 ) -> CaptureEnd {
     let link_type = frames.link_type();
     let Some(link) = Link::of(link_type) else {
-        return CaptureEnd::Failed(format!(
-            "Sniffer can't read this adapter's packets, whose link type is {}",
-            link_type.0
-        ));
+        return CaptureEnd::Failed(CaptureFailure::UnreadableLink(link_type.0));
     };
     let mut last_statistics = Instant::now();
     loop {
@@ -212,7 +239,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureEnd, CaptureEvent, Frames, Next, Reporter, Statistics, filter, filtered, run,
+        CaptureEnd, CaptureEvent, CaptureFailure, Frames, Next, Reporter, Statistics, filter,
+        filtered, run,
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
@@ -669,7 +697,9 @@ mod tests {
         assert_eq!(Next::from(pcap::Error::NoMorePackets), Next::Finished);
         assert_eq!(
             Next::from(pcap::Error::PcapError("read error".to_owned())),
-            Next::Failed("libpcap error: read error".to_owned())
+            Next::Failed(CaptureFailure::Npcap(
+                "libpcap error: read error".to_owned()
+            ))
         );
     }
 
@@ -764,7 +794,7 @@ mod tests {
         assert_eq!(
             receiver.try_iter().collect::<Vec<_>>(),
             [CaptureEvent::Ended(CaptureEnd::Failed(
-                "The capture stopped without saying why".to_owned()
+                CaptureFailure::Vanished
             ))]
         );
     }
@@ -778,9 +808,29 @@ mod tests {
         };
         assert_eq!(
             run(&mut script, this_pc(), Duration::ZERO, &mut |_| true),
-            CaptureEnd::Failed(
-                "Sniffer can't read this adapter's packets, whose link type is 113".to_owned()
-            )
+            CaptureEnd::Failed(CaptureFailure::UnreadableLink(113))
+        );
+    }
+
+    #[test]
+    fn says_each_capture_failure_in_a_sentence() {
+        let sentences = [
+            CaptureFailure::Npcap("libpcap error: read error".to_owned()),
+            CaptureFailure::UnreadableLink(113),
+            CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned()),
+            CaptureFailure::Vanished,
+            CaptureFailure::EndedOnItsOwn,
+        ]
+        .map(|failure| failure.to_string());
+        assert_eq!(
+            sentences,
+            [
+                "libpcap error: read error",
+                "Sniffer can't read this adapter's packets, whose link type is 113",
+                "Sniffer couldn't start the capture: no thread",
+                "The capture stopped without saying why",
+                "The capture ended on its own",
+            ]
         );
     }
 }
