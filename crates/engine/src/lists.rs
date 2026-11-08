@@ -1309,8 +1309,13 @@ pub(crate) mod tests {
             "{newest:?}"
         );
         assert!(pc.ring(Reach::Internet));
-        thread::sleep(Duration::from_millis(60));
+        assert!(again.handle.flush());
         assert_eq!(pc.asked().len(), asked.len() + newest.len());
+        assert!(
+            again
+                .handle
+                .read(|lists| lists.statuses().iter().all(|status| !status.is_fetching))
+        );
         assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
@@ -1363,10 +1368,10 @@ pub(crate) mod tests {
         };
         let refresher = Refresher::start_with(&pc, unsubscribed(), None, Duration::from_hours(1));
         assert!(refresher.settle(Lists::is_idle));
-        thread::sleep(Duration::from_millis(50));
+        assert!(refresher.handle.flush());
         while refresher.changes.wait(Duration::ZERO) == Wake::Changed {}
         assert!(pc.ring(Reach::Internet));
-        thread::sleep(Duration::from_millis(50));
+        assert!(refresher.handle.flush());
         assert_eq!(refresher.changes.wait(Duration::ZERO), Wake::Quiet);
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);

@@ -112,7 +112,7 @@ impl Feed {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Transition {
+pub(crate) enum Transition {
     Opened { run: Run, is_new_list: bool },
     Paused(Closing),
     Closed(Closing),
@@ -177,7 +177,7 @@ pub enum Event {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Listing {
+pub(crate) struct Listing {
     adapters: Vec<Adapter>,
     internet_address: Option<IpAddr>,
 }
@@ -411,7 +411,7 @@ impl Capturing {
             .flatten()
     }
 
-    fn live_run(&self) -> Option<&Run> {
+    pub(crate) fn live_run(&self) -> Option<&Run> {
         match &self.state {
             CaptureState::Capturing { run, .. } => Some(run),
             CaptureState::Stopped | CaptureState::Paused { .. } | CaptureState::Failed { .. } => {
@@ -420,7 +420,20 @@ impl Capturing {
         }
     }
 
-    fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
+    pub(crate) fn choose(&mut self, choice: Choice) {
+        self.choice = choice;
+    }
+
+    pub(crate) fn follow_adapters(&mut self, is_following: bool) {
+        self.is_following_adapters = is_following;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_peers(&mut self, limit: usize) {
+        self.roster = Roster::holding(limit);
+    }
+
+    pub(crate) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
         self.environment = match detection {
             Ok(npcap) => Environment::Detected(npcap),
             Err(problem) => Environment::Broken(problem),
@@ -452,11 +465,11 @@ impl Capturing {
     }
 
     #[cfg(test)]
-    fn start(&mut self) -> Vec<Transition> {
+    pub(crate) fn start(&mut self) -> Vec<Transition> {
         self.start_run().1
     }
 
-    fn start_run(&mut self) -> (StartAnswer, Vec<Transition>) {
+    pub(crate) fn start_run(&mut self) -> (StartAnswer, Vec<Transition>) {
         let adapter = match self.startable() {
             Ok(adapter) => adapter,
             Err(refusal) => return (StartAnswer::Refused(refusal), Vec::new()),
@@ -477,11 +490,11 @@ impl Capturing {
         (StartAnswer::Started(run), transitions)
     }
 
-    fn stop(&mut self) -> Vec<Transition> {
+    pub(crate) fn stop(&mut self) -> Vec<Transition> {
         self.close()
     }
 
-    fn listed(&mut self, listing: Result<Listing, String>) -> Vec<Transition> {
+    pub(crate) fn listed(&mut self, listing: Result<Listing, String>) -> Vec<Transition> {
         let Some(Ok(npcap)) = self.environment.npcap() else {
             return Vec::new();
         };
@@ -561,7 +574,11 @@ impl Capturing {
         transitions
     }
 
-    fn captured(&mut self, number: RunNumber, event: &CaptureEvent) -> Option<Admission> {
+    pub(crate) fn captured(
+        &mut self,
+        number: RunNumber,
+        event: &CaptureEvent,
+    ) -> Option<Admission> {
         let CaptureState::Capturing { run, statistics } = &mut self.state else {
             return None;
         };
@@ -585,7 +602,7 @@ impl Capturing {
         }
     }
 
-    fn end(
+    pub(crate) fn end(
         &mut self,
         number: RunNumber,
         end: CaptureEnd,
@@ -702,7 +719,7 @@ impl CaptureService {
                 .watch_addresses(self.mailbox.sink(|()| Event::AddressesChanged));
             let is_following = self.watch.is_some();
             self.capturing
-                .update(|capturing| capturing.is_following_adapters = is_following);
+                .update(|capturing| capturing.follow_adapters(is_following));
         }
         self.list_again();
     }
@@ -855,7 +872,7 @@ impl Service for CaptureService {
     fn command(&mut self, command: Command, _now: Moment) {
         match command {
             Command::Choose(choice) => self.apply(|capturing| {
-                capturing.choice = choice;
+                capturing.choose(choice);
                 Vec::new()
             }),
             Command::Start(reply) => {
@@ -903,8 +920,8 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Environment,
-        Feed, Listing, Run, RunNumber, Source, StartAnswer, StartRefusal, Transition,
+        CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
+        Run, RunNumber, Source, StartAnswer, StartRefusal, Transition,
     };
     use crate::adapter::{
         Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
@@ -913,7 +930,7 @@ mod tests {
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::peers::{Admission, PEER_LIMIT, Roster};
+    use crate::peers::{Admission, PEER_LIMIT};
     use crate::service::tests::until;
     use crate::service::{Changes, Doorbell, Sink, View, start};
     use crate::special::Registry;
@@ -972,10 +989,8 @@ mod tests {
     }
 
     fn ready(adapters: Vec<Adapter>) -> Capturing {
-        let mut capturing = Capturing {
-            environment: Environment::Detected(npcap()),
-            ..Capturing::default()
-        };
+        let mut capturing = Capturing::default();
+        capturing.detected(Ok(npcap()));
         capturing.listed(Ok(listing(adapters, HOME)));
         capturing
     }
@@ -1024,7 +1039,7 @@ mod tests {
     #[test]
     fn answers_whether_it_can_start_and_why_not() {
         let mut missing = ready(pc(HOME, SHARED, IDLE));
-        missing.environment = Environment::Broken(NpcapProblem::Missing);
+        missing.detected(Err(NpcapProblem::Missing));
         cannot_start(&mut missing, &Source::Unchecked);
 
         let mut unchecked = Capturing::default();
@@ -1034,7 +1049,7 @@ mod tests {
         cannot_start(&mut nothing, &Source::Absent(Absence::NoAdapter));
 
         let mut unknown = ready(pc(HOME, SHARED, IDLE));
-        unknown.choice = named("{NOT-THERE}");
+        unknown.choose(named("{NOT-THERE}"));
         cannot_start(
             &mut unknown,
             &Source::Absent(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}"))),
@@ -1046,7 +1061,7 @@ mod tests {
             addresses: Vec::new(),
         };
         let mut without_address = ready(vec![bluetooth]);
-        without_address.choice = named(BLUETOOTH);
+        without_address.choose(named(BLUETOOTH));
         cannot_start(
             &mut without_address,
             &Source::Absent(Absence::NoAddress(AdapterId::of(BLUETOOTH))),
@@ -1077,15 +1092,11 @@ mod tests {
     #[test]
     fn settles_once_npcap_and_the_adapters_are_known() {
         assert!(!Capturing::default().is_settled());
-        let detected = Capturing {
-            environment: Environment::Detected(npcap()),
-            ..Capturing::default()
-        };
+        let mut detected = Capturing::default();
+        detected.detected(Ok(npcap()));
         assert!(!detected.is_settled());
-        let broken = Capturing {
-            environment: Environment::Broken(NpcapProblem::Missing),
-            ..Capturing::default()
-        };
+        let mut broken = Capturing::default();
+        broken.detected(Err(NpcapProblem::Missing));
         assert!(broken.is_settled());
         let mut unlisted = ready(Vec::new());
         unlisted.listed(Err("access denied".to_owned()));
@@ -1096,7 +1107,7 @@ mod tests {
     #[test]
     fn answers_why_a_start_was_refused_and_which_run_it_started() {
         let mut missing = ready(pc(HOME, SHARED, IDLE));
-        missing.environment = Environment::Broken(NpcapProblem::Missing);
+        missing.detected(Err(NpcapProblem::Missing));
         assert_eq!(
             missing.start_refusal(),
             Some(StartRefusal::Npcap(NpcapProblem::Missing))
@@ -1120,7 +1131,7 @@ mod tests {
 
         let absent_id = AdapterId::of("{00000000-0000-0000-0000-000000000000}");
         let mut unknown = ready(pc(HOME, SHARED, IDLE));
-        unknown.choice = Choice::Named(absent_id.clone());
+        unknown.choose(Choice::Named(absent_id.clone()));
         assert_eq!(
             unknown.start_run().0,
             StartAnswer::Refused(StartRefusal::UnknownAdapter(absent_id))
@@ -1132,7 +1143,7 @@ mod tests {
             description: "Bluetooth Device (Personal Area Network)".to_owned(),
             addresses: Vec::new(),
         }]);
-        addressless.choice = Choice::Named(wifi_id.clone());
+        addressless.choose(Choice::Named(wifi_id.clone()));
         assert_eq!(
             addressless.start_run().0,
             StartAnswer::Refused(StartRefusal::AdapterWithoutAddress(wifi_id))
@@ -1161,7 +1172,7 @@ mod tests {
         let mut checking = Capturing::default();
         assert!(!checking.is_settled());
         assert!(!checking.can_start());
-        checking.environment = Environment::Broken(NpcapProblem::Missing);
+        checking.detected(Err(NpcapProblem::Missing));
         assert!(checking.is_settled());
         assert!(!checking.can_start());
         let listed = ready(pc(HOME, SHARED, IDLE));
@@ -1194,9 +1205,9 @@ mod tests {
     #[test]
     fn answers_one_snapshot_of_everything_a_frame_shows() {
         let mut capturing = ready(pc(HOME, IDLE, IDLE));
-        capturing.is_following_adapters = true;
+        capturing.follow_adapters(true);
         capturing.start();
-        capturing.roster = Roster::holding(1);
+        capturing.hold_peers(1);
         let run = run_of(&capturing);
         capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
         capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
@@ -1538,7 +1549,7 @@ mod tests {
             capturing.automatic().map(|picked| picked.name),
             Some(HOTSPOT.to_owned())
         );
-        capturing.choice = named(WIFI);
+        capturing.choose(named(WIFI));
         assert_eq!(capturing.choice(), &named(WIFI));
         assert!(matches!(capturing.source(), Source::Found(found) if found.name == WIFI));
         assert_eq!(
@@ -1555,7 +1566,7 @@ mod tests {
     #[test]
     fn pauses_when_the_chosen_adapter_goes_away_and_never_falls_back() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
-        capturing.choice = named(WIFI);
+        capturing.choose(named(WIFI));
         capturing.start();
         assert_eq!(running(&capturing), Some((RunNumber(1), WIFI.to_owned())));
         let mut without_wifi = pc(HOME, SHARED, IDLE);
@@ -1580,7 +1591,7 @@ mod tests {
     #[test]
     fn follows_the_chosen_adapter_onto_a_new_network() {
         let mut capturing = ready(pc(HOME, IDLE, IDLE));
-        capturing.choice = named(WIFI);
+        capturing.choose(named(WIFI));
         capturing.start();
         let moved = [10, 0, 0, 5];
         capturing.listed(Ok(listing(pc(moved, IDLE, IDLE), HOME)));
@@ -1596,7 +1607,7 @@ mod tests {
     #[test]
     fn a_named_adapter_that_is_not_there_starts_nothing() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
-        capturing.choice = named("{NOT-THERE}");
+        capturing.choose(named("{NOT-THERE}"));
         assert_eq!(
             capturing.source(),
             Source::Absent(Absence::UnknownAdapter(AdapterId::of("{NOT-THERE}")))
@@ -1609,7 +1620,7 @@ mod tests {
     fn a_new_choice_takes_effect_at_the_next_start() {
         let mut capturing = ready(pc(HOME, SHARED, IDLE));
         capturing.start();
-        capturing.choice = named(WIFI);
+        capturing.choose(named(WIFI));
         assert_eq!(
             running(&capturing),
             Some((RunNumber(1), HOTSPOT.to_owned()))
@@ -2169,7 +2180,7 @@ mod tests {
         assert!(bench.settle(|capturing| capturing.npcap().is_some()));
         assert!(bench.handle.send(Command::start()));
         assert!(bench.handle.send(Command::CheckNpcap));
-        assert!(bench.settle(|_| true));
+        assert!(bench.handle.flush());
         assert_eq!(
             bench.with(|machine| (machine.listings, machine.watches.len())),
             (0, 0)

@@ -421,15 +421,13 @@ fn lent<Held: Borrow<Lent>, Lent: ?Sized>(answer: Option<&Answer<Held>>) -> Answ
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
     use std::net::Ipv4Addr;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use super::{
         Answered, Answers, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem, Lookups,
-        Pending, Question, Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED,
-        Unplugged, ranges::Ranges,
+        Pending, Question, Registration, Reply, Settled, UNPLUGGED, Unplugged,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
@@ -544,10 +542,6 @@ mod tests {
     }
 
     fn heard() -> Answered {
-        let answers = |registration, hostname| StoredAnswers {
-            registration,
-            hostname,
-        };
         let registration = Registration {
             first: MOBILE,
             last: MOBILE,
@@ -559,51 +553,28 @@ mod tests {
         };
         let mobile_name = Hostname::Verified("host-7.mobile.example.net".to_owned());
         let fixed_name = Hostname::Unverified("host-8.ftth.example.net".to_owned());
-        Lookups {
-            registrations: Ranges::default(),
-            found: HashMap::from([
-                (
-                    MOBILE,
-                    answers(
-                        Stored::Settled(Settled::Found(registration)),
-                        Stored::Settled(Settled::Found(mobile_name)),
-                    ),
-                ),
-                (
-                    FIXED,
-                    answers(
-                        Stored::Settled(Settled::Nothing),
-                        Stored::Settled(Settled::Found(fixed_name)),
-                    ),
-                ),
-                (
-                    FAILED,
-                    answers(
-                        Stored::Settled(Settled::Nothing),
-                        Stored::Pending(Pending::Retrying {
-                            reason: LookupFailure::Hostname("timed out".to_owned()),
-                        }),
-                    ),
-                ),
-                (
-                    REJECTED,
-                    answers(
-                        Stored::Failed(LookupFailure::NoRegistry),
-                        Stored::Settled(Settled::Nothing),
-                    ),
-                ),
-                (
-                    NO_NAME,
-                    answers(
-                        Stored::Settled(Settled::Nothing),
-                        Stored::Settled(Settled::Nothing),
-                    ),
-                ),
-            ]),
-            link: Link::Up,
-            problem: None,
+        let mut lookups = Lookups::default();
+        let built_in = special();
+        for address in [MOBILE, FIXED, FAILED, REJECTED, NO_NAME] {
+            lookups.admit(address, KeptAnswers::default(), &built_in);
         }
-        .answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
+        lookups.set_link(Link::Up);
+        lookups.settle_registration(MOBILE, Settled::Found(registration));
+        lookups.settle_hostname(MOBILE, Settled::Found(mobile_name));
+        lookups.settle_registration(FIXED, Settled::Nothing);
+        lookups.settle_hostname(FIXED, Settled::Found(fixed_name));
+        lookups.settle_registration(FAILED, Settled::Nothing);
+        lookups.work_hostname(
+            FAILED,
+            Pending::Retrying {
+                reason: LookupFailure::Hostname("timed out".to_owned()),
+            },
+        );
+        lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
+        lookups.settle_hostname(REJECTED, Settled::Nothing);
+        lookups.settle_registration(NO_NAME, Settled::Nothing);
+        lookups.settle_hostname(NO_NAME, Settled::Nothing);
+        lookups.answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
     }
 
     #[test]

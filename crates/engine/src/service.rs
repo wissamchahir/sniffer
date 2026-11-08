@@ -50,6 +50,8 @@ pub trait Service: Send + Sized + 'static {
 enum Letter<S: Service> {
     Event(S::Event),
     Ring,
+    #[cfg(test)]
+    Barrier(Sender<()>),
 }
 
 struct Inbox<S: Service> {
@@ -335,8 +337,13 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
             }
             let mut letter = letter.or_else(|| inbox.try_receive());
             while let Some(next) = letter {
-                if let Letter::Event(event) = next {
-                    service.event(event, now);
+                match next {
+                    Letter::Event(event) => service.event(event, now),
+                    #[cfg(test)]
+                    Letter::Barrier(answered) => {
+                        let _ = answered.send(());
+                    }
+                    Letter::Ring => {}
                 }
                 while let Ok(command) = inbox.commands.try_recv() {
                     service.command(command, Moment::now());
@@ -381,7 +388,7 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>) {
                 service.event(event, Moment::now());
                 continue;
             }
-            Some(Letter::Ring) => continue,
+            Some(_) => continue,
             None => {}
         }
         let is_quiet = inbox.pending.load(Ordering::Acquire) == 0
@@ -404,6 +411,17 @@ pub struct Handle<S: Service> {
 impl<S: Service> Handle<S> {
     pub fn send(&self, command: S::Command) -> bool {
         self.posts.command(command)
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub fn flush(&self) -> bool {
+        let (answered, reply) = mpsc::channel();
+        self.posts
+            .letters
+            .try_send(Letter::Barrier(answered))
+            .is_ok()
+            && reply.recv_timeout(Duration::from_secs(10)).is_ok()
     }
 
     pub fn read<R>(&self, reader: impl FnOnce(&S::State) -> R) -> R {
@@ -1165,6 +1183,36 @@ pub(crate) mod tests {
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
             .collect();
         assert_eq!(order, [1, 100, 101, 2, 3]);
+    }
+
+    #[test]
+    fn a_flush_answers_after_every_letter_before_it() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let handle = Arc::new(
+            start((), &changes.doorbell(), move |_, _| Gated {
+                started,
+                gate,
+                heard,
+            })
+            .expect("it starts"),
+        );
+        assert!(handle.send(1));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
+        let flushing = Arc::clone(&handle);
+        let (flushed, flush) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = flushed.send(flushing.flush());
+        });
+        assert_eq!(
+            flush.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        assert!(opener.send(()).is_ok());
+        assert_eq!(flush.recv_timeout(PATIENCE), Ok(true));
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(1));
     }
 
     #[test]
