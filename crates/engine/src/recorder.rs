@@ -672,6 +672,7 @@ mod tests {
     fn engine(pc: &Pc) -> Sniffer {
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(

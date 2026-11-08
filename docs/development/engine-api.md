@@ -42,7 +42,8 @@ Each service handles every command and event already queued in it, runs `end`, a
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its cause.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
-`Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its five fields, `capture`, `folders`, `network`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.

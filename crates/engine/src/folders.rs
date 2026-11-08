@@ -3,12 +3,15 @@ mod windows;
 
 use std::path::{Path, PathBuf};
 
+use crate::cache::{FileName, Shelf};
+
 #[cfg(all(windows, test))]
 pub(crate) use windows::folder_dot_net_reports;
 #[cfg(windows)]
 pub(crate) use windows::known_folder;
 
 const SNIFFER: &str = "Sniffer";
+const NO_NAMES: &str = "Sniffer's cache files have no names";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folders {
@@ -37,6 +40,11 @@ impl Folders {
     pub fn local(&self) -> &Path {
         &self.local
     }
+
+    pub fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
+        let owner = FileName::new(owner).ok_or_else(|| FolderError(NO_NAMES.to_owned()))?;
+        Ok(Shelf::open(self, &owner))
+    }
 }
 
 #[cfg(test)]
@@ -44,11 +52,43 @@ mod tests {
     use std::path::Path;
 
     use super::Folders;
+    use crate::cache::{FileName, LISTS_SHELF};
+    use crate::database::tests::Scratch;
 
     #[test]
     fn keeps_each_folder_of_sniffer_under_its_own_application_data() {
         let folders = Folders::under(Path::new("roaming"), Path::new("local"));
         assert_eq!(folders.roaming(), Path::new("roaming").join("Sniffer"));
         assert_eq!(folders.local(), Path::new("local").join("Sniffer"));
+    }
+
+    #[test]
+    fn names_a_shelf_under_the_local_cache_and_refuses_a_name_no_file_can_hold() {
+        let scratch = Scratch::new("folders-cache");
+        let folders = Folders::under(
+            &scratch.path().join("Roaming"),
+            &scratch.path().join("Local"),
+        );
+        let shelf = folders
+            .cache(LISTS_SHELF)
+            .expect("the lists shelf is named");
+        let name = FileName::new("held").expect("a plain file name");
+        shelf
+            .put(&name, b"held", crate::cache::Durability::Unsynced)
+            .expect("the shelf takes a file");
+        assert_eq!(
+            std::fs::read(
+                scratch
+                    .path()
+                    .join("Local")
+                    .join("Sniffer")
+                    .join("Cache")
+                    .join(LISTS_SHELF)
+                    .join("held")
+            )
+            .expect("the file is in the local cache"),
+            b"held"
+        );
+        assert!(folders.cache("lists/other").is_err());
     }
 }

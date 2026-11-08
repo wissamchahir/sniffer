@@ -4,7 +4,7 @@ mod kept;
 mod ranges;
 mod registration;
 mod registry;
-mod service;
+pub(crate) mod service;
 #[cfg(windows)]
 mod windows;
 
@@ -13,9 +13,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::net::Ipv4Addr;
 
-use crate::cache::Shelf;
-use crate::connectivity::{Link, Reach};
-use crate::http::{AddressError, Ceiling, Exchange, FetchError, Incoming, Outgoing};
+use crate::connectivity::Link;
+use crate::http::{AddressError, Ceiling, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
 use crate::special::Registry;
@@ -31,13 +30,7 @@ pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 pub use windows::WindowsLookups;
 
 pub trait LookupSystem: Send + 'static {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>>;
-
     fn resolve(&self, question: &Question, reply: Sink<Reply>);
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String>;
-
-    fn shelf(&self) -> Result<Option<Shelf>, String>;
 }
 
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
@@ -107,6 +100,7 @@ impl fmt::Display for LookupFailure {
 impl From<FetchError> for LookupFailure {
     fn from(error: FetchError) -> Self {
         match error {
+            FetchError::Stack(reason) => Self::HttpUnavailable(reason),
             FetchError::Unreachable(reason) => Self::Unreachable(reason),
             FetchError::RefusedRedirect => Self::RedirectRefused,
             FetchError::LeftHttps(_) => Self::LeftHttps,
@@ -124,27 +118,8 @@ impl From<FetchError> for LookupFailure {
 pub struct Unplugged;
 
 impl LookupSystem for Unplugged {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        changes.deliver(Reach::Offline);
-        Some(Box::new(()))
-    }
-
     fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
         reply.deliver(Reply::Failed(UNPLUGGED.to_owned()));
-    }
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        Ok(Box::new(Self))
-    }
-
-    fn shelf(&self) -> Result<Option<Shelf>, String> {
-        Ok(None)
-    }
-}
-
-impl Exchange for Unplugged {
-    fn exchange(&mut self, _outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-        Err(UNPLUGGED.to_owned())
     }
 }
 
@@ -464,6 +439,7 @@ mod tests {
         Answer, Classification, HostName, IpType, Lookups as _, Matched, Registered, Typing,
     };
     use crate::location::Locations;
+    use crate::network::Network;
     use crate::service::Sink;
     use crate::special::Registry;
 
@@ -502,6 +478,10 @@ mod tests {
             ),
             (
                 LookupFailure::HttpUnavailable("WinHTTP is missing".to_owned()),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
+            ),
+            (
+                LookupFailure::from(FetchError::Stack("WinHTTP is missing".to_owned())),
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
             ),
             (
@@ -912,7 +892,10 @@ mod tests {
     #[test]
     fn an_unplugged_system_reports_offline_and_reaches_nothing() {
         let (sender, receiver) = mpsc::channel();
-        let watch = Unplugged.watch_reach(Sink::new(move |reach| sender.send(reach).is_ok()));
+        let watch = Network::watch_reach(
+            &crate::network::Unplugged,
+            Sink::new(move |reach| sender.send(reach).is_ok()),
+        );
         assert!(watch.is_some());
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let (sender, receiver) = mpsc::channel();
@@ -923,7 +906,7 @@ mod tests {
         assert!(matches!(receiver.try_recv(), Ok(Reply::Failed(_))));
         let address =
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-        let refused = LookupSystem::exchange(&Unplugged).map(|mut exchange| {
+        let refused = Network::exchange(&crate::network::Unplugged).map(|mut exchange| {
             exchange
                 .exchange(&Outgoing {
                     address: &address,
@@ -933,6 +916,5 @@ mod tests {
                 .err()
         });
         assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));
-        assert!(matches!(Unplugged.shelf(), Ok(None)));
     }
 }

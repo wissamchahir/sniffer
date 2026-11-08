@@ -194,12 +194,12 @@ fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) 
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
-    use std::sync::Mutex;
     use std::sync::mpsc::{self, Receiver};
+    use std::sync::{Arc, Mutex};
     use std::time::{Instant, SystemTime};
 
-    use sniffer_engine::cache::Shelf;
     use sniffer_engine::connectivity::Reach;
+    use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::Lists;
     use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
@@ -209,6 +209,7 @@ mod tests {
         Answers, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
         Reply,
     };
+    use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
@@ -223,49 +224,48 @@ mod tests {
     struct NoShelf;
 
     impl LookupSystem for NoShelf {
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.deliver(Reach::Internet);
-            Some(Box::new(()))
-        }
-
         fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
             reply.deliver(Reply::Failed("the fake asks nothing".to_owned()));
         }
+    }
 
+    impl Network for NoShelf {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the fake has no HTTP".to_owned())
         }
 
-        fn shelf(&self) -> Result<Option<Shelf>, String> {
-            Err("Windows named no folder".to_owned())
-        }
-    }
-
-    struct Dying {
-        is_dying_early: bool,
-        gate: Option<Mutex<Receiver<()>>>,
-    }
-
-    impl LookupSystem for Dying {
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            if let Some(gate) = &self.gate {
-                let _ = gate.lock().expect("the gate").recv();
-            }
-            assert!(!self.is_dying_early, "the lookups service gives up");
             changes.deliver(Reach::Internet);
             Some(Box::new(()))
         }
+    }
 
+    #[derive(Clone)]
+    struct Dying {
+        is_dying_early: bool,
+        gate: Option<Arc<Mutex<Receiver<()>>>>,
+    }
+
+    impl LookupSystem for Dying {
         fn resolve(&self, _question: &Question, _reply: Sink<Reply>) {
             panic!("the lookups service gives up");
         }
+    }
 
+    impl Network for Dying {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the lookups service gives up".to_owned())
         }
 
-        fn shelf(&self) -> Result<Option<Shelf>, String> {
-            Ok(None)
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            if std::thread::current().name() == Some("lookups") {
+                if let Some(gate) = &self.gate {
+                    let _ = gate.lock().expect("the gate").recv();
+                }
+                assert!(!self.is_dying_early, "the lookups service gives up");
+            }
+            changes.deliver(Reach::Internet);
+            Some(Box::new(()))
         }
     }
 
@@ -400,11 +400,13 @@ mod tests {
 
     #[test]
     fn details_stops_with_the_reason_its_lookups_service_stopped() {
-        let outcome = run_with(&["details", "8.8.8.8"], || Parts {
-            lookups: Box::new(Dying {
-                is_dying_early: true,
-                gate: None,
-            }),
+        let dying = Dying {
+            is_dying_early: true,
+            gate: None,
+        };
+        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
+            lookups: Box::new(dying.clone()),
+            network: Arc::new(dying.clone()),
             ..Pc::with(vec![], Opening::Panics).parts()
         });
         assert_eq!(outcome.code, 1);
@@ -417,11 +419,13 @@ mod tests {
 
     #[test]
     fn details_stops_when_a_resolution_gives_up() {
-        let outcome = run_with(&["details", "8.8.8.8"], || Parts {
-            lookups: Box::new(Dying {
-                is_dying_early: false,
-                gate: None,
-            }),
+        let dying = Dying {
+            is_dying_early: false,
+            gate: None,
+        };
+        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
+            lookups: Box::new(dying.clone()),
+            network: Arc::new(dying.clone()),
             ..Pc::with(vec![], Opening::Panics).parts()
         });
         assert_eq!(outcome.code, 1);
@@ -439,12 +443,14 @@ mod tests {
     #[test]
     fn a_lookup_that_never_answers_ends_at_its_deadline() {
         let (release, gate) = mpsc::channel();
+        let dying = Dying {
+            is_dying_early: false,
+            gate: Some(Arc::new(Mutex::new(gate))),
+        };
         let sniffer = Sniffer::assemble(
             Parts {
-                lookups: Box::new(Dying {
-                    is_dying_early: false,
-                    gate: Some(Mutex::new(gate)),
-                }),
+                lookups: Box::new(dying.clone()),
+                network: Arc::new(dying.clone()),
                 ..Pc::with(vec![], Opening::Panics).parts()
             },
             None,
@@ -537,6 +543,8 @@ mod tests {
         let outcome = run_with(&["details", "8.8.8.8"], || {
             let mut parts = Pc::with(vec![], Opening::Panics).parts();
             parts.lookups = Box::new(NoShelf);
+            parts.network = Arc::new(NoShelf);
+            parts.folders = Err(FolderError("Windows named no folder".to_owned()));
             parts
         });
         assert_eq!(outcome.code, 1);

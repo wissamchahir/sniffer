@@ -429,6 +429,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -452,6 +453,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-start")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -603,6 +605,7 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Err(crate::folders::FolderError(
@@ -627,6 +630,7 @@ mod tests {
         let pc = OnDemand::default();
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Ok(Folders::under(
@@ -714,6 +718,7 @@ mod tests {
         let (owners, release) = Gate::new(3);
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
                 lookups: Box::new(crate::lookups::Unplugged),
                 folders: Ok(Folders::under(

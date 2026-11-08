@@ -405,6 +405,7 @@ pub(crate) mod tests {
             Parts {
                 capture: Box::new(self),
                 folders,
+                network: Arc::new(sniffer_engine::network::Unplugged),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(crate::lists::tests::Unplugged),
             }

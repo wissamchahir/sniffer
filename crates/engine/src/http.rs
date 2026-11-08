@@ -219,6 +219,7 @@ pub enum Fetched {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
+    Stack(String),
     Unreachable(String),
     RefusedRedirect,
     LeftHttps(String),

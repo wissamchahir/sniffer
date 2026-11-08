@@ -591,6 +591,7 @@ pub(crate) mod tests {
             folders: Ok(folders.clone()),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            network: std::sync::Arc::new(crate::lists::tests::Unplugged),
         };
         let host = Host {
             parts: &parts,

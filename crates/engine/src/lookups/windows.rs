@@ -10,36 +10,14 @@ use windows::core::{PSTR, PWSTR};
 
 use super::LookupSystem;
 use super::hostname::{Data, Question, Record, Reply, Section, Status, reply};
-use crate::cache::{FileName, Shelf};
-use crate::connectivity::{ConnectivityWatch, Reach};
-use crate::folders::Folders;
-use crate::http::{Exchange, WinHttp};
 use crate::notification::{Outcome, QUERY_TIMEOUT, query};
 use crate::service::Sink;
 
 pub struct WindowsLookups;
 
 impl LookupSystem for WindowsLookups {
-    fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        ConnectivityWatch::start(move |reach| {
-            changes.deliver(reach);
-        })
-        .map(|watch| -> Box<dyn Send> { Box::new(watch) })
-    }
-
     fn resolve(&self, question: &Question, reply: Sink<Reply>) {
         resolve(question, reply);
-    }
-
-    fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-        WinHttp::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
-    }
-
-    fn shelf(&self) -> Result<Option<Shelf>, String> {
-        let folders = Folders::locate().map_err(|error| error.0)?;
-        let name = FileName::new("lookups")
-            .ok_or_else(|| "Sniffer's cache files have no names".to_owned())?;
-        Ok(Some(Shelf::open(&folders, &name)))
     }
 }
 
@@ -135,9 +113,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{WindowsLookups, answer, resolve};
-    use crate::connectivity::Reach;
-    use crate::lookups::LookupSystem;
+    use super::{answer, resolve};
     use crate::lookups::hostname::{Question, Reply};
     use crate::notification::Outcome;
     use crate::service::Sink;
@@ -177,27 +153,6 @@ mod tests {
             !matches!(&empty, Reply::Addresses { addresses, .. } if !addresses.is_empty()),
             "{empty:?}"
         );
-    }
-
-    #[test]
-    fn watches_connectivity_and_finds_its_cache_shelf_through_windows() {
-        let (sender, receiver) = mpsc::channel();
-        let watch = WindowsLookups.watch_reach(Sink::new(move |reach| sender.send(reach).is_ok()));
-        assert!(watch.is_some());
-        assert_eq!(
-            receiver.recv_timeout(Duration::from_secs(5)),
-            Ok(Reach::Internet)
-        );
-        assert!(WindowsLookups.shelf().is_ok_and(|shelf| shelf.is_some()));
-        let (sender, receiver) = mpsc::channel();
-        WindowsLookups.resolve(
-            &Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)),
-            Sink::new(move |reply| sender.send(reply).is_ok()),
-        );
-        assert!(matches!(
-            receiver.recv_timeout(Duration::from_secs(30)),
-            Ok(Reply::Names { .. })
-        ));
     }
 
     #[test]

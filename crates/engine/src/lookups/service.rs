@@ -1,9 +1,8 @@
 use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
-use std::time::{Duration, Instant};
-
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
+use std::time::{Duration, Instant};
 
 use super::hostname::{Progress, Reply, Resolution};
 use super::kept::Kept;
@@ -12,9 +11,12 @@ use super::{
     Admission, Bootstrap, KeptAnswers, LookupFailure, LookupSystem, Lookups, Pending, Registration,
     Settled,
 };
+use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
+use crate::folders::{FolderError, Folders};
 use crate::http::FetchError;
 use crate::json;
+use crate::network::Network;
 use crate::retry;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
 use crate::special::Registry;
@@ -59,6 +61,8 @@ struct Waiting {
 pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
     mailbox: Mailbox<Self>,
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
@@ -84,12 +88,16 @@ impl LookupService {
     pub fn new(
         lookups: Publisher<Lookups>,
         system: Box<dyn LookupSystem>,
+        network: Arc<dyn Network>,
+        folders: Result<Folders, FolderError>,
         mailbox: Mailbox<Self>,
         special: Arc<Registry>,
     ) -> Self {
         Self {
             lookups,
             system,
+            network,
+            folders,
             mailbox,
             special,
             watch: None,
@@ -494,12 +502,15 @@ impl Service for LookupService {
     const THREAD: &str = "lookups";
 
     fn begin(&mut self, now: Moment) {
-        let (kept, shelf_problem) = match self.system.shelf() {
-            Ok(Some(held)) => (Some(Kept::new(held, now.wall)), None),
-            Ok(None) => (None, None),
-            Err(reason) => (
+        let kept_folder = self
+            .folders
+            .clone()
+            .and_then(|folders| folders.cache(LOOKUPS_SHELF));
+        let (kept, shelf_problem) = match kept_folder {
+            Ok(held) => (Some(Kept::new(held, now.wall)), None),
+            Err(error) => (
                 None,
-                Some(format!("Sniffer couldn't keep lookup answers: {reason}")),
+                Some(format!("Sniffer couldn't keep lookup answers: {}", error.0)),
             ),
         };
         self.kept = kept;
@@ -512,10 +523,10 @@ impl Service for LookupService {
             self.lookups.update(|lookups| lookups.set_problem(problem));
         }
         self.courier = self
-            .system
+            .network
             .exchange()
             .and_then(|exchange| start_courier(exchange, self.mailbox.sink(Event::Fetched)));
-        self.watch = self.system.watch_reach(
+        self.watch = self.network.watch_reach(
             self.mailbox
                 .sink(|reach| Event::Link(Link::from_reach(reach))),
         );
@@ -587,15 +598,15 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, not_before};
-    use crate::cache::{FileName, Shelf};
-    use crate::connectivity::Reach;
-    use crate::folders::Folders;
+    use crate::connectivity::{Link, Reach};
+    use crate::folders::{FolderError, Folders};
     use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question, Reply,
         Unplugged,
     };
+    use crate::network::Network;
     use crate::retry;
     use crate::service::tests::until;
     use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, Wake, start};
@@ -721,18 +732,6 @@ pub(crate) mod tests {
     }
 
     impl LookupSystem for Fake {
-        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            if self.has_no_watch {
-                return None;
-            }
-            let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(reach) = watch.1 {
-                changes.deliver(reach);
-            }
-            watch.0 = Some(changes);
-            Some(Box::new(()))
-        }
-
         fn resolve(&self, question: &Question, reply: Sink<Reply>) {
             let name = question.name();
             self.asked
@@ -751,6 +750,20 @@ pub(crate) mod tests {
                 .unwrap_or(Reply::Failed("no such name in the fake".to_owned()));
             reply.deliver(answer);
         }
+    }
+
+    impl Network for Fake {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            if self.has_no_watch {
+                return None;
+            }
+            let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(reach) = watch.1 {
+                changes.deliver(reach);
+            }
+            watch.0 = Some(changes);
+            Some(Box::new(()))
+        }
 
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             if self.has_broken_http {
@@ -762,18 +775,17 @@ pub(crate) mod tests {
                 fake: self.clone(),
             }))
         }
+    }
 
-        fn shelf(&self) -> Result<Option<Shelf>, String> {
+    impl Fake {
+        fn folders(&self) -> Result<Folders, FolderError> {
             if let Some(problem) = &self.shelf_problem {
-                return Err(problem.clone());
+                return Err(FolderError(problem.clone()));
             }
             let Some(root) = self.shelf_root.as_ref() else {
-                return Ok(None);
+                return Err(FolderError("the tests keep no cache".to_owned()));
             };
-            let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-            let name = FileName::new("lookups")
-                .ok_or_else(|| "Sniffer's cache files have no names".to_owned())?;
-            Ok(Some(Shelf::open(&folders, &name)))
+            Ok(Folders::under(&root.join("Roaming"), &root.join("Local")))
         }
     }
 
@@ -798,10 +810,18 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn run(fake: &Fake) -> Running {
-        run_with(Box::new(fake.clone()))
+        run_with(
+            Box::new(fake.clone()),
+            Arc::new(fake.clone()),
+            fake.folders(),
+        )
     }
 
-    pub(crate) fn run_with(system: Box<dyn LookupSystem>) -> Running {
+    pub(crate) fn run_with(
+        system: Box<dyn LookupSystem>,
+        network: Arc<dyn Network>,
+        folders: Result<Folders, FolderError>,
+    ) -> Running {
         let changes = Changes::default();
         let peers = Arc::new(Mutex::new(None));
         let kept = Arc::clone(&peers);
@@ -811,7 +831,14 @@ pub(crate) mod tests {
             move |publisher, mailbox| {
                 *kept.lock().unwrap_or_else(PoisonError::into_inner) =
                     Some(mailbox.sink(Event::Peer));
-                LookupService::new(publisher, system, mailbox, Arc::new(Registry::built_in()))
+                LookupService::new(
+                    publisher,
+                    system,
+                    network,
+                    folders,
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
             },
         )
         .expect("the lookups service starts");
@@ -960,6 +987,9 @@ pub(crate) mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert_eq!(running.changes.wait(Duration::from_secs(1)), Wake::Changed);
+        assert!(until(&running.changes, Duration::from_secs(1), || {
+            running.handle.read(|lookups| lookups.has_link(Link::Up))
+        }));
         while running.changes.wait(Duration::ZERO) == Wake::Changed {}
         fake.set_reach(Reach::Internet);
         thread::sleep(Duration::from_millis(50));
@@ -1228,7 +1258,11 @@ pub(crate) mod tests {
             == Lookup::Failed(LookupFailure::HttpUnavailable(
                 "WinHTTP is missing".to_owned()
             ))));
-        let unplugged = run_with(Box::new(Unplugged));
+        let unplugged = run_with(
+            Box::new(Unplugged),
+            Arc::new(crate::network::Unplugged),
+            Err(FolderError("the tests keep no cache".to_owned())),
+        );
         assert!(unplugged.handle.send(Command::look_up(GOOGLE)));
         assert!(settle(&unplugged, GOOGLE, |answers| answers.registration
             == Lookup::Offline

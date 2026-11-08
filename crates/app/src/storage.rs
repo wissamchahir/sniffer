@@ -301,6 +301,7 @@ mod tests {
             let folder = self.0.clone();
             run_with(arguments, move || Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
+                network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
                 folders: Ok(Folders::under(
@@ -648,6 +649,7 @@ mod tests {
         let folder = scratch.0.clone();
         let parts = || Parts {
             lists: Arc::new(crate::lists::tests::Unplugged),
+            network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
             folders: Ok(Folders::under(
@@ -697,6 +699,7 @@ mod tests {
         let sniffer = sniffer_engine::sniffer::Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
+                network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(
@@ -744,6 +747,7 @@ mod tests {
         let holder = sniffer_engine::sniffer::Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
+                network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::Unplugged),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(

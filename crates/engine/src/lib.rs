@@ -21,6 +21,7 @@ pub mod lists;
 pub mod location;
 pub mod lookups;
 mod microseconds;
+pub mod network;
 mod notification;
 pub mod npcap;
 pub mod peers;

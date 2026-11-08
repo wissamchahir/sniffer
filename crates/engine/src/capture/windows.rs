@@ -437,6 +437,7 @@ pub(super) mod tests {
         let delivered = Arc::new(AtomicU64::new(0));
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Err(crate::folders::FolderError(
                     "the ceiling measurement keeps no history".to_owned(),
@@ -459,6 +460,7 @@ pub(super) mod tests {
         let scratch = Scratch::unique(&format!("{shape:?}"));
         let sniffer = Sniffer::assemble(
             Parts {
+                network: Arc::new(crate::network::Unplugged),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Ok(scratch.folders()),
                 lookups: Box::new(Unplugged),
