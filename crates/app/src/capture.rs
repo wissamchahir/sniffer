@@ -1,6 +1,5 @@
 use std::io::Write;
 use std::net::Ipv4Addr;
-use std::thread;
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
@@ -211,26 +210,24 @@ pub(crate) fn follow(
                 .collect()
         }));
         let visible: Vec<Ipv4Addr> = sorted.shown.iter().map(|peer| peer.address).collect();
-        let text = frame.render_shown((host.clock)(), location::locate, |address| {
-            sorted.shown.iter().any(|peer| peer.address == address)
-        }) + &lists::hidden_rows(&sorted)
+        let is_shown = |address: Ipv4Addr| sorted.shown.iter().any(|peer| peer.address == address);
+        let rest = lists::hidden_rows(&sorted)
             + &storage::lines(&visible, &stored)
             + &sniffer
                 .lookups
                 .read(|found| lookups::lines(&visible, |address| found.answers(address)))
             + &extra()?;
-        if shown.as_ref() != Some(&text) {
+        let key = frame.render_without_ages(location::locate, is_shown) + &rest;
+        if shown.as_ref() != Some(&key) {
+            let text = frame.render_shown((host.clock)(), location::locate, is_shown) + &rest;
             let separator = if shown.is_some() { "\n" } else { "" };
             if let Some(error) = write!(output, "{separator}{text}").err() {
                 break Err(unwritable(&error));
             }
-            shown = Some(text);
+            shown = Some(key);
         }
         stopped(sniffer)?;
-        if matches!(
-            frame.state,
-            CaptureState::Stopped | CaptureState::Failed { .. }
-        ) {
+        if frame.is_over() {
             break Err(Failure::Reported);
         }
         let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
@@ -241,12 +238,10 @@ pub(crate) fn follow(
         if wait.is_zero() {
             break Ok(());
         }
-        let started = Instant::now();
         let _ = sniffer.changes.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
-        thread::sleep(wait.saturating_sub(started.elapsed()));
         frame = sniffer.capture.read(Frame::of);
         frame.sessions = session::sessions(sniffer);
     }
@@ -254,6 +249,7 @@ pub(crate) fn follow(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::io::Write;
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -324,6 +320,7 @@ pub(crate) mod tests {
 
     pub(crate) enum Opening {
         Delivers(Vec<CaptureEvent>),
+        DeliversWhen(std::sync::Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
         Fails(String),
         Lists(Vec<Adapter>),
         Panics,
@@ -427,6 +424,17 @@ pub(crate) mod tests {
                     for event in delivered {
                         events.deliver(event.clone());
                     }
+                }
+                Opening::DeliversWhen(release, delivered) => {
+                    let release = std::sync::Arc::clone(release);
+                    let delivered = delivered.clone();
+                    let events = events.clone();
+                    thread::spawn(move || {
+                        let _ = release.lock().expect("the release").recv();
+                        for event in &delivered {
+                            events.deliver(event.clone());
+                        }
+                    });
                 }
                 Opening::Fails(reason) => return Err(reason.clone()),
                 Opening::Lists(adapters) => {
@@ -842,6 +850,80 @@ pub(crate) mod tests {
             outcome.output,
             format!("{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n0 peers\n")
         );
+    }
+
+    fn moving_clock() -> std::time::SystemTime {
+        static TICKS: AtomicU64 = AtomicU64::new(0);
+        let tick = TICKS.fetch_add(1, Ordering::Relaxed);
+        now() + Duration::from_secs(tick)
+    }
+
+    struct Releasing {
+        written: Vec<u8>,
+        release: Option<Sender<()>>,
+    }
+
+    impl Write for Releasing {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(bytes);
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.written.flush()
+        }
+    }
+
+    #[test]
+    fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
+        let (release, released) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    std::sync::Arc::new(Mutex::new(released)),
+                    vec![datagram(
+                        Ipv4Addr::new(74, 125, 250, 129),
+                        Direction::Sent,
+                        384,
+                    )],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &moving_clock,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Releasing {
+            written: Vec::new(),
+            release: Some(release),
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::from_secs(2)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+        );
+        assert!(followed.is_ok(), "{followed:?}");
+        assert!(sniffer.stop().is_ok());
+        assert!(output.flush().is_ok());
+        let text = String::from_utf8(output.written).expect("the output is text");
+        let frames: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(frames.len(), 2, "{text}");
+        assert!(frames[0].ends_with("0 peers"), "{text}");
+        assert!(frames[1].contains("\n1 peer\n"), "{text}");
     }
 
     #[test]

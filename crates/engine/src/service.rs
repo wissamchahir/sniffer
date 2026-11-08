@@ -2,10 +2,12 @@ use std::any::Any;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
+
+pub(crate) const MAILBOX_CEILING: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -53,7 +55,7 @@ enum Letter<S: Service> {
 struct Inbox<S: Service> {
     letters: Receiver<Letter<S>>,
     commands: Receiver<S::Command>,
-    sender: Sender<Letter<S>>,
+    sender: SyncSender<Letter<S>>,
     backlog: Arc<AtomicU64>,
     pending: Arc<AtomicU64>,
 }
@@ -162,7 +164,7 @@ impl Lifecycle {
 }
 
 struct Posts<S: Service> {
-    letters: Sender<Letter<S>>,
+    letters: SyncSender<Letter<S>>,
     commands: Sender<S::Command>,
     lifecycle: Arc<Lifecycle>,
     pending: Arc<AtomicU64>,
@@ -173,7 +175,10 @@ impl<S: Service> Posts<S> {
         self.pending.fetch_add(1, Ordering::Relaxed);
         let is_sent = self.lifecycle.accepts_letters()
             && self.commands.send(command).is_ok()
-            && self.letters.send(Letter::Ring).is_ok();
+            && !matches!(
+                self.letters.try_send(Letter::Ring),
+                Err(TrySendError::Disconnected(_))
+            );
         self.pending.fetch_sub(1, Ordering::Relaxed);
         is_sent
     }
@@ -185,7 +190,7 @@ impl<S: Service> Posts<S> {
             Ordering::AcqRel,
             Ordering::Acquire,
         );
-        let _ = self.letters.send(Letter::Ring);
+        let _ = self.letters.try_send(Letter::Ring);
     }
 
     fn finish(&self) {
@@ -201,7 +206,7 @@ impl<S: Service> Posts<S> {
             Ordering::AcqRel,
             Ordering::Acquire,
         );
-        let _ = self.letters.send(Letter::Ring);
+        let _ = self.letters.try_send(Letter::Ring);
     }
 }
 
@@ -254,9 +259,10 @@ pub(crate) fn start_on<S: Service>(
         deaths: Arc::clone(&doorbell.deaths),
         death: RwLock::new(None),
     });
-    let (letters, letters_inbox) = mpsc::channel();
+    let (letters, letters_inbox) = mpsc::sync_channel(MAILBOX_CEILING);
     let (commands, commands_inbox) = mpsc::channel();
     let backlog = Arc::new(AtomicU64::new(0));
+    let left_behind = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
     let inbox = Inbox {
         letters: letters_inbox,
@@ -275,6 +281,7 @@ pub(crate) fn start_on<S: Service>(
             letters: inbox.sender.clone(),
             lifecycle: Arc::clone(&lifecycle),
             backlog: Arc::clone(&backlog),
+            left_behind: Arc::clone(&left_behind),
         },
     );
     let posts = Posts {
@@ -294,6 +301,7 @@ pub(crate) fn start_on<S: Service>(
             view: View { shared, lifecycle },
             thread: Some(thread),
             backlog,
+            left_behind,
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
@@ -375,6 +383,7 @@ pub struct Handle<S: Service> {
     view: View<S::State>,
     thread: Option<JoinHandle<()>>,
     backlog: Arc<AtomicU64>,
+    left_behind: Arc<AtomicU64>,
 }
 
 impl<S: Service> Handle<S> {
@@ -394,6 +403,11 @@ impl<S: Service> Handle<S> {
     #[must_use]
     pub fn backlog(&self) -> u64 {
         self.backlog.load(Ordering::Relaxed)
+    }
+
+    #[must_use]
+    pub fn left_behind(&self) -> u64 {
+        self.left_behind.load(Ordering::Relaxed)
     }
 
     #[must_use]
@@ -461,9 +475,10 @@ impl<S: Service> Commands<S> {
 }
 
 pub struct Mailbox<S: Service> {
-    letters: Sender<Letter<S>>,
+    letters: SyncSender<Letter<S>>,
     lifecycle: Arc<Lifecycle>,
     backlog: Arc<AtomicU64>,
+    left_behind: Arc<AtomicU64>,
 }
 
 impl<S: Service> Mailbox<S> {
@@ -475,17 +490,24 @@ impl<S: Service> Mailbox<S> {
         let letters = self.letters.clone();
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
+        let left_behind = Arc::clone(&self.left_behind);
         Sink::new(move |item| {
-            backlog.fetch_add(1, Ordering::Relaxed);
             if !lifecycle.accepts_letters() {
-                backlog.fetch_sub(1, Ordering::Relaxed);
                 return false;
             }
-            let is_sent = letters.send(Letter::Event(wrap(item))).is_ok();
-            if !is_sent {
-                backlog.fetch_sub(1, Ordering::Relaxed);
+            backlog.fetch_add(1, Ordering::Relaxed);
+            match letters.try_send(Letter::Event(wrap(item))) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_)) => {
+                    left_behind.fetch_add(1, Ordering::Relaxed);
+                    backlog.fetch_sub(1, Ordering::Relaxed);
+                    true
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    backlog.fetch_sub(1, Ordering::Relaxed);
+                    false
+                }
             }
-            is_sent
         })
     }
 }
@@ -673,8 +695,8 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Lifecycle, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake,
-        cause_of, start, start_on,
+        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Service, Sink, StartError,
+        View, Wake, cause_of, start, start_on,
     };
 
     const PATIENCE: Duration = Duration::from_secs(1);
@@ -1427,7 +1449,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_letter_the_mailbox_refuses_does_not_stay_in_the_backlog() {
-        let (letters, inbox) = mpsc::channel();
+        let (letters, inbox) = mpsc::sync_channel(1);
         drop(inbox);
         let lifecycle = Arc::new(Lifecycle {
             phase: AtomicU8::new(super::Phase::Running as u8),
@@ -1435,13 +1457,58 @@ pub(crate) mod tests {
             death: RwLock::new(None),
         });
         let backlog = Arc::new(AtomicU64::new(0));
+        let left_behind = Arc::new(AtomicU64::new(0));
         let mailbox: Mailbox<Counter> = Mailbox {
             letters,
             lifecycle,
             backlog: Arc::clone(&backlog),
+            left_behind: Arc::clone(&left_behind),
         };
         assert!(!mailbox.sink(|word: String| word).deliver("lost".to_owned()));
         assert_eq!(backlog.load(Ordering::Relaxed), 0);
+        assert_eq!(left_behind.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_full_mailbox_leaves_the_newest_letter_behind_and_counts_it() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<Gated>| {
+                let _ = sinks.send(mailbox.sink(|number: u32| number));
+                Gated {
+                    started,
+                    gate,
+                    heard,
+                }
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        assert!(sink.deliver(0));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
+        let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
+        for number in 1..=ceiling {
+            assert!(sink.deliver(number));
+        }
+        assert!(sink.deliver(u32::MAX));
+        assert_eq!(handle.backlog(), u64::from(ceiling));
+        assert_eq!(handle.left_behind(), 1);
+        for _ in 0..=ceiling {
+            assert!(opener.send(()).is_ok());
+        }
+        let heard: Vec<u32> = (0..=ceiling)
+            .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
+            .collect();
+        assert_eq!(heard.len(), MAILBOX_CEILING + 1);
+        assert!(!heard.contains(&u32::MAX));
+        assert_eq!(handle.backlog(), 0);
+        assert_eq!(handle.left_behind(), 1);
     }
 
     #[test]

@@ -17,6 +17,13 @@ A number comes from a real capture, a measurement or a published source, and the
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
+## Services
+
+| Number                         | Value          | From                                                                                                                                                                                                  |
+| ------------------------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A service's queue ceiling      | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [limits.md](limits.md), and above the 20,000-peer limit, so one packet from every peer fits |
+| Memory one queued letter takes | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
+
 ## Session numbers
 
 Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.

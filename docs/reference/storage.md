@@ -24,7 +24,7 @@ A recording goes only where you name it.
 
 Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
 Another Sniffer, or any other tool, can't read or write them until it closes.
-While `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` say another Sniffer is using the storage.
+While `watch` or `record` runs, `label`, `note`, `list`, `peer`, `history`, `choose` and `unhide` say another Sniffer is using the storage.
 
 ## Cache
 

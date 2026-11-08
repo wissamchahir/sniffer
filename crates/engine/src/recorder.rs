@@ -163,6 +163,11 @@ impl Recording {
         self.recorder.backlog()
     }
 
+    #[must_use]
+    pub fn left_behind(&self) -> u64 {
+        self.recorder.left_behind()
+    }
+
     pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
         let notes = self.recorder.commands();
         thread::spawn(move || {
@@ -728,6 +733,7 @@ mod tests {
             .datagrams
             == 2));
         assert_eq!(recording.backlog(), 0);
+        assert_eq!(recording.left_behind(), 0);
         recording.take_notes(Box::new(Cursor::new("friend left\n")));
         assert!(until(&sniffer.changes, PATIENCE, || recording
             .progress()

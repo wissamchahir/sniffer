@@ -652,6 +652,14 @@ impl ListsService {
             }
         });
     }
+
+    fn clear_retries(&mut self) {
+        self.lists.update(|lists| {
+            for shelved in &mut lists.shelved {
+                shelved.memory_mut().retry = None;
+            }
+        });
+    }
 }
 
 impl Service for ListsService {
@@ -667,7 +675,8 @@ impl Service for ListsService {
             self.mailbox
                 .sink(|reach| Event(Happening::Link(Link::from_reach(reach)))),
         );
-        if self.watch.is_none() {
+        let is_unwatched = self.watch.is_none();
+        if is_unwatched {
             self.link = Link::Up;
             self.watch_problem = Some(
                 "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back"
@@ -682,6 +691,9 @@ impl Service for ListsService {
             Ok(mut place) => {
                 self.load(&mut place, now);
                 self.place = Some(place);
+                if is_unwatched {
+                    self.clear_retries();
+                }
                 self.pump(now);
             }
             Err(reason) => {
@@ -757,11 +769,7 @@ impl Service for ListsService {
                 let was_up = self.link == Link::Up;
                 self.link = link;
                 if link == Link::Up && !was_up {
-                    self.lists.update(|lists| {
-                        for shelved in &mut lists.shelved {
-                            shelved.memory_mut().retry = None;
-                        }
-                    });
+                    self.clear_retries();
                 }
                 self.pump(now);
             }
@@ -1314,6 +1322,34 @@ pub(crate) mod tests {
                 .any(|(address, _)| address.contains("ips-v4"))
         );
         assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn a_failed_list_retries_at_a_launch_without_a_connectivity_watch() {
+        let pc = Pc {
+            reports: None,
+            has_no_watch: true,
+            ..Pc::new("no-watch-retry")
+        };
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        assert_eq!(
+            refresher.status("nordvpn").error.as_deref(),
+            Some("the server answered 404")
+        );
+        let asked = pc.asked().len();
+        assert!(refresher.handle.stop().is_ok());
+        let again = Refresher::start(&pc, unsubscribed(), None);
+        assert!(again.settle(Lists::is_idle));
+        let newest = pc.asked()[asked..].to_vec();
+        assert!(
+            newest
+                .iter()
+                .any(|(address, _)| address.contains("nordvpn")),
+            "{newest:?}"
+        );
+        assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
