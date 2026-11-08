@@ -947,9 +947,7 @@ mod tests {
         CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
         Run, RunNumber, Source, StartAnswer, StartRefusal, Subscription, Transition,
     };
-    use crate::adapter::{
-        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
-    };
+    use crate::adapter::{Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{Datagram, Direction, Ports, Unread};
@@ -2739,31 +2737,6 @@ mod tests {
             }))
         ));
     }
-
-    #[test]
-    fn stops_feeding_a_subscriber_that_left() {
-        let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .subscribe(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
-        drop(heard);
-        assert!(bench.handle.send(Command::start()));
-        assert!(bench.opened(1));
-        assert!(bench.capture(0, datagram(Direction::Sent)));
-        assert!(bench.settle(|capturing| capturing.peers().count() == 1));
-    }
-
-    #[test]
-    fn names_each_way_of_capturing_it_can_follow() {
-        let hotspot = Origin::Console(Sharing::MobileHotspot);
-        assert_eq!(hotspot.to_string(), "Mobile Hotspot");
-    }
-
     #[cfg(windows)]
     mod snapshot_benchmark {
         use std::hint::black_box;

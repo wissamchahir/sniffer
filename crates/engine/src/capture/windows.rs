@@ -7,14 +7,13 @@ use crate::block::AddressBlock;
 use crate::npcap::Loaded;
 use crate::special::Registry;
 
-const READ_TIMEOUT_MILLISECONDS: i32 = 1000;
-
 fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
+    let timeout = i32::try_from(STATISTICS_INTERVAL.as_millis()).unwrap_or(i32::MAX);
     pcap::Capture::from_device(adapter).and_then(|inactive| {
         inactive
             .promisc(false)
             .immediate_mode(true)
-            .timeout(READ_TIMEOUT_MILLISECONDS)
+            .timeout(timeout)
             .open()
     })
 }
@@ -82,7 +81,7 @@ pub(super) mod tests {
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
 
-    use super::{READ_TIMEOUT_MILLISECONDS, opened, start, start_on};
+    use super::{opened, start, start_on};
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
@@ -121,7 +120,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn reports_why_a_capture_could_not_start() {
+    fn reports_why_a_capture_could_not_start_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
@@ -145,7 +144,8 @@ pub(super) mod tests {
     const DISCARD_PORT: u16 = 9;
 
     #[test]
-    fn reports_the_kernel_count_of_captured_packets() {
+    fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_reaches_the_internet()
+     {
         let loaded = detect().expect("Npcap loads");
         let adapters = list(&loaded).expect("the system lists its adapters");
         let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");
@@ -177,7 +177,7 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link() {
+    fn refuses_the_loopback_adapter_whose_packets_carry_no_ethernet_or_ip_link_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
         start(
@@ -740,7 +740,7 @@ pub(super) mod tests {
     const UNRESERVABLE_STACK_BYTES: usize = 1 << 50;
 
     #[test]
-    fn reports_a_capture_thread_that_windows_cannot_create() {
+    fn reports_a_capture_thread_that_windows_cannot_create_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let started = start_on(
             loaded,
@@ -755,14 +755,6 @@ pub(super) mod tests {
                 .as_ref()
                 .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the capture: ")),
             "{started:?}"
-        );
-    }
-
-    #[test]
-    fn wakes_up_as_often_as_it_reports() {
-        assert_eq!(
-            u128::try_from(READ_TIMEOUT_MILLISECONDS).ok(),
-            Some(STATISTICS_INTERVAL.as_millis())
         );
     }
 }

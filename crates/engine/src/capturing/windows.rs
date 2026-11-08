@@ -126,7 +126,7 @@ mod tests {
     }
 
     #[test]
-    fn picks_automatically_from_the_adapters_and_the_route_to_the_internet() {
+    fn picks_automatically_from_the_adapters_and_the_route_to_the_internet_with_npcap() {
         let sniffer = listed();
         let loaded = crate::npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
@@ -136,13 +136,13 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_address_changes_windows_reports() {
+    fn follows_the_address_changes_windows_reports_with_npcap() {
         let sniffer = listed();
         assert!(sniffer.capture.read(Capturing::is_following_adapters));
     }
 
     #[test]
-    fn reports_the_kernel_count_of_the_adapter_it_captures_on() {
+    fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
         assert!(sniffer.capture.send(Command::start()));
         assert!(settle(

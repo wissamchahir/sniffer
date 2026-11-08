@@ -114,14 +114,92 @@ unsafe fn text(name: PSTR, is_wide: bool) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::CString;
     use std::net::Ipv4Addr;
+    use std::ptr;
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{answer, resolve};
-    use crate::lookups::hostname::{Question, Reply};
+    use windows::Win32::NetworkManagement::Dns::{
+        DNS_A_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1, DNS_SOA_DATAA,
+        DNS_TYPE_A, DNS_TYPE_MX, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetAnsi, DnsCharSetUnicode,
+        DnsSectionAnswer, DnsSectionAuthority, DnsSectionQuestion,
+    };
+    use windows::core::PSTR;
+
+    use super::{answer, records, resolve};
+    use crate::lookups::hostname::{Data, Question, Record, Reply, Section};
     use crate::notification::Outcome;
     use crate::service::Sink;
+
+    fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
+        let section = u32::try_from(section).expect("a small section");
+        let charset = u32::try_from(charset).expect("a small charset");
+        DNS_RECORDA_0 {
+            DW: (charset << super::DNS_CHARACTER_SET_SHIFT) | section,
+        }
+    }
+
+    fn pointer(flags: DNS_RECORDA_0, name: PSTR, seconds: u32) -> DNS_RECORDA {
+        let mut record = DNS_RECORDA {
+            wType: DNS_TYPE_PTR.0,
+            dwTtl: seconds,
+            Flags: flags,
+            ..DNS_RECORDA::default()
+        };
+        record.Data.Ptr = DNS_PTR_DATAA { pNameHost: name };
+        record
+    }
+
+    fn address(address: Ipv4Addr, seconds: u32) -> DNS_RECORDA {
+        DNS_RECORDA {
+            wType: DNS_TYPE_A.0,
+            dwTtl: seconds,
+            Flags: flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+            Data: DNS_RECORDA_1 {
+                A: DNS_A_DATA {
+                    IpAddress: u32::from_ne_bytes(address.octets()),
+                },
+            },
+            ..DNS_RECORDA::default()
+        }
+    }
+
+    fn authority(minimum: u32, seconds: u32) -> DNS_RECORDA {
+        DNS_RECORDA {
+            wType: DNS_TYPE_SOA.0,
+            dwTtl: seconds,
+            Flags: flags(DnsSectionAuthority.0, DnsCharSetAnsi.0),
+            Data: DNS_RECORDA_1 {
+                SOA: DNS_SOA_DATAA {
+                    dwDefaultTtl: minimum,
+                    ..DNS_SOA_DATAA::default()
+                },
+            },
+            ..DNS_RECORDA::default()
+        }
+    }
+
+    fn other(section: i32, seconds: u32) -> DNS_RECORDA {
+        DNS_RECORDA {
+            wType: DNS_TYPE_MX.0,
+            dwTtl: seconds,
+            Flags: flags(section, DnsCharSetAnsi.0),
+            ..DNS_RECORDA::default()
+        }
+    }
+
+    fn link(chain: &mut [DNS_RECORDA]) {
+        let base = chain.as_mut_ptr();
+        for index in 0..chain.len() {
+            let next = if index + 1 == chain.len() {
+                ptr::null_mut()
+            } else {
+                unsafe { base.add(index + 1) }
+            };
+            unsafe { (*base.add(index)).pNext = next };
+        }
+    }
 
     fn ask(question: &Question) -> Reply {
         let (sender, receiver) = mpsc::channel();
@@ -132,7 +210,70 @@ mod tests {
     }
 
     #[test]
-    fn finds_the_name_of_a_public_address_and_the_addresses_of_that_name() {
+    fn reads_a_record_chain_windows_builds() {
+        let wide_name: Vec<u16> = "bücher.example".encode_utf16().chain([0]).collect();
+        let narrow_name = CString::new("ansi.example").expect("a name");
+        let mut chain = [
+            pointer(
+                flags(DnsSectionAnswer.0, DnsCharSetUnicode.0),
+                PSTR::from_raw(wide_name.as_ptr().cast_mut().cast()),
+                60,
+            ),
+            pointer(
+                flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+                PSTR::from_raw(narrow_name.as_ptr().cast_mut().cast()),
+                120,
+            ),
+            address(Ipv4Addr::new(1, 2, 3, 4), 300),
+            authority(517, 3600),
+            other(DnsSectionQuestion.0, 86400),
+            pointer(
+                flags(DnsSectionAnswer.0, DnsCharSetUnicode.0),
+                PSTR::null(),
+                30,
+            ),
+        ];
+        link(&mut chain);
+        let found = unsafe { records(chain.as_ptr()) };
+        assert_eq!(
+            found,
+            [
+                Record {
+                    section: Section::Answer,
+                    data: Data::Name("bücher.example".to_owned()),
+                    seconds: 60
+                },
+                Record {
+                    section: Section::Answer,
+                    data: Data::Name("ansi.example".to_owned()),
+                    seconds: 120
+                },
+                Record {
+                    section: Section::Answer,
+                    data: Data::Address(Ipv4Addr::new(1, 2, 3, 4)),
+                    seconds: 300
+                },
+                Record {
+                    section: Section::Authority,
+                    data: Data::Authority { minimum: 517 },
+                    seconds: 3600
+                },
+                Record {
+                    section: Section::Other,
+                    data: Data::Other,
+                    seconds: 86400
+                },
+                Record {
+                    section: Section::Answer,
+                    data: Data::Other,
+                    seconds: 30
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_the_name_of_a_public_address_and_the_addresses_of_that_name_over_the_internet() {
         let pointer = ask(&Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)));
         assert!(
             matches!(&pointer, Reply::Names { names, lifetime } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
@@ -146,13 +287,13 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_reverse_name_nobody_registered_as_missing() {
+    fn reads_a_reverse_name_nobody_registered_as_missing_over_the_internet() {
         let missing = ask(&Question::Pointer(Ipv4Addr::new(1, 2, 3, 4)));
         assert!(matches!(missing, Reply::Missing { .. }), "{missing:?}");
     }
 
     #[test]
-    fn asks_only_the_network_never_the_local_name() {
+    fn asks_the_network_only_never_the_local_name_over_the_internet() {
         let empty = ask(&Question::Address(String::new()));
         assert!(
             !matches!(&empty, Reply::Addresses { addresses, .. } if !addresses.is_empty()),

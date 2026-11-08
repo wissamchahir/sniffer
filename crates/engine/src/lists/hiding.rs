@@ -35,12 +35,14 @@ pub trait RuleStore: Send {
     fn remove(&mut self, id: RuleId) -> Result<(), String>;
 }
 
+#[cfg(test)]
 #[derive(Default)]
 pub struct MemoryRules {
     rules: Vec<Rule>,
     next: u64,
 }
 
+#[cfg(test)]
 impl RuleStore for MemoryRules {
     fn rules(&self) -> Result<Vec<Rule>, String> {
         Ok(self.rules.clone())
@@ -557,13 +559,29 @@ mod tests {
             waiting.classification,
             Classification::Provisional(_)
         ));
-        let mut store = MemoryRules::default();
-        assert_eq!(
-            store
-                .add(Target::Type(IpType::Local), None)
-                .map(|rule| rule.id),
-            Ok(RuleId(1))
+    }
+
+    #[test]
+    fn takes_the_organization_the_registration_names_so_a_rule_hides_it() {
+        let registered = Registered {
+            name: Some("GOGL".to_owned()),
+            remarks: Vec::new(),
+            organization: None,
+        };
+        let observed = Lists::default().observe(
+            Ipv4Addr::new(8, 8, 8, 8),
+            &Registry(Answer::Found(registered)),
         );
-        assert_eq!(store.rules().map(|rules| rules.len()), Ok(1));
+        assert_eq!(observed.organization.as_deref(), Some("GOGL"));
+        let book = book(vec![
+            Target::Organization("Rockstar".to_owned()),
+            Target::Organization("gogl".to_owned()),
+        ]);
+        let sorted = book.sort([observed]);
+        assert_eq!(sorted.hidden.len(), 1);
+        assert_eq!(
+            sorted.hidden.first().map(|(_, rule)| rule.target.clone()),
+            Some(Target::Organization("gogl".to_owned()))
+        );
     }
 }

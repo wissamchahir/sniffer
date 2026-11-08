@@ -207,9 +207,6 @@ mod tests {
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::Exchange;
-    use sniffer_engine::lists::Lists;
-    use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
-    use sniffer_engine::lists::ip_types::{Answer, HostName, Registered};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
         Answers, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
@@ -522,52 +519,6 @@ mod tests {
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
         assert_eq!(outcome.errors, "");
-    }
-
-    struct Named(Registered);
-
-    impl sniffer_engine::lists::ip_types::Lookups for Named {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
-            Answer::Nothing
-        }
-
-        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
-            Answer::Found(&self.0)
-        }
-    }
-
-    #[test]
-    fn agrees_on_one_organization_across_the_column_the_block_and_a_hide_rule() {
-        let registration = Registration {
-            organization: None,
-            ..google()
-        };
-        let registered = Registered {
-            name: registration.name.clone(),
-            remarks: registration.remarks.clone(),
-            organization: registration.organization.clone(),
-        };
-        let observed = Lists::default().observe(GOOGLE, &Named(registered));
-        assert_eq!(observed.organization.as_deref(), Some("GOGL"));
-        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
-        let locations = sniffer_engine::location::Locations::built_in();
-        for organization in ["Rockstar", "gogl"] {
-            let approved = match RuleBook::propose(
-                Target::Organization(organization.to_owned()),
-                None,
-                &locations,
-            ) {
-                Proposal::Clear(approved) => approved,
-                Proposal::Warn(warned) => warned.confirm(),
-            };
-            book.add(approved).expect("a rule");
-        }
-        let sorted = book.sort([observed]);
-        assert_eq!(sorted.hidden.len(), 1);
-        assert_eq!(
-            sorted.hidden.first().map(|(_, rule)| rule.target.clone()),
-            Some(Target::Organization("gogl".to_owned()))
-        );
     }
 
     #[test]

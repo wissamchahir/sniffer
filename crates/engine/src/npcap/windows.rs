@@ -175,7 +175,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_the_capture_access_the_admin_only_setting_gives() {
+    fn detects_the_capture_access_the_admin_only_setting_gives_with_npcap() {
         let setting = registry_query(&[
             "HKLM\\SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters",
             "/v",
@@ -251,8 +251,8 @@ mod tests {
     }
 
     #[test]
-    fn unloads_a_library_it_drops() {
-        run_alone("npcap::windows::tests::alone::unloads_a_library_it_drops");
+    fn unloads_the_npcap_library_it_drops() {
+        run_alone("npcap::windows::tests::alone::unloads_the_npcap_library_it_drops");
     }
 
     mod alone {
@@ -288,7 +288,7 @@ mod tests {
 
         #[test]
         #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn unloads_a_library_it_drops() {
+        fn unloads_the_npcap_library_it_drops() {
             let library = Library::load().expect("Npcap's library loads");
             assert!(is_loaded(&wpcap()));
             drop(library);
