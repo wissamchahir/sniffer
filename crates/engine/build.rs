@@ -1,4 +1,8 @@
+#[path = "src/location/hex.rs"]
+mod hex;
+
 use std::error::Error;
+use std::io;
 use std::path::PathBuf;
 use std::{env, fs};
 
@@ -11,14 +15,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     for name in ["user-country-ipv4", "origin-asn-ipv4"] {
         let source = format!("src/location/{name}.mmdb.hex");
         println!("cargo::rerun-if-changed={source}");
-        let digits: Vec<u8> = fs::read(&source)?
-            .into_iter()
-            .filter(u8::is_ascii_hexdigit)
-            .collect();
-        let mut database = Vec::with_capacity(digits.len() / 2);
-        for pair in digits.chunks(2) {
-            database.push(u8::from_str_radix(std::str::from_utf8(pair)?, 16)?);
-        }
+        let text = fs::read_to_string(&source)?;
+        let database = hex::decode(&text).map_err(|problem| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("{source}: {problem}"))
+        })?;
         fs::write(output.join(format!("{name}.mmdb")), database)?;
     }
     Ok(())

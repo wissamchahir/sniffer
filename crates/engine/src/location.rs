@@ -9,6 +9,9 @@ use maxminddb::{Reader, WithinOptions, geoip2};
 
 use crate::block::AddressBlock;
 
+#[cfg(test)]
+mod hex;
+
 const BUILT_IN_COUNTRIES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/user-country-ipv4.mmdb"));
 const BUILT_IN_NETWORKS: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));

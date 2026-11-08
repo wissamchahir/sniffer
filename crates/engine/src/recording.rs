@@ -826,12 +826,14 @@ mod tests {
 
     #[test]
     fn cuts_a_note_at_the_longest_line() {
-        let note = Note::new(&"a".repeat(LONGEST_LINE)).expect("a note");
-        assert_eq!(note.to_string().len(), LONGEST_NOTE);
+        let kept = Note::new(&"a".repeat(16_351)).expect("a note");
+        assert_eq!(kept.to_string().len(), 16_351);
+        let cut = Note::new(&"a".repeat(16_352)).expect("a note");
+        assert_eq!(cut.to_string().len(), 16_351);
         assert!(
             Entry::Note {
                 time: at(1_793_999_534_000_000),
-                note,
+                note: cut,
             }
             .to_string()
             .len()

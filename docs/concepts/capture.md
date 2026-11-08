@@ -40,7 +40,8 @@ It does that rather than guess a network that would hide the console's traffic.
 On any other adapter, an address whose netmask Sniffer can't read is left out of the listing, so no guessed network reaches the filter.
 
 The hotspot adapter loses its address, or disappears, when the hotspot stops.
-Sniffer then pauses every timer, shows peers as paused, and reopens the adapter when it comes back.
+Sniffer then pauses every timer, and a peer that already left stays left while the others show paused.
+It reopens the adapter when it comes back.
 
 ## Choosing the adapter yourself
 

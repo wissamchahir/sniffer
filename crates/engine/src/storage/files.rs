@@ -80,6 +80,9 @@ const NOTEBOOK_LAYOUT_2: &str = "
 
 const NOTEBOOK_LAYOUTS: &[&str] = &[NOTEBOOK_LAYOUT_1, NOTEBOOK_LAYOUT_2];
 
+const WRITE_AHEAD_LOG: &str = "-wal";
+const SHARED_MEMORY: &str = "-shm";
+
 const HISTORY_LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
     CREATE TABLE joins(
@@ -173,6 +176,27 @@ impl File {
         })?;
         Ok(database)
     }
+
+    pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
+        fs::create_dir_all(into).map_err(|error| Unopened::Failed(error.to_string()))?;
+        if into.join(self.name()).exists() || !folder.join(self.name()).exists() {
+            return Ok(());
+        }
+        self.move_one(folder, into, "")?;
+        for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
+            self.move_one(folder, into, suffix)?;
+        }
+        Ok(())
+    }
+
+    fn move_one(self, folder: &Path, into: &Path, suffix: &str) -> Result<(), Unopened> {
+        let source = folder.join(format!("{}{suffix}", self.name()));
+        let target = into.join(format!("{}{suffix}", self.name()));
+        if target.exists() || !source.exists() {
+            return Ok(());
+        }
+        fs::rename(source, target).map_err(|error| Unopened::Failed(error.to_string()))
+    }
 }
 
 pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
@@ -242,6 +266,28 @@ mod tests {
             .open(scratch.path())
             .expect("it opens once the first lets go");
         assert_eq!(number(&again, "SELECT count(*) FROM peers"), Ok(0));
+    }
+
+    #[test]
+    fn moves_an_older_notebook_with_its_write_ahead_log_and_shared_memory() {
+        let scratch = Scratch::new("files-move");
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        let names = ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"];
+        for name in names {
+            std::fs::write(old.join(name), name).expect("an old file");
+        }
+        File::Notebook
+            .move_from(&old, &new)
+            .expect("the notebook moves");
+        for name in names {
+            assert_eq!(
+                std::fs::read(new.join(name)).ok(),
+                Some(name.as_bytes().to_vec())
+            );
+            assert!(!old.join(name).exists());
+        }
     }
 
     #[test]

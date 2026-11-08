@@ -76,6 +76,7 @@ Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can cap
 ### `sniffer watch`
 
 Checks the frame every second, and prints it when it changed, with a blank line between frames.
+Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 
 ```text
 Npcap 1.88, captures as a standard user
@@ -162,6 +163,7 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
 ```
 
 It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one couldn't, such as `Not looked up, offline`.
+Before it names a place, `details` reads the lists Sniffer cached.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
 A lookup that failed and will try again puts `, trying again` after its reason.
 

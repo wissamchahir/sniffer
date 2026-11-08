@@ -224,7 +224,8 @@ impl Storage {
         let (notebook, history) = match folders {
             Ok(folders) => (
                 File::Notebook
-                    .open(folders.roaming())
+                    .move_from(folders.roaming(), folders.local())
+                    .and_then(|()| File::Notebook.open(folders.local()))
                     .map_err(Problem::from),
                 File::History.open(folders.local()).map_err(Problem::from),
             ),
@@ -575,6 +576,63 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_new_notebook_in_the_local_folder() {
+        let scratch = Scratch::new("service-notebook-local");
+        let folders = folders(&scratch);
+        let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
+        assert_eq!(
+            opened.storage.read(|stored| stored.unavailable.clone()),
+            None
+        );
+        assert!(folders.local().join("Sniffer.sqlite").is_file());
+        assert!(!folders.roaming().join("Sniffer.sqlite").exists());
+    }
+
+    #[test]
+    fn moves_a_notebook_left_in_the_roaming_folder_to_the_local_one() {
+        let scratch = Scratch::new("service-notebook-move");
+        let folders = folders(&scratch);
+        let old = File::Notebook
+            .open(folders.roaming())
+            .expect("the old notebook");
+        super::notebook::apply(&old, &label("Friend"), crate::service::Moment::now().wall)
+            .expect("a stored label")
+            .expect("no refusal");
+        drop(old);
+        let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
+        let kept = opened.storage.read(|stored| {
+            stored
+                .notebook
+                .peer(FRIEND)
+                .and_then(|notes| notes.label.clone())
+        });
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        assert!(folders.local().join("Sniffer.sqlite").is_file());
+        assert!(!folders.roaming().join("Sniffer.sqlite").exists());
+    }
+
+    #[test]
+    fn keeps_the_local_notebook_when_the_roaming_folder_also_holds_one() {
+        let scratch = Scratch::new("service-notebook-both");
+        let folders = folders(&scratch);
+        for (folder, text) in [(&folders.local(), "Local"), (&folders.roaming(), "Roaming")] {
+            let database = File::Notebook.open(folder).expect("a notebook");
+            super::notebook::apply(&database, &label(text), crate::service::Moment::now().wall)
+                .expect("a stored label")
+                .expect("no refusal");
+        }
+        let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
+        let kept = opened.storage.read(|stored| {
+            stored
+                .notebook
+                .peer(FRIEND)
+                .and_then(|notes| notes.label.clone())
+        });
+        assert_eq!(kept.map(|label| label.text), Some("Local".to_owned()));
+        assert!(folders.roaming().join("Sniffer.sqlite").is_file());
+    }
+
+    #[test]
     fn a_held_storage_is_a_problem_and_the_capture_still_runs() {
         let scratch = Scratch::new("service-held");
         let first = sniffer(Ok(folders(&scratch)), OnePc::quiet());
@@ -620,9 +678,9 @@ mod tests {
     #[test]
     fn leaves_a_newer_sniffers_file_alone_and_says_so() {
         let scratch = Scratch::new("service-newer");
-        let roaming = folders(&scratch).roaming().to_owned();
-        std::fs::create_dir_all(&roaming).expect("a folder");
-        crate::database::Database::open(&roaming.join("Sniffer.sqlite"))
+        let local = folders(&scratch).local().to_owned();
+        std::fs::create_dir_all(&local).expect("a folder");
+        crate::database::Database::open(&local.join("Sniffer.sqlite"))
             .and_then(|future| future.execute("PRAGMA user_version = 9;"))
             .expect("a newer file");
         let opened = sniffer(Ok(folders(&scratch)), OnePc::quiet());
@@ -631,6 +689,24 @@ mod tests {
             Some(Problem::Newer { found: 9, known: 2 })
         );
         assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
+    }
+
+    #[test]
+    fn refuses_the_notebook_when_its_new_folder_cannot_be_made() {
+        let scratch = Scratch::new("service-notebook-blocked");
+        let folders = folders(&scratch);
+        let old = File::Notebook
+            .open(folders.roaming())
+            .expect("the old notebook");
+        drop(old);
+        std::fs::create_dir_all(folders.local().parent().expect("a parent"))
+            .expect("the local folder");
+        std::fs::write(folders.local(), "a file where the folder goes").expect("a file");
+        let opened = sniffer(Ok(folders), OnePc::quiet());
+        assert!(matches!(
+            opened.storage.read(|stored| stored.unavailable.clone()),
+            Some(Problem::Failed(reason)) if !reason.is_empty()
+        ));
     }
 
     #[test]

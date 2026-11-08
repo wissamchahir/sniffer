@@ -1,0 +1,81 @@
+use std::fmt;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Problem {
+    NotHexadecimal,
+    OddDigits,
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotHexadecimal => write!(
+                formatter,
+                "the file holds a character that is not hexadecimal or whitespace"
+            ),
+            Self::OddDigits => write!(
+                formatter,
+                "the file holds a digit count that is not a whole byte"
+            ),
+        }
+    }
+}
+
+pub(crate) fn decode(text: &str) -> Result<Vec<u8>, Problem> {
+    let digits: Vec<u8> = text
+        .bytes()
+        .filter(|byte| !byte.is_ascii_whitespace())
+        .collect();
+    if digits.iter().any(|digit| !digit.is_ascii_hexdigit()) {
+        return Err(Problem::NotHexadecimal);
+    }
+    if !digits.len().is_multiple_of(2) {
+        return Err(Problem::OddDigits);
+    }
+    let mut bytes = Vec::with_capacity(digits.len() / 2);
+    for pair in digits.as_chunks::<2>().0 {
+        let [first, second] = *pair;
+        bytes.push(nibble(first) << 4 | nibble(second));
+    }
+    Ok(bytes)
+}
+
+fn nibble(digit: u8) -> u8 {
+    match digit {
+        b'0'..=b'9' => digit - b'0',
+        b'a'..=b'f' => digit - b'a' + 10,
+        _ => digit - b'A' + 10,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Problem, decode};
+
+    #[test]
+    fn reads_bytes_from_hexadecimal_digits_and_whitespace() {
+        assert_eq!(
+            decode("00 ff\n1a\tB2\r\n"),
+            Ok(vec![0x00, 0xff, 0x1a, 0xb2])
+        );
+        assert_eq!(decode(""), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn refuses_a_digit_count_that_leaves_half_a_byte() {
+        assert_eq!(
+            decode("abc").err().map(|problem| problem.to_string()),
+            Some("the file holds a digit count that is not a whole byte".to_owned())
+        );
+        assert_eq!(decode("ab c"), Err(Problem::OddDigits));
+    }
+
+    #[test]
+    fn refuses_a_character_that_is_not_hexadecimal_or_whitespace() {
+        assert_eq!(
+            decode("00zz").err().map(|problem| problem.to_string()),
+            Some("the file holds a character that is not hexadecimal or whitespace".to_owned())
+        );
+        assert_eq!(decode("0g"), Err(Problem::NotHexadecimal));
+    }
+}

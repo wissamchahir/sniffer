@@ -117,7 +117,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
 | `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
-| `Command::Settle(Sink<()>)`         | Delivers `()` after every command and feed before it has been handled, so a recorder knows every close has reached it          |
+| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink      |
 | `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
 | `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
 | `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
@@ -194,7 +194,8 @@ let country = location.country.map(|country| country.code).unwrap_or_default();
 
 ## Storage
 
-`sniffer.storage` is a `Handle<storage::StorageService>`; it keeps `Sniffer.sqlite` in `%APPDATA%\Sniffer` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
+`sniffer.storage` is a `Handle<storage::StorageService>`; it keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
+The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once.
 History records itself from the capture feed; a window only reads it.
 
 ### Reading its state

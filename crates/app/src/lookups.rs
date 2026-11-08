@@ -31,6 +31,7 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         .ok_or_else(|| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
     with_engine(host, |sniffer| {
         settle(sniffer, host, [address])?;
+        crate::lists::wait_loaded(sniffer, host);
         let answers = sniffer
             .lookups
             .read(|lookups| lookups.answers(address))

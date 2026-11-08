@@ -248,8 +248,8 @@ impl<'report> Lines<'report> {
         else {
             return Err(unreadable());
         };
-        let length = seconds(length).filter(|length| !length.is_zero());
-        let packets = amount(packets, "packets").filter(|packets| *packets > 0);
+        let length = seconds(length);
+        let packets = amount(packets, "packets");
         match (name.trim().is_empty(), length, packets) {
             (false, Some(length), Some(packets)) => Ok(Recording {
                 name: name.to_owned(),
@@ -597,8 +597,6 @@ Prose the model skips.
             "lobby, 600.5 s, many packets",
             "lobby, 600.5, 4 packets",
             " , 600.5 s, 4 packets",
-            "lobby, 0 s, 4 packets",
-            "lobby, 600.5 s, 0 packets",
         ] {
             let report = REPORT.replace(
                 "synthetic, lobby.recording, 600.5 s, 41000 packets",
@@ -607,6 +605,24 @@ Prose the model skips.
             assert_eq!(
                 refusal(&report),
                 format!("Sniffer can't read this line of the report: - Recording: {recording}")
+            );
+        }
+        for (recording, length, packets) in [
+            ("lobby, 0 s, 4 packets", Duration::ZERO, 4),
+            (
+                "lobby, 600.5 s, 0 packets",
+                Duration::from_millis(600_500),
+                0,
+            ),
+        ] {
+            let report = REPORT.replace(
+                "synthetic, lobby.recording, 600.5 s, 41000 packets",
+                recording,
+            );
+            let numbers = Numbers::read(&report).expect("a zero recording reads");
+            assert_eq!(
+                (numbers.recording().length, numbers.recording().packets),
+                (length, packets)
             );
         }
         assert!(
