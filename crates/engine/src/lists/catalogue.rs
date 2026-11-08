@@ -70,6 +70,55 @@ pub(crate) enum Source<'list> {
     },
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum Downloadable<'list> {
+    Feed(Download<'list>),
+    Page {
+        page: Download<'list>,
+        link: Link<'list>,
+        file: Expected,
+    },
+    Checksummed {
+        file: Download<'list>,
+        checksum: Download<'list>,
+    },
+    Monthly {
+        prefix: &'list str,
+        suffix: &'list str,
+        packed: Expected,
+        unpacked: u64,
+    },
+}
+
+impl<'list> Source<'list> {
+    pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
+        Some(match self {
+            Self::BuiltIn => return None,
+            Self::Feed(download) => Downloadable::Feed(*download),
+            Self::Page { page, link, file } => Downloadable::Page {
+                page: *page,
+                link: *link,
+                file: *file,
+            },
+            Self::Checksummed { file, checksum } => Downloadable::Checksummed {
+                file: *file,
+                checksum: *checksum,
+            },
+            Self::Monthly {
+                prefix,
+                suffix,
+                packed,
+                unpacked,
+            } => Downloadable::Monthly {
+                prefix,
+                suffix,
+                packed: *packed,
+                unpacked: *unpacked,
+            },
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Link<'list> {
     pub(crate) starts: &'list str,
@@ -89,7 +138,7 @@ impl Expected {
     }
 }
 
-impl Entry<'_> {
+impl<'list> Entry<'list> {
     fn largest_measured(&self) -> u64 {
         match self.source {
             Source::BuiltIn => 0,
@@ -102,6 +151,10 @@ impl Entry<'_> {
 
     pub(crate) fn is_large(&self) -> bool {
         self.largest_measured().saturating_mul(GROWTH) > CAPTURE_LIMIT
+    }
+
+    pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
+        self.source.downloadable()
     }
 }
 
@@ -754,6 +807,16 @@ mod tests {
                 assert!(HttpsAddress::parse(&address).is_ok(), "{address}");
             }
         }
+    }
+
+    #[test]
+    fn offers_a_download_for_every_list_but_the_built_in_one() {
+        let built_in: Vec<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.downloadable().is_none())
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(built_in, ["cloudflare-warp"]);
     }
 
     #[test]

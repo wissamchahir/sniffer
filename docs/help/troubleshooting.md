@@ -65,6 +65,7 @@ A failed lookup tries again after 1 minute, then waits twice as long each time, 
 | `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                |
 | `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy             |
 | `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused            |
+| `Sniffer couldn't hash the download to check it`                | Windows couldn't compute the file's SHA-256, and Sniffer keeps the last copy |
 | `the file for 2026-11 isn't published yet`                      | DB-IP's file for this month isn't out, and Sniffer keeps last month's        |
 
 A failed list tries again after 1 minute, then waits twice as long each time, up to 6 hours, and runs again as soon as the network comes back.

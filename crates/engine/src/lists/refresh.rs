@@ -1,4 +1,3 @@
-use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,14 +7,13 @@ use flate2::write::GzDecoder;
 
 use maxminddb::Reader;
 
-use super::catalogue::{Download, Entry, Expected, GROWTH, Kind, Link, Source};
+use super::catalogue::{Download, Downloadable, Entry, Expected, GROWTH, Kind, Link, Source};
+use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::schedule::{Month, date_name};
 use crate::cache::{FileName, Shelf, Written};
-use crate::http::{
-    Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
-};
+use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
 use crate::location::{Database, Layout};
 use crate::special::SpecialBlocks;
 
@@ -62,13 +60,19 @@ impl Index {
 
 pub(crate) struct Order<'order> {
     pub(crate) entry: &'order Entry<'order>,
-    pub(crate) validators: &'order Validators,
-    pub(crate) held_records: usize,
-    pub(crate) held_built: u64,
+    pub(crate) download: Downloadable<'order>,
+    pub(crate) held: Held<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
-    pub(crate) held_stamp: Option<&'order str>,
     pub(crate) digest: &'order dyn Fn(&[u8]) -> Option<[u8; 32]>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Held<'held> {
+    pub(crate) validators: &'held Validators,
+    pub(crate) records: usize,
+    pub(crate) built: u64,
+    pub(crate) stamp: Option<&'held str>,
 }
 
 pub(crate) enum Refreshed {
@@ -78,77 +82,6 @@ pub(crate) enum Refreshed {
         validators: Validators,
         stamp: Option<String>,
     },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
-    Address(String),
-    Fetch(FetchError),
-    Unparsed(ParseError),
-    Empty,
-    TooFew { records: usize, held: usize },
-    Older { built: u64, held: u64 },
-    Checksum,
-    NoTrial(String),
-    NotPublished(String),
-    Unpacked(String),
-    Unsaved(String),
-    Stopped,
-}
-
-impl fmt::Display for Failure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Address(address) => write!(formatter, "{address} is no HTTPS address"),
-            Self::Fetch(FetchError::Unreachable(reason)) => {
-                write!(formatter, "the server can't be reached: {reason}")
-            }
-            Self::Fetch(FetchError::Status { code, .. }) => {
-                write!(formatter, "the server answered {code}")
-            }
-            Self::Fetch(FetchError::TooLarge(ceiling)) => {
-                write!(
-                    formatter,
-                    "the download passed its ceiling of {} bytes",
-                    ceiling.0
-                )
-            }
-            Self::Fetch(FetchError::RefusedRedirect | FetchError::LeftHttps(_)) => {
-                formatter.write_str("the server sent Sniffer away from HTTPS")
-            }
-            Self::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
-            | Self::Unsaved(reason) => write!(formatter, "the download didn't finish: {reason}"),
-            Self::Unparsed(ParseError(reason)) => {
-                write!(formatter, "the download isn't the list: {reason}")
-            }
-            Self::Empty => formatter.write_str("the download holds no records"),
-            Self::TooFew { records, held } => write!(
-                formatter,
-                "the download holds {records} records, fewer than half of the {held} in use"
-            ),
-            Self::Older { .. } => formatter.write_str("the download is older than the copy in use"),
-            Self::Checksum => {
-                formatter.write_str("the download doesn't match its published SHA-256")
-            }
-            Self::NotPublished(month) => {
-                write!(formatter, "the file for {month} isn't published yet")
-            }
-            Self::NoTrial(key) => write!(
-                formatter,
-                "{key} takes no other address, since it is built in or checked against its own files"
-            ),
-            Self::Unpacked(reason) => write!(formatter, "the download doesn't unpack: {reason}"),
-            Self::Fetch(FetchError::TimedOut) => {
-                formatter.write_str("the server didn't answer in time")
-            }
-            Self::Fetch(FetchError::Lost) => {
-                formatter.write_str("the download thread stopped before it answered")
-            }
-            Self::Fetch(FetchError::Stopped) | Self::Stopped => {
-                formatter.write_str("a capture started, so the download waits")
-            }
-        }
-    }
 }
 
 pub(crate) fn parse(kind: &Kind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
@@ -201,10 +134,47 @@ pub(crate) fn stored_name(entry: &Entry<'_>, stamp: Option<&str>) -> Option<File
     }
 }
 
+fn admit(index: &Index, held: &Held<'_>) -> Result<(), Failure> {
+    let records = index.records();
+    if records == 0 {
+        return Err(Failure::Empty);
+    }
+    if records.saturating_mul(2) < held.records {
+        return Err(Failure::TooFew {
+            records,
+            held: held.records,
+        });
+    }
+    if index.built() < held.built {
+        return Err(Failure::Older {
+            built: index.built(),
+            held: held.built,
+        });
+    }
+    Ok(())
+}
+
+fn request<'request>(
+    address: &'request HttpsAddress,
+    validators: &'request Validators,
+    expected: Expected,
+    stop: Option<&'request AtomicBool>,
+) -> Request<'request> {
+    Request {
+        address,
+        validators,
+        conditional: expected.conditional,
+        ceiling: Ceiling(expected.ceiling()),
+        accept: Accept::Anything,
+        budget: BUDGET,
+        stop,
+    }
+}
+
 pub(crate) fn trial(
     entry: &Entry<'_>,
     address: &HttpsAddress,
-    held_records: usize,
+    held: &Held<'_>,
     http: &mut Http,
 ) -> Result<usize, Failure> {
     let expected = match entry.source {
@@ -214,191 +184,229 @@ pub(crate) fn trial(
             return Err(Failure::NoTrial(entry.key.to_owned()));
         }
     };
+    let validators = Validators::default();
     let mut download = Vec::new();
     http.fetch(
-        &Request {
-            address,
-            validators: &Validators::default(),
-            conditional: Conditional::Unconditional,
-            ceiling: Ceiling(expected.ceiling()),
-            accept: Accept::Anything,
-            budget: BUDGET,
-            stop: None,
-        },
+        &request(address, &validators, expected, None),
         &mut download,
     )
     .map_err(Failure::Fetch)?;
-    let records = parse(&entry.kind, download)
-        .map_err(Failure::Unparsed)?
-        .records();
-    if records == 0 {
-        return Err(Failure::Empty);
-    }
-    if records.saturating_mul(2) < held_records {
-        return Err(Failure::TooFew {
-            records,
-            held: held_records,
-        });
-    }
-    Ok(records)
+    let index = parse(&entry.kind, download).map_err(Failure::Unparsed)?;
+    admit(&index, held)?;
+    Ok(index.records())
 }
 
-pub(crate) fn refresh(
-    order: &Order<'_>,
-    http: &mut Http,
-    shelf: &Shelf,
-) -> Result<Refreshed, Failure> {
-    if order.stop.load(Ordering::Acquire) {
-        return Err(Failure::Stopped);
+pub(crate) struct Refresh<'refresh, 'order> {
+    order: &'refresh Order<'order>,
+    http: &'refresh mut Http,
+    shelf: &'refresh Shelf,
+}
+
+impl<'refresh, 'order> Refresh<'refresh, 'order> {
+    pub(crate) fn new(
+        order: &'refresh Order<'order>,
+        http: &'refresh mut Http,
+        shelf: &'refresh Shelf,
+    ) -> Self {
+        Self { order, http, shelf }
     }
-    let key = order.entry.key;
-    match order.entry.source {
-        Source::BuiltIn => Err(Failure::Address(format!("{key} is built in"))),
-        Source::Feed(download) => {
-            let address = address(download.address)?;
-            whole(
-                order,
-                http,
-                shelf,
-                &address,
-                download.expected,
-                &named(key)?,
-            )
+
+    pub(crate) fn run(&mut self) -> Result<Refreshed, Failure> {
+        if self.order.stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
         }
-        Source::Page { page, link, file } => from_page(order, http, shelf, page, link, file),
-        Source::Checksummed { file, checksum } => checksummed(order, http, shelf, file, checksum),
-        Source::Monthly {
-            prefix,
-            suffix,
-            packed,
-            unpacked,
-        } => monthly(order, http, shelf, (prefix, suffix), packed, unpacked),
+        match self.order.download {
+            Downloadable::Feed(download) => {
+                let address = address(download.address)?;
+                let name = named(self.order.entry.key)?;
+                self.whole(&address, download.expected, &name)
+            }
+            Downloadable::Page { page, link, file } => self.through_page(page, link, file),
+            Downloadable::Checksummed { file, checksum } => self.checksummed(file, checksum),
+            Downloadable::Monthly {
+                prefix,
+                suffix,
+                packed,
+                unpacked,
+            } => self.monthly((prefix, suffix), packed, unpacked),
+        }
     }
-}
 
-fn from_page(
-    order: &Order<'_>,
-    http: &mut Http,
-    shelf: &Shelf,
-    page: Download<'_>,
-    link: Link<'_>,
-    file: Expected,
-) -> Result<Refreshed, Failure> {
-    let key = order.entry.key;
-    let mut bytes = Vec::new();
-    let page_address = address(page.address)?;
-    fetch(
-        order,
-        http,
-        &page_address,
-        page.expected,
-        &Validators::default(),
-        &mut bytes,
-    )?;
-    let text = formats::text(&bytes).map_err(Failure::Unparsed)?;
-    let found = formats::link(text, link.starts, link.ends).map_err(Failure::Unparsed)?;
-    whole(order, http, shelf, &address(found)?, file, &named(key)?)
-}
-
-fn checksummed(
-    order: &Order<'_>,
-    http: &mut Http,
-    shelf: &Shelf,
-    file: Download<'_>,
-    checksum: Download<'_>,
-) -> Result<Refreshed, Failure> {
-    let key = order.entry.key;
-    let mut bytes = Vec::new();
-    let Some(validators) = fetch(
-        order,
-        http,
-        &address(checksum.address)?,
-        checksum.expected,
-        order.validators,
-        &mut bytes,
-    )?
-    else {
-        return Ok(Refreshed::Unchanged);
-    };
-    let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
-    let stamp = date_name(order.now);
-    let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
-    let mut staged = shelf.stage(&name).map_err(|error| unsaved(&error))?;
-    fetch(
-        order,
-        http,
-        &address(file.address)?,
-        file.expected,
-        &Validators::default(),
-        &mut staged,
-    )?;
-    let mut written = staged.written().map_err(|error| unsaved(&error))?;
-    let download = written.read().map_err(|error| unsaved(&error))?;
-    if (order.digest)(&download) != Some(published) {
-        return Err(Failure::Checksum);
-    }
-    let index = keep(order, shelf, &name, written)?;
-    Ok(Refreshed::Changed {
-        index,
-        validators,
-        stamp: Some(stamp),
-    })
-}
-
-fn monthly(
-    order: &Order<'_>,
-    http: &mut Http,
-    shelf: &Shelf,
-    (prefix, suffix): (&str, &str),
-    packed: Expected,
-    unpacked: u64,
-) -> Result<Refreshed, Failure> {
-    let key = order.entry.key;
-    let this = Month::of(order.now);
-    let months = if order.held_stamp.and_then(Month::parse).is_some() {
-        vec![this]
-    } else {
-        vec![this, this.previous()]
-    };
-    for month in months {
-        let stamp = month.name();
-        let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
-        let staged = shelf.stage(&name).map_err(|error| unsaved(&error))?;
-        let mut decoder = GzDecoder::new(Capped {
-            inner: staged,
-            left: unpacked.saturating_mul(GROWTH),
-        });
-        let fetched = fetch(
-            order,
-            http,
-            &address(&format!("{prefix}{}{suffix}", month.name()))?,
-            packed,
+    fn through_page(
+        &mut self,
+        page: Download<'_>,
+        link: Link<'_>,
+        file: Expected,
+    ) -> Result<Refreshed, Failure> {
+        let mut bytes = Vec::new();
+        let page_address = address(page.address)?;
+        self.fetch(
+            &page_address,
+            page.expected,
             &Validators::default(),
-            &mut decoder,
-        );
-        match fetched {
-            Err(Failure::Fetch(FetchError::Status {
-                code: NOT_FOUND, ..
-            })) => continue,
-            Err(failure) => return Err(failure),
-            Ok(_) => {}
-        }
-        let Capped { inner: staged, .. } = decoder
-            .finish()
-            .map_err(|error| Failure::Unpacked(error.to_string()))?;
-        let index = keep(
-            order,
-            shelf,
-            &name,
-            staged.written().map_err(|error| unsaved(&error))?,
+            &mut bytes,
         )?;
-        return Ok(Refreshed::Changed {
-            index,
-            validators: Validators::default(),
-            stamp: Some(stamp),
-        });
+        let text = formats::text(&bytes).map_err(Failure::Unparsed)?;
+        let found = formats::link(text, link.starts, link.ends).map_err(Failure::Unparsed)?;
+        let name = named(self.order.entry.key)?;
+        self.whole(&address(found)?, file, &name)
     }
-    Err(Failure::NotPublished(this.name()))
+
+    fn checksummed(
+        &mut self,
+        file: Download<'_>,
+        checksum: Download<'_>,
+    ) -> Result<Refreshed, Failure> {
+        let key = self.order.entry.key;
+        let held = self.order.held;
+        let mut bytes = Vec::new();
+        let Some(validators) = self.fetch(
+            &address(checksum.address)?,
+            checksum.expected,
+            held.validators,
+            &mut bytes,
+        )?
+        else {
+            return Ok(Refreshed::Unchanged);
+        };
+        let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
+        let stamp = date_name(self.order.now);
+        let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+        let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        self.fetch(
+            &address(file.address)?,
+            file.expected,
+            &Validators::default(),
+            &mut staged,
+        )?;
+        let mut written = staged.written().map_err(|error| unsaved(&error))?;
+        let download = written.read().map_err(|error| unsaved(&error))?;
+        let digest = (self.order.digest)(&download).ok_or(Failure::Unhashed)?;
+        if digest != published {
+            return Err(Failure::Checksum);
+        }
+        let index = self.keep(&name, written, download)?;
+        Ok(Refreshed::Changed {
+            index,
+            validators,
+            stamp: Some(stamp),
+        })
+    }
+
+    fn monthly(
+        &mut self,
+        (prefix, suffix): (&str, &str),
+        packed: Expected,
+        unpacked: u64,
+    ) -> Result<Refreshed, Failure> {
+        let key = self.order.entry.key;
+        let this = Month::of(self.order.now);
+        let held = self.order.held;
+        let months = if held.stamp.and_then(Month::parse).is_some() {
+            vec![this]
+        } else {
+            vec![this, this.previous()]
+        };
+        for month in months {
+            let stamp = month.name();
+            let name = named(&format!("{key}-{stamp}{DATABASE}"))?;
+            let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+            let mut decoder = GzDecoder::new(Capped {
+                inner: staged,
+                left: unpacked.saturating_mul(GROWTH),
+            });
+            let fetched = self.fetch(
+                &address(&format!("{prefix}{}{suffix}", month.name()))?,
+                packed,
+                &Validators::default(),
+                &mut decoder,
+            );
+            match fetched {
+                Err(Failure::Fetch(FetchError::Status {
+                    code: NOT_FOUND, ..
+                })) => continue,
+                Err(failure) => return Err(failure),
+                Ok(_) => {}
+            }
+            let Capped { inner: staged, .. } = decoder
+                .finish()
+                .map_err(|error| Failure::Unpacked(error.to_string()))?;
+            let mut written = staged.written().map_err(|error| unsaved(&error))?;
+            let bytes = written.read().map_err(|error| unsaved(&error))?;
+            let index = self.keep(&name, written, bytes)?;
+            return Ok(Refreshed::Changed {
+                index,
+                validators: Validators::default(),
+                stamp: Some(stamp),
+            });
+        }
+        Err(Failure::NotPublished(this.name()))
+    }
+
+    fn whole(
+        &mut self,
+        address: &HttpsAddress,
+        expected: Expected,
+        name: &FileName,
+    ) -> Result<Refreshed, Failure> {
+        let held = self.order.held;
+        let mut staged = self.shelf.stage(name).map_err(|error| unsaved(&error))?;
+        let Some(validators) = self.fetch(address, expected, held.validators, &mut staged)? else {
+            return Ok(Refreshed::Unchanged);
+        };
+        let mut written = staged.written().map_err(|error| unsaved(&error))?;
+        let bytes = written.read().map_err(|error| unsaved(&error))?;
+        let index = self.keep(name, written, bytes)?;
+        Ok(Refreshed::Changed {
+            index,
+            validators,
+            stamp: None,
+        })
+    }
+
+    fn fetch(
+        &mut self,
+        address: &HttpsAddress,
+        expected: Expected,
+        validators: &Validators,
+        sink: &mut dyn Write,
+    ) -> Result<Option<Validators>, Failure> {
+        let stop = self.order.stop;
+        let fetched = self
+            .http
+            .fetch(&request(address, validators, expected, Some(stop)), sink);
+        match fetched {
+            _ if stop.load(Ordering::Acquire) => Err(Failure::Stopped),
+            Ok(Fetched::Unchanged) => Ok(None),
+            Ok(Fetched::Changed { validators, .. }) => Ok(Some(validators)),
+            Err(error) => Err(Failure::Fetch(error)),
+        }
+    }
+
+    fn keep(
+        &mut self,
+        name: &FileName,
+        written: Written,
+        bytes: Vec<u8>,
+    ) -> Result<Index, Failure> {
+        let index = parse(&self.order.entry.kind, bytes).map_err(Failure::Unparsed)?;
+        admit(&index, &self.order.held)?;
+        if self.order.stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        if let Index::Categories(categories) = &index {
+            let mut kept = self.shelf.stage(name).map_err(|error| unsaved(&error))?;
+            kept.write_all(&formats::kept_categories(categories))
+                .map_err(|error| unsaved(&error))?;
+            kept.written()
+                .map_err(|error| unsaved(&error))?
+                .commit()
+                .map_err(|error| unsaved(&error))?;
+        } else {
+            written.commit().map_err(|error| unsaved(&error))?;
+        }
+        Ok(index)
+    }
 }
 
 fn address(text: &str) -> Result<HttpsAddress, Failure> {
@@ -411,111 +419,6 @@ fn named(text: &str) -> Result<FileName, Failure> {
 
 fn unsaved(error: &io::Error) -> Failure {
     Failure::Unsaved(error.to_string())
-}
-
-fn whole(
-    order: &Order<'_>,
-    http: &mut Http,
-    shelf: &Shelf,
-    address: &HttpsAddress,
-    expected: Expected,
-    name: &FileName,
-) -> Result<Refreshed, Failure> {
-    let mut staged = shelf.stage(name).map_err(|error| unsaved(&error))?;
-    let Some(validators) = fetch(
-        order,
-        http,
-        address,
-        expected,
-        order.validators,
-        &mut staged,
-    )?
-    else {
-        return Ok(Refreshed::Unchanged);
-    };
-    keep(
-        order,
-        shelf,
-        name,
-        staged.written().map_err(|error| unsaved(&error))?,
-    )
-    .map(|index| Refreshed::Changed {
-        index,
-        validators,
-        stamp: None,
-    })
-}
-
-fn fetch(
-    order: &Order<'_>,
-    http: &mut Http,
-    address: &HttpsAddress,
-    expected: Expected,
-    validators: &Validators,
-    sink: &mut dyn Write,
-) -> Result<Option<Validators>, Failure> {
-    let fetched = http.fetch(
-        &Request {
-            address,
-            validators,
-            conditional: expected.conditional,
-            ceiling: Ceiling(expected.ceiling()),
-            accept: Accept::Anything,
-            budget: BUDGET,
-            stop: Some(order.stop),
-        },
-        sink,
-    );
-    match fetched {
-        _ if order.stop.load(Ordering::Acquire) => Err(Failure::Stopped),
-        Ok(Fetched::Unchanged) => Ok(None),
-        Ok(Fetched::Changed { validators, .. }) => Ok(Some(validators)),
-        Err(error) => Err(Failure::Fetch(error)),
-    }
-}
-
-fn keep(
-    order: &Order<'_>,
-    shelf: &Shelf,
-    name: &FileName,
-    mut written: Written,
-) -> Result<Index, Failure> {
-    let index = parse(
-        &order.entry.kind,
-        written.read().map_err(|error| unsaved(&error))?,
-    )
-    .map_err(Failure::Unparsed)?;
-    let records = index.records();
-    if records == 0 {
-        return Err(Failure::Empty);
-    }
-    if records.saturating_mul(2) < order.held_records {
-        return Err(Failure::TooFew {
-            records,
-            held: order.held_records,
-        });
-    }
-    if index.built() < order.held_built {
-        return Err(Failure::Older {
-            built: index.built(),
-            held: order.held_built,
-        });
-    }
-    if order.stop.load(Ordering::Acquire) {
-        return Err(Failure::Stopped);
-    }
-    if let Index::Categories(categories) = &index {
-        let mut kept = shelf.stage(name).map_err(|error| unsaved(&error))?;
-        kept.write_all(&formats::kept_categories(categories))
-            .map_err(|error| unsaved(&error))?;
-        kept.written()
-            .map_err(|error| unsaved(&error))?
-            .commit()
-            .map_err(|error| unsaved(&error))?;
-    } else {
-        written.commit().map_err(|error| unsaved(&error))?;
-    }
-    Ok(index)
 }
 
 struct Capped<W: Write> {
@@ -553,14 +456,14 @@ mod tests {
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
-    use super::{Capped, Failure, Index, Order, Refreshed, keep, load, parse, refresh};
+    use super::{Capped, Held, Index, Order, Refresh, Refreshed, admit, load, parse};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::http::{
-        Ceiling, Exchange, FetchError, Header, Http, Incoming, Outgoing, Validators,
-    };
+    use crate::http::{Exchange, FetchError, Header, Http, Incoming, Outgoing, Validators};
     use crate::lists::catalogue::{CATALOGUE, Entry, Kind};
+    use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
+    use crate::lists::index::Blocks;
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
@@ -701,6 +604,10 @@ mod tests {
         Some(digest)
     }
 
+    fn refusing_digest(_bytes: &[u8]) -> Option<[u8; 32]> {
+        None
+    }
+
     fn published(bytes: &[u8]) -> Vec<u8> {
         let hex = digest(bytes)
             .expect("a digest")
@@ -720,13 +627,87 @@ mod tests {
     ) -> Order<'order> {
         Order {
             entry,
-            validators,
-            held_records,
-            held_built: 0,
+            download: entry.downloadable().expect("a downloadable entry"),
+            held: Held {
+                validators,
+                records: held_records,
+                built: 0,
+                stamp: None,
+            },
             stop,
             now: UNIX_EPOCH + Duration::from_secs(NOW),
-            held_stamp: None,
             digest: &digest,
+        }
+    }
+
+    fn refresh(order: &Order<'_>, http: &mut Http, shelf: &Shelf) -> Result<Refreshed, Failure> {
+        Refresh::new(order, http, shelf).run()
+    }
+
+    #[test]
+    fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
+        let validators = Validators::default();
+        let database =
+            || parse(&Kind::Networks, FIXTURE_NETWORKS.to_vec()).expect("the fixture opens");
+        let built = database().built();
+        let held = |records, built| Held {
+            validators: &validators,
+            records,
+            built,
+            stamp: None,
+        };
+        let blocks = |records: usize| {
+            let ranges = (0..records)
+                .map(|index| {
+                    let address = u32::try_from(index).expect("a small index");
+                    (address, address)
+                })
+                .collect();
+            Index::Blocks(Blocks::new(ranges))
+        };
+        let cases = [
+            (blocks(0), held(0, 0), Err(Failure::Empty)),
+            (blocks(0), held(4, 0), Err(Failure::Empty)),
+            (
+                blocks(1),
+                held(3, 0),
+                Err(Failure::TooFew {
+                    records: 1,
+                    held: 3,
+                }),
+            ),
+            (blocks(1), held(2, 0), Ok(())),
+            (blocks(2), held(4, 0), Ok(())),
+            (
+                blocks(4),
+                held(9, 0),
+                Err(Failure::TooFew {
+                    records: 4,
+                    held: 9,
+                }),
+            ),
+            (blocks(5), held(10, 0), Ok(())),
+            (
+                blocks(1),
+                held(4, 1),
+                Err(Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                }),
+            ),
+            (
+                database(),
+                held(0, built + 1),
+                Err(Failure::Older {
+                    built,
+                    held: built + 1,
+                }),
+            ),
+            (database(), held(0, built), Ok(())),
+        ];
+        for (index, held, expected) in cases {
+            let records = index.records();
+            assert_eq!(admit(&index, &held), expected, "{records} records");
         }
     }
 
@@ -863,14 +844,6 @@ mod tests {
             assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
             assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
         }
-        assert!(matches!(
-            refresh(
-                &order(entry("cloudflare-warp"), 0, &calm, &validators),
-                &mut http,
-                &shelf
-            ),
-            Err(Failure::Address(_))
-        ));
     }
 
     #[test]
@@ -895,14 +868,15 @@ mod tests {
             .expect("the shelf stages");
         io::Write::write_all(&mut staged, CLOUDFLARE).expect("the stage writes");
         let written = staged.written().expect("the stage completes");
+        let stopped_order = order(entry("cloudflare"), 0, &stopped, &validators);
         assert_eq!(
-            keep(
-                &order(entry("cloudflare"), 0, &stopped, &validators),
-                &shelf,
-                &FileName::new("cloudflare").expect("a file name"),
-                written
-            )
-            .err(),
+            Refresh::new(&stopped_order, &mut http, &shelf)
+                .keep(
+                    &FileName::new("cloudflare").expect("a file name"),
+                    written,
+                    CLOUDFLARE.to_vec()
+                )
+                .err(),
             Some(Failure::Stopped)
         );
         assert_eq!(shelf.names().expect("the shelf lists"), []);
@@ -997,7 +971,7 @@ mod tests {
         let validators = Validators::default();
         let (mut http, _) = answering(200, b"Address Block,Globally Reachable\n10.0.0.0/8,False\n");
         let mut later = order(iana, 0, &stop, &validators);
-        later.held_built = 1;
+        later.held.built = 1;
         assert_eq!(
             refresh(&later, &mut http, &shelf).err(),
             Some(Failure::Older { built: 0, held: 1 })
@@ -1063,10 +1037,10 @@ mod tests {
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
         let mut held = order(origin, 0, &stop, &validators);
-        held.held_stamp = Some("20261101");
+        held.held.stamp = Some("20261101");
         assert!(refresh(&held, &mut http, &shelf).is_ok());
         let mut newer = order(origin, 0, &stop, &validators);
-        newer.held_stamp = Some("20261106");
+        newer.held.stamp = Some("20261106");
         let (mut http, _) = serving(vec![
             ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
@@ -1094,12 +1068,31 @@ mod tests {
         );
         let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
         let mut conditional = order(origin, 24, &stop, &kept);
-        conditional.held_stamp = Some("20261107");
+        conditional.held.stamp = Some("20261107");
         assert!(matches!(
             refresh(&conditional, &mut http, &shelf),
             Ok(Refreshed::Unchanged)
         ));
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+
+    #[test]
+    fn says_when_the_download_cannot_be_hashed() {
+        let scratch = Scratch::new("unhashed");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let (mut http, _) = serving(vec![
+            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+        ]);
+        let mut order = order(entry("origin-asn"), 0, &stop, &validators);
+        order.digest = &refusing_digest;
+        assert_eq!(
+            refresh(&order, &mut http, &shelf).err(),
+            Some(Failure::Unhashed)
+        );
+        assert_eq!(shelf.names().expect("the shelf lists"), []);
     }
 
     #[test]
@@ -1122,7 +1115,7 @@ mod tests {
             ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
         ]);
         let mut held = order(origin, 24, &stop, &validators);
-        held.held_stamp = Some("20200101");
+        held.held.stamp = Some("20200101");
         assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
         let names = shelf.names().expect("the shelf lists");
         assert!(names.contains(&old), "{names:?}");
@@ -1151,7 +1144,7 @@ mod tests {
             Some(24)
         );
         let mut held = order(cities, 24, &stop, &validators);
-        held.held_stamp = Some("2026-10");
+        held.held.stamp = Some("2026-10");
         let (mut http, _) = serving(vec![
             ("2026-11", answer(404, b"")),
             ("2026-10", answer(200, &packed)),
@@ -1188,91 +1181,6 @@ mod tests {
         assert!(io::Write::write(&mut capped, b"5").is_err());
         assert!(io::Write::flush(&mut capped).is_ok());
         assert_eq!(capped.inner, b"1234");
-    }
-
-    #[test]
-    fn says_in_plain_words_why_a_refresh_failed() {
-        let failures = [
-            (
-                Failure::Address("ftp://x".to_owned()),
-                "ftp://x is no HTTPS address",
-            ),
-            (
-                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
-                "the server can't be reached: 0x80072EE7",
-            ),
-            (
-                Failure::Fetch(FetchError::Status {
-                    code: 503,
-                    retry_after: None,
-                }),
-                "the server answered 503",
-            ),
-            (
-                Failure::Fetch(FetchError::TooLarge(Ceiling(920))),
-                "the download passed its ceiling of 920 bytes",
-            ),
-            (
-                Failure::Fetch(FetchError::RefusedRedirect),
-                "the server sent Sniffer away from HTTPS",
-            ),
-            (
-                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
-                "the server sent Sniffer away from HTTPS",
-            ),
-            (
-                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
-                "the download didn't finish: cut",
-            ),
-            (
-                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
-                "the download didn't finish: full",
-            ),
-            (
-                Failure::Unsaved("disk".to_owned()),
-                "the download didn't finish: disk",
-            ),
-            (
-                Failure::Unparsed(ParseError("line 2 holds no address block".to_owned())),
-                "the download isn't the list: line 2 holds no address block",
-            ),
-            (Failure::Empty, "the download holds no records"),
-            (
-                Failure::TooFew {
-                    records: 1,
-                    held: 4,
-                },
-                "the download holds 1 records, fewer than half of the 4 in use",
-            ),
-            (
-                Failure::Older { built: 1, held: 2 },
-                "the download is older than the copy in use",
-            ),
-            (
-                Failure::Checksum,
-                "the download doesn't match its published SHA-256",
-            ),
-            (
-                Failure::NotPublished("2026-11".to_owned()),
-                "the file for 2026-11 isn't published yet",
-            ),
-            (
-                Failure::NoTrial("origin-asn".to_owned()),
-                "origin-asn takes no other address, since it is built in or checked against its own files",
-            ),
-            (
-                Failure::Unpacked("corrupt".to_owned()),
-                "the download doesn't unpack: corrupt",
-            ),
-            (Failure::Stopped, "a capture started, so the download waits"),
-            (
-                Failure::Fetch(FetchError::TimedOut),
-                "the server didn't answer in time",
-            ),
-        ];
-        for (failure, words) in failures {
-            assert_eq!(failure.to_string(), words);
-        }
     }
 
     #[test]
