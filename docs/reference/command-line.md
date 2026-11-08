@@ -32,7 +32,8 @@ With no command, Sniffer prints the help.
 
 - An option is its name, a space, and its value, such as `--for 60`, and `--for=60` is refused.
 - A value can't start with `--`, and an option given twice is refused.
-- `--for N` takes whole seconds, and `--for 0` stops after the first frame.
+- `--for N` takes whole seconds, `--for 0` stops after the first frame, and a number too long for Sniffer's clock is refused.
+- `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix.
 - Without `--adapter`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
@@ -214,3 +215,4 @@ Refreshes the lists that are due, waits until none is downloading or `--for` end
 An age reads `Not downloaded yet`, `Built in` or `Updated 3 hours ago`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
+A trial that can't start says why instead of waiting.

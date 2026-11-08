@@ -10,19 +10,21 @@ pub(crate) fn millis(time: SystemTime) -> i64 {
         })
 }
 
-pub(crate) fn time(millis: i64) -> SystemTime {
-    SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(millis).unwrap_or_default())
+pub(crate) fn time(milliseconds: i64) -> Result<SystemTime, DatabaseError> {
+    u64::try_from(milliseconds)
+        .ok()
+        .and_then(|since| SystemTime::UNIX_EPOCH.checked_add(Duration::from_millis(since)))
+        .ok_or_else(|| DatabaseError::refused("the storage holds a time Sniffer never saved"))
 }
 
 pub(crate) fn number(peer: Ipv4Addr) -> i64 {
     i64::from(u32::from(peer))
 }
 
-pub(crate) fn address(number: Option<i64>) -> Result<Ipv4Addr, DatabaseError> {
-    number
-        .and_then(|number| u32::try_from(number).ok())
+pub(crate) fn address(number: i64) -> Result<Ipv4Addr, DatabaseError> {
+    u32::try_from(number)
         .map(Ipv4Addr::from)
-        .ok_or_else(|| DatabaseError::refused("the storage holds a number that isn't an address"))
+        .map_err(|_| DatabaseError::refused("the storage holds a number that isn't an address"))
 }
 
 #[cfg(test)]
@@ -32,11 +34,11 @@ mod tests {
     use super::{millis, time};
 
     #[test]
-    fn keeps_times_to_the_millisecond_and_clamps_times_before_1970() {
+    fn keeps_times_to_the_millisecond_and_refuses_a_time_sniffer_never_saved() {
         let moment = SystemTime::UNIX_EPOCH + Duration::from_millis(1_762_524_985_123);
         assert_eq!(millis(moment), 1_762_524_985_123);
-        assert_eq!(time(millis(moment)), moment);
+        assert_eq!(time(millis(moment)), Ok(moment));
         assert_eq!(millis(SystemTime::UNIX_EPOCH - Duration::from_secs(1)), 0);
-        assert_eq!(time(-5), SystemTime::UNIX_EPOCH);
+        assert!(time(-5).is_err());
     }
 }

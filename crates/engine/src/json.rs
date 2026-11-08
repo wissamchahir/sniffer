@@ -48,22 +48,21 @@ impl Json {
 pub fn parse(bytes: &[u8]) -> Option<Json> {
     let text = str::from_utf8(bytes).ok()?;
     let mut tree = Tree::default();
-    walk(text, &mut |path, event| tree.take(path, event)).ok()?;
-    tree.root.filter(|_| !tree.is_too_deep)
+    walk(text, DEEPEST_NESTING, &mut |path, event| {
+        tree.take(path, event);
+    })
+    .ok()?;
+    tree.root
 }
 
 #[derive(Default)]
 struct Tree {
     open: Vec<(Option<String>, Json)>,
     root: Option<Json>,
-    is_too_deep: bool,
 }
 
 impl Tree {
     fn take(&mut self, path: &[Step<'_>], event: Event<'_>) {
-        if self.is_too_deep {
-            return;
-        }
         let container = match event {
             Event::Object => Json::Object(Vec::new()),
             Event::List => Json::List(Vec::new()),
@@ -78,7 +77,6 @@ impl Tree {
                 return;
             }
         };
-        self.is_too_deep = self.open.len() == DEEPEST_NESTING;
         self.open.push((key(path), container));
     }
 

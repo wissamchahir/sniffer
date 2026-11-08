@@ -29,6 +29,7 @@ mod windows;
 pub use windows::WindowsLists;
 
 use std::io::Write;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
@@ -556,8 +557,11 @@ impl Service for ListsService {
                 .map(|(entry, shelved)| (entry, shelved.records.unwrap_or(0)))
         });
         let exchange = self.system.exchange();
+        let trial_from = from.text().to_owned();
+        let spawn_failure_key = key.clone();
+        let spawn_failure_from = from.text().to_owned();
         let spawned = self.builder("lists-trial").spawn(move || {
-            let outcome = match (held, exchange) {
+            let outcome = panic::catch_unwind(AssertUnwindSafe(|| match (held, exchange) {
                 (None, _) => Err(format!("no list is named {key}")),
                 (Some(_), Err(reason)) => {
                     Err(sentence(&Failure::Fetch(FetchError::Unreachable(reason))))
@@ -566,16 +570,23 @@ impl Service for ListsService {
                     refresh::trial(entry, &from, held_records, &mut Http::new(exchange))
                         .map_err(|failure| sentence(&failure))
                 }
-            };
+            }))
+            .unwrap_or_else(|_| {
+                Err("Sniffer's trial thread stopped before it answered".to_owned())
+            });
             tried.deliver(Trial {
                 key,
-                from: from.text().to_owned(),
+                from: trial_from,
                 outcome,
             });
         });
         if let Some(error) = spawned.err() {
             self.lists.update(|lists| {
-                lists.problem = Some(format!("Sniffer couldn't start the trial: {error}"));
+                lists.trial = Some(Trial {
+                    key: spawn_failure_key,
+                    from: spawn_failure_from,
+                    outcome: Err(format!("Sniffer couldn't start the trial: {error}")),
+                });
             });
         }
     }
@@ -933,6 +944,7 @@ pub(crate) mod tests {
                     200,
                     Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
                 ),
+                _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
                 _ if address.contains("example.com/none") => {
                     (200, Box::new(b"# nothing\n".as_slice()))
                 }
@@ -1322,6 +1334,10 @@ pub(crate) mod tests {
             tried(&refresher, "nothing", "https://example.com/one"),
             Err("no list is named nothing".to_owned())
         );
+        assert_eq!(
+            tried(&refresher, "cloudflare", "https://example.com/panic"),
+            Err("Sniffer's trial thread stopped before it answered".to_owned())
+        );
         assert_eq!(refresher.status("cloudflare").records, Some(4));
         assert!(refresher.handle.stop());
         let mut offline = pc.clone();
@@ -1335,15 +1351,10 @@ pub(crate) mod tests {
         assert!(unreachable.handle.stop());
         let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
         assert!(stackless.settle(Lists::is_idle));
-        assert!(stackless.handle.send(ListsCommand::Try {
-            key: "cloudflare".to_owned(),
-            from: HttpsAddress::parse("https://example.com/one").expect("an HTTPS address"),
-        }));
-        assert!(stackless.settle(|lists| {
-            lists
-                .problem()
-                .is_some_and(|problem| problem.starts_with("Sniffer couldn't start the trial"))
-        }));
+        assert!(
+            tried(&stackless, "cloudflare", "https://example.com/one")
+                .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the trial"))
+        );
         assert!(stackless.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
     }

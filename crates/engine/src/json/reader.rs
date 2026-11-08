@@ -24,13 +24,22 @@ pub(crate) enum Event<'text> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct JsonError {
-    offset: usize,
+pub(crate) enum JsonError {
+    NotJson { offset: usize },
+    TooDeep { offset: usize, deepest: usize },
 }
 
 impl fmt::Display for JsonError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "not JSON at byte {}", self.offset)
+        match self {
+            Self::NotJson { offset } => write!(formatter, "not JSON at byte {offset}"),
+            Self::TooDeep { offset, deepest } => {
+                write!(
+                    formatter,
+                    "nested deeper than {deepest} levels at byte {offset}"
+                )
+            }
+        }
     }
 }
 
@@ -43,10 +52,11 @@ pub(crate) enum Part<'name> {
 
 pub(crate) fn texts_at<'text>(
     text: &'text str,
+    deepest: usize,
     patterns: &[&[Part<'_>]],
 ) -> Result<Vec<Cow<'text, str>>, JsonError> {
     let mut found = Vec::new();
-    visit(text, &mut |path, scalar| {
+    visit(text, deepest, &mut |path, scalar| {
         if let Scalar::Text(text) = scalar
             && patterns.iter().any(|pattern| matches(pattern, path))
         {
@@ -76,15 +86,17 @@ enum Container {
 struct Reader<'text> {
     text: &'text str,
     offset: usize,
+    deepest: usize,
     path: Vec<Step<'text>>,
     containers: Vec<Container>,
 }
 
 pub(crate) fn visit<'text>(
     text: &'text str,
+    deepest: usize,
     visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
 ) -> Result<(), JsonError> {
-    walk(text, &mut |path, event| {
+    walk(text, deepest, &mut |path, event| {
         if let Event::Scalar(scalar) = event {
             visitor(path, scalar);
         }
@@ -93,11 +105,13 @@ pub(crate) fn visit<'text>(
 
 pub(crate) fn walk<'text>(
     text: &'text str,
+    deepest: usize,
     visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
 ) -> Result<(), JsonError> {
     let mut reader = Reader {
         text,
         offset: 0,
+        deepest,
         path: Vec::new(),
         containers: Vec::new(),
     };
@@ -124,6 +138,17 @@ impl<'text> Reader<'text> {
         }
     }
 
+    fn enter(&mut self) -> Result<(), JsonError> {
+        if self.containers.len() < self.deepest {
+            Ok(())
+        } else {
+            Err(JsonError::TooDeep {
+                offset: self.offset,
+                deepest: self.deepest,
+            })
+        }
+    }
+
     fn value(
         &mut self,
         visitor: &mut dyn FnMut(&[Step<'text>], Event<'text>),
@@ -131,6 +156,7 @@ impl<'text> Reader<'text> {
         self.skip_space();
         match self.peek() {
             Some(b'{') => {
+                self.enter()?;
                 self.offset += 1;
                 self.containers.push(Container::Object);
                 visitor(&self.path, Event::Object);
@@ -145,6 +171,7 @@ impl<'text> Reader<'text> {
                 Ok(false)
             }
             Some(b'[') => {
+                self.enter()?;
                 self.offset += 1;
                 self.containers.push(Container::Array(0));
                 visitor(&self.path, Event::List);
@@ -323,7 +350,7 @@ impl<'text> Reader<'text> {
     }
 
     fn escape(&mut self) -> Result<char, JsonError> {
-        let backslash = JsonError {
+        let backslash = JsonError::NotJson {
             offset: self.offset.saturating_sub(1),
         };
         self.escaped_character().ok_or(backslash)
@@ -389,7 +416,7 @@ impl<'text> Reader<'text> {
     }
 
     fn error(&self) -> JsonError {
-        JsonError {
+        JsonError::NotJson {
             offset: self.offset,
         }
     }
@@ -401,9 +428,15 @@ mod tests {
 
     use super::{JsonError, Part, Scalar, Step, texts_at, visit};
 
+    const DEEPEST: usize = 8;
+
     fn scalars(text: &str) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
+        scalars_to(text, DEEPEST)
+    }
+
+    fn scalars_to(text: &str, deepest: usize) -> Result<Vec<(String, Scalar<'_>)>, JsonError> {
         let mut found = Vec::new();
-        visit(text, &mut |path, scalar| {
+        visit(text, deepest, &mut |path, scalar| {
             let path: Vec<String> = path
                 .iter()
                 .map(|step| match step {
@@ -422,6 +455,7 @@ mod tests {
         assert_eq!(
             texts_at(
                 windscribe,
+                DEEPEST,
                 &[
                     &[
                         Part::Key("data"),
@@ -446,6 +480,7 @@ mod tests {
         assert_eq!(
             texts_at(
                 servers,
+                DEEPEST,
                 &[&[
                     Part::Key("regions"),
                     Part::Each,
@@ -461,6 +496,7 @@ mod tests {
         assert_eq!(
             texts_at(
                 r#"[{"station":"89.35.28.131"},{"station":7}]"#,
+                DEEPEST,
                 &[&[Part::Each, Part::Key("station")]]
             )
             .expect("the sample is JSON"),
@@ -469,12 +505,13 @@ mod tests {
         assert_eq!(
             texts_at(
                 r#"{"a":{"station":"89.35.28.131"}}"#,
+                DEEPEST,
                 &[&[Part::Each, Part::Key("station")]]
             )
             .expect("the sample is JSON"),
             Vec::<Cow<'_, str>>::new()
         );
-        assert!(texts_at("[1,", &[&[Part::Each]]).is_err());
+        assert!(texts_at("[1,", DEEPEST, &[&[Part::Each]]).is_err());
     }
 
     #[test]
@@ -594,9 +631,25 @@ mod tests {
     fn reads_deep_nesting_without_recursion() {
         let depth = 100_000;
         let nested = format!("{}1{}", "[".repeat(depth), "]".repeat(depth));
-        let found = scalars(&nested).expect("deep nesting is JSON");
+        let found = scalars_to(&nested, depth).expect("deep nesting is JSON");
         assert_eq!(found.len(), 1);
-        assert!(scalars(nested.strip_suffix(']').expect("a closed array")).is_err());
+        assert!(scalars_to(nested.strip_suffix(']').expect("a closed array"), depth).is_err());
+    }
+
+    #[test]
+    fn refuses_nesting_past_the_depth_it_is_given() {
+        let allowed = format!("{}1{}", "[".repeat(6), "]".repeat(6));
+        assert_eq!(
+            scalars_to(&allowed, 6).expect("six levels are allowed"),
+            vec![("0.0.0.0.0.0".to_owned(), Scalar::Number("1"))]
+        );
+        let deeper = format!("{}1{}", "[".repeat(7), "]".repeat(7));
+        assert_eq!(
+            scalars_to(&deeper, 6)
+                .expect_err("seven levels are too deep")
+                .to_string(),
+            "nested deeper than 6 levels at byte 6"
+        );
     }
 
     #[test]

@@ -35,6 +35,8 @@ Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leave
 | This PC, with no console    | The adapter Windows uses for the internet  |
 
 Windows keeps idle Wi-Fi Direct adapters with link-local 169.254.x.x addresses, and Sniffer skips those.
+If Windows reports no netmask for the adapter that shares the connection, Sniffer refuses to start and names the address, rather than guessing a network that would hide the console's traffic.
+On any other adapter, an address whose netmask Sniffer can't read is left out of the listing, so no guessed network reaches the filter.
 
 The hotspot adapter loses its address, or disappears, when the hotspot stops.
 Sniffer then pauses every timer, shows peers as paused, and reopens the adapter when it comes back.

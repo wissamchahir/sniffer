@@ -70,6 +70,10 @@ unsafe extern "system" {
     fn sqlite3_column_int64(prepared: *mut Prepared, column: c_int) -> i64;
     fn sqlite3_column_text(prepared: *mut Prepared, column: c_int) -> *const u8;
     fn sqlite3_column_bytes(prepared: *mut Prepared, column: c_int) -> c_int;
+    #[cfg(all(test, windows))]
+    fn sqlite3_threadsafe() -> c_int;
+    #[cfg(all(test, windows))]
+    fn sqlite3_libversion() -> *const c_char;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +115,7 @@ pub(crate) enum Value<'text> {
 pub(crate) struct Database {
     connection: NonNull<Connection>,
     is_in_transaction: Cell<bool>,
+    is_broken: Cell<bool>,
 }
 
 unsafe impl Send for Database {}
@@ -128,6 +133,7 @@ impl Database {
             .map(|connection| Self {
                 connection,
                 is_in_transaction: Cell::new(false),
+                is_broken: Cell::new(false),
             })
             .ok_or(DatabaseError::refused("SQLite couldn't open a connection"))?;
         if code == OK {
@@ -165,8 +171,8 @@ impl Database {
         self.execute("BEGIN IMMEDIATE")?;
         self.is_in_transaction.set(true);
         let outcome = work(self).and_then(|done| self.execute("COMMIT").map(|()| done));
-        if outcome.is_err() {
-            let _ = self.execute("ROLLBACK");
+        if outcome.is_err() && self.execute("ROLLBACK").is_err() && !self.is_autocommit() {
+            self.is_broken.set(true);
         }
         self.is_in_transaction.set(false);
         outcome
@@ -195,9 +201,12 @@ impl Database {
         u64::try_from(unsafe { sqlite3_changes64(self.connection.as_ptr()) }).unwrap_or_default()
     }
 
+    fn is_autocommit(&self) -> bool {
+        (unsafe { sqlite3_get_autocommit(self.connection.as_ptr()) }) != 0
+    }
+
     fn has_lost_its_transaction(&self) -> bool {
-        self.is_in_transaction.get()
-            && unsafe { sqlite3_get_autocommit(self.connection.as_ptr()) } != 0
+        self.is_in_transaction.get() && self.is_autocommit()
     }
 
     fn error(&self) -> DatabaseError {
@@ -238,6 +247,11 @@ impl Statement<'_> {
         values: &[Value<'_>],
         mut each: impl FnMut(&Row<'_>) -> Result<(), DatabaseError>,
     ) -> Result<(), DatabaseError> {
+        if self.database.is_broken.get() {
+            return Err(DatabaseError::refused(
+                "SQLite left a transaction open after a failed rollback",
+            ));
+        }
         if self.database.has_lost_its_transaction() {
             return Err(DatabaseError::refused(
                 "SQLite ended the transaction after an earlier error",
@@ -323,6 +337,18 @@ impl Row<'_> {
             .transpose()
     }
 
+    pub(crate) fn required_integer(&self, column: usize) -> Result<i64, DatabaseError> {
+        self.integer(column)?.ok_or_else(|| {
+            DatabaseError::refused("SQLite holds no value in a column that needs one")
+        })
+    }
+
+    pub(crate) fn required_text(&self, column: usize) -> Result<String, DatabaseError> {
+        self.text(column)?.ok_or_else(|| {
+            DatabaseError::refused("SQLite holds no value in a column that needs one")
+        })
+    }
+
     fn column(
         &self,
         column: usize,
@@ -354,6 +380,9 @@ fn text_from(text: *const u8, bytes: usize) -> Result<String, DatabaseError> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    #[cfg(windows)]
+    use std::ffi::CStr;
+    use std::ffi::c_int;
     use std::path::{Path, PathBuf};
     use std::{env, fs, process};
 
@@ -506,6 +535,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn refuses_a_missing_value_in_a_column_that_needs_one() {
+        let scratch = Scratch::new("required");
+        let database = with_words(&scratch);
+        let mut select = database.prepare("SELECT NULL").expect("a query");
+        let mut answers = Vec::new();
+        select
+            .rows(&[], |row| {
+                answers.push(refusal(row.required_integer(0)));
+                answers.push(refusal(row.required_text(0)));
+                Ok(())
+            })
+            .expect("one row");
+        assert_eq!(
+            answers,
+            [
+                Some("SQLite holds no value in a column that needs one".to_owned()),
+                Some("SQLite holds no value in a column that needs one".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
     fn refuses_a_text_pointer_sqlite_did_not_return() {
         assert_eq!(
             refusal(super::text_from(std::ptr::null(), 0)),
@@ -636,6 +687,31 @@ pub(crate) mod tests {
         assert_eq!(words(&database), [(4, Some("four".to_owned()))]);
     }
 
+    const SQL_LENGTH_LIMIT: c_int = 1;
+    const SHORTER_THAN_ROLLBACK: c_int = 7;
+
+    fn limit_sql_length(database: &Database, bytes: c_int) -> c_int {
+        unsafe { super::sqlite3_limit(database.connection.as_ptr(), SQL_LENGTH_LIMIT, bytes) }
+    }
+
+    #[test]
+    fn refuses_later_writes_after_a_rollback_fails() {
+        let scratch = Scratch::new("rollback");
+        let database = with_words(&scratch);
+        let original = limit_sql_length(&database, -1);
+        let outcome = database.transaction(|database| {
+            database.execute("INSERT INTO words VALUES (1, 'one');")?;
+            limit_sql_length(database, SHORTER_THAN_ROLLBACK);
+            Err::<(), _>(DatabaseError::refused("the work failed"))
+        });
+        assert_eq!(outcome, Err(DatabaseError::refused("the work failed")));
+        limit_sql_length(&database, original);
+        assert_eq!(
+            refusal(database.execute("INSERT INTO words VALUES (2, 'two');")),
+            Some("SQLite left a transaction open after a failed rollback".to_owned())
+        );
+    }
+
     #[test]
     fn says_why_a_database_does_not_open() {
         let scratch = Scratch::new("open");
@@ -649,6 +725,26 @@ pub(crate) mod tests {
                 .err()
                 .map(|error| error.to_string()),
             Some("SQLite takes only a Unicode path".to_owned())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pins_the_thread_safety_and_version_of_windows_sqlite() {
+        assert_ne!(unsafe { super::sqlite3_threadsafe() }, 0);
+        let version = unsafe { super::sqlite3_libversion() };
+        let version = std::ptr::NonNull::new(version.cast_mut())
+            .map(|version| unsafe { CStr::from_ptr(version.as_ptr()) })
+            .map(CStr::to_string_lossy)
+            .unwrap_or_default();
+        let mut numbers = version
+            .split('.')
+            .filter_map(|part| part.parse::<u64>().ok());
+        let major = numbers.next().unwrap_or_default();
+        let minor = numbers.next().unwrap_or_default();
+        assert!(
+            (major, minor) >= (3, 37),
+            "winsqlite3 is {version}, older than the 3.37 its storage layout needs"
         );
     }
 

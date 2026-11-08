@@ -2,6 +2,7 @@ use std::fmt::Write;
 use std::net::Ipv6Addr;
 use std::str;
 
+use super::catalogue::deepest_path;
 use super::csv::fields;
 use super::index::{Blocks, Categories, Category, Makers, Networks, Shares, range};
 use crate::json::{Part, Scalar, Step, texts_at, visit};
@@ -41,7 +42,7 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
                     .split_once("\n\n")
                     .map_or(text, |(document, _)| document),
             };
-            texts_at(document, paths)
+            texts_at(document, deepest_path(), paths)
                 .map_err(|error| ParseError(error.to_string()))?
                 .iter()
                 .filter(|address| !is_ipv6(address))
@@ -91,7 +92,7 @@ fn is_ipv6(text: &str) -> bool {
 pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     let mut found = Vec::new();
     let mut entry: Option<(usize, Option<u32>, Option<Category>)> = None;
-    visit(text(download)?, &mut |path, scalar| {
+    visit(text(download)?, deepest_path(), &mut |path, scalar| {
         let (element, field) = match path {
             [Step::Index(element), Step::Key(key)] if key == "asn" => (*element, Some(true)),
             [Step::Index(element), Step::Key(metadata), Step::Key(key)]
@@ -456,6 +457,23 @@ mod tests {
         );
         let tags = r#"{"changeNumber":425,"values":[{"name":"ActionGroup","properties":{"addressPrefixes":["4.145.74.52/30","2603:1000:4::40/122","4.149.254.68/30"]}}]}"#;
         assert_eq!(holds(&AZURE, tags, [4, 145, 74, 55], [4, 145, 74, 56]), 2);
+    }
+
+    #[test]
+    fn refuses_a_feed_nested_past_the_catalogues_deepest_path() {
+        let allowed = r#"{"regions":[{"servers":{"wg":[{"ip":"158.173.25.24"}]}}]}"#;
+        assert_eq!(
+            holds(&PIA, allowed, [158, 173, 25, 24], [158, 173, 25, 25]),
+            1
+        );
+        let deeper = r#"{"regions":[{"servers":{"wg":[{"meta":{"ip":"158.173.25.24"}}]}}]}"#;
+        let deepest = super::deepest_path();
+        assert_eq!(
+            addresses(&PIA, deeper.as_bytes()),
+            Err(ParseError(format!(
+                "nested deeper than {deepest} levels at byte 38"
+            )))
+        );
     }
 
     #[test]

@@ -260,7 +260,7 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<i64, DatabaseError> 
         history
             .prepare("INSERT INTO sniffs(started) VALUES (?) RETURNING number")?
             .rows(&[Value::Integer(millis(sniff.started))], |row| {
-                inserted = row.integer(0)?.unwrap_or_default();
+                inserted = row.required_integer(0)?;
                 Ok(())
             })?;
         inserted
@@ -330,8 +330,8 @@ fn stored(count: u64) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
 }
 
-fn counted(count: Option<i64>) -> u64 {
-    u64::try_from(count.unwrap_or_default()).unwrap_or_default()
+fn counted(count: i64) -> Result<u64, DatabaseError> {
+    u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
 }
 
 pub(crate) fn everyone(history: &Database) -> Result<Vec<PeerHistory>, DatabaseError> {
@@ -350,11 +350,11 @@ fn summaries(
     let mut found = Vec::new();
     history.prepare(sql)?.rows(values, |row| {
         found.push(PeerHistory {
-            address: address(row.integer(0)?)?,
-            first_seen: time(row.integer(1)?.unwrap_or_default()),
-            last_seen: time(row.integer(2)?.unwrap_or_default()),
-            sniffs: counted(row.integer(3)?),
-            join_count: counted(row.integer(4)?),
+            address: address(row.required_integer(0)?)?,
+            first_seen: time(row.required_integer(1)?)?,
+            last_seen: time(row.required_integer(2)?)?,
+            sniffs: counted(row.required_integer(3)?)?,
+            join_count: counted(row.required_integer(4)?)?,
             joins: Vec::new(),
         });
         Ok(())
@@ -377,11 +377,11 @@ pub(crate) fn peer(
             .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first")?
             .rows(&[Value::Integer(number(peer))], |row| {
                 found.joins.push(Join {
-                    sniff: row.integer(0)?.unwrap_or_default(),
-                    first: time(row.integer(1)?.unwrap_or_default()),
-                    last: time(row.integer(2)?.unwrap_or_default()),
-                    sent: Traffic { packets: counted(row.integer(3)?), bytes: counted(row.integer(4)?) },
-                    received: Traffic { packets: counted(row.integer(5)?), bytes: counted(row.integer(6)?) },
+                    sniff: row.required_integer(0)?,
+                    first: time(row.required_integer(1)?)?,
+                    last: time(row.required_integer(2)?)?,
+                    sent: Traffic { packets: counted(row.required_integer(3)?)?, bytes: counted(row.required_integer(4)?)? },
+                    received: Traffic { packets: counted(row.required_integer(5)?)?, bytes: counted(row.required_integer(6)?)? },
                 });
                 Ok(())
             })?;
@@ -1026,6 +1026,46 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),
             Some("the storage holds a number that isn't an address".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_a_saved_count_below_zero() {
+        let scratch = Scratch::new("history-count-below-zero");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute("INSERT INTO peers VALUES (3405803783, 0, 0, -1, 1)")
+            .expect("SQLite stores any number");
+        assert_eq!(
+            everyone(&history).err().map(|error| error.to_string()),
+            Some("the storage holds a count below zero".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_a_saved_time_before_1970() {
+        let scratch = Scratch::new("history-time-before-1970");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute("INSERT INTO peers VALUES (3405803783, 0, -1, 1, 1)")
+            .expect("SQLite stores any number");
+        assert_eq!(
+            everyone(&history).err().map(|error| error.to_string()),
+            Some("the storage holds a time Sniffer never saved".to_owned())
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_a_saved_time_past_windows_range() {
+        let scratch = Scratch::new("history-distant-time");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute("INSERT INTO peers VALUES (3405803783, 0, 9223372036854775807, 1, 1)")
+            .expect("SQLite stores any number");
+        assert_eq!(
+            everyone(&history).err().map(|error| error.to_string()),
+            Some("the storage holds a time Sniffer never saved".to_owned())
         );
     }
 

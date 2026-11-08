@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::lists::credits;
@@ -157,13 +157,25 @@ pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>,
     options
         .get("--for")
         .map(|seconds| {
-            seconds.parse().map(Duration::from_secs).map_err(|_| {
+            let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
                 Failure::Usage(format!(
                     "--for takes a whole number of seconds, not {seconds}."
                 ))
-            })
+            })?;
+            if Instant::now().checked_add(duration).is_none() {
+                return Err(Failure::Usage(format!(
+                    "--for takes a number of seconds Sniffer can wait, not {seconds}."
+                )));
+            }
+            Ok(duration)
         })
         .transpose()
+}
+
+pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, Failure> {
+    Instant::now()
+        .checked_add(duration)
+        .ok_or_else(|| Failure::Usage("--for is longer than Sniffer can wait.".to_owned()))
 }
 
 pub(crate) fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
@@ -204,7 +216,7 @@ pub(crate) mod tests {
 
     use sniffer_engine::service::StartError;
 
-    use super::{Failure, Host, commands, options, run, unable_to_start};
+    use super::{Failure, Host, commands, deadline_after, options, run, unable_to_start};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -423,6 +435,16 @@ pub(crate) mod tests {
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),
             "Sniffer couldn't write its output: failed to write whole buffer\n"
+        );
+    }
+
+    #[test]
+    fn refuses_a_deadline_no_instant_can_hold() {
+        assert_eq!(
+            deadline_after(Duration::MAX),
+            Err(Failure::Usage(
+                "--for is longer than Sniffer can wait.".to_owned()
+            ))
         );
     }
 

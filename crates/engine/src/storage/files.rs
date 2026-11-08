@@ -128,7 +128,7 @@ impl File {
 pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
     let mut found = 0;
     database.prepare(sql)?.rows(&[], |row| {
-        found = row.integer(0)?.unwrap_or_default();
+        found = row.required_integer(0)?;
         Ok(())
     })?;
     Ok(found)

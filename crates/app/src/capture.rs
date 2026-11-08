@@ -12,7 +12,9 @@ use sniffer_engine::location;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
-use crate::command::{Command, Failure, Host, chosen, options, seconds, unwritable, with_engine};
+use crate::command::{
+    Command, Failure, Host, chosen, deadline_after, options, seconds, unwritable, with_engine,
+};
 use crate::frame::{self, Frame};
 use crate::lists;
 use crate::lookups;
@@ -21,6 +23,8 @@ use crate::storage;
 use crate::waiting;
 
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
+
+const STARTUP_PATIENCE: Duration = Duration::from_secs(30);
 
 pub(crate) const COMMANDS: &[Command<'static>] = &[
     Command {
@@ -54,11 +58,36 @@ fn stored(sniffer: &Sniffer) -> Choice {
 }
 
 fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
-    waiting::until(&sniffer.changes, &sniffer.capture, None, |capturing| {
-        let frame = Frame::of(capturing);
-        (frame.is_settled() && is_done(&frame)).then_some(frame)
-    })
-    .ready(STOPPED)
+    settle_within(sniffer, STARTUP_PATIENCE, is_done)
+}
+
+fn settle_within(
+    sniffer: &Sniffer,
+    patience: Duration,
+    is_done: impl Fn(&Frame) -> bool,
+) -> Result<Frame, Failure> {
+    let Some(deadline) = Instant::now().checked_add(patience) else {
+        return Err(Failure::Unable(unsettled(patience)));
+    };
+    match waiting::until(
+        &sniffer.changes,
+        &sniffer.capture,
+        Some(deadline),
+        |capturing| {
+            let frame = Frame::of(capturing);
+            (frame.is_settled() && is_done(&frame)).then_some(frame)
+        },
+    ) {
+        waiting::Waited::Late => Err(Failure::Unable(unsettled(patience))),
+        other => other.ready(STOPPED),
+    }
+}
+
+fn unsettled(patience: Duration) -> String {
+    format!(
+        "Sniffer's capture service didn't finish starting within {} seconds.",
+        patience.as_secs()
+    )
 }
 
 fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -133,7 +162,7 @@ pub(crate) fn follow(
     frame.sessions = session::sessions(sniffer);
     let book =
         RuleBook::open(Box::new(StoredRules::open(&sniffer.storage))).map_err(Failure::Unable)?;
-    let deadline = duration.and_then(|duration| Instant::now().checked_add(duration));
+    let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
         let stored = sniffer.storage.read(Clone::clone);
@@ -203,8 +232,10 @@ pub(crate) mod tests {
     use sniffer_engine::lookups::Unplugged;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::service::Sink;
-    use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::sniffer::{Parts, Sniffer};
 
+    use super::settle_within;
+    use crate::command::Failure;
     use crate::command::tests::{Outcome, now, run_with};
 
     pub(crate) const STANDARD: Npcap = Npcap {
@@ -253,6 +284,7 @@ pub(crate) mod tests {
         pub(crate) is_watching: bool,
         pub(crate) opening: Opening,
         pub(crate) watch: Mutex<Option<Sink<()>>>,
+        pub(crate) gate: Option<Mutex<std::sync::mpsc::Receiver<()>>>,
         pub(crate) folder: Folder,
     }
 
@@ -285,6 +317,7 @@ pub(crate) mod tests {
                 is_watching: true,
                 opening,
                 watch: Mutex::new(None),
+                gate: None,
                 folder: Folder::unique(),
             }
         }
@@ -302,6 +335,9 @@ pub(crate) mod tests {
 
     impl CaptureSystem for Pc {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+            if let Some(gate) = &self.gate {
+                let _ = gate.lock().expect("the gate").recv();
+            }
             self.npcap.expect("this PC's Npcap check fails")
         }
 
@@ -887,6 +923,41 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn stops_waiting_when_the_capture_service_never_settles() {
+        let (release, gate) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc {
+                gate: Some(Mutex::new(gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts(),
+        )
+        .expect("the Sniffer starts");
+        assert_eq!(
+            settle_within(&sniffer, Duration::ZERO, |_| true).err(),
+            Some(Failure::Unable(
+                "Sniffer's capture service didn't finish starting within 0 seconds.".to_owned()
+            ))
+        );
+        let _ = release.send(());
+        assert!(sniffer.stop());
+    }
+
+    #[test]
+    fn stops_waiting_when_it_cannot_count_the_startup_patience() {
+        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts())
+            .expect("the Sniffer starts");
+        assert_eq!(
+            settle_within(&sniffer, Duration::MAX, |_| true).err(),
+            Some(Failure::Unable(format!(
+                "Sniffer's capture service didn't finish starting within {} seconds.",
+                Duration::MAX.as_secs()
+            )))
+        );
+        assert!(sniffer.stop());
+    }
+
+    #[test]
     fn refuses_a_duration_that_is_not_whole_seconds() {
         let never = || Pc::with(Vec::new(), Opening::Panics);
         let outcome = watch(&["--for", "1.5"], never);
@@ -894,6 +965,18 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.errors,
             "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
+        );
+    }
+
+    #[test]
+    fn refuses_a_duration_no_deadline_can_hold() {
+        let never = || -> Pc { unreachable!("no engine") };
+        let outcome = watch(&["--for", "18446744073709551615"], never);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
         );
     }
 }

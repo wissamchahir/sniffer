@@ -22,6 +22,22 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::{Error, HRESULT};
 
 const VERBATIM: &str = r"\\?\";
+const UNC: &str = r"\\?\UNC\";
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().collect()
+}
+
+fn extended_path(target: &OsStr) -> Vec<u16> {
+    let target: Vec<u16> = target.encode_wide().collect();
+    if target.starts_with(&wide(VERBATIM)) {
+        return target;
+    }
+    match target.strip_prefix(wide(r"\\").as_slice()) {
+        Some(share) => wide(UNC).into_iter().chain(share.iter().copied()).collect(),
+        None => wide(VERBATIM).into_iter().chain(target).collect(),
+    }
+}
 
 fn open_for_delete(path: &Path) -> io::Result<File> {
     OpenOptions::new()
@@ -69,17 +85,7 @@ pub(super) fn remove_entry(path: &Path) -> io::Result<()> {
 pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let partial = open_for_delete(source)?;
     let old_copy = open_for_delete(target);
-    let target = target.as_os_str();
-    let prefix: &OsStr = if target
-        .encode_wide()
-        .take(VERBATIM.len())
-        .eq(OsStr::new(VERBATIM).encode_wide())
-    {
-        OsStr::new("")
-    } else {
-        OsStr::new(VERBATIM)
-    };
-    let name: Vec<u16> = prefix.encode_wide().chain(target.encode_wide()).collect();
+    let name = extended_path(target.as_os_str());
     let name_bytes = name.len() * size_of::<u16>();
     let size = offset_of!(FILE_RENAME_INFO, FileName) + name_bytes + size_of::<u16>();
     let mut buffer = vec![0_u64; size.div_ceil(size_of::<u64>())];
@@ -106,4 +112,38 @@ pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     .map_err(os_error);
     drop(old_copy);
     renamed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+
+    use super::extended_path;
+
+    #[test]
+    fn extends_each_path_with_the_verbatim_prefix_its_kind_needs() {
+        for (target, expected) in [
+            (
+                r"C:\Users\Player\AppData\Local\Sniffer\Cache\lists\mullvad.json",
+                r"\\?\C:\Users\Player\AppData\Local\Sniffer\Cache\lists\mullvad.json",
+            ),
+            (
+                r"\\server\share\Sniffer\Cache\lists\mullvad.json",
+                r"\\?\UNC\server\share\Sniffer\Cache\lists\mullvad.json",
+            ),
+            (
+                r"\\?\C:\Users\Player\AppData\Local\Sniffer\Cache\lists\mullvad.json",
+                r"\\?\C:\Users\Player\AppData\Local\Sniffer\Cache\lists\mullvad.json",
+            ),
+            (
+                r"\\?\UNC\server\share\Sniffer\Cache\lists\mullvad.json",
+                r"\\?\UNC\server\share\Sniffer\Cache\lists\mullvad.json",
+            ),
+        ] {
+            assert_eq!(
+                String::from_utf16(&extended_path(OsStr::new(target))).expect("a UTF-16 path"),
+                expected
+            );
+        }
+    }
 }
