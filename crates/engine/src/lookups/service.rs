@@ -6,9 +6,7 @@ use std::sync::mpsc::Sender;
 
 use super::hostname::{Progress, Reply, Resolution};
 use super::kept::Kept;
-use super::registry::{
-    Fetch, Job, Wanted, describe, host, pause_after_refusal, spacing, start_courier,
-};
+use super::registry::{Fetch, Job, Wanted, describe, pause_after_refusal, spacing, start_courier};
 use super::{
     Admission, Bootstrap, KeptAnswers, LookupSystem, Lookups, Pending, Registration, Settled,
 };
@@ -208,7 +206,7 @@ impl LookupService {
                 waiting.not_before <= now.instant
                     && bootstrap.base(waiting.address).is_none_or(|base| {
                         self.paused
-                            .get(host(base))
+                            .get(base.host())
                             .is_none_or(|until| *until <= now.instant)
                     })
             })?;
@@ -532,7 +530,7 @@ impl Service for LookupService {
                     .map(|waiting| {
                         bootstrap
                             .base(waiting.address)
-                            .and_then(|base| self.paused.get(host(base)).copied())
+                            .and_then(|base| self.paused.get(base.host()).copied())
                             .map_or(waiting.not_before, |until| until.max(waiting.not_before))
                     })
                     .min(),
@@ -563,7 +561,7 @@ pub(crate) mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::Folders;
-    use crate::http::{Exchange, Incoming, Outgoing};
+    use crate::http::{Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, Hostname, Lookup, LookupSystem, Lookups, Pending, Question, Reply, Unplugged,
@@ -623,10 +621,7 @@ pub(crate) mod tests {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers::default(),
                 body: Box::new(Cursor::new(body)),
             })
         }

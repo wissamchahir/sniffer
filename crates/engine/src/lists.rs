@@ -968,7 +968,7 @@ pub(crate) mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::Folders;
-    use crate::http::{Exchange, Header, HttpsAddress, Incoming, Outgoing, Validators};
+    use crate::http::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators};
     use crate::lists::ledger::Memory;
     use crate::lists::schedule::Retry;
     use crate::location::Atlas;
@@ -1183,10 +1183,7 @@ pub(crate) mod tests {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers::default(),
                 body,
             })
         }

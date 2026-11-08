@@ -3,16 +3,14 @@ mod windows;
 
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-use crate::special;
 
 #[cfg(windows)]
 pub use windows::WinHttp;
 
 const SCHEME: &str = "https://";
+const HTTPS_PORT: u16 = 443;
 const OK: u16 = 200;
 const NOT_MODIFIED: u16 = 304;
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
@@ -45,9 +43,18 @@ const WEEK_FROM_THE_UNIX_EPOCH: [(&str, &str); 7] = [
     ("Wed", "Wednesday"),
 ];
 const IPV6_LITERAL_NAME: [&str; 2] = ["net", "ipv6-literal"];
+const ENTITY_TAG: &str = "ETag";
+const LAST_MODIFIED: &str = "Last-Modified";
+const RETRY_AFTER: &str = "Retry-After";
+const CONTENT_LENGTH: &str = "Content-Length";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HttpsAddress(String);
+pub struct HttpsAddress {
+    text: String,
+    host: String,
+    port: u16,
+    object: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressError {
@@ -66,24 +73,73 @@ impl fmt::Display for AddressError {
 
 impl HttpsAddress {
     pub fn parse(text: &str) -> Result<Self, AddressError> {
-        if !(has_https_scheme(text) && is_plain_text(text) && has_a_named_host(text)) {
+        if !(has_https_scheme(text) && is_plain_text(text)) {
             return Err(AddressError::NotHttps);
         }
-        if carries_a_public_address(text) {
-            return Err(AddressError::CarriesAPublicAddress);
+        let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
+        let (authority, object) = after_scheme
+            .find(['/', '?'])
+            .map_or((after_scheme, ""), |start| after_scheme.split_at(start));
+        let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
+        if !is_domain_name(host) {
+            return Err(AddressError::NotHttps);
         }
-        Ok(Self(text.to_owned()))
-    }
-
-    #[must_use]
-    pub fn rdap(base: &Self, address: Ipv4Addr) -> Option<Self> {
-        let separator = if base.0.ends_with('/') { "" } else { "/" };
-        (!base.0.contains('?')).then(|| Self(format!("{}{separator}ip/{address}", base.0)))
+        Ok(Self {
+            text: text.to_owned(),
+            host: host.to_owned(),
+            port,
+            object: origin_form(object),
+        })
     }
 
     #[must_use]
     pub fn text(&self) -> &str {
-        &self.0
+        &self.text
+    }
+
+    #[must_use]
+    pub(crate) fn host(&self) -> &str {
+        &self.host
+    }
+
+    #[cfg(any(windows, test))]
+    #[must_use]
+    pub(crate) fn port(&self) -> u16 {
+        self.port
+    }
+
+    #[must_use]
+    pub(crate) fn object(&self) -> &str {
+        &self.object
+    }
+
+    #[must_use]
+    pub(crate) fn with_object(&self, tail: &str) -> Self {
+        let separator = if self.text.ends_with('/') { "" } else { "/" };
+        Self {
+            text: format!("{}{separator}{tail}", self.text),
+            host: self.host.clone(),
+            port: self.port,
+            object: format!("{}/{tail}", self.object.trim_end_matches('/')),
+        }
+    }
+}
+
+fn split_port(authority: &str) -> Option<(&str, u16)> {
+    match authority.split_once(':') {
+        Some((host, port)) => {
+            let is_number = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+            Some((host, port.parse().ok().filter(|_| is_number)?))
+        }
+        None => Some((authority, HTTPS_PORT)),
+    }
+}
+
+fn origin_form(object: &str) -> String {
+    match object {
+        "" => "/".to_owned(),
+        object if object.starts_with('/') => object.to_owned(),
+        object => format!("/{object}"),
     }
 }
 
@@ -95,23 +151,6 @@ fn has_https_scheme(text: &str) -> bool {
 fn is_plain_text(text: &str) -> bool {
     text.bytes()
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
-}
-
-fn has_a_named_host(text: &str) -> bool {
-    let authority = text
-        .get(SCHEME.len()..)
-        .unwrap_or_default()
-        .split(['/', '?'])
-        .next()
-        .unwrap_or_default();
-    match authority.split_once(':') {
-        Some((host, port)) => {
-            is_domain_name(host)
-                && !port.is_empty()
-                && port.bytes().all(|byte| byte.is_ascii_digit())
-        }
-        None => is_domain_name(authority),
-    }
 }
 
 fn is_domain_name(host: &str) -> bool {
@@ -140,26 +179,6 @@ fn is_field_value(text: &str) -> bool {
         && text
             .bytes()
             .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
-}
-
-fn carries_a_public_address(text: &str) -> bool {
-    text.split(|character: char| !character.is_ascii_digit() && character != '.')
-        .any(|run| {
-            run.split('.')
-                .collect::<Vec<_>>()
-                .array_windows()
-                .filter_map(dotted_quad)
-                .any(special::is_public)
-        })
-}
-
-fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
-    Some(Ipv4Addr::new(
-        first.parse().ok()?,
-        second.parse().ok()?,
-        third.parse().ok()?,
-        fourth.parse().ok()?,
-    ))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -239,14 +258,44 @@ pub enum Header {
     IfModifiedSince(String),
 }
 
-pub struct Incoming<'response> {
-    pub status: u16,
-    pub final_address: String,
-    pub received: SystemTime,
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Headers {
     pub entity_tag: Option<String>,
     pub last_modified: Option<String>,
     pub retry_after: Option<String>,
     pub content_length: Option<u64>,
+}
+
+impl Headers {
+    #[must_use]
+    pub fn parse(raw: &str) -> Self {
+        let mut headers = Self::default();
+        for line in raw.split('\n') {
+            let Some((name, field)) = line.trim_end_matches('\r').split_once(':') else {
+                continue;
+            };
+            let field = field.trim();
+            if name.eq_ignore_ascii_case(ENTITY_TAG) {
+                headers.entity_tag.get_or_insert_with(|| field.to_owned());
+            } else if name.eq_ignore_ascii_case(LAST_MODIFIED) {
+                headers
+                    .last_modified
+                    .get_or_insert_with(|| field.to_owned());
+            } else if name.eq_ignore_ascii_case(RETRY_AFTER) {
+                headers.retry_after.get_or_insert_with(|| field.to_owned());
+            } else if name.eq_ignore_ascii_case(CONTENT_LENGTH) {
+                headers.content_length = headers.content_length.or_else(|| field.parse().ok());
+            }
+        }
+        headers
+    }
+}
+
+pub struct Incoming<'response> {
+    pub status: u16,
+    pub final_address: String,
+    pub received: SystemTime,
+    pub headers: Headers,
     pub body: Box<dyn Read + 'response>,
 }
 
@@ -286,16 +335,13 @@ impl Http {
             status,
             final_address,
             received,
-            entity_tag,
-            last_modified,
-            retry_after: retry_after_text,
-            content_length,
+            headers,
             mut body,
         } = self
             .exchange
             .exchange(&outgoing)
             .map_err(FetchError::Unreachable)?;
-        if !has_https_scheme(&final_address) {
+        if HttpsAddress::parse(&final_address).is_err() {
             return Err(FetchError::LeftHttps(final_address));
         }
         if is_overdue(deadline) {
@@ -306,15 +352,15 @@ impl Http {
             OK => Ok(Fetched::Changed {
                 bytes: receive(
                     &mut body,
-                    content_length,
+                    headers.content_length,
                     request.ceiling,
                     sink,
                     deadline,
                     request.stop,
                 )?,
                 validators: Validators {
-                    entity_tag,
-                    last_modified,
+                    entity_tag: headers.entity_tag,
+                    last_modified: headers.last_modified,
                 },
             }),
             300..=303 | 305..=399 => Err(FetchError::RefusedRedirect),
@@ -322,7 +368,9 @@ impl Http {
                 drop(body);
                 Err(FetchError::Status {
                     code,
-                    retry_after: retry_after_text.and_then(|text| retry_after(&text, received)),
+                    retry_after: headers
+                        .retry_after
+                        .and_then(|text| retry_after(&text, received)),
                 })
             }
         }
@@ -596,14 +644,13 @@ fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
 #[cfg(test)]
 mod tests {
     use std::io::{self, Read, Write};
-    use std::net::Ipv4Addr;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http,
-        HttpsAddress, Incoming, Outgoing, Request, RetryAfter, Validators,
+        Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Headers,
+        Http, HttpsAddress, Incoming, Outgoing, Request, RetryAfter, Validators,
     };
 
     const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -626,11 +673,8 @@ mod tests {
     struct Server {
         answer: Result<u16, String>,
         final_address: String,
-        entity_tag: Option<String>,
-        last_modified: Option<String>,
-        retry_after: Option<String>,
+        headers: Headers,
         received: SystemTime,
-        content_length: Option<u64>,
         body: Vec<u8>,
         shape: Shape,
         stop: Arc<AtomicBool>,
@@ -643,11 +687,8 @@ mod tests {
             Self {
                 answer: Ok(status),
                 final_address: LIST.to_owned(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
+                headers: Headers::default(),
                 received: UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS),
-                content_length: None,
                 body: body.to_vec(),
                 shape: Shape::Whole,
                 stop: Arc::default(),
@@ -685,10 +726,7 @@ mod tests {
                 status: self.answer.clone()?,
                 final_address: self.final_address.clone(),
                 received: self.received,
-                entity_tag: self.entity_tag.clone(),
-                last_modified: self.last_modified.clone(),
-                retry_after: self.retry_after.clone(),
-                content_length: self.content_length,
+                headers: self.headers.clone(),
                 body,
             })
         }
@@ -860,19 +898,28 @@ mod tests {
     }
 
     #[test]
-    fn refuses_an_address_that_carries_a_public_ipv4_address() {
-        for text in [
-            "https://rdap.arin.net/registry/ip/8.8.8.8",
-            "https://rdap.arin.net/registry?ip=8.8.8.8&format=json",
-            "https://rdap.arin.net/registry/ip/008.008.008.008",
-            "https://rdap.arin.net/registry/v10.8.8.8.8",
-        ] {
-            assert_eq!(
-                HttpsAddress::parse(text),
-                Err(AddressError::CarriesAPublicAddress),
-                "{text}"
-            );
-        }
+    fn refuses_a_port_that_cannot_be_a_network_port() {
+        assert_eq!(
+            HttpsAddress::parse("https://data.iana.org:65536/rdap/ipv4.json"),
+            Err(AddressError::NotHttps)
+        );
+    }
+
+    #[test]
+    fn splits_an_https_address_into_its_host_port_and_object() {
+        let list = address(LIST);
+        assert_eq!(list.host(), "data.iana.org");
+        assert_eq!(list.port(), 443);
+        assert_eq!(list.object(), "/rdap/ipv4.json");
+        let ported = address("https://rdap.example.net:8443/rdap?format=json");
+        assert_eq!(ported.host(), "rdap.example.net");
+        assert_eq!(ported.port(), 8443);
+        assert_eq!(ported.object(), "/rdap?format=json");
+        assert_eq!(address("https://rdap.example.net").object(), "/");
+        assert_eq!(
+            address("https://rdap.example.net?format=json").object(),
+            "/?format=json"
+        );
     }
 
     #[test]
@@ -984,32 +1031,9 @@ mod tests {
     }
 
     #[test]
-    fn puts_a_peer_address_on_the_rdap_ip_path() {
-        let peer = Ipv4Addr::new(8, 8, 8, 8);
-        assert_eq!(
-            HttpsAddress::rdap(&address("https://rdap.arin.net/registry/"), peer)
-                .map(|lookup| lookup.text().to_owned()),
-            Some("https://rdap.arin.net/registry/ip/8.8.8.8".to_owned())
-        );
-        assert_eq!(
-            HttpsAddress::rdap(&address("https://rdap.db.ripe.net"), peer)
-                .map(|lookup| lookup.text().to_owned()),
-            Some("https://rdap.db.ripe.net/ip/8.8.8.8".to_owned())
-        );
-        assert_eq!(
-            HttpsAddress::rdap(&address("https://rdap.example/registry?format=json"), peer),
-            None
-        );
-    }
-
-    #[test]
     fn asks_for_rdap_json_only_for_rdap() {
         let server = Server::answering(200, b"{}");
-        let lookup = HttpsAddress::rdap(
-            &address("https://rdap.arin.net/registry/"),
-            Ipv4Addr::new(8, 8, 8, 8),
-        )
-        .expect("the base has no query");
+        let lookup = address("https://rdap.arin.net/registry/ip/8.8.8.8");
         let mut http = Http::new(Box::new(server.clone()));
         for accept in [Accept::RdapJson, Accept::Anything] {
             let fetched = http.fetch(
@@ -1109,10 +1133,52 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_response_headers_it_needs_from_one_raw_block() {
+        let raw = concat!(
+            "HTTP/1.1 200 OK\r\n",
+            "ETag: \"tag\"\r\n",
+            "Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT\r\n",
+            "Retry-After: 120\r\n",
+            "Content-Length: 1000\r\n",
+            "\r\n",
+        );
+        assert_eq!(
+            Headers::parse(raw),
+            Headers {
+                entity_tag: Some("\"tag\"".to_owned()),
+                last_modified: Some(RFC_9110_DATE.to_owned()),
+                retry_after: Some("120".to_owned()),
+                content_length: Some(1_000),
+            }
+        );
+    }
+
+    #[test]
+    fn reads_a_header_name_whatever_its_case_and_keeps_the_first() {
+        let raw = concat!(
+            "etag: \"first\"\r\n",
+            "ETag: \"second\"\r\n",
+            "content-length: 12\r\n",
+            "Content-Length: 34\r\n",
+            "X-Other: 1\r\n",
+            "not a header\r\n",
+        );
+        assert_eq!(
+            Headers::parse(raw),
+            Headers {
+                entity_tag: Some("\"first\"".to_owned()),
+                content_length: Some(12),
+                ..Headers::default()
+            }
+        );
+        assert_eq!(Headers::parse(""), Headers::default());
+    }
+
+    #[test]
     fn saves_a_changed_list_with_its_new_validators() {
         let mut server = Server::answering(200, b"new list");
-        server.entity_tag = Some("\"new\"".to_owned());
-        server.last_modified = Some(RFC_9110_DATE.to_owned());
+        server.headers.entity_tag = Some("\"new\"".to_owned());
+        server.headers.last_modified = Some(RFC_9110_DATE.to_owned());
         let mut disk = Disk::default();
         let fetched = fetch(
             &server,
@@ -1309,15 +1375,20 @@ mod tests {
             ),
         ];
         for (content_length, fetched) in cases {
-            server.content_length = Some(content_length);
+            server.headers.content_length = Some(content_length);
             assert_eq!(fetch_once(&server), fetched, "{content_length}");
         }
     }
 
     #[test]
-    fn refuses_an_answer_that_ended_outside_https() {
+    fn refuses_an_answer_that_ended_on_an_address_it_would_not_ask() {
         let mut server = Server::answering(200, b"list");
-        for final_address in ["http://data.iana.org/rdap/ipv4.json", ""] {
+        for final_address in [
+            "http://data.iana.org/rdap/ipv4.json",
+            "",
+            "https://8.8.8.8/rdap/ipv4.json",
+            "https://data..iana.org/rdap/ipv4.json",
+        ] {
             server.final_address = final_address.to_owned();
             let mut disk = Disk::default();
             let fetched = fetch(
@@ -1363,7 +1434,7 @@ mod tests {
     }
 
     fn retry_after(server: &mut Server, header: &str) -> Result<Fetched, FetchError> {
-        server.retry_after = Some(header.to_owned());
+        server.headers.retry_after = Some(header.to_owned());
         fetch_once(server)
     }
 

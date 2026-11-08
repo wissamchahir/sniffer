@@ -600,7 +600,7 @@ pub(crate) mod tests {
 
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::http::{Exchange, Incoming, Outgoing};
+    use sniffer_engine::http::{Exchange, Headers, Incoming, Outgoing};
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem};
     use sniffer_engine::lookups::{LookupSystem, Question, Reply};
     use sniffer_engine::service::Sink;
@@ -735,10 +735,7 @@ pub(crate) mod tests {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                entity_tag: None,
-                last_modified: None,
-                retry_after: None,
-                content_length: None,
+                headers: Headers::default(),
                 body,
             })
         }
