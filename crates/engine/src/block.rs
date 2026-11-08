@@ -60,20 +60,17 @@ impl fmt::Display for AddressBlock {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotABlock;
+
 impl TryFrom<&str> for AddressBlock {
-    type Error = String;
+    type Error = NotABlock;
 
     fn try_from(text: &str) -> Result<Self, Self::Error> {
-        let (address, prefix_length) = text
-            .split_once('/')
-            .ok_or_else(|| format!("{text} has no prefix length"))?;
-        let address = address
-            .parse::<Ipv4Addr>()
-            .map_err(|error| format!("{text}: {error}"))?;
-        let prefix_length = prefix_length
-            .parse::<u8>()
-            .map_err(|error| format!("{text}: {error}"))?;
-        Self::new(address, prefix_length).ok_or_else(|| format!("{text} is longer than 32 bits"))
+        let (address, prefix_length) = text.split_once('/').ok_or(NotABlock)?;
+        let address = address.parse::<Ipv4Addr>().map_err(|_| NotABlock)?;
+        let prefix_length = prefix_length.parse::<u8>().map_err(|_| NotABlock)?;
+        Self::new(address, prefix_length).ok_or(NotABlock)
     }
 }
 
@@ -81,7 +78,7 @@ impl TryFrom<&str> for AddressBlock {
 mod tests {
     use std::net::Ipv4Addr;
 
-    use super::AddressBlock;
+    use super::{AddressBlock, NotABlock};
 
     fn block(text: &str) -> AddressBlock {
         AddressBlock::try_from(text).expect("a valid block")
@@ -149,7 +146,7 @@ mod tests {
             "192.168.0.0/x",
             "192.168.0.0/33",
         ] {
-            assert!(AddressBlock::try_from(text).is_err(), "{text}");
+            assert_eq!(AddressBlock::try_from(text), Err(NotABlock), "{text}");
         }
     }
 }
