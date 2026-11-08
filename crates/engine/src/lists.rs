@@ -297,14 +297,17 @@ impl Default for Globals {
 }
 
 struct Place {
-    folders: Folders,
-    owner: FileName,
+    shelf: Shelf,
     ledger: Ledger,
 }
 
 impl Place {
-    fn shelf(&self) -> Shelf {
-        Shelf::open(&self.folders, &self.owner)
+    fn open(folders: &Folders) -> Result<Self, String> {
+        let owner = FileName::new(SHELF).ok_or("Sniffer's cache files have no names")?;
+        let ledger = Ledger::new().ok_or("Sniffer's cache files have no names")?;
+        let shelf = Shelf::open(folders, &owner);
+        shelf.sweep();
+        Ok(Self { shelf, ledger })
     }
 }
 
@@ -381,9 +384,9 @@ impl ListsService {
     }
 
     fn load(&mut self, place: &mut Place, now: Moment) {
-        let cache = place.shelf();
+        let cache = &place.shelf;
         let mut problems = Vec::new();
-        let (mut memories, is_read) = match place.ledger.load(&cache) {
+        let (mut memories, is_read) = match place.ledger.load(cache) {
             Ok(memories) => (memories, true),
             Err(problem) => {
                 problems.push(problem);
@@ -418,7 +421,7 @@ impl ListsService {
                     .position(|(key, _)| key == entry.key)
                     .map(|position| memories.swap_remove(position).1)
                     .unwrap_or_default();
-                match refresh::load(entry, &cache, memory.stamp.as_deref()) {
+                match refresh::load(entry, cache, memory.stamp.as_deref()) {
                     Ok(Some(index)) => (Some(index), memory),
                     Ok(None) => (
                         None,
@@ -487,7 +490,7 @@ impl ListsService {
             .place
             .as_ref()
             .filter(|_| self.can_download())
-            .map(Place::shelf)
+            .map(|place| place.shelf.clone())
         else {
             self.lists.update(|lists| lists.is_idle = true);
             return;
@@ -609,7 +612,7 @@ impl ListsService {
             && let Some(place) = &self.place
             && let Some(old) = retiring
         {
-            let _ = place.shelf().remove(&old);
+            let _ = place.shelf.remove(&old);
         }
         self.pump(now);
     }
@@ -622,10 +625,10 @@ impl ListsService {
                 .map(|(entry, shelved)| (entry.key, shelved.memory().clone()))
                 .collect()
         });
-        let problem = self.place.as_mut().and_then(|place| {
-            let cache = place.shelf();
-            place.ledger.save(&cache, &memories).err()
-        });
+        let problem = self
+            .place
+            .as_mut()
+            .and_then(|place| place.ledger.save(&place.shelf, &memories).err());
         let is_saved = self.place.is_some() && problem.is_none();
         self.publish_problem(problem);
         is_saved
@@ -671,15 +674,10 @@ impl Service for ListsService {
                     .to_owned(),
             );
         }
-        let names = FileName::new(SHELF).zip(Ledger::new());
-        let place = self.system.folders().and_then(|folders| {
-            let (owner, ledger) = names.ok_or("Sniffer's cache files have no names")?;
-            Ok(Place {
-                folders,
-                owner,
-                ledger,
-            })
-        });
+        let place = self
+            .system
+            .folders()
+            .and_then(|folders| Place::open(&folders));
         match place {
             Ok(mut place) => {
                 self.load(&mut place, now);
@@ -1680,6 +1678,24 @@ pub(crate) mod tests {
         let refresher = Refresher::start(&offline, unsubscribed(), None);
         assert!(refresher.settle(Lists::is_idle));
         assert!(shelf_files(&pc).contains(&dated.to_owned()));
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn a_start_sweeps_the_partial_files_a_killed_run_left() {
+        let pc = Pc::new("start-sweep");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let leftover = pc.shelf().join("origin-asn-20200101.mmdb.4242-7.partial");
+        fs::write(&leftover, b"half").expect("a leftover");
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let refresher = Refresher::start(&offline, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        assert!(
+            !leftover.exists(),
+            "the partial file is swept at the service start"
+        );
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }

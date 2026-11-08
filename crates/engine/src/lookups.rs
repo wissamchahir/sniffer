@@ -213,6 +213,10 @@ impl Lookups {
         self.link = link;
     }
 
+    pub(crate) fn set_problem(&mut self, problem: Option<String>) {
+        self.problem = problem;
+    }
+
     #[must_use]
     pub fn answered(&self, addresses: impl IntoIterator<Item = Ipv4Addr>) -> Answered {
         Answered(

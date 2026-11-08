@@ -232,7 +232,7 @@ sniffer.storage.read(|stored| {
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                              |
 | `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                             |
-| `storage::HideRule`  | `kind: RuleKind`, `pattern`, `note: Option<String>`, `is_on`                                                                                                                                              |
+| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                           |
 | `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                     |
 | `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
 | `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                    |
@@ -247,7 +247,7 @@ Every edit is saved the moment it is made.
 | `Command::Edit(Edit, Reply<()>)`                   | `Ok(())`, or the `Problem`         |
 | `Command::History(Query, Reply<Vec<PeerHistory>>)` | every peer, or one, with its joins |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { kind, pattern }`; and `Choose(Choice)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { key: RuleKey }`; and `Choose(Choice)`.
 
 ```rust
 use sniffer_engine::storage::{self, Command, Edit, Query};
@@ -414,7 +414,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::Lookups`        | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
-`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download runs, and `problem()` why the lists can't be kept.
+`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.

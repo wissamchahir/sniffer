@@ -67,10 +67,17 @@ fn partial_file_name(name: &str, process: u32, stage: u64) -> String {
     format!("{name}.{process}-{stage}{PARTIAL}")
 }
 
+#[derive(Clone)]
 pub struct Shelf {
     sniffer: PathBuf,
     cache: PathBuf,
     folder: PathBuf,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Durability {
+    Synced,
+    Unsynced,
 }
 
 impl Shelf {
@@ -79,24 +86,26 @@ impl Shelf {
         let sniffer = folders.local().to_path_buf();
         let cache = sniffer.join(CACHE);
         let folder = cache.join(&owner.0);
-        let shelf = Self {
+        Self {
             sniffer,
             cache,
             folder,
-        };
-        if shelf.is_built()
-            && let Ok(entries) = fs::read_dir(&shelf.folder)
-        {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if entry.file_name().to_string_lossy().ends_with(PARTIAL)
-                    && File::open(&path).is_ok_and(|file| file.try_lock().is_ok())
-                {
-                    let _ = fs::remove_file(path);
-                }
-            }
         }
-        shelf
+    }
+
+    pub fn sweep(&self) {
+        if !self.is_built() {
+            return;
+        }
+        fs::read_dir(&self.folder)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(PARTIAL))
+            .filter(|entry| File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok()))
+            .for_each(|entry| {
+                let _ = fs::remove_file(entry.path());
+            });
     }
 
     fn folders(&self) -> [&Path; 3] {
@@ -154,6 +163,15 @@ impl Shelf {
         match fs::remove_file(self.folder.join(&name.0)) {
             Err(error) if error.kind() != ErrorKind::NotFound => Err(error),
             Ok(()) | Err(_) => Ok(()),
+        }
+    }
+
+    pub fn put(&self, name: &FileName, bytes: &[u8], durability: Durability) -> io::Result<()> {
+        let mut staged = self.stage(name)?;
+        staged.write_all(bytes)?;
+        match durability {
+            Durability::Synced => staged.written()?.commit(),
+            Durability::Unsynced => staged.finish()?.commit(),
         }
     }
 
@@ -217,17 +235,22 @@ impl Write for Staged {
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.0.file.flush()
     }
 }
 
 impl Staged {
-    pub fn written(self) -> io::Result<Written> {
+    fn finish(self) -> io::Result<Written> {
         let Self(partial) = self;
-        partial.file.sync_all()?;
         partial.file.unlock()?;
         partial.file.try_lock_shared()?;
         Ok(Written(partial))
+    }
+
+    pub fn written(self) -> io::Result<Written> {
+        let Self(partial) = self;
+        partial.file.sync_all()?;
+        Self(partial).finish()
     }
 }
 
@@ -255,7 +278,7 @@ mod tests {
     use std::process::Command;
     use std::{env, fs};
 
-    use super::{FileName, Shelf, Staged};
+    use super::{Durability, FileName, Shelf, Staged};
     use crate::folders::Folders;
 
     const SCRATCH: &str = "SNIFFER_CACHE_SCRATCH";
@@ -713,7 +736,60 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_shelf_sweeps_the_partial_files_a_killed_run_left() {
+    fn puts_a_whole_file_in_one_call() {
+        let scratch = Scratch::new("put");
+        let shelf = scratch.shelf();
+        let mullvad = name("mullvad.json");
+        shelf
+            .put(&mullvad, b"old relays", Durability::Synced)
+            .expect("the first put");
+        shelf
+            .put(&mullvad, b"new relays", Durability::Unsynced)
+            .expect("the second put");
+        assert_eq!(
+            shelf.read(&mullvad).expect("a read"),
+            Some(b"new relays".to_vec())
+        );
+        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+    }
+
+    #[test]
+    fn a_put_over_a_folder_reports_the_system_error() {
+        let scratch = Scratch::new("put-over-folder");
+        let shelf = scratch.shelf();
+        let mullvad = name("mullvad.json");
+        fs::create_dir_all(scratch.shelf_folder().join("mullvad.json")).expect("a folder");
+        #[cfg(windows)]
+        let expected = ErrorKind::PermissionDenied;
+        #[cfg(not(windows))]
+        let expected = ErrorKind::IsADirectory;
+        assert_eq!(
+            shelf
+                .put(&mullvad, b"relays", Durability::Synced)
+                .map_err(|error| error.kind()),
+            Err(expected)
+        );
+    }
+
+    #[test]
+    fn opening_a_shelf_deletes_nothing() {
+        let scratch = Scratch::new("open-keeps");
+        save(&scratch.shelf(), &name("mullvad.json"), b"relays");
+        let leftover = scratch.shelf_folder().join("geo.mmdb.4242-7.partial");
+        fs::write(&leftover, b"half").expect("a leftover");
+        let shelf = scratch.shelf();
+        assert_eq!(
+            files_in(&scratch.shelf_folder()),
+            ["geo.mmdb.4242-7.partial", "mullvad.json"]
+        );
+        assert_eq!(
+            shelf.read(&name("mullvad.json")).expect("a read"),
+            Some(b"relays".to_vec())
+        );
+    }
+
+    #[test]
+    fn sweeping_removes_the_partial_files_a_killed_run_left() {
         let scratch = Scratch::new("sweep");
         let mullvad = name("mullvad.json");
         save(&scratch.shelf(), &mullvad, b"relays");
@@ -723,6 +799,7 @@ mod tests {
         )
         .expect("a leftover");
         let shelf = scratch.shelf();
+        shelf.sweep();
         assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
@@ -731,13 +808,13 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_shelf_again_keeps_a_download_in_flight() {
+    fn sweeping_keeps_a_download_in_flight() {
         let scratch = Scratch::new("reopen");
         let shelf = scratch.shelf();
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"relays").expect("written");
-        let _again = scratch.shelf();
+        scratch.shelf().sweep();
         save_staged(staged);
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
@@ -746,14 +823,14 @@ mod tests {
     }
 
     #[test]
-    fn opening_a_shelf_again_keeps_a_checked_download() {
+    fn sweeping_keeps_a_checked_download() {
         let scratch = Scratch::new("reopen-checked");
         let shelf = scratch.shelf();
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"relays").expect("written");
         let written = staged.written().expect("synced");
-        let _again = scratch.shelf();
+        scratch.shelf().sweep();
         written.commit().expect("the checked download committed");
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
@@ -775,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn another_process_opening_the_shelf_keeps_a_download_in_flight() {
+    fn another_process_sweeping_the_shelf_keeps_a_download_in_flight() {
         let scratch = Scratch::new("other-process");
         let shelf = scratch.shelf();
         let mullvad = name("mullvad.json");
@@ -784,7 +861,7 @@ mod tests {
         let output = Command::new(env::current_exe().expect("the test binary"))
             .args([
                 "--exact",
-                "cache::tests::alone::opens_the_shelf",
+                "cache::tests::alone::sweeps_the_shelf",
                 "--ignored",
                 "--test-threads=1",
             ])
@@ -814,10 +891,10 @@ mod tests {
         use super::{SCRATCH, shelf_under};
 
         #[test]
-        #[ignore = "runs alone in a fresh process, started by another_process_opening_the_shelf_keeps_a_download_in_flight"]
-        fn opens_the_shelf() {
+        #[ignore = "runs alone in a fresh process, started by another_process_sweeping_the_shelf_keeps_a_download_in_flight"]
+        fn sweeps_the_shelf() {
             let root = env::var_os(SCRATCH).expect("the scratch folder of the parent test");
-            drop(shelf_under(&PathBuf::from(root)));
+            shelf_under(&PathBuf::from(root)).sweep();
         }
     }
 

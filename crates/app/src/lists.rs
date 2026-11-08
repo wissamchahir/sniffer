@@ -473,6 +473,9 @@ fn wait(
     deadline: Option<Instant>,
     is_done: impl Fn(&Lists) -> bool,
 ) -> Result<Waited, Failure> {
+    if !sniffer.lists.is_running() {
+        return Ok(Waited::Stopped(sniffer.lists.died()));
+    }
     match waiting::until(
         &sniffer.changes,
         &sniffer.lists,
@@ -488,7 +491,7 @@ fn wait(
 }
 
 pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Failure> {
-    if !sniffer.lists.read(Lists::is_loaded) {
+    if !sniffer.lists.read(Lists::is_loaded) || !sniffer.lists.is_running() {
         wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
     }
     Ok(())
@@ -590,7 +593,7 @@ pub(crate) mod tests {
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
-    use std::time::{Duration, SystemTime};
+    use std::time::{Duration, Instant, SystemTime};
     use std::{env, fs, thread};
 
     use sniffer_engine::connectivity::Reach;
@@ -609,7 +612,7 @@ pub(crate) mod tests {
     use sniffer_engine::lists::details::Place;
     use sniffer_engine::lists::hiding::Target;
 
-    use super::{Waited, describe, place_text, row, span, typed, wait};
+    use super::{Waited, describe, place_text, row, span, typed, wait, wait_loaded};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -649,6 +652,29 @@ pub(crate) mod tests {
 
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the tests reach no server".to_owned())
+        }
+
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
+            None
+        }
+
+        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            None
+        }
+    }
+
+    struct LoadedThenDied(PathBuf);
+
+    impl ListsSystem for LoadedThenDied {
+        fn folders(&self) -> Result<Folders, String> {
+            Ok(Folders::under(
+                &self.0.join("Roaming"),
+                &self.0.join("Local"),
+            ))
+        }
+
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            panic!("the lists service died after it loaded")
         }
 
         fn sha256(&self, _bytes: &[u8]) -> Option<[u8; 32]> {
@@ -1732,6 +1758,68 @@ pub(crate) mod tests {
 
     fn is_always_interrupted() -> bool {
         true
+    }
+
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
+    #[test]
+    fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
+        let root = fresh("lists-loaded-then-died");
+        let sniffer = Sniffer::assemble(
+            Parts {
+                folders: Err(sniffer_engine::folders::FolderError(
+                    "this test keeps no history".to_owned(),
+                )),
+                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Panics)),
+                lists: Arc::new(LoadedThenDied(root.clone())),
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let waited = crate::waiting::until(
+            &sniffer.changes,
+            &sniffer.lists,
+            Some(Instant::now() + Duration::from_secs(5)),
+            &is_never_interrupted,
+            |_| None::<()>,
+        );
+        assert!(
+            matches!(
+                &waited,
+                crate::waiting::Waited::Stopped(Some(stopped))
+                    if stopped.thread == "lists"
+                        && stopped.cause == "the lists service died after it loaded"
+            ),
+            "{waited:?}"
+        );
+        let parts = || -> Parts { unreachable!("no engine") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        assert_eq!(
+            wait_loaded(&sniffer, &host),
+            Err(crate::command::Failure::Unable(
+                "Sniffer's lists service stopped: the lists service died after it loaded"
+                    .to_owned()
+            ))
+        );
+        assert!(matches!(
+            wait(&sniffer, &host, None, |_| false),
+            Ok(Waited::Stopped(Some(stopped)))
+                if stopped.cause == "the lists service died after it loaded"
+        ));
+        let loaded = LoadedThenDied(root.clone());
+        assert_eq!(loaded.sha256(b"abc"), None);
+        assert!(loaded.watch_reach(Sink::new(|_| true)).is_none());
+        let _ = sniffer.stop();
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]

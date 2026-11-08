@@ -54,6 +54,7 @@ pub struct LookupService {
     refusals: HashMap<String, u32>,
     registration_failures: HashMap<Ipv4Addr, u32>,
     kept: Option<Kept>,
+    shelf_problem: Option<String>,
 }
 
 impl LookupService {
@@ -82,6 +83,7 @@ impl LookupService {
             refusals: HashMap::new(),
             registration_failures: HashMap::new(),
             kept: None,
+            shelf_problem: None,
         }
     }
 
@@ -91,14 +93,15 @@ impl LookupService {
         }
         let hostname = self
             .kept
-            .as_ref()
+            .as_mut()
             .and_then(|kept| kept.hostname(address, now.wall));
         let registration = self
             .kept
-            .as_ref()
+            .as_mut()
             .and_then(|kept| kept.registration(address, now.wall));
         let is_hostname_kept = hostname.is_some();
         let is_registration_kept = registration.is_some();
+        let problem = self.kept_problem();
         self.lookups.update(|lookups| {
             lookups.admit(
                 address,
@@ -107,6 +110,7 @@ impl LookupService {
                     hostname,
                 },
             );
+            lookups.set_problem(problem);
         });
         if !is_hostname_kept {
             self.hostnames.push_back(Waiting {
@@ -128,6 +132,14 @@ impl LookupService {
         }
         self.resolve_next(now);
         self.fetch_next(now);
+    }
+
+    fn kept_problem(&self) -> Option<String> {
+        self.kept
+            .as_ref()
+            .and_then(Kept::problem)
+            .map(str::to_owned)
+            .or_else(|| self.shelf_problem.clone())
     }
 
     fn fetch_next(&mut self, now: Moment) {
@@ -283,11 +295,14 @@ impl LookupService {
         registration: Settled<Registration>,
         now: Moment,
     ) {
-        if let Some(kept) = &self.kept {
+        if let Some(kept) = &mut self.kept {
             kept.keep_registration(address, &registration, now.wall);
         }
-        self.lookups
-            .update(|lookups| lookups.settle_registration(address, registration));
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| {
+            lookups.settle_registration(address, registration);
+            lookups.set_problem(problem);
+        });
     }
 
     fn waiting_again(&mut self, address: Ipv4Addr, now: Moment) {
@@ -358,11 +373,14 @@ impl LookupService {
             } => {
                 self.failures.remove(&peer);
                 let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
-                if let Some(kept) = &self.kept {
+                if let Some(kept) = &mut self.kept {
                     kept.keep_hostname(peer, &hostname, lifetime, now.wall);
                 }
-                self.lookups
-                    .update(|lookups| lookups.settle_hostname(peer, hostname));
+                let problem = self.kept_problem();
+                self.lookups.update(|lookups| {
+                    lookups.settle_hostname(peer, hostname);
+                    lookups.set_problem(problem);
+                });
                 self.resolve_next(now);
             }
             Progress::Failed { peer, .. } if !self.link.can_download() => {
@@ -419,16 +437,18 @@ impl Service for LookupService {
     const THREAD: &str = "lookups";
 
     fn begin(&mut self, now: Moment) {
-        self.kept = match self.system.shelf() {
-            Ok(Some(held)) => Some(Kept::new(held)),
-            Ok(None) => None,
-            Err(reason) => {
-                let problem = format!("Sniffer couldn't keep lookup answers: {reason}");
-                self.lookups
-                    .update(|lookups| lookups.problem = Some(problem));
-                None
-            }
+        let (kept, shelf_problem) = match self.system.shelf() {
+            Ok(Some(held)) => (Some(Kept::new(held, now.wall)), None),
+            Ok(None) => (None, None),
+            Err(reason) => (
+                None,
+                Some(format!("Sniffer couldn't keep lookup answers: {reason}")),
+            ),
         };
+        self.kept = kept;
+        self.shelf_problem = shelf_problem;
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| lookups.set_problem(problem));
         self.courier = self
             .system
             .exchange()
@@ -497,6 +517,7 @@ impl Service for LookupService {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashMap;
+    use std::fs;
     use std::io::Cursor;
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
@@ -1163,6 +1184,40 @@ pub(crate) mod tests {
                 ))));
         assert_eq!(again.asked(), Vec::<String>::new());
         assert_eq!(again.fetched(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn reports_a_kept_answer_it_cannot_write() {
+        let scratch = Scratch::new("unwritable-answer");
+        let folder = scratch
+            .0
+            .join("Local")
+            .join("Sniffer")
+            .join("Cache")
+            .join("lookups");
+        fs::create_dir_all(folder.join("hostname-8.8.8.8"))
+            .expect("a folder where the kept answer belongs");
+        let fake = Fake {
+            shelf_root: Some(scratch.0.clone()),
+            ..Fake::answering(&[
+                ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
+                ("dns.google", addresses(&[GOOGLE])),
+            ])
+        };
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+        let problem = running
+            .handle
+            .read(|lookups| lookups.problem().map(str::to_owned));
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't keep")),
+            "{problem:?}"
+        );
     }
 
     #[test]
