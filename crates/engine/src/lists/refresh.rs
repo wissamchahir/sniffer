@@ -419,7 +419,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 }
 
 fn address(text: &str) -> Result<HttpsAddress, Failure> {
-    HttpsAddress::parse(text).map_err(|_| Failure::Address(text.to_owned()))
+    HttpsAddress::parse_list(text).map_err(|_| Failure::Address(text.to_owned()))
 }
 
 fn named(text: &str) -> Result<FileName, Failure> {

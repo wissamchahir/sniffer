@@ -38,15 +38,14 @@ impl<T> Ranges<T> {
     }
 
     pub(crate) fn covering(&self, address: Ipv4Addr) -> impl Iterator<Item = &T> {
-        let position = self
+        let mut covering: Vec<&(Range, T)> = self
             .entries
-            .partition_point(|(range, _)| range.first <= address);
-        self.entries
             .iter()
-            .take(position)
-            .rev()
-            .filter(move |(range, _)| range.contains(address))
-            .map(|(_, held)| held)
+            .filter(|(range, _)| range.contains(address))
+            .collect();
+        covering
+            .sort_by_key(|(range, _)| range.last.to_bits().saturating_sub(range.first.to_bits()));
+        covering.into_iter().map(|(_, held)| held)
     }
 }
 
@@ -96,6 +95,20 @@ mod tests {
                 .copied()
                 .collect::<Vec<_>>(),
             Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn finds_a_narrower_range_that_starts_where_its_parent_starts() {
+        let mut ranges = Ranges::default();
+        ranges.insert(range([8, 8, 8, 0], [8, 8, 8, 255]), "parent");
+        ranges.insert(range([8, 8, 8, 0], [8, 8, 8, 63]), "child");
+        assert_eq!(
+            ranges
+                .covering(Ipv4Addr::new(8, 8, 8, 8))
+                .copied()
+                .collect::<Vec<_>>(),
+            ["child", "parent"]
         );
     }
 

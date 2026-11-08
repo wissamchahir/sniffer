@@ -90,8 +90,10 @@ pub(crate) fn as_number(number: u32) -> String {
 pub(crate) fn place_text(place: Option<Place>) -> String {
     match place {
         Some(Place { region, city }) => match (city, region) {
-            (Some(city), Some(region)) => format!("{city}, {region}"),
-            (Some(text), None) | (None, Some(text)) => text,
+            (Some(city), Some(region)) => {
+                format!("{}, {}", shown(&city), shown(&region))
+            }
+            (Some(text), None) | (None, Some(text)) => shown(&text),
             (None, None) => UNKNOWN.to_owned(),
         },
         None => UNKNOWN.to_owned(),
@@ -102,12 +104,8 @@ pub(crate) fn shown(text: &str) -> String {
     let mut line = String::with_capacity(text.len());
     for character in text.chars() {
         match character {
-            '\n' => line.push_str("\\n"),
-            '\r' => line.push_str("\\r"),
-            '\t' => line.push_str("\\t"),
-            '\\' => line.push_str("\\\\"),
-            character if character.is_control() => line.extend(character.escape_unicode()),
-            character => line.push(character),
+            '\'' | '"' => line.push(character),
+            character => line.extend(character.escape_debug()),
         }
     }
     line
@@ -226,6 +224,12 @@ mod tests {
         assert_eq!(shown("a\nb\tc\\d"), "a\\nb\\tc\\\\d");
         assert_eq!(shown("a\rb"), "a\\rb");
         assert_eq!(shown("\u{7}"), "\\u{7}");
+    }
+
+    #[test]
+    fn escapes_a_format_character_that_could_reorder_a_line() {
+        assert_eq!(shown("a\u{202e}b"), "a\\u{202e}b");
+        assert_eq!(shown("a\u{200d}b"), "a\\u{200d}b");
     }
 
     #[test]

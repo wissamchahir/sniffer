@@ -144,8 +144,8 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 ## Recording
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
-Each frame of `watch` gains two lines, `Recording to FILE: N packets, M notes.` and the six notes to mark what you do.
-Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved N packets and M notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
+Each frame of `watch` gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do.
+Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
 
 `sniffer analyse FILE` prints the report, and `--numbers NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
@@ -220,6 +220,7 @@ How hiding works is in [hiding-peers.md](../guides/hiding-peers.md).
 ### `sniffer lists`
 
 Refreshes the lists that are due, waits for Windows to report the network, then until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
+The `Records` column counts the rows a list holds after duplicate keys and overlapping ranges collapse.
 An age reads `Not downloaded yet`, `Built in`, `Updated 3 hours ago` or `Downloaded, age unknown`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.

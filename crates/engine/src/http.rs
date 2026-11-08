@@ -3,12 +3,14 @@ mod windows;
 
 use std::fmt;
 use std::io::{self, Read, Write};
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(windows)]
 pub use windows::WinHttp;
 
+use crate::special;
 use crate::time;
 
 const SCHEME: &str = "https://";
@@ -93,6 +95,14 @@ impl HttpsAddress {
         })
     }
 
+    pub fn parse_list(text: &str) -> Result<Self, AddressError> {
+        let address = Self::parse(text)?;
+        if carries_a_public_address(text) {
+            return Err(AddressError::CarriesAPublicAddress);
+        }
+        Ok(address)
+    }
+
     #[must_use]
     pub fn text(&self) -> &str {
         &self.text
@@ -152,6 +162,26 @@ fn has_https_scheme(text: &str) -> bool {
 fn is_plain_text(text: &str) -> bool {
     text.bytes()
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
+}
+
+fn carries_a_public_address(text: &str) -> bool {
+    text.split(|character: char| !character.is_ascii_digit() && character != '.')
+        .any(|run| {
+            run.split('.')
+                .collect::<Vec<_>>()
+                .array_windows()
+                .filter_map(dotted_quad)
+                .any(special::is_public)
+        })
+}
+
+fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
+    Some(Ipv4Addr::new(
+        first.parse().ok()?,
+        second.parse().ok()?,
+        third.parse().ok()?,
+        fourth.parse().ok()?,
+    ))
 }
 
 fn is_domain_name(host: &str) -> bool {
@@ -877,6 +907,22 @@ mod tests {
             assert_eq!(
                 HttpsAddress::parse(text),
                 Err(AddressError::NotHttps),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_list_address_that_carries_a_public_ipv4_address() {
+        for text in [
+            "https://rdap.arin.net/registry/ip/8.8.8.8",
+            "https://rdap.arin.net/registry?ip=8.8.8.8&format=json",
+            "https://rdap.arin.net/registry/ip/008.008.008.008",
+            "https://rdap.arin.net/registry/v10.8.8.8.8",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse_list(text),
+                Err(AddressError::CarriesAPublicAddress),
                 "{text}"
             );
         }

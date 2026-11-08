@@ -981,6 +981,35 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_started_line_after_a_pause() {
+        let mut runs = Runs::new();
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(0),
+                opening: opening(RunNumber::of(1), Origin::ThisPc),
+            }),
+            Ok(Some(RunLifecycle::Started))
+        );
+        assert_eq!(
+            runs.track(&Entry::Paused {
+                time: at(1),
+                run: RunNumber::of(1),
+            }),
+            Ok(Some(RunLifecycle::Paused))
+        );
+        assert_eq!(
+            runs.track(&Entry::Started {
+                time: at(2),
+                opening: opening(RunNumber::of(2), Origin::ThisPc),
+            }),
+            Err(ReadError::Run {
+                named: RunNumber::of(2),
+                open: Some(RunNumber::of(1))
+            })
+        );
+    }
+
+    #[test]
     fn refuses_a_run_line_that_names_another_run() {
         let mut runs = Runs::new();
         assert_eq!(

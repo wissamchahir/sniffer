@@ -50,7 +50,7 @@ Three threads sent 64-byte UDP packets from 127.0.0.1 to 127.0.0.2 through Npcap
 Each run used Sniffer's own kernel filter from `crates/engine/src/capture.rs` and the whole engine, with a history folder, the session model on the synthetic report from the session tests, the recorder writing a real file, the lists service offline and lookups unplugged, and read every service's queue once a second.
 Npcap's loopback adapter carries raw IP behind a 4-byte header and reports link type 0, which Sniffer refuses for a real capture, so the test strips that header and tells the reader the frame is raw IP; the table measures that rewritten path, not an adapter Sniffer would capture.
 The backlog is the number of letters waiting in a service's queue, and every service returned to zero within the 10 seconds after the blast.
-The shared PC sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 34 at most.
+The shared PC sent between 94,568 and 198,168 known-peer packets a second across five runs of the shape, and the session's largest backlog was 18 at most.
 The session model kept up with the known-peer shape, since it keeps each peer's next deadline in an index instead of reading every peer to schedule a wake.
 In the known-peer run above the session left no letters behind, while storage left 8,732 behind at that rate.
 On a real adapter, and at a console under a real game, the ceiling and the kernel drops are unmeasured.

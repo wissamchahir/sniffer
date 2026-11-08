@@ -25,7 +25,7 @@ One evening's recording at the console can measure every number the peer rules n
 
 1. Share the PC's internet with the console, and check that `sniffer adapters` marks the console's adapter as Automatic's pick.
 2. Make a folder of your own outside OneDrive, since a recording holds strangers' public addresses and your devices' hardware addresses.
-3. Try it once with `--for 10`, and check that it ends with `Saved N packets and M notes to FILE.`
+3. Try it once with `--for 10`, and check that it ends with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`
 4. Start one recording for the whole evening, such as `sniffer record ps5-evening-1.recording`, and type each note the moment it happens.
 
 | Step | At the console                                                    | Type        | Measures                                         |

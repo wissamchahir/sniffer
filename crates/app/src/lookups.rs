@@ -150,7 +150,12 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
         (
             "Address block",
             registration(|found| match &found.name {
-                Some(name) => format!("{} - {} ({name})", found.first, found.last),
+                Some(name) => format!(
+                    "{} - {} ({})",
+                    found.first,
+                    found.last,
+                    crate::wording::shown(name)
+                ),
                 None => format!("{} - {}", found.first, found.last),
             }),
         ),
@@ -176,7 +181,7 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
 }
 
 fn listed(text: Option<&str>) -> String {
-    text.unwrap_or("Not listed").to_owned()
+    text.map_or_else(|| "Not listed".to_owned(), crate::wording::shown)
 }
 
 fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) -> String {
@@ -296,6 +301,32 @@ mod tests {
             render(GOOGLE, &answers, Some(place)),
             "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n"
         );
+    }
+
+    #[test]
+    fn keeps_a_registry_text_on_one_line() {
+        let registration = Registration {
+            name: Some("BLOCK\nHostname".to_owned()),
+            organization: Some("GOGL\nHostname".to_owned()),
+            country: Some("US\nHostname".to_owned()),
+            abuse: Some("abuse@example\nHostname".to_owned()),
+            ..google()
+        };
+        let answers = Answers {
+            registration: Lookup::Found(registration),
+            hostname: Lookup::Found(Hostname::Verified("dns.google\nHostname".to_owned())),
+        };
+        let text = render(GOOGLE, &answers, None);
+        for expected in [
+            "GOGL\\nHostname",
+            "BLOCK\\nHostname",
+            "US\\nHostname",
+            "abuse@example\\nHostname",
+            "dns.google\\nHostname",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
+        assert!(!text.contains("\nHostname"), "{text}");
     }
 
     #[test]
