@@ -297,14 +297,17 @@ impl Default for Globals {
 }
 
 struct Place {
-    folders: Folders,
-    owner: FileName,
+    shelf: Shelf,
     ledger: Ledger,
 }
 
 impl Place {
-    fn shelf(&self) -> Shelf {
-        Shelf::open(&self.folders, &self.owner)
+    fn open(folders: &Folders) -> Result<Self, String> {
+        let owner = FileName::new(SHELF).ok_or("Sniffer's cache files have no names")?;
+        let ledger = Ledger::new().ok_or("Sniffer's cache files have no names")?;
+        let shelf = Shelf::open(folders, &owner);
+        shelf.sweep();
+        Ok(Self { shelf, ledger })
     }
 }
 
@@ -381,9 +384,9 @@ impl ListsService {
     }
 
     fn load(&mut self, place: &mut Place, now: Moment) {
-        let cache = place.shelf();
+        let cache = &place.shelf;
         let mut problems = Vec::new();
-        let (mut memories, is_read) = match place.ledger.load(&cache) {
+        let (mut memories, is_read) = match place.ledger.load(cache) {
             Ok(memories) => (memories, true),
             Err(problem) => {
                 problems.push(problem);
@@ -418,7 +421,7 @@ impl ListsService {
                     .position(|(key, _)| key == entry.key)
                     .map(|position| memories.swap_remove(position).1)
                     .unwrap_or_default();
-                match refresh::load(entry, &cache, memory.stamp.as_deref()) {
+                match refresh::load(entry, cache, memory.stamp.as_deref()) {
                     Ok(Some(index)) => (Some(index), memory),
                     Ok(None) => (
                         None,
@@ -487,7 +490,7 @@ impl ListsService {
             .place
             .as_ref()
             .filter(|_| self.can_download())
-            .map(Place::shelf)
+            .map(|place| place.shelf.clone())
         else {
             self.lists.update(|lists| lists.is_idle = true);
             return;
@@ -609,7 +612,7 @@ impl ListsService {
             && let Some(place) = &self.place
             && let Some(old) = retiring
         {
-            let _ = place.shelf().remove(&old);
+            let _ = place.shelf.remove(&old);
         }
         self.pump(now);
     }
@@ -622,10 +625,10 @@ impl ListsService {
                 .map(|(entry, shelved)| (entry.key, shelved.memory().clone()))
                 .collect()
         });
-        let problem = self.place.as_mut().and_then(|place| {
-            let cache = place.shelf();
-            place.ledger.save(&cache, &memories).err()
-        });
+        let problem = self
+            .place
+            .as_mut()
+            .and_then(|place| place.ledger.save(&place.shelf, &memories).err());
         let is_saved = self.place.is_some() && problem.is_none();
         self.publish_problem(problem);
         is_saved
@@ -671,15 +674,10 @@ impl Service for ListsService {
                     .to_owned(),
             );
         }
-        let names = FileName::new(SHELF).zip(Ledger::new());
-        let place = self.system.folders().and_then(|folders| {
-            let (owner, ledger) = names.ok_or("Sniffer's cache files have no names")?;
-            Ok(Place {
-                folders,
-                owner,
-                ledger,
-            })
-        });
+        let place = self
+            .system
+            .folders()
+            .and_then(|folders| Place::open(&folders));
         match place {
             Ok(mut place) => {
                 self.load(&mut place, now);
@@ -1231,7 +1229,7 @@ pub(crate) mod tests {
         assert_eq!(refresher.status("origin-asn").records, Some(1));
         assert_eq!(refresher.status("user-country").records, Some(1));
         let asked = pc.asked();
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let again = Refresher::start(&pc, unsubscribed(), None);
         assert!(again.settle(Lists::is_idle));
         assert_eq!(again.status("cloudflare").records, Some(4));
@@ -1248,10 +1246,16 @@ pub(crate) mod tests {
             .all(|kept| !address.contains(kept))),
             "{newest:?}"
         );
+        assert!(
+            newest
+                .iter()
+                .any(|(address, _)| address.contains("nordvpn")),
+            "{newest:?}"
+        );
         assert!(pc.ring(Reach::Internet));
         thread::sleep(Duration::from_millis(60));
         assert_eq!(pc.asked().len(), asked.len() + newest.len());
-        assert!(again.handle.stop());
+        assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1261,7 +1265,7 @@ pub(crate) mod tests {
         let refresher = Refresher::start(&pc, unsubscribed(), None);
         assert!(refresher.settle(Lists::is_idle));
         assert_eq!(refresher.status("cloudflare").records, Some(4));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         fs::remove_file(pc.shelf().join("ledger.tsv")).expect("the ledger is taken");
         let mut offline = pc.clone();
         offline.can_exchange = false;
@@ -1270,7 +1274,7 @@ pub(crate) mod tests {
         let cloudflare = again.status("cloudflare");
         assert_eq!(cloudflare.records, Some(4));
         assert_ne!(cloudflare.age, Age::NotDownloadedYet);
-        assert!(again.handle.stop());
+        assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1291,7 +1295,7 @@ pub(crate) mod tests {
                 .iter()
                 .any(|(address, _)| address.contains("ips-v4"))
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1309,7 +1313,7 @@ pub(crate) mod tests {
                 .iter()
                 .any(|(address, _)| address.contains("ips-v4"))
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1333,7 +1337,7 @@ pub(crate) mod tests {
                     == Some("the download thread stopped before it answered")
                 && status("user-country").records == Some(1)
         }));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1349,7 +1353,7 @@ pub(crate) mod tests {
             refresher.settle(Lists::is_idle)
                 && until(&refresher.changes, PATIENCE, || pc.asked().len() > asked)
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1364,7 +1368,7 @@ pub(crate) mod tests {
                 .is_some_and(|problem| problem.contains("cache folder"))
                 && lists.statuses().len() == CATALOGUE.len()
         }));
-        assert!(homeless.handle.stop());
+        assert!(homeless.handle.stop().is_ok());
         pc.has_folders = true;
         pc.can_exchange = false;
         let offline = Refresher::start(&pc, unsubscribed(), None);
@@ -1375,7 +1379,7 @@ pub(crate) mod tests {
                         == Some("the server can't be reached: WinHTTP didn't open")
                 })
         }));
-        assert!(offline.handle.stop());
+        assert!(offline.handle.stop().is_ok());
         pc.can_exchange = true;
         let _ = fs::remove_dir_all(&pc.root);
         let stackless = Refresher::start(
@@ -1395,7 +1399,7 @@ pub(crate) mod tests {
                         .is_some_and(|error| error.starts_with("the server can't be reached"))
                 })
         }));
-        assert!(stackless.handle.stop());
+        assert!(stackless.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1413,7 +1417,7 @@ pub(crate) mod tests {
                         && problem.contains("retrying when the network comes back")
                 })
         }));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1445,7 +1449,7 @@ pub(crate) mod tests {
             }),
             "{names:?}"
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1463,7 +1467,7 @@ pub(crate) mod tests {
         assert!(problem.contains("ledger"), "{problem}");
         assert!(problem.contains("read"), "{problem}");
         assert!(pc.shelf().join("ledger.tsv").is_dir());
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1485,7 +1489,7 @@ pub(crate) mod tests {
             fs::read(pc.shelf().join("ledger.tsv")).expect("the ledger is kept"),
             ledger
         );
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1585,8 +1589,8 @@ pub(crate) mod tests {
                 .iter()
                 .any(|status| status.key == "ipverse" && status.is_fetching)
         }));
-        assert!(refresher.handle.stop());
-        assert!(capture.stop());
+        assert!(refresher.handle.stop().is_ok());
+        assert!(capture.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1620,7 +1624,7 @@ pub(crate) mod tests {
         assert!(pc.asked().iter().any(|(address, headers)| {
             address.contains("mullvad") && headers.contains(&Header::IfNoneMatch(TAG.to_owned()))
         }));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1680,7 +1684,25 @@ pub(crate) mod tests {
         let refresher = Refresher::start(&offline, unsubscribed(), None);
         assert!(refresher.settle(Lists::is_idle));
         assert!(shelf_files(&pc).contains(&dated.to_owned()));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn a_start_sweeps_the_partial_files_a_killed_run_left() {
+        let pc = Pc::new("start-sweep");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        let leftover = pc.shelf().join("origin-asn-20200101.mmdb.4242-7.partial");
+        fs::write(&leftover, b"half").expect("a leftover");
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let refresher = Refresher::start(&offline, unsubscribed(), None);
+        assert!(refresher.settle(Lists::is_idle));
+        assert!(
+            !leftover.exists(),
+            "the partial file is swept at the service start"
+        );
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1706,7 +1728,7 @@ pub(crate) mod tests {
         assert!(!names.contains(&stray.to_owned()), "{names:?}");
         assert!(names.contains(&"ledger.tsv".to_owned()), "{names:?}");
         assert!(names.contains(&"ledger.lock".to_owned()), "{names:?}");
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1728,12 +1750,12 @@ pub(crate) mod tests {
         let second = Refresher::start(&offline, unsubscribed(), None);
         assert!(second.settle(Lists::is_idle));
         assert!(shelf_files(&pc).contains(&stray.to_owned()));
-        assert!(second.handle.stop());
-        assert!(first.handle.stop());
+        assert!(second.handle.stop().is_ok());
+        assert!(first.handle.stop().is_ok());
         let third = Refresher::start(&offline, unsubscribed(), None);
         assert!(third.settle(Lists::is_idle));
         assert!(!shelf_files(&pc).contains(&stray.to_owned()));
-        assert!(third.handle.stop());
+        assert!(third.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1773,7 +1795,7 @@ pub(crate) mod tests {
             .find(|line| line.starts_with("origin-asn\t"))
             .expect("the ledger names the list");
         assert!(line.ends_with(stamp), "{line}");
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1822,7 +1844,7 @@ pub(crate) mod tests {
             .find(|name| name.starts_with("origin-asn-") && *name != old)
             .expect("the new file is kept")
             .clone();
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         fs::remove_dir(&ledger).expect("the ledger folder is taken");
         fs::write(&ledger, "origin-asn\t1700000000\t\t\t\t\t\t20200101\n")
             .expect("the ledger is back");
@@ -1834,7 +1856,7 @@ pub(crate) mod tests {
         let names = shelf_files(&pc);
         assert!(names.contains(&old.to_owned()), "{names:?}");
         assert!(!names.contains(&new), "{names:?}");
-        assert!(again.handle.stop());
+        assert!(again.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 
@@ -1930,7 +1952,7 @@ pub(crate) mod tests {
             Err("Sniffer's trial thread stopped before it answered".to_owned())
         );
         assert_eq!(refresher.status("cloudflare").records, Some(4));
-        assert!(refresher.handle.stop());
+        assert!(refresher.handle.stop().is_ok());
         let mut offline = pc.clone();
         offline.can_exchange = false;
         let unreachable = Refresher::start(&offline, unsubscribed(), None);
@@ -1939,14 +1961,14 @@ pub(crate) mod tests {
             tried(&unreachable, "cloudflare", "https://example.com/one"),
             Err("the server can't be reached: WinHTTP didn't open".to_owned())
         );
-        assert!(unreachable.handle.stop());
+        assert!(unreachable.handle.stop().is_ok());
         let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
         assert!(stackless.settle(Lists::is_idle));
         assert!(
             tried(&stackless, "cloudflare", "https://example.com/one")
                 .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the trial"))
         );
-        assert!(stackless.handle.stop());
+        assert!(stackless.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
 }

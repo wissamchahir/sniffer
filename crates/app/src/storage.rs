@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::io::Write;
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime};
@@ -241,14 +242,15 @@ fn counts(traffic: Traffic) -> String {
 }
 
 pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
-    let problem = stored
+    let mut problems = String::new();
+    for problem in stored
         .unavailable
         .iter()
         .chain(&stored.history)
-        .next()
-        .or_else(|| stored.warnings.first())
-        .map(|problem| format!("Storage: {problem}\n"))
-        .unwrap_or_default();
+        .chain(&stored.warnings)
+    {
+        let _ = writeln!(problems, "Storage: {problem}");
+    }
     let labels: String = addresses
         .iter()
         .filter_map(|address| {
@@ -256,7 +258,7 @@ pub(crate) fn lines(addresses: &[Ipv4Addr], stored: &Stored) -> String {
             Some(format!("Label: {address} is {}\n", shown(&label.text)))
         })
         .collect();
-    problem + &labels
+    problems + &labels
 }
 
 fn utc(time: SystemTime) -> String {
@@ -309,7 +311,7 @@ mod tests {
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, Reply, Stored, StoredRules};
 
-    use super::utc;
+    use super::{lines, utc};
     use crate::capture::tests::{Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
     use crate::command::{Failure, Host, with_engine};
@@ -770,19 +772,20 @@ mod tests {
     #[test]
     fn shows_a_storage_problem_the_engine_set_aside() {
         let mut stored = Stored::default();
-        assert_eq!(super::lines(&[], &stored), "");
+        assert_eq!(lines(&[], &stored), "");
         stored.warnings.push(Problem::Corrupt {
             file: "Sniffer.sqlite".to_owned(),
             kept_as: "Sniffer.sqlite.corrupt".to_owned(),
         });
         assert_eq!(
-            super::lines(&[], &stored),
+            lines(&[], &stored),
             "Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
         );
         stored.unavailable = Some(Problem::Held);
         assert_eq!(
-            super::lines(&[], &stored),
-            "Storage: Another Sniffer is using your storage. Close it and try again.\n"
+            lines(&[], &stored),
+            "Storage: Another Sniffer is using your storage. Close it and try again.\n\
+             Storage: Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.\n"
         );
     }
 
@@ -822,6 +825,19 @@ mod tests {
         let typed = scratch.run(&["types", "--for", "1"]);
         assert_eq!(said(&typed), (1, "", held));
         assert!(holder.stop().is_ok());
+    }
+
+    #[test]
+    fn shows_every_storage_problem_not_just_the_first() {
+        let stored = Stored {
+            unavailable: Some(Problem::Held),
+            history: Some(Problem::Failed("disk I/O error".to_owned())),
+            ..Stored::default()
+        };
+        assert_eq!(
+            lines(&[], &stored),
+            "Storage: Another Sniffer is using your storage. Close it and try again.\nStorage: Sniffer couldn't use its storage: disk I/O error\n"
+        );
     }
 
     #[test]

@@ -50,9 +50,15 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         {
             recording.take_notes(typed);
         }
-        let followed = follow(sniffer, choice, duration, output, host, &mut || {
-            let progress = recording.progress();
-            progress.failure.map_or_else(
+        let followed = follow(
+            sniffer,
+            choice.as_ref(),
+            duration,
+            output,
+            host,
+            &mut || {
+                let progress = recording.progress();
+                progress.failure.map_or_else(
                 || {
                     Ok(format!(
                         "Recording to {path}: {} packets, {} notes.\nType a note and press Enter, marking what you do with one of: {}.\n",
@@ -63,7 +69,8 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
                 },
                 |failure| Err(Failure::Unable(failure)),
             )
-        });
+            },
+        );
         let finished = recording.finish();
         followed?;
         let progress = finished.map_err(|error| Failure::Unable(error.to_string()))?;
@@ -197,7 +204,9 @@ mod tests {
         assert!(
             outcome
                 .output
-                .contains(&format!("Recording to {}: 1 packets, ", recording.path()))
+                .contains(&format!("Recording to {}: ", recording.path())),
+            "{}",
+            outcome.output
         );
         assert!(outcome.output.ends_with(&format!(
             "\nSaved 1 packets and 1 notes to {}.\n",

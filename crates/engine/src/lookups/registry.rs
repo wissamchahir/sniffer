@@ -145,16 +145,29 @@ fn until_midnight(wall: SystemTime) -> Duration {
         .duration_since(UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
         .as_secs();
-    Duration::from_secs(SECONDS_PER_DAY - seconds % SECONDS_PER_DAY)
+    Duration::from_secs((SECONDS_PER_DAY - seconds % SECONDS_PER_DAY) % SECONDS_PER_DAY)
 }
 
 pub(crate) fn describe(error: &FetchError) -> String {
     match error {
         FetchError::Unreachable(reason) => format!("Couldn't reach the registry: {reason}"),
+        FetchError::RefusedRedirect | FetchError::LeftHttps(_) => {
+            "The registry sent Sniffer away from HTTPS".to_owned()
+        }
         FetchError::Status { code, .. } => format!("The registry answered {code}"),
+        FetchError::TooLarge(ceiling) => {
+            format!(
+                "The registry's answer passed its ceiling of {} bytes",
+                ceiling.0
+            )
+        }
+        FetchError::Interrupted(reason) => {
+            format!("The registry's answer didn't finish: {reason}")
+        }
         FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
+        FetchError::Stopped => "Sniffer stopped the request".to_owned(),
         FetchError::Lost => "The lookup thread stopped before it answered".to_owned(),
-        other => format!("The registry's answer failed: {other:?}"),
+        FetchError::Unsaved(reason) => format!("Sniffer couldn't save the answer: {reason}"),
     }
 }
 
@@ -230,25 +243,59 @@ mod tests {
     }
 
     #[test]
+    fn pauses_a_refused_ripe_answer_until_the_next_midnight_and_not_a_whole_day() {
+        let pause = |seconds| {
+            let now = at(seconds);
+            pause_after_refusal("rdap.db.ripe.net", None, Duration::ZERO, now) - now.instant
+        };
+        assert_eq!(pause(10 * 86_400), Duration::ZERO);
+        assert_eq!(pause(10 * 86_400 + 86_399), Duration::from_secs(1));
+        assert_eq!(pause(10 * 86_400 + 86_000), Duration::from_secs(400));
+    }
+
+    #[test]
     fn describes_each_failure_in_words() {
-        assert_eq!(
-            describe(&FetchError::Unreachable("timed out".to_owned())),
-            "Couldn't reach the registry: timed out"
-        );
-        assert_eq!(
-            describe(&FetchError::Status {
-                code: 503,
-                retry_after: None
-            }),
-            "The registry answered 503"
-        );
-        assert_eq!(
-            describe(&FetchError::TooLarge(Ceiling(73_904))),
-            "The registry's answer failed: TooLarge(Ceiling(73904))"
-        );
-        assert_eq!(
-            describe(&FetchError::TimedOut),
-            "The registry didn't answer in time"
-        );
+        let failures = [
+            (
+                FetchError::Unreachable("timed out".to_owned()),
+                "Couldn't reach the registry: timed out",
+            ),
+            (
+                FetchError::RefusedRedirect,
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (
+                FetchError::LeftHttps("https://example.net/".to_owned()),
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (
+                FetchError::Status {
+                    code: 503,
+                    retry_after: None,
+                },
+                "The registry answered 503",
+            ),
+            (
+                FetchError::TooLarge(Ceiling(73_904)),
+                "The registry's answer passed its ceiling of 73904 bytes",
+            ),
+            (
+                FetchError::Interrupted("the server promised 10 bytes and sent 3".to_owned()),
+                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
+            ),
+            (FetchError::TimedOut, "The registry didn't answer in time"),
+            (FetchError::Stopped, "Sniffer stopped the request"),
+            (
+                FetchError::Lost,
+                "The lookup thread stopped before it answered",
+            ),
+            (
+                FetchError::Unsaved("the disk is full".to_owned()),
+                "Sniffer couldn't save the answer: the disk is full",
+            ),
+        ];
+        for (error, sentence) in failures {
+            assert_eq!(describe(&error), sentence, "{error:?}");
+        }
     }
 }

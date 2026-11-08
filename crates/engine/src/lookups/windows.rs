@@ -35,9 +35,11 @@ impl LookupSystem for WindowsLookups {
         WinHttp::open().map(|http| -> Box<dyn Exchange> { Box::new(http) })
     }
 
-    fn shelf(&self) -> Option<Shelf> {
-        let folders = Folders::locate().ok()?;
-        Some(Shelf::open(&folders, &FileName::new("lookups")?))
+    fn shelf(&self) -> Result<Option<Shelf>, String> {
+        let folders = Folders::locate().map_err(|error| error.0)?;
+        let name = FileName::new("lookups")
+            .ok_or_else(|| "Sniffer's cache files have no names".to_owned())?;
+        Ok(Some(Shelf::open(&folders, &name)))
     }
 }
 
@@ -186,7 +188,7 @@ mod tests {
             receiver.recv_timeout(Duration::from_secs(5)),
             Ok(Reach::Internet)
         );
-        assert!(WindowsLookups.shelf().is_some());
+        assert!(WindowsLookups.shelf().is_ok_and(|shelf| shelf.is_some()));
         let (sender, receiver) = mpsc::channel();
         WindowsLookups.resolve(
             &Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)),

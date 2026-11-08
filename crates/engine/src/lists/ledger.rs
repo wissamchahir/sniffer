@@ -1,10 +1,9 @@
 use std::fmt::Write as _;
 use std::io::ErrorKind;
-use std::io::Write as _;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::schedule::Retry;
-use crate::cache::{FileName, Held, Shelf};
+use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::Validators;
 
 const NAME: &str = "ledger.tsv";
@@ -75,14 +74,9 @@ impl Ledger {
         self.claim(cache)
             .map_err(|reason| format!("Sniffer couldn't save its list ledger: {reason}"))?;
         let ledger = encode(memories.iter().map(|(key, memory)| (*key, memory)));
-        let saved = cache
-            .stage(&self.name)
-            .and_then(|mut staged| {
-                staged.write_all(&ledger)?;
-                staged.written()
-            })
-            .and_then(crate::cache::Written::commit);
-        saved.map_err(|error| format!("Sniffer couldn't save its list ledger: {error}"))
+        cache
+            .put(&self.name, &ledger, Durability::Synced)
+            .map_err(|error| format!("Sniffer couldn't save its list ledger: {error}"))
     }
 
     fn claim(&mut self, cache: &Shelf) -> Result<(), String> {

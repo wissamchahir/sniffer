@@ -1,5 +1,5 @@
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, run,
+    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, guarded, run,
 };
 use crate::block::AddressBlock;
 use crate::npcap::Loaded;
@@ -41,16 +41,18 @@ fn start_on(
     thread
         .spawn(move || {
             let mut reporter = Reporter::new(send);
-            let end = opened(&adapter)
-                .and_then(|capture| filtered(capture, network))
-                .map_or_else(
-                    |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
-                    |mut live| {
-                        run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
-                            reporter.send(event)
-                        })
-                    },
-                );
+            let end = guarded(|| {
+                opened(&adapter)
+                    .and_then(|capture| filtered(capture, network))
+                    .map_or_else(
+                        |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
+                        |mut live| {
+                            run(&mut live, network, STATISTICS_INTERVAL, &mut |event| {
+                                reporter.send(event)
+                            })
+                        },
+                    )
+            });
             reporter.finish(end);
         })
         .map(drop)

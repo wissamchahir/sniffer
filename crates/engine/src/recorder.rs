@@ -330,6 +330,7 @@ impl Service for Recorder {
     fn event(&mut self, event: Event, now: Moment) {
         let Event::Heard(feed) = event;
         let time = now.wall;
+        let should_publish = matches!(feed, Feed::Closed(_));
         let entry = match feed {
             Feed::Started(run) => Entry::Started {
                 time,
@@ -360,8 +361,9 @@ impl Service for Recorder {
             }
         };
         self.write(&entry);
-        self.statistics(now);
-        self.publish();
+        if should_publish {
+            self.publish();
+        }
     }
 
     fn due(&self) -> Option<Instant> {
@@ -387,7 +389,7 @@ mod tests {
     use std::io::{self, Cursor, Write};
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
@@ -787,9 +789,101 @@ mod tests {
             == 1));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(1));
+        let saved = file.entries();
         assert_eq!(
-            kinds(&file.entries()),
-            ["started", "statistics", "datagram", "closed", "ended"]
+            saved
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Statistics { .. }))
+                .count(),
+            1
+        );
+        assert!(saved.iter().any(|entry| matches!(
+            entry,
+            Entry::Statistics {
+                run: 1,
+                statistics: found,
+                ..
+            } if *found == statistics
+        )));
+        let kinds = kinds(&saved);
+        assert_eq!(kinds.first().map(String::as_str), Some("started"));
+        assert_eq!(kinds.last().map(String::as_str), Some("ended"));
+        assert_eq!(
+            kinds.get(kinds.len().saturating_sub(2)).map(String::as_str),
+            Some("closed")
+        );
+        assert!(kinds.iter().any(|kind| kind == "datagram"));
+    }
+
+    #[test]
+    fn publishes_its_progress_and_statistics_once_a_tick_while_datagrams_arrive() {
+        let pc = Pc::with(Vec::new());
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(sniffer.capture.send(CaptureCommand::Start));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
+        let is_feeding = Arc::new(AtomicBool::new(true));
+        let sent = Arc::new(AtomicU64::new(0));
+        let feeder = pc.clone();
+        let feeding = {
+            let is_feeding = Arc::clone(&is_feeding);
+            let sent = Arc::clone(&sent);
+            thread::spawn(move || {
+                let mut statistics = Statistics::default();
+                while is_feeding.load(Ordering::Acquire) {
+                    statistics.received += 1;
+                    assert!(feeder.feed(CaptureEvent::Statistics(statistics)));
+                    assert!(feeder.feed(CaptureEvent::Datagram(datagram(48))));
+                    sent.fetch_add(1, Ordering::Relaxed);
+                    thread::sleep(Duration::from_millis(2));
+                }
+            })
+        };
+        let watched = STATISTICS_INTERVAL + STATISTICS_INTERVAL / 2;
+        let deadline = Instant::now() + watched;
+        let mut last = recording.progress().datagrams;
+        let mut published = 0;
+        while Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+            let datagrams = recording.progress().datagrams;
+            if datagrams != last {
+                published += 1;
+                last = datagrams;
+            }
+        }
+        is_feeding.store(false, Ordering::Release);
+        feeding.join().expect("the feeder stops");
+        let fed = sent.load(Ordering::Relaxed);
+        assert!(fed > 10, "{fed}");
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .datagrams
+            == fed));
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.datagrams, fed);
+        assert_eq!(progress.closed, Some(1));
+        assert!(
+            published <= 2,
+            "{published} progress changes in {watched:?}"
+        );
+        let saved = file.entries();
+        assert_eq!(
+            saved
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Datagram(_)))
+                .count(),
+            usize::try_from(fed).expect("a count")
+        );
+        let statistics = saved
+            .iter()
+            .filter(|entry| matches!(entry, Entry::Statistics { .. }))
+            .count();
+        assert!(
+            statistics <= 3,
+            "{statistics} statistics entries in {watched:?}"
         );
     }
 
@@ -972,7 +1066,10 @@ mod tests {
         let recording = with_output(&sniffer, Output::new(scratch(), Panicking));
         let error = recording.finish().expect_err("the recorder panicked");
         assert!(matches!(error, RecordingError::Stopped(_)));
-        assert_eq!(error.to_string(), "Sniffer's recorder service stopped.");
+        assert_eq!(
+            error.to_string(),
+            "Sniffer's recorder service stopped: the disk vanished"
+        );
     }
 
     #[test]

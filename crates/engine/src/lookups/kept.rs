@@ -1,23 +1,36 @@
-use std::io::Write;
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{Hostname, Registration, Settled};
-use crate::cache::{FileName, Shelf, Written};
+use crate::cache::{Durability, FileName, Shelf};
 
 pub(crate) const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
 const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
 pub(crate) struct Kept {
     shelf: Shelf,
+    problem: Option<String>,
 }
 
 impl Kept {
-    pub(crate) fn new(shelf: Shelf) -> Self {
-        Self { shelf }
+    pub(crate) fn new(shelf: Shelf, now: SystemTime) -> Self {
+        let mut kept = Self {
+            shelf,
+            problem: None,
+        };
+        kept.sweep(now);
+        kept
     }
 
-    pub(crate) fn hostname(&self, address: Ipv4Addr, now: SystemTime) -> Option<Settled<Hostname>> {
+    pub(crate) fn problem(&self) -> Option<&str> {
+        self.problem.as_deref()
+    }
+
+    pub(crate) fn hostname(
+        &mut self,
+        address: Ipv4Addr,
+        now: SystemTime,
+    ) -> Option<Settled<Hostname>> {
         let text = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
         match lines(&text).as_slice() {
             [("nothing", "")] => Some(Settled::Nothing),
@@ -30,7 +43,7 @@ impl Kept {
     }
 
     pub(crate) fn registration(
-        &self,
+        &mut self,
         address: Ipv4Addr,
         now: SystemTime,
     ) -> Option<Settled<Registration>> {
@@ -66,7 +79,7 @@ impl Kept {
     }
 
     pub(crate) fn keep_hostname(
-        &self,
+        &mut self,
         address: Ipv4Addr,
         hostname: &Settled<Hostname>,
         lifetime: Duration,
@@ -85,7 +98,7 @@ impl Kept {
     }
 
     pub(crate) fn keep_registration(
-        &self,
+        &mut self,
         address: Ipv4Addr,
         registration: &Settled<Registration>,
         now: SystemTime,
@@ -118,13 +131,29 @@ impl Kept {
         }
     }
 
-    fn load(&self, name: &FileName, now: SystemTime, longest: Duration) -> Option<String> {
+    fn sweep(&mut self, now: SystemTime) {
+        self.shelf.sweep();
+        for name in self.shelf.names().unwrap_or_default() {
+            let is_expired = self
+                .shelf
+                .read(&name)
+                .ok()
+                .flatten()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .and_then(|text| expiry(&text))
+                .is_some_and(|until| until <= now);
+            if is_expired {
+                self.remove(&name);
+            }
+        }
+    }
+
+    fn load(&mut self, name: &FileName, now: SystemTime, longest: Duration) -> Option<String> {
         let text = String::from_utf8(self.shelf.read(name).ok()??).ok()?;
         let (first, rest) = text.split_once('\n')?;
         let until = first
-            .strip_prefix("until ")?
-            .parse()
-            .ok()
+            .strip_prefix("until ")
+            .and_then(|seconds| seconds.parse().ok())
             .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)));
         if until.is_none_or(|until| {
             until <= now
@@ -132,13 +161,21 @@ impl Kept {
                     .checked_add(longest)
                     .is_some_and(|latest| until > latest)
         }) {
-            let _ = self.shelf.remove(name);
+            self.remove(name);
             return None;
         }
         Some(rest.to_owned())
     }
 
-    fn store(&self, name: &FileName, lines: &[String], until: Option<SystemTime>) {
+    fn remove(&mut self, name: &FileName) {
+        if let Some(error) = self.shelf.remove(name).err() {
+            self.problem = Some(format!(
+                "Sniffer couldn't remove an expired lookup answer: {error}"
+            ));
+        }
+    }
+
+    fn store(&mut self, name: &FileName, lines: &[String], until: Option<SystemTime>) {
         let Some(seconds) = until
             .and_then(|until| until.duration_since(UNIX_EPOCH).ok())
             .map(|since| since.as_secs())
@@ -146,13 +183,22 @@ impl Kept {
             return;
         };
         let text = format!("until {seconds}\n{}\n", lines.join("\n"));
-        let _ = self.shelf.stage(name).and_then(|mut staged| {
-            staged.write_all(text.as_bytes())?;
-            let mut written = staged.written()?;
-            let is_intact = written.read()? == text.as_bytes();
-            is_intact.then_some(written).map_or(Ok(()), Written::commit)
-        });
+        match self.shelf.put(name, text.as_bytes(), Durability::Unsynced) {
+            Ok(()) => self.problem = None,
+            Err(error) => {
+                self.problem = Some(format!("Sniffer couldn't keep a lookup answer: {error}"));
+            }
+        }
     }
+}
+
+fn expiry(text: &str) -> Option<SystemTime> {
+    text.split_once('\n')?
+        .0
+        .strip_prefix("until ")?
+        .parse()
+        .ok()
+        .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
 }
 
 fn lines(text: &str) -> Vec<(&str, &str)> {
@@ -195,14 +241,17 @@ pub(crate) mod tests {
         }
 
         fn write(&self, name: &str, text: &str) {
-            let folder = self
-                .0
+            let folder = self.folder();
+            fs::create_dir_all(&folder).expect("the shelf folder is made");
+            fs::write(folder.join(name), text).expect("the record is written");
+        }
+
+        fn folder(&self) -> PathBuf {
+            self.0
                 .join("Local")
                 .join("Sniffer")
                 .join("Cache")
-                .join("lookups");
-            fs::create_dir_all(&folder).expect("the shelf folder is made");
-            fs::write(folder.join(name), text).expect("the record is written");
+                .join("lookups")
         }
     }
 
@@ -231,7 +280,7 @@ pub(crate) mod tests {
     #[test]
     fn keeps_each_answer_and_reads_it_back_while_it_is_valid() {
         let scratch = Scratch::new("round-trip");
-        let kept = Kept::new(scratch.shelf());
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         let day = Duration::from_secs(72_883);
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
@@ -287,7 +336,7 @@ pub(crate) mod tests {
     #[test]
     fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
         let scratch = Scratch::new("expiry");
-        let kept = Kept::new(scratch.shelf());
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::ZERO, now);
         assert_eq!(kept.hostname(GOOGLE, now), None);
@@ -314,7 +363,7 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_record_it_cannot_trust() {
         let scratch = Scratch::new("garbled");
-        let kept = Kept::new(scratch.shelf());
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         for (name, text) in [
             ("hostname-8.8.8.8", "until soon\nverified dns.google\n"),
@@ -361,9 +410,68 @@ pub(crate) mod tests {
     #[test]
     fn forgets_an_answer_kept_while_the_clock_ran_ahead() {
         let scratch = Scratch::new("clock");
-        let kept = Kept::new(scratch.shelf());
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let ahead = at(NOW + Duration::from_hours(24 * 365));
         kept.keep_registration(GOOGLE, &Settled::Found(google()), ahead);
         assert_eq!(kept.registration(GOOGLE, at(NOW)), None);
+    }
+
+    #[test]
+    fn reports_a_kept_answer_it_cannot_write() {
+        let scratch = Scratch::new("unwritable-answer");
+        let blocked = scratch.folder().join("hostname-8.8.8.8");
+        fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::from_hours(1), at(NOW));
+        let problem = kept.problem().map(str::to_owned);
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't keep")),
+            "{problem:?}"
+        );
+        fs::remove_dir(&blocked).expect("the folder is taken");
+        kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::from_hours(1), at(NOW));
+        assert_eq!(kept.problem(), None);
+    }
+
+    #[test]
+    fn sweeps_an_expired_answer_at_the_start() {
+        let scratch = Scratch::new("start-sweep");
+        scratch.write("hostname-8.8.8.8", "until 1\nverified dns.google\n");
+        let valid = at(NOW + Duration::from_hours(1))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        scratch.write(
+            "hostname-8.8.4.4",
+            &format!("until {valid}\nverified dns.google\n"),
+        );
+        let kept = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(kept.problem(), None);
+        assert!(!scratch.folder().join("hostname-8.8.8.8").exists());
+        assert!(scratch.folder().join("hostname-8.8.4.4").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_an_expired_answer_it_cannot_remove() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("unremovable");
+        scratch.write("hostname-8.8.8.8", "until 1\nverified dns.google\n");
+        let folder = scratch.folder();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))
+            .expect("the folder is read-only");
+        let kept = Kept::new(scratch.shelf(), at(NOW));
+        let problem = kept.problem().map(str::to_owned);
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't remove")),
+            "{problem:?}"
+        );
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
+            .expect("the folder is writable again");
     }
 }

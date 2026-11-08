@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -83,11 +84,17 @@ pub struct StartError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stopped {
     pub thread: String,
+    pub cause: String,
+    pub(crate) order: u64,
 }
 
 impl fmt::Display for Stopped {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "Sniffer's {} service stopped.", self.thread)
+        write!(
+            formatter,
+            "Sniffer's {} service stopped: {}",
+            self.thread, self.cause
+        )
     }
 }
 
@@ -100,11 +107,34 @@ enum Phase {
     Ended,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Death {
+    order: u64,
+    cause: String,
+}
+
 struct Lifecycle {
     phase: AtomicU8,
+    deaths: Arc<AtomicU64>,
+    death: RwLock<Option<Death>>,
 }
 
 impl Lifecycle {
+    fn die(&self, cause: String) {
+        let mut death = self.death.write().unwrap_or_else(PoisonError::into_inner);
+        if death.is_none() {
+            let order = self.deaths.fetch_add(1, Ordering::Relaxed);
+            *death = Some(Death { order, cause });
+        }
+    }
+
+    fn death(&self) -> Option<Death> {
+        self.death
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     fn phase(&self) -> Phase {
         match self.phase.load(Ordering::Acquire) {
             current if current == Phase::Running as u8 => Phase::Running,
@@ -221,6 +251,8 @@ pub(crate) fn start_on<S: Service>(
 ) -> Result<Handle<S>, StartError> {
     let lifecycle = Arc::new(Lifecycle {
         phase: AtomicU8::new(Phase::Running as u8),
+        deaths: Arc::clone(&doorbell.deaths),
+        death: RwLock::new(None),
     });
     let (letters, letters_inbox) = mpsc::channel();
     let (commands, commands_inbox) = mpsc::channel();
@@ -297,12 +329,22 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
         }
     }));
     let ended = panic::catch_unwind(AssertUnwindSafe(|| service.end(Moment::now())));
-    if let Some(cause) = ran.err() {
-        panic::resume_unwind(cause);
+    let cause = ran
+        .err()
+        .map(|payload| cause_of(payload.as_ref()))
+        .or_else(|| ended.err().map(|payload| cause_of(payload.as_ref())));
+    if let Some(cause) = cause {
+        lifecycle.die(cause);
     }
-    if let Some(cause) = ended.err() {
-        panic::resume_unwind(cause);
-    }
+}
+
+pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> String {
+    payload
+        .downcast_ref::<&str>()
+        .map(|cause| (*cause).to_owned())
+        .or_else(|| payload.downcast_ref::<String>().cloned())
+        .filter(|cause| !cause.is_empty())
+        .unwrap_or_else(|| "it didn't say why".to_owned())
 }
 
 fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>) {
@@ -365,23 +407,36 @@ impl<S: Service> Handle<S> {
     }
 
     #[must_use]
-    pub fn stop(mut self) -> bool {
+    pub fn died(&self) -> Option<Stopped> {
+        self.death().map(|(_, stopped)| stopped)
+    }
+
+    pub(crate) fn death(&self) -> Option<(u64, Stopped)> {
+        self.view.death().map(|death| {
+            (
+                death.order,
+                Stopped {
+                    thread: S::THREAD.to_owned(),
+                    cause: death.cause,
+                    order: death.order,
+                },
+            )
+        })
+    }
+
+    pub fn stop(mut self) -> Result<(), Stopped> {
         self.posts.stop();
-        self.thread
-            .take()
-            .is_some_and(|thread| thread.join().is_ok())
+        self.joined()
     }
 
     pub fn finish(mut self) -> Result<(), Stopped> {
         self.posts.finish();
-        self.thread
-            .take()
-            .map(JoinHandle::join)
-            .map_or(Ok(()), |result| {
-                result.map_err(|_| Stopped {
-                    thread: S::THREAD.to_owned(),
-                })
-            })
+        self.joined()
+    }
+
+    fn joined(&mut self) -> Result<(), Stopped> {
+        let _ = self.thread.take().map(JoinHandle::join);
+        self.died().map_or(Ok(()), Err)
     }
 }
 
@@ -500,6 +555,7 @@ impl<T: Send + 'static> Drop for Reply<T> {
 pub struct Changes {
     wakes: Receiver<()>,
     doorbell: SyncSender<()>,
+    deaths: Arc<AtomicU64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -511,14 +567,21 @@ pub enum Wake {
 impl Default for Changes {
     fn default() -> Self {
         let (doorbell, wakes) = mpsc::sync_channel(1);
-        Self { wakes, doorbell }
+        Self {
+            wakes,
+            doorbell,
+            deaths: Arc::new(AtomicU64::new(0)),
+        }
     }
 }
 
 impl Changes {
     #[must_use]
     pub fn doorbell(&self) -> Doorbell {
-        Doorbell(self.doorbell.clone())
+        Doorbell {
+            rings: self.doorbell.clone(),
+            deaths: Arc::clone(&self.deaths),
+        }
     }
 
     #[must_use]
@@ -531,11 +594,14 @@ impl Changes {
 }
 
 #[derive(Clone)]
-pub struct Doorbell(SyncSender<()>);
+pub struct Doorbell {
+    rings: SyncSender<()>,
+    deaths: Arc<AtomicU64>,
+}
 
 impl Doorbell {
     pub fn ring(&self) {
-        let _ = self.0.try_send(());
+        let _ = self.rings.try_send(());
     }
 }
 
@@ -581,6 +647,15 @@ impl<T> View<T> {
     pub fn is_live(&self) -> bool {
         !self.lifecycle.is_ended()
     }
+
+    #[must_use]
+    pub fn died(&self) -> Option<String> {
+        self.lifecycle.death().map(|death| death.cause)
+    }
+
+    fn death(&self) -> Option<Death> {
+        self.lifecycle.death()
+    }
 }
 
 fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
@@ -591,15 +666,15 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 pub(crate) mod tests {
     use std::cell::Cell;
     use std::iter;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
+    use std::sync::{Arc, RwLock};
     use std::thread;
     use std::time::{Duration, Instant};
 
     use super::{
         Changes, Lifecycle, Mailbox, Moment, Publisher, Service, Sink, StartError, View, Wake,
-        start, start_on,
+        cause_of, start, start_on,
     };
 
     const PATIENCE: Duration = Duration::from_secs(1);
@@ -1005,7 +1080,7 @@ pub(crate) mod tests {
             assert!(commands.send(number));
         }
         let (stopped, stopping) = mpsc::channel();
-        thread::spawn(move || stopped.send(handle.stop()));
+        thread::spawn(move || stopped.send(handle.stop().is_ok()));
         let deadline = Instant::now() + PATIENCE;
         while commands.send(0) && Instant::now() < deadline {}
         assert!(opener.send(()).is_ok());
@@ -1022,7 +1097,7 @@ pub(crate) mod tests {
             start((), &changes.doorbell(), move |_, _| Slow { handled }).expect("it starts");
         let view = handle.view();
         let (stopped, stopping) = mpsc::channel();
-        thread::spawn(move || stopped.send(handle.stop()));
+        thread::spawn(move || stopped.send(handle.stop().is_ok()));
         assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
         assert!(!view.is_live());
         assert_eq!(numbers.try_iter().last(), Some(u32::MAX));
@@ -1034,7 +1109,9 @@ pub(crate) mod tests {
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
         assert!(handle.send(Order::Fail));
         assert!(ends(&changes, &handle.view(), PATIENCE));
-        assert!(!handle.stop());
+        let stopped = handle.stop().expect_err("the counter panicked");
+        assert_eq!(stopped.thread, "counter");
+        assert_eq!(stopped.cause, "the counter gives up");
     }
 
     #[test]
@@ -1181,12 +1258,9 @@ pub(crate) mod tests {
         let handle =
             start((), &changes.doorbell(), move |_, _| Dying { heard }).expect("it starts");
         assert!(handle.send(()));
-        assert_eq!(
-            handle.finish(),
-            Err(super::Stopped {
-                thread: "dying".to_owned()
-            })
-        );
+        let stopped = handle.finish().expect_err("the service panicked");
+        assert_eq!(stopped.thread, "dying");
+        assert_eq!(stopped.cause, "the service gives up");
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(u32::MAX));
     }
 
@@ -1206,12 +1280,9 @@ pub(crate) mod tests {
         let sink = sink.recv().expect("a sink");
         assert!(sink.deliver(()));
         assert!(handle.send(()));
-        assert_eq!(
-            handle.finish(),
-            Err(super::Stopped {
-                thread: "dying-end".to_owned()
-            })
-        );
+        let stopped = handle.finish().expect_err("the end panicked");
+        assert_eq!(stopped.thread, "dying-end");
+        assert_eq!(stopped.cause, "the end gives up");
     }
 
     #[test]
@@ -1360,6 +1431,8 @@ pub(crate) mod tests {
         drop(inbox);
         let lifecycle = Arc::new(Lifecycle {
             phase: AtomicU8::new(super::Phase::Running as u8),
+            deaths: Arc::new(AtomicU64::new(0)),
+            death: RwLock::new(None),
         });
         let backlog = Arc::new(AtomicU64::new(0));
         let mailbox: Mailbox<Counter> = Mailbox {
@@ -1369,6 +1442,52 @@ pub(crate) mod tests {
         };
         assert!(!mailbox.sink(|word: String| word).deliver("lost".to_owned()));
         assert_eq!(backlog.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn names_the_cause_of_a_panic_in_every_payload_shape() {
+        assert_eq!(cause_of(&"the thread gave up"), "the thread gave up");
+        assert_eq!(
+            cause_of(&"the thread gave up".to_owned()),
+            "the thread gave up"
+        );
+        assert_eq!(cause_of(&7_u8), "it didn't say why");
+        assert_eq!(cause_of(&""), "it didn't say why");
+    }
+
+    #[test]
+    fn a_view_names_the_cause_of_a_panicked_service() {
+        let changes = Changes::default();
+        let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
+        let view = handle.view();
+        assert!(handle.send(Order::Fail));
+        assert!(ends(&changes, &view, PATIENCE));
+        assert_eq!(view.died(), Some("the counter gives up".to_owned()));
+    }
+
+    #[test]
+    fn the_service_that_dies_first_has_the_earliest_order() {
+        let changes = Changes::default();
+        let (first_heard, first_numbers) = mpsc::channel();
+        let (second_heard, second_numbers) = mpsc::channel();
+        let first = start((), &changes.doorbell(), move |_, _| Dying {
+            heard: first_heard,
+        })
+        .expect("it starts");
+        let second = start((), &changes.doorbell(), move |_, _| Dying {
+            heard: second_heard,
+        })
+        .expect("it starts");
+        assert!(second.send(()));
+        assert!(ends(&changes, &second.view(), PATIENCE));
+        assert!(first.send(()));
+        assert!(ends(&changes, &first.view(), PATIENCE));
+        let (first_order, first_stopped) = first.death().expect("the first died");
+        let (second_order, second_stopped) = second.death().expect("the second died");
+        assert_eq!(first_stopped.cause, "the service gives up");
+        assert_eq!(second_stopped.cause, "the service gives up");
+        assert!(second_order < first_order);
+        drop((first_numbers, second_numbers));
     }
 
     #[test]

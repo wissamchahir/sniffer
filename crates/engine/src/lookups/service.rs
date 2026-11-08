@@ -54,6 +54,7 @@ pub struct LookupService {
     refusals: HashMap<String, u32>,
     registration_failures: HashMap<Ipv4Addr, u32>,
     kept: Option<Kept>,
+    shelf_problem: Option<String>,
 }
 
 impl LookupService {
@@ -82,6 +83,7 @@ impl LookupService {
             refusals: HashMap::new(),
             registration_failures: HashMap::new(),
             kept: None,
+            shelf_problem: None,
         }
     }
 
@@ -91,14 +93,15 @@ impl LookupService {
         }
         let hostname = self
             .kept
-            .as_ref()
+            .as_mut()
             .and_then(|kept| kept.hostname(address, now.wall));
         let registration = self
             .kept
-            .as_ref()
+            .as_mut()
             .and_then(|kept| kept.registration(address, now.wall));
         let is_hostname_kept = hostname.is_some();
         let is_registration_kept = registration.is_some();
+        let problem = self.kept_problem();
         self.lookups.update(|lookups| {
             lookups.admit(
                 address,
@@ -107,6 +110,7 @@ impl LookupService {
                     hostname,
                 },
             );
+            lookups.set_problem(problem);
         });
         if !is_hostname_kept {
             self.hostnames.push_back(Waiting {
@@ -128,6 +132,14 @@ impl LookupService {
         }
         self.resolve_next(now);
         self.fetch_next(now);
+    }
+
+    fn kept_problem(&self) -> Option<String> {
+        self.kept
+            .as_ref()
+            .and_then(Kept::problem)
+            .map(str::to_owned)
+            .or_else(|| self.shelf_problem.clone())
     }
 
     fn fetch_next(&mut self, now: Moment) {
@@ -171,15 +183,19 @@ impl LookupService {
                     })
             })?;
             let address = self.registrations.remove(position)?.address;
-            match bootstrap
+            let job = bootstrap
                 .base(address)
-                .and_then(|base| Job::registration(base, address))
-            {
-                Some(job) => return Some(job),
-                None => {
-                    self.fail_registration(address, "No registry lists this address".to_owned());
-                }
+                .and_then(|base| Job::registration(base, address));
+            if let Some(job) = job {
+                return Some(job);
             }
+            let reason = match bootstrap.refusal(address) {
+                Some(refusal) => {
+                    format!("The registry's base in IANA's bootstrap file {refusal}")
+                }
+                None => "No registry lists this address".to_owned(),
+            };
+            self.fail_registration(address, reason);
         }
     }
 
@@ -279,11 +295,14 @@ impl LookupService {
         registration: Settled<Registration>,
         now: Moment,
     ) {
-        if let Some(kept) = &self.kept {
+        if let Some(kept) = &mut self.kept {
             kept.keep_registration(address, &registration, now.wall);
         }
-        self.lookups
-            .update(|lookups| lookups.settle_registration(address, registration));
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| {
+            lookups.settle_registration(address, registration);
+            lookups.set_problem(problem);
+        });
     }
 
     fn waiting_again(&mut self, address: Ipv4Addr, now: Moment) {
@@ -354,11 +373,14 @@ impl LookupService {
             } => {
                 self.failures.remove(&peer);
                 let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
-                if let Some(kept) = &self.kept {
+                if let Some(kept) = &mut self.kept {
                     kept.keep_hostname(peer, &hostname, lifetime, now.wall);
                 }
-                self.lookups
-                    .update(|lookups| lookups.settle_hostname(peer, hostname));
+                let problem = self.kept_problem();
+                self.lookups.update(|lookups| {
+                    lookups.settle_hostname(peer, hostname);
+                    lookups.set_problem(problem);
+                });
                 self.resolve_next(now);
             }
             Progress::Failed { peer, .. } if !self.link.can_download() => {
@@ -415,7 +437,18 @@ impl Service for LookupService {
     const THREAD: &str = "lookups";
 
     fn begin(&mut self, now: Moment) {
-        self.kept = self.system.shelf().map(Kept::new);
+        let (kept, shelf_problem) = match self.system.shelf() {
+            Ok(Some(held)) => (Some(Kept::new(held, now.wall)), None),
+            Ok(None) => (None, None),
+            Err(reason) => (
+                None,
+                Some(format!("Sniffer couldn't keep lookup answers: {reason}")),
+            ),
+        };
+        self.kept = kept;
+        self.shelf_problem = shelf_problem;
+        let problem = self.kept_problem();
+        self.lookups.update(|lookups| lookups.set_problem(problem));
         self.courier = self
             .system
             .exchange()
@@ -484,6 +517,7 @@ impl Service for LookupService {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashMap;
+    use std::fs;
     use std::io::Cursor;
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
@@ -522,6 +556,7 @@ pub(crate) mod tests {
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
         pub(crate) has_broken_http: bool,
         pub(crate) shelf_root: Option<PathBuf>,
+        pub(crate) shelf_problem: Option<String>,
     }
 
     struct Exchanging {
@@ -651,10 +686,17 @@ pub(crate) mod tests {
             }))
         }
 
-        fn shelf(&self) -> Option<Shelf> {
-            let root = self.shelf_root.as_ref()?;
+        fn shelf(&self) -> Result<Option<Shelf>, String> {
+            if let Some(problem) = &self.shelf_problem {
+                return Err(problem.clone());
+            }
+            let Some(root) = self.shelf_root.as_ref() else {
+                return Ok(None);
+            };
             let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-            Some(Shelf::open(&folders, &FileName::new("lookups")?))
+            let name = FileName::new("lookups")
+                .ok_or_else(|| "Sniffer's cache files have no names".to_owned())?;
+            Ok(Some(Shelf::open(&folders, &name)))
         }
     }
 
@@ -933,6 +975,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_when_iana_names_a_registry_base_sniffer_refuses() {
+        let fake = Fake::default();
+        fake.serve(
+            IANA,
+            200,
+            br#"{"services":[[["8.0.0.0/8"],["https:\/\/rdap.example.net\/8.8.8.8\/"]],[["193.0.0.0/8"],["https:\/\/rdap.db.ripe.net\/"]]]}"#,
+        );
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(settle(&running, GOOGLE, |answers| !matches!(
+            answers.registration,
+            Lookup::Pending(Pending::Queued)
+        )));
+        let answers = running
+            .handle
+            .read(|lookups| lookups.answers(GOOGLE))
+            .expect("an answer");
+        assert_eq!(
+            answers.registration,
+            Lookup::Failed(
+                "The registry's base in IANA's bootstrap file carries a public address".to_owned()
+            )
+        );
+        assert_eq!(fake.fetched(), [IANA]);
+    }
+
+    #[test]
     fn waits_out_a_refusal_and_reports_a_bootstrap_it_cannot_read() {
         let fake = Fake::default();
         bootstrap(&fake);
@@ -1058,6 +1128,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
+        let fake = Fake {
+            shelf_problem: Some("Windows named no folder".to_owned()),
+            ..Fake::default()
+        };
+        let running = run(&fake);
+        assert!(until(&running.changes, Duration::from_secs(1), || {
+            running.handle.read(|lookups| {
+                lookups.problem()
+                    == Some("Sniffer couldn't keep lookup answers: Windows named no folder")
+            })
+        }));
+        fake.set_reach(Reach::Internet);
+        running.feed.deliver(datagram(GOOGLE));
+        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+            == Lookup::Pending(Pending::Retrying {
+                reason: "no such name in the fake".to_owned()
+            })));
+    }
+
+    #[test]
     fn keeps_answers_so_a_restart_looks_nothing_up_again() {
         let scratch = Scratch::new("restart");
         let first = Fake {
@@ -1093,6 +1184,40 @@ pub(crate) mod tests {
                 ))));
         assert_eq!(again.asked(), Vec::<String>::new());
         assert_eq!(again.fetched(), Vec::<String>::new());
+    }
+
+    #[test]
+    fn reports_a_kept_answer_it_cannot_write() {
+        let scratch = Scratch::new("unwritable-answer");
+        let folder = scratch
+            .0
+            .join("Local")
+            .join("Sniffer")
+            .join("Cache")
+            .join("lookups");
+        fs::create_dir_all(folder.join("hostname-8.8.8.8"))
+            .expect("a folder where the kept answer belongs");
+        let fake = Fake {
+            shelf_root: Some(scratch.0.clone()),
+            ..Fake::answering(&[
+                ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
+                ("dns.google", addresses(&[GOOGLE])),
+            ])
+        };
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.send(Command::LookUp(GOOGLE)));
+        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+        let problem = running
+            .handle
+            .read(|lookups| lookups.problem().map(str::to_owned));
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't keep")),
+            "{problem:?}"
+        );
     }
 
     #[test]

@@ -38,7 +38,7 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 | `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                                                 |
 | `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                                                                |
 | `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                                                                   |
-| `Sniffer's capture service stopped.`                                  | The capture thread ended by surprise, and the command stops                                                                                         |
+| `Sniffer's capturing service stopped: CAUSE`                          | A service thread ended by surprise, CAUSE says why, and the command stops                                                                           |
 | `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed                                     |
 
 The Session column says `Unmeasured` until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
@@ -48,8 +48,10 @@ The Session column says `Unmeasured` until you give `sniffer watch --numbers REP
 | Message                                                                   | Means                                                                                              |
 | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | `Not looked up, offline`                                                  | Windows says the PC isn't online, and Sniffer asks again once it is                                |
+| `Sniffer couldn't keep lookup answers: REASON`                            | Sniffer couldn't use its cache folder, so it fetches every answer again                            |
 | `Couldn't look up: The registry answered 429, trying again`               | The registry limits how often it answers, and Sniffer waits as long as it asks before trying again |
 | `Couldn't look up: No registry lists this address`                        | IANA's bootstrap file names no registry for it, so Sniffer doesn't retry                           |
+| `Couldn't look up: The registry's base in IANA's bootstrap file REASON`   | IANA names a registry base Sniffer refuses, and REASON says why                                    |
 | `Couldn't look up: Couldn't reach the registry: REASON, trying again`     | Windows couldn't connect, and REASON is its own message, so Sniffer tries again                    |
 | `Couldn't look up: The registry didn't answer in time`                    | The registry didn't finish its answer within 30 seconds                                            |
 | `Couldn't look up: Windows didn't answer the DNS query within 10 seconds` | Windows' DNS client didn't answer within 10 seconds, and Sniffer tries again later                 |
@@ -88,9 +90,9 @@ When the lists thread ends by surprise, every command that reads the lists stops
 
 ## Services
 
-| Message                             | Means                                                         |
-| ----------------------------------- | ------------------------------------------------------------- |
-| `Sniffer's THREAD service stopped.` | The named service thread ended by surprise as Sniffer stopped |
+| Message                                   | Means                                                                             |
+| ----------------------------------------- | --------------------------------------------------------------------------------- |
+| `Sniffer's THREAD service stopped: CAUSE` | The named service thread ended by surprise as Sniffer stopped, and CAUSE says why |
 
 ## Recording
 

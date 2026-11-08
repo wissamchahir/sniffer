@@ -166,6 +166,7 @@ It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one cou
 Before it names a place, `details` reads the lists Sniffer cached.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
 A lookup that failed and will try again puts `, trying again` after its reason.
+When Sniffer can't use its folder for kept answers, it prints `Sniffer couldn't keep lookup answers: REASON` above the details.
 
 ### `sniffer type ADDRESS...`
 
@@ -216,7 +217,7 @@ How hiding works is in [hiding-peers.md](../guides/hiding-peers.md).
 
 ### `sniffer lists`
 
-Refreshes the lists that are due, waits until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
+Refreshes the lists that are due, waits for Windows to report the network, then until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
 An age reads `Not downloaded yet`, `Built in`, `Updated 3 hours ago` or `Downloaded, age unknown`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.

@@ -39,15 +39,16 @@ if let Err(why) = sniffer.stop() {
 
 `Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
 Each service handles every command and event already queued in it, runs `end`, and is joined.
-`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
+`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its cause.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
 `assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
-`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread })` when the thread had panicked.
-`Handle::stop` stops at once without draining, waits for its thread, and returns `false` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread, cause })` when the thread had panicked.
+`Handle::stop` stops at once without draining, waits for its thread, and returns the same `Err` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+`View::died()` gives the cause alone, and `Handle::died` or `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
 
 ## Waiting for changes
 
@@ -80,19 +81,22 @@ sniffer.capture.read(|capturing| {
     let automatic = capturing.automatic();      // Option<CaptureAdapter>, Automatic's pick
     let choice = capturing.choice();            // &Choice, Automatic or Named(AdapterId)
     let source = capturing.source();            // Source: what the capture would use now, and why
+    let can_start = capturing.can_start();      // whether Command::Start would start a run now
+    let is_settled = capturing.is_settled();    // whether Npcap and the adapters are known
     let is_following = capturing.is_following_adapters();
     let peers = capturing.peers();              // &Peers, everyone seen in this session
 });
 ```
 
-| Type                      | Values                                                                                                                                                                                                                                                                                          |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                           |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                             |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                                                   |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                                  |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                                 |
-| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
+| Type                      | Values                                                                                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                             |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                               |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                     |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                    |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
+| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
+| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                    |
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
 A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.
@@ -116,15 +120,15 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                             | What it does                                                                                                                   |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
-| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
-| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink      |
-| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
-| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
-| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
-| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live         |
+| Command                             | What it does                                                                                                              |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless `can_start()` is true            |
+| `Command::Stop`                     | Stops; the peers stay until the next start                                                                                |
+| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink |
+| `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                            |
+| `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                         |
+| `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                   |
+| `Command::RouteHistory(Sink<Feed>)` | Sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live    |
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};
@@ -228,7 +232,7 @@ sniffer.storage.read(|stored| {
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                              |
 | `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                             |
-| `storage::HideRule`  | `kind: RuleKind`, `pattern`, `note: Option<String>`, `is_on`                                                                                                                                              |
+| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                           |
 | `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                     |
 | `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
 | `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                    |
@@ -243,7 +247,7 @@ Every edit is saved the moment it is made.
 | `Command::Edit(Edit, Reply<()>)`                   | `Ok(())`, or the `Problem`         |
 | `Command::History(Query, Reply<Vec<PeerHistory>>)` | every peer, or one, with its joins |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { kind, pattern }`; and `Choose(Choice)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { key: RuleKey }`; and `Choose(Choice)`.
 
 ```rust
 use sniffer_engine::storage::{self, Command, Edit, Query};
@@ -290,6 +294,7 @@ let left_out = sniffer.capture.read(Capturing::left_out);
 The recorder creates the file exclusively, writes the first line and flushes it before it takes any packet, and removes the file when the recorder cannot start, so a failed start leaves no name taken and a kill after the start leaves a readable file.
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
+It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
 A read error ends the notes and publishes `Sniffer couldn't read a note: REASON`.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
@@ -409,7 +414,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::Lookups`        | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
-`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download runs, and `problem()` why the lists can't be kept.
+`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.

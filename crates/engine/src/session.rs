@@ -3,7 +3,7 @@ pub(crate) mod numbers;
 mod replay;
 mod service;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime};
 
@@ -264,7 +264,7 @@ pub struct Session {
     arrival_order: Vec<Ipv4Addr>,
     relay_starts: Vec<RelayStart>,
     seen: Duration,
-    calm_until: Duration,
+    deadlines: BTreeMap<Duration, usize>,
 }
 
 impl Session {
@@ -278,7 +278,7 @@ impl Session {
             arrival_order: Vec::new(),
             relay_starts: Vec::new(),
             seen: Duration::ZERO,
-            calm_until: Duration::ZERO,
+            deadlines: BTreeMap::new(),
         }
     }
 
@@ -336,6 +336,10 @@ impl Session {
         let mut is_join_start = false;
         let stream_gap = self.numbers.stream_gap().amount();
         let stream_lasts = self.numbers.stream_lasts().amount();
+        let before = self
+            .tracks
+            .get(&datagram.remote)
+            .and_then(|track| track.deadline(&self.numbers));
         let track = self.tracks.entry(datagram.remote).or_insert_with(|| {
             self.arrival_order.push(datagram.remote);
             Track {
@@ -372,11 +376,14 @@ impl Session {
             Direction::Sent => join.sent.add(datagram.bytes),
             Direction::Received => join.received.add(datagram.bytes),
         }
-        if let Some(deadline) = track.deadline(&self.numbers) {
-            self.calm_until = self.calm_until.min(deadline);
-        }
-        let is_relay = track.kind(&self.numbers) == Kind::Relay;
-        if is_relay && let Some(at) = track.stream.recognise() {
+        let after = track.deadline(&self.numbers);
+        let recognised = if track.kind(&self.numbers) == Kind::Relay {
+            track.stream.recognise()
+        } else {
+            None
+        };
+        self.move_deadline(before, after);
+        if let Some(at) = recognised {
             let start = RelayStart {
                 relay: datagram.remote,
                 at,
@@ -387,17 +394,30 @@ impl Session {
         is_join_start
     }
 
+    fn move_deadline(&mut self, before: Option<Duration>, after: Option<Duration>) {
+        if before == after {
+            return;
+        }
+        if let Some(before) = before
+            && let Some(count) = self.deadlines.get_mut(&before)
+        {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                self.deadlines.remove(&before);
+            }
+        }
+        if let Some(after) = after {
+            let count = self.deadlines.entry(after).or_insert(0);
+            *count = count.saturating_add(1);
+        }
+    }
+
     #[must_use]
     pub fn next_change(&self) -> Option<SystemTime> {
         if self.phase != Phase::Live {
             return None;
         }
-        let next = self
-            .tracks
-            .values()
-            .filter_map(|track| track.deadline(&self.numbers))
-            .map(|due| due.saturating_add(TICK))
-            .min()?;
+        let next = self.deadlines.keys().next()?.saturating_add(TICK);
         self.clock.moment(next.max(self.seen.saturating_add(TICK)))
     }
 
@@ -429,11 +449,11 @@ impl Session {
 
     fn settle(&mut self, now: Duration) {
         self.seen = self.seen.max(now);
-        let turned_quiet = if now > self.calm_until {
-            self.walk(now)
-        } else {
-            Vec::new()
-        };
+        let is_due = self
+            .deadlines
+            .first_key_value()
+            .is_some_and(|(deadline, _)| now > *deadline);
+        let turned_quiet = if is_due { self.walk(now) } else { Vec::new() };
         let within = self.numbers.together_within().amount();
         let left_after = self.numbers.left_after().amount();
         self.relay_starts
@@ -483,12 +503,15 @@ impl Session {
             track.presence = Presence::Left { since };
             track.latest.last_packet = track.latest.last_packet.max(relay_left);
         }
-        self.calm_until = self
+        self.deadlines = self
             .tracks
             .values()
             .filter_map(|track| track.deadline(numbers))
-            .min()
-            .unwrap_or(Duration::MAX);
+            .fold(BTreeMap::new(), |mut deadlines, deadline| {
+                let count = deadlines.entry(deadline).or_insert(0);
+                *count = count.saturating_add(1);
+                deadlines
+            });
         turned_quiet
     }
 
@@ -513,16 +536,21 @@ impl Session {
             .get(&start.relay)
             .is_some_and(|relay| !relay.presence.is_left());
         if is_relay_here && u64::try_from(wave.len()).unwrap_or(u64::MAX) >= count {
+            let mut moved = Vec::new();
             for address in wave {
                 if let Some(track) = self.tracks.get_mut(&address)
                     && let Presence::Quiet { since } | Presence::BehindRelay { since, .. } =
                         track.presence
                 {
+                    moved.push(track.deadline(numbers));
                     track.presence = Presence::BehindRelay {
                         relay: start.relay,
                         since,
                     };
                 }
+            }
+            for before in moved {
+                self.move_deadline(before, None);
             }
         }
     }
@@ -537,6 +565,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::{Duration, SystemTime};
 
+    use super::clock::TICK;
     use super::numbers::tests::report_with;
     use super::{Kind, Numbers, Owner, Phase, Session, State};
     use crate::datagram::{Datagram, Direction, Ports};
@@ -1097,6 +1126,59 @@ mod tests {
     }
 
     #[test]
+    fn names_the_earliest_deadline_after_each_kind_of_change() {
+        let mut session = session();
+        let quiet = session.numbers().quiet_after().amount();
+        let left = session.numbers().left_after().amount();
+        assert_eq!(session.next_change(), None);
+        play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+        play(&mut session, PLAYERS[1], 0..3_000, Owner::Unlisted);
+        assert_eq!(session.next_change(), Some(at(900) + quiet + TICK));
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            5_000,
+            Owner::Unlisted,
+        );
+        assert_eq!(session.next_change(), Some(at(2_900) + quiet + TICK));
+        session.advance(at(2_900) + quiet + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[1]).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        assert_eq!(session.next_change(), Some(at(5_000) + quiet + TICK));
+        session.advance(at(5_000) + quiet + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        assert_eq!(session.next_change(), Some(at(2_900) + left + TICK));
+        session.advance(at(2_900) + left + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[1]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        assert_eq!(session.next_change(), Some(at(5_000) + left + TICK));
+        session.advance(at(5_000) + left + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        session.pause();
+        assert_eq!(session.next_change(), None);
+        session.resume();
+        assert_eq!(session.next_change(), None);
+        session.close();
+        assert_eq!(session.next_change(), None);
+        session.resume();
+        assert_eq!(
+            (session.phase(), session.next_change()),
+            (Phase::Live, None)
+        );
+    }
+
+    #[test]
     fn a_late_packet_never_moves_the_last_one_back() {
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
@@ -1165,6 +1247,8 @@ mod tests {
                     "{relay_from}"
                 );
             }
+            let quiet = session.numbers().quiet_after().amount();
+            assert_eq!(session.next_change(), Some(at(119_900) + quiet + TICK));
             session.advance(at(120_000 + 4_218));
             assert_eq!(
                 state(&session, RELAY).map(|peer| peer.1),

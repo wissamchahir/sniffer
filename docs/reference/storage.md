@@ -26,6 +26,26 @@ Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffe
 Another Sniffer, or any other tool, can't read or write them until it closes.
 While `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` say another Sniffer is using the storage.
 
+## Cache
+
+`Cache\lists\` holds the list ledger and the list files it names:
+
+| File                 | Holds                                                                 |
+| -------------------- | --------------------------------------------------------------------- |
+| `ledger.tsv`         | Each list's last update, its validators, its retry time and its stamp |
+| `ledger.lock`        | The lock that stops two Sniffers saving the ledger at once            |
+| `<key>`              | A list whose name carries no date                                     |
+| `<key>-<stamp>.mmdb` | A dated database, named with the day or month the ledger records      |
+
+`Cache\lookups\` holds one file per kept answer, named `registration-<address>` or `hostname-<address>`.
+Its first line is `until <seconds>`, the moment Sniffer stops using the answer.
+
+Sniffer writes a cache file whole: it writes a `<name>.<process>-<stage>.partial` file first, then renames it over the name, so a reader sees the old file or the new one, never half of either.
+A start removes the `.partial` files a killed run left, unless another Sniffer is still writing one.
+The ledger and the list files it names are synced to the disk, so a power cut doesn't leave a list file the ledger dates but can't be read.
+An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.
+A start also removes the kept answers whose `until` has passed.
+
 ## Format
 
 Both databases are SQLite, the copy that comes with Windows.

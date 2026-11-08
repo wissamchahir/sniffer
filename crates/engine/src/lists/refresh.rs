@@ -13,7 +13,7 @@ use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::schedule::{Month, date_name};
-use crate::cache::{FileName, Shelf, Written};
+use crate::cache::{Durability, FileName, Shelf, Written};
 use crate::http::{Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, Request, Validators};
 use crate::location::{self, Database, Layout};
 use crate::special::SpecialBlocks;
@@ -431,12 +431,12 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             return Err(Failure::Stopped);
         }
         if let Index::Categories(categories) = &index {
-            let mut kept = self.shelf.stage(name).map_err(|error| unsaved(&error))?;
-            kept.write_all(&formats::kept_categories(categories))
-                .map_err(|error| unsaved(&error))?;
-            kept.written()
-                .map_err(|error| unsaved(&error))?
-                .commit()
+            self.shelf
+                .put(
+                    name,
+                    &formats::kept_categories(categories),
+                    Durability::Synced,
+                )
                 .map_err(|error| unsaved(&error))?;
         } else {
             written.commit().map_err(|error| unsaved(&error))?;
