@@ -1247,6 +1247,13 @@ mod tests {
     }
 
     #[test]
+    fn recognises_a_relay_stream_once_however_long_it_runs() {
+        let mut session = session();
+        play(&mut session, RELAY, 0..20_000, Owner::Company);
+        assert_eq!(session.relay_starts.len(), 1);
+    }
+
+    #[test]
     fn players_going_quiet_together_as_a_relay_starts_are_behind_it_until_it_leaves() {
         for relay_from in [8_500, 9_500] {
             let mut session = wave(&PLAYERS, relay_from);

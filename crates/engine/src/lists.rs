@@ -1527,7 +1527,7 @@ pub(crate) mod tests {
             ..Pc::new("escaped-problem")
         };
         let refresher = Refresher::start(&pc, unsubscribed(), None);
-        assert!(refresher.settle(Lists::is_idle));
+        assert!(refresher.settle(|lists| lists.problem().is_some()));
         let problem = refresher
             .handle
             .read(|lists| lists.problem().map(str::to_owned))
