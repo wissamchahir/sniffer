@@ -717,13 +717,11 @@ pub(crate) mod tests {
 
         fn resolve(&self, question: &Question, reply: Sink<Reply>) {
             reply.deliver(match question {
-                Question::Pointer(_) => Reply::Records {
+                Question::Pointer(_) => Reply::Names {
                     names: vec![MOBILE_NAME.to_owned()],
-                    addresses: Vec::new(),
                     lifetime: Duration::from_mins(1),
                 },
-                Question::Address(_) => Reply::Records {
-                    names: Vec::new(),
+                Question::Address(_) => Reply::Addresses {
                     addresses: vec![MOBILE_ADDRESS],
                     lifetime: Duration::from_mins(1),
                 },
@@ -1220,8 +1218,13 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn warns_before_hiding_a_game_server_block_or_organization_until_confirmed() {
+    fn warns_before_hiding_a_game_server_address_block_or_organization_until_confirmed() {
         for (case, (rule, confirmation, warning)) in [
+            (
+                ["--hide-address", "104.255.104.10"],
+                "address:104.255.104.10",
+                "--hide-address 104.255.104.10 would hide Game server networks: Rockstar AS46555.",
+            ),
             (
                 ["--hide-block", "104.255.104.0/24"],
                 "block:104.255.104.0/24",

@@ -75,7 +75,7 @@ That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`,
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS`, `MBB`, `GPRS`, or `3G`, `4G` or `5G` as a whole word.
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
-Until a peer's reverse DNS answer settles it, or both answers arrive, its type is provisional, and it shows what the answers so far point to.
+Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
 
 ### Hosting, from registered networks
 

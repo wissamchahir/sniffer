@@ -3,7 +3,7 @@ use std::net::Ipv4Addr;
 use super::Lists;
 use super::ip_types::{self, Answer, Classification, IpType, Lookups};
 use crate::block::AddressBlock;
-use crate::location;
+use crate::location::{self, Atlas};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -120,7 +120,7 @@ impl Lists {
             address,
             network,
             organization: match lookups.registered(address) {
-                Answer::Found(registered) => registered.organization.clone(),
+                Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },
             classification: self.classify_on(address, network, lookups),
@@ -151,18 +151,22 @@ impl RuleBook {
 
     #[must_use]
     pub fn propose(target: Target, note: Option<String>) -> Proposal {
+        Self::propose_with(target, note, location::atlas())
+    }
+
+    pub(crate) fn propose_with(target: Target, note: Option<String>, atlas: &Atlas) -> Proposal {
         let approved = Approved { target, note };
         let inside: Vec<u32> = match &approved.target {
-            Target::Block(block) => location::atlas().networks_within(*block),
+            Target::Block(block) => atlas.networks_within(*block),
+            Target::Address(address) => atlas.network_number(*address).into_iter().collect(),
             _ => Vec::new(),
         };
         let networks: Vec<(String, u32)> = ip_types::game_networks()
             .filter(|(company, network)| match &approved.target {
                 Target::Network(hidden) => hidden == network,
-                Target::Block(_) => inside.contains(network),
-                Target::Organization(name) => name.to_lowercase().contains(&company.to_lowercase()),
+                Target::Block(_) | Target::Address(_) => inside.contains(network),
+                Target::Organization(name) => names_a_company(name, company),
                 Target::Type(ip_type) => *ip_type == IpType::GameServer,
-                Target::Address(_) => false,
             })
             .collect();
         if networks.is_empty() {
@@ -218,7 +222,10 @@ fn matches(target: &Target, peer: &Observed) -> bool {
         Target::Address(address) => *address == peer.address,
         Target::Block(block) => block.contains(peer.address),
         Target::Network(network) => peer.network == Some(*network),
-        Target::Organization(organization) => peer.organization.as_ref() == Some(organization),
+        Target::Organization(organization) => peer
+            .organization
+            .as_deref()
+            .is_some_and(|found| fold_case(found) == fold_case(organization)),
         Target::Type(ip_type) => matches!(
             peer.classification,
             Classification::Known(typing) if typing.ip_type == *ip_type
@@ -226,9 +233,18 @@ fn matches(target: &Target, peer: &Observed) -> bool {
     }
 }
 
+fn names_a_company(organization: &str, company: &str) -> bool {
+    fold_case(organization).contains(&fold_case(company))
+}
+
+fn fold_case(text: &str) -> String {
+    text.to_lowercase()
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
+    use std::sync::Arc;
 
     use super::{
         Approved, MemoryRules, Observed, Proposal, Rule, RuleBook, RuleId, RuleStore, Target,
@@ -238,6 +254,9 @@ mod tests {
     use crate::lists::ip_types::{
         Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
     };
+    use crate::location::{Atlas, Database, Layout};
+
+    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
 
     struct Registry(Answer<Registered>);
 
@@ -451,6 +470,36 @@ mod tests {
     }
 
     #[test]
+    fn decides_a_block_from_the_atlas_it_is_given() {
+        let atlas = Atlas::built_in();
+        let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
+            .expect("the fixture is an ASN database");
+        atlas.install(Layout::Networks, Arc::new(networks));
+        let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
+        assert!(matches!(
+            RuleBook::propose_with(Target::Block(relay), None, &atlas),
+            Proposal::Clear(_)
+        ));
+        assert!(matches!(
+            RuleBook::propose(Target::Block(relay), None),
+            Proposal::Warn(_)
+        ));
+    }
+
+    #[test]
+    fn warns_before_a_rule_hides_a_game_company_address() {
+        let warning = |target| match RuleBook::propose(target, None) {
+            Proposal::Warn(warned) => Some(warned.networks),
+            Proposal::Clear(_) => None,
+        };
+        assert_eq!(
+            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10))),
+            Some(vec![("Rockstar".to_owned(), 46_555)])
+        );
+        assert_eq!(warning(Target::Address(Ipv4Addr::new(8, 8, 8, 8))), None);
+    }
+
+    #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
         let warning = |target| match RuleBook::propose(target, None) {
             Proposal::Warn(warned) => Some(warned.networks),
@@ -475,6 +524,17 @@ mod tests {
         assert_eq!(
             warning(Target::Organization("Example Hosting".to_owned())),
             None
+        );
+    }
+
+    #[test]
+    fn hides_the_organization_the_warning_names_whatever_its_case() {
+        let book = book(vec![Target::Organization("Rockstar".to_owned())]);
+        let mut relay = peer([104, 255, 104, 10], Some(46_555), IpType::GameServer, true);
+        relay.organization = Some("rockstar".to_owned());
+        assert_eq!(
+            hidden_by(&book, vec![relay]),
+            vec![(Ipv4Addr::new(104, 255, 104, 10), Some(RuleId(1)))]
         );
     }
 

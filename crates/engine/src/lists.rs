@@ -310,7 +310,10 @@ impl ListsService {
                 refresh::stored_name(entry, stamp)
             })
             .collect();
-        if is_read && let Ok(files) = cache.names() {
+        if is_read
+            && place.ledger.is_holding()
+            && let Ok(files) = cache.names()
+        {
             for file in files {
                 if !place.ledger.owns(&file) && !named.contains(&file) {
                     let _ = cache.remove(&file);
@@ -1450,6 +1453,33 @@ pub(crate) mod tests {
         assert!(names.contains(&"ledger.tsv".to_owned()), "{names:?}");
         assert!(names.contains(&"ledger.lock".to_owned()), "{names:?}");
         assert!(refresher.handle.stop());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn a_second_sniffer_leaves_the_files_the_ledger_does_not_name() {
+        let pc = Pc::new("second-sniffer-sweep");
+        fs::create_dir_all(pc.shelf()).expect("the shelf is made");
+        fs::write(
+            pc.shelf().join("ledger.tsv"),
+            "origin-asn\t1700000000\t\t\t\t\t\t20200101\n",
+        )
+        .expect("the ledger is kept");
+        let mut offline = pc.clone();
+        offline.can_exchange = false;
+        let first = Refresher::start(&offline, unsubscribed(), None);
+        assert!(first.settle(Lists::is_idle));
+        let stray = "origin-asn-20190101.mmdb";
+        fs::write(pc.shelf().join(stray), NETWORKS).expect("the stray list is kept");
+        let second = Refresher::start(&offline, unsubscribed(), None);
+        assert!(second.settle(Lists::is_idle));
+        assert!(shelf_files(&pc).contains(&stray.to_owned()));
+        assert!(second.handle.stop());
+        assert!(first.handle.stop());
+        let third = Refresher::start(&offline, unsubscribed(), None);
+        assert!(third.settle(Lists::is_idle));
+        assert!(!shelf_files(&pc).contains(&stray.to_owned()));
+        assert!(third.handle.stop());
         let _ = fs::remove_dir_all(&pc.root);
     }
 

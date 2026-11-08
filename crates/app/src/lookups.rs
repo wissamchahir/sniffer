@@ -2,7 +2,9 @@ use std::io::Write;
 use std::net::Ipv4Addr;
 
 use sniffer_engine::lists::details::Place;
-use sniffer_engine::lookups::{Answers, Command as LookupCommand, Hostname, Lookup, Registration};
+use sniffer_engine::lookups::{
+    Answers, Command as LookupCommand, Hostname, Lookup, Pending, Registration,
+};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::special;
 
@@ -70,7 +72,7 @@ pub(crate) fn settle(
 }
 
 fn is_settled(answers: &Answers) -> bool {
-    !matches!(answers.registration, Lookup::Waiting) && !matches!(answers.hostname, Lookup::Waiting)
+    !answers.registration.is_in_progress() && !answers.hostname.is_in_progress()
 }
 
 fn is_answered<T>(lookup: &Lookup<T>) -> bool {
@@ -78,15 +80,12 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 }
 
 pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>) -> String {
-    let registration = |read: fn(&Registration) -> String| match &answers.registration {
-        Lookup::Found(registration) => read(registration),
-        Lookup::Nothing => "Not registered".to_owned(),
-        other => state(other),
-    };
+    let registration =
+        |read: fn(&Registration) -> String| shown(&answers.registration, read, "Not registered");
     let lines = [
         (
             "Organization",
-            registration(|found| listed(found.organization.as_deref())),
+            registration(|found| listed(found.organization())),
         ),
         (
             "Address block",
@@ -104,14 +103,7 @@ pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>)
             "Abuse contact",
             registration(|found| listed(found.abuse.as_deref())),
         ),
-        (
-            "Hostname",
-            match &answers.hostname {
-                Lookup::Found(hostname) => hostname_text(hostname),
-                Lookup::Nothing => "None".to_owned(),
-                other => state(other),
-            },
-        ),
+        ("Hostname", shown(&answers.hostname, hostname_text, "None")),
     ];
     let body: Vec<String> = lines
         .iter()
@@ -131,11 +123,16 @@ fn hostname_text(hostname: &Hostname) -> String {
     }
 }
 
-fn state<T>(lookup: &Lookup<T>) -> String {
+fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) -> String {
     match lookup {
+        Lookup::Found(found) => read(found),
+        Lookup::Nothing => nothing.to_owned(),
+        Lookup::Pending(Pending::Retrying { reason }) => {
+            format!("Couldn't look up: {reason}, trying again")
+        }
+        Lookup::Pending(Pending::Queued | Pending::InFlight) => "Looking up".to_owned(),
         Lookup::Offline => "Not looked up, offline".to_owned(),
         Lookup::Failed(reason) => format!("Couldn't look up: {reason}"),
-        Lookup::Waiting | Lookup::Nothing | Lookup::Found(_) => "Looking up".to_owned(),
     }
 }
 
@@ -148,10 +145,7 @@ pub(crate) fn lines(
         .filter_map(|address| {
             let answers = answers(*address)?;
             let organization = match &answers.registration {
-                Lookup::Found(registration) => registration
-                    .organization
-                    .clone()
-                    .or_else(|| registration.name.clone()),
+                Lookup::Found(registration) => registration.organization().map(str::to_owned),
                 _ => None,
             };
             let hostname = match &answers.hostname {
@@ -180,8 +174,11 @@ mod tests {
     use std::time::SystemTime;
 
     use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::lists::Lists;
     use sniffer_engine::lists::details::Place;
-    use sniffer_engine::lookups::{Answers, Hostname, Lookup, Registration};
+    use sniffer_engine::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
+    use sniffer_engine::lists::ip_types::{Answer, HostName, Registered};
+    use sniffer_engine::lookups::{Answers, Hostname, Lookup, Pending, Registration};
     use sniffer_engine::peers::Peers;
 
     use super::{lines, render};
@@ -238,13 +235,55 @@ mod tests {
         assert!(render(GOOGLE, &missing, None).contains("Hostname            None"));
         assert!(render(GOOGLE, &missing, None).contains("Region and city     Unknown"));
         let waiting = Answers {
-            registration: Lookup::Failed("The registry answered 503".to_owned()),
-            hostname: Lookup::Waiting,
+            registration: Lookup::Pending(Pending::Retrying {
+                reason: "The registry answered 503".to_owned(),
+            }),
+            hostname: Lookup::Pending(Pending::Queued),
         };
         assert!(
             render(GOOGLE, &waiting, None).contains("Couldn't look up: The registry answered 503")
         );
         assert!(render(GOOGLE, &waiting, None).contains("Hostname            Looking up"));
+    }
+
+    #[test]
+    fn names_the_block_when_the_registration_lists_no_organization() {
+        let registration = Registration {
+            organization: None,
+            ..google()
+        };
+        let answers = Answers {
+            registration: Lookup::Found(registration),
+            hostname: Lookup::Nothing,
+        };
+        assert!(render(GOOGLE, &answers, None).contains("Organization        GOGL"));
+    }
+
+    #[test]
+    fn says_when_a_lookup_will_try_again_and_when_it_will_not() {
+        let retrying = Answers {
+            registration: Lookup::Pending(Pending::Retrying {
+                reason: "The registry answered 429".to_owned(),
+            }),
+            hostname: Lookup::Pending(Pending::InFlight),
+        };
+        let rendered = render(GOOGLE, &retrying, None);
+        assert!(rendered.contains(
+            "Organization        Couldn't look up: The registry answered 429, trying again"
+        ));
+        assert!(rendered.contains("Hostname            Looking up"));
+        let failed = Answers {
+            registration: Lookup::Failed("No registry lists this address".to_owned()),
+            hostname: Lookup::Pending(Pending::Retrying {
+                reason: "timed out".to_owned(),
+            }),
+        };
+        let rendered = render(GOOGLE, &failed, None);
+        assert!(
+            rendered
+                .contains("Organization        Couldn't look up: No registry lists this address\n")
+        );
+        assert!(rendered.contains("Hostname            Couldn't look up: timed out, trying again"));
     }
 
     #[test]
@@ -279,7 +318,7 @@ mod tests {
                 hostname: Lookup::Offline,
             }),
             _ => Some(Answers {
-                registration: Lookup::Waiting,
+                registration: Lookup::Pending(Pending::Queued),
                 hostname: Lookup::Nothing,
             }),
         });
@@ -318,5 +357,54 @@ mod tests {
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(problem), "{}", refused.errors);
         }
+    }
+
+    struct Named(Registered);
+
+    impl sniffer_engine::lists::ip_types::Lookups for Named {
+        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
+            Answer::Nothing
+        }
+
+        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+            Answer::Found(&self.0)
+        }
+    }
+
+    #[test]
+    fn agrees_on_one_organization_across_the_column_the_block_and_a_hide_rule() {
+        let registration = Registration {
+            organization: None,
+            ..google()
+        };
+        let registered = Registered {
+            name: registration.name.clone(),
+            remarks: registration.remarks.clone(),
+            organization: registration.organization.clone(),
+        };
+        let observed = Lists::default().observe(GOOGLE, &Named(registered));
+        assert_eq!(observed.organization.as_deref(), Some("GOGL"));
+        let text = lines(&[GOOGLE], |_| {
+            Some(Answers {
+                registration: Lookup::Found(registration.clone()),
+                hostname: Lookup::Nothing,
+            })
+        });
+        assert!(text.contains("8.8.8.8  GOGL"), "{text}");
+        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
+        for organization in ["Rockstar", "gogl"] {
+            let approved =
+                match RuleBook::propose(Target::Organization(organization.to_owned()), None) {
+                    Proposal::Clear(approved) => approved,
+                    Proposal::Warn(warned) => warned.confirm(),
+                };
+            book.add(approved).expect("a rule");
+        }
+        let sorted = book.sort([observed]);
+        assert_eq!(sorted.hidden.len(), 1);
+        assert_eq!(
+            sorted.hidden.first().map(|(_, rule)| rule.target.clone()),
+            Some(Target::Organization("gogl".to_owned()))
+        );
     }
 }

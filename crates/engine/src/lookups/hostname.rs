@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -33,8 +34,11 @@ impl Question {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reply {
-    Records {
+    Names {
         names: Vec<String>,
+        lifetime: Duration,
+    },
+    Addresses {
         addresses: Vec<Ipv4Addr>,
         lifetime: Duration,
     },
@@ -45,63 +49,187 @@ pub enum Reply {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Step {
-    Verify {
+pub(crate) enum Resolution {
+    Pointer {
+        peer: Ipv4Addr,
+    },
+    Address {
+        peer: Ipv4Addr,
         name: String,
         lifetime: Duration,
+        remaining: VecDeque<String>,
+        fallback: Option<Fallback>,
     },
-    Done {
-        hostname: Option<Hostname>,
-        lifetime: Duration,
-    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Fallback {
+    Unverified { name: String, lifetime: Duration },
     Failed(String),
 }
 
-#[must_use]
-pub(crate) fn after_pointer(reply: Reply) -> Step {
-    match reply {
-        Reply::Records {
-            names, lifetime, ..
-        } => match names.first().and_then(|name| hostname_text(name)) {
-            Some(name) => Step::Verify { name, lifetime },
-            None => Step::Done {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Progress {
+    Ask {
+        resolution: Resolution,
+        question: Question,
+    },
+    Done {
+        peer: Ipv4Addr,
+        hostname: Option<Hostname>,
+        lifetime: Duration,
+    },
+    Failed {
+        peer: Ipv4Addr,
+        reason: String,
+    },
+}
+
+impl Resolution {
+    #[must_use]
+    pub(crate) fn pointer(peer: Ipv4Addr) -> Progress {
+        Progress::Ask {
+            resolution: Self::Pointer { peer },
+            question: Question::Pointer(peer),
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn advance(self, reply: Reply) -> Progress {
+        match (self, reply) {
+            (Self::Pointer { peer }, Reply::Names { names, lifetime }) => {
+                start_names(peer, lifetime, &names)
+            }
+            (Self::Pointer { peer }, Reply::Missing { lifetime }) => Progress::Done {
+                peer,
                 hostname: None,
                 lifetime,
             },
-        },
-        Reply::Missing { lifetime } => Step::Done {
-            hostname: None,
-            lifetime,
-        },
-        Reply::Failed(reason) => Step::Failed(reason),
+            (Self::Pointer { peer }, Reply::Failed(reason)) => Progress::Failed { peer, reason },
+            (
+                Self::Address {
+                    peer,
+                    name,
+                    lifetime,
+                    remaining,
+                    fallback,
+                },
+                Reply::Addresses {
+                    addresses,
+                    lifetime: forward,
+                },
+            ) => {
+                let shortest = lifetime.min(forward);
+                if addresses.contains(&peer) {
+                    return Progress::Done {
+                        peer,
+                        hostname: Some(Hostname::Verified(name)),
+                        lifetime: shortest,
+                    };
+                }
+                let fallback = fallback.unwrap_or(Fallback::Unverified {
+                    name,
+                    lifetime: shortest,
+                });
+                continue_names(peer, lifetime, remaining, fallback)
+            }
+            (
+                Self::Address {
+                    peer,
+                    name,
+                    lifetime,
+                    remaining,
+                    fallback,
+                },
+                Reply::Missing { lifetime: forward },
+            ) => {
+                let shortest = lifetime.min(forward);
+                let fallback = fallback.unwrap_or(Fallback::Unverified {
+                    name,
+                    lifetime: shortest,
+                });
+                continue_names(peer, lifetime, remaining, fallback)
+            }
+            (
+                Self::Address {
+                    peer,
+                    lifetime,
+                    remaining,
+                    fallback,
+                    ..
+                },
+                Reply::Failed(reason),
+            ) => {
+                let fallback = fallback.unwrap_or(Fallback::Failed(reason));
+                continue_names(peer, lifetime, remaining, fallback)
+            }
+            (Self::Pointer { peer }, Reply::Addresses { .. })
+            | (Self::Address { peer, .. }, Reply::Names { .. }) => Progress::Failed {
+                peer,
+                reason: "Windows answered a different DNS question".to_owned(),
+            },
+        }
     }
 }
 
-#[must_use]
-pub(crate) fn after_address(
-    name: String,
-    lifetime: Duration,
-    reply: Reply,
-    peer: Ipv4Addr,
-) -> Step {
-    match reply {
-        Reply::Records {
-            addresses,
-            lifetime: forward,
-            ..
-        } if addresses.contains(&peer) => Step::Done {
-            hostname: Some(Hostname::Verified(name)),
-            lifetime: lifetime.min(forward),
-        },
-        Reply::Records {
-            lifetime: forward, ..
+fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> Progress {
+    let mut remaining = valid_names(names);
+    if let Some(name) = remaining.pop_front() {
+        Progress::Ask {
+            question: Question::Address(name.clone()),
+            resolution: Resolution::Address {
+                peer,
+                name,
+                lifetime,
+                remaining,
+                fallback: None,
+            },
         }
-        | Reply::Missing { lifetime: forward } => Step::Done {
-            hostname: Some(Hostname::Unverified(name)),
-            lifetime: lifetime.min(forward),
-        },
-        Reply::Failed(reason) => Step::Failed(reason),
+    } else {
+        Progress::Done {
+            peer,
+            hostname: None,
+            lifetime,
+        }
     }
+}
+
+fn continue_names(
+    peer: Ipv4Addr,
+    lifetime: Duration,
+    mut remaining: VecDeque<String>,
+    fallback: Fallback,
+) -> Progress {
+    if let Some(name) = remaining.pop_front() {
+        return Progress::Ask {
+            question: Question::Address(name.clone()),
+            resolution: Resolution::Address {
+                peer,
+                name,
+                lifetime,
+                remaining,
+                fallback: Some(fallback),
+            },
+        };
+    }
+    match fallback {
+        Fallback::Unverified { name, lifetime } => Progress::Done {
+            peer,
+            hostname: Some(Hostname::Unverified(name)),
+            lifetime,
+        },
+        Fallback::Failed(reason) => Progress::Failed { peer, reason },
+    }
+}
+
+fn valid_names(names: &[String]) -> VecDeque<String> {
+    let mut names: Vec<String> = names
+        .iter()
+        .filter_map(|name| hostname_text(name))
+        .collect();
+    names.sort();
+    names.dedup();
+    names.into()
 }
 
 #[cfg(any(windows, test))]
@@ -138,29 +266,35 @@ pub(crate) enum Status {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn reply(status: Status, records: &[Record]) -> Reply {
+pub(crate) fn reply(status: Status, records: &[Record], question: &Question) -> Reply {
     match status {
         Status::Answered => {
             let answers: Vec<&Record> = records
                 .iter()
                 .filter(|record| record.section == Section::Answer)
                 .collect();
-            Reply::Records {
-                names: answers
-                    .iter()
-                    .filter_map(|record| match &record.data {
-                        Data::Name(name) => Some(name.clone()),
-                        Data::Address(_) | Data::Authority { .. } | Data::Other => None,
-                    })
-                    .collect(),
-                addresses: answers
-                    .iter()
-                    .filter_map(|record| match record.data {
-                        Data::Address(address) => Some(address),
-                        Data::Name(_) | Data::Authority { .. } | Data::Other => None,
-                    })
-                    .collect(),
-                lifetime: seconds(answers.iter().map(|record| record.seconds).min()),
+            let lifetime = seconds(answers.iter().map(|record| record.seconds).min());
+            match question {
+                Question::Pointer(_) => Reply::Names {
+                    names: answers
+                        .iter()
+                        .filter_map(|record| match &record.data {
+                            Data::Name(name) => Some(name.clone()),
+                            Data::Address(_) | Data::Authority { .. } | Data::Other => None,
+                        })
+                        .collect(),
+                    lifetime,
+                },
+                Question::Address(_) => Reply::Addresses {
+                    addresses: answers
+                        .iter()
+                        .filter_map(|record| match record.data {
+                            Data::Address(address) => Some(address),
+                            Data::Name(_) | Data::Authority { .. } | Data::Other => None,
+                        })
+                        .collect(),
+                    lifetime,
+                },
             }
         }
         Status::Missing => Reply::Missing {
@@ -189,39 +323,42 @@ fn hostname_text(name: &str) -> Option<String> {
     let name = name.strip_suffix('.').unwrap_or(name);
     let is_hostname = name.len() <= LONGEST_NAME
         && name.split('.').all(|label| {
+            let bytes = label.as_bytes();
             (1..=LONGEST_LABEL).contains(&label.len())
-                && label
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
+                && bytes
+                    .iter()
+                    .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'-' || *byte == b'_')
+                && bytes.first().is_some_and(u8::is_ascii_alphanumeric)
+                && bytes.last().is_some_and(u8::is_ascii_alphanumeric)
         });
     is_hostname.then(|| name.to_ascii_lowercase())
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::VecDeque;
     use std::net::Ipv4Addr;
     use std::time::Duration;
 
     use super::{
-        Data, Hostname, Question, Record, Reply, Section, Status, Step, after_address,
-        after_pointer, reply,
+        Data, Fallback, Hostname, Progress, Question, Record, Reply, Resolution, Section, Status,
+        reply,
     };
 
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
     const DAY: Duration = Duration::from_secs(72_883);
     const MINUTE: Duration = Duration::from_secs(59);
 
     fn names(names: &[&str], lifetime: Duration) -> Reply {
-        Reply::Records {
+        Reply::Names {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
-            addresses: vec![],
             lifetime,
         }
     }
 
     fn addresses(addresses: &[Ipv4Addr], lifetime: Duration) -> Reply {
-        Reply::Records {
-            names: vec![],
+        Reply::Addresses {
             addresses: addresses.to_vec(),
             lifetime,
         }
@@ -240,22 +377,32 @@ mod tests {
         let records = [
             record(Section::Answer, Data::Other, 3196),
             record(Section::Answer, Data::Address(GOOGLE), 59),
+            record(Section::Answer, Data::Authority { minimum: 60 }, 3600),
             record(Section::Answer, Data::Name("dns.google".to_owned()), 72_883),
             record(Section::Other, Data::Address(Ipv4Addr::new(9, 9, 9, 9)), 1),
         ];
         assert_eq!(
-            reply(Status::Answered, &records),
-            Reply::Records {
+            reply(Status::Answered, &records, &Question::Pointer(GOOGLE)),
+            Reply::Names {
                 names: vec!["dns.google".to_owned()],
+                lifetime: MINUTE
+            }
+        );
+        assert_eq!(
+            reply(
+                Status::Answered,
+                &records,
+                &Question::Address("dns.google".to_owned())
+            ),
+            Reply::Addresses {
                 addresses: vec![GOOGLE],
                 lifetime: MINUTE
             }
         );
         assert_eq!(
-            reply(Status::Answered, &[]),
-            Reply::Records {
+            reply(Status::Answered, &[], &Question::Pointer(GOOGLE)),
+            Reply::Names {
                 names: vec![],
-                addresses: vec![],
                 lifetime: Duration::ZERO
             }
         );
@@ -265,10 +412,12 @@ mod tests {
     fn keeps_a_missing_name_for_the_smaller_of_the_soa_lifetime_and_minimum() {
         let soa =
             |seconds, minimum| record(Section::Authority, Data::Authority { minimum }, seconds);
+        let pointer = Question::Pointer(GOOGLE);
         assert_eq!(
             reply(
                 Status::Missing,
-                &[record(Section::Answer, Data::Other, 5), soa(517, 3600)]
+                &[record(Section::Answer, Data::Other, 5), soa(517, 3600)],
+                &pointer
             ),
             Reply::Missing {
                 lifetime: Duration::from_secs(517)
@@ -277,20 +426,21 @@ mod tests {
         assert_eq!(
             reply(
                 Status::Missing,
-                &[record(Section::Authority, Data::Other, 5), soa(900, 300)]
+                &[record(Section::Authority, Data::Other, 5), soa(900, 300)],
+                &pointer
             ),
             Reply::Missing {
                 lifetime: Duration::from_secs(300)
             }
         );
         assert_eq!(
-            reply(Status::Missing, &[]),
+            reply(Status::Missing, &[], &pointer),
             Reply::Missing {
                 lifetime: Duration::ZERO
             }
         );
         assert_eq!(
-            reply(Status::Failed(9002), &[soa(900, 300)]),
+            reply(Status::Failed(9002), &[soa(900, 300)], &pointer),
             Reply::Failed("DNS status 9002".to_owned())
         );
     }
@@ -308,60 +458,51 @@ mod tests {
     }
 
     #[test]
-    fn verifies_the_first_name_when_its_addresses_point_back_for_the_shorter_lifetime() {
+    fn starts_at_the_pointer_question() {
         assert_eq!(
-            after_pointer(names(&["host-1_a.example"], DAY)),
-            Step::Verify {
-                name: "host-1_a.example".to_owned(),
-                lifetime: DAY
-            }
-        );
-        let step = after_pointer(names(&["DNS.google.", "other.example"], DAY));
-        assert_eq!(
-            step,
-            Step::Verify {
-                name: "dns.google".to_owned(),
-                lifetime: DAY
-            }
-        );
-        let back = addresses(&[Ipv4Addr::new(8, 8, 4, 4), GOOGLE], MINUTE);
-        assert_eq!(
-            after_address("dns.google".to_owned(), DAY, back, GOOGLE),
-            Step::Done {
-                hostname: Some(Hostname::Verified("dns.google".to_owned())),
-                lifetime: MINUTE
+            Resolution::pointer(GOOGLE),
+            Progress::Ask {
+                resolution: Resolution::Pointer { peer: GOOGLE },
+                question: Question::Pointer(GOOGLE)
             }
         );
     }
 
     #[test]
-    fn keeps_a_name_that_points_elsewhere_or_nowhere_as_unverified() {
-        let elsewhere = addresses(&[Ipv4Addr::new(1, 1, 1, 1)], DAY);
+    fn tries_valid_pointer_names_in_one_order_and_once_each() {
+        let resolved = Resolution::Pointer { peer: GOOGLE }.advance(names(
+            &["b.example", "A.example.", "a.example", "dns.google"],
+            DAY,
+        ));
         assert_eq!(
-            after_address("spoofed.example".to_owned(), MINUTE, elsewhere, GOOGLE),
-            Step::Done {
-                hostname: Some(Hostname::Unverified("spoofed.example".to_owned())),
-                lifetime: MINUTE
-            }
-        );
-        let nowhere = Reply::Missing { lifetime: MINUTE };
-        assert_eq!(
-            after_address("gone.example".to_owned(), DAY, nowhere, GOOGLE),
-            Step::Done {
-                hostname: Some(Hostname::Unverified("gone.example".to_owned())),
-                lifetime: MINUTE
+            resolved,
+            Progress::Ask {
+                resolution: Resolution::Address {
+                    peer: GOOGLE,
+                    name: "a.example".to_owned(),
+                    lifetime: DAY,
+                    remaining: VecDeque::from(["b.example".to_owned(), "dns.google".to_owned()]),
+                    fallback: None
+                },
+                question: Question::Address("a.example".to_owned())
             }
         );
     }
 
     #[test]
-    fn gives_no_hostname_for_a_missing_record_or_a_name_that_is_not_a_hostname() {
-        let missing = Duration::from_secs(517);
+    fn skips_pointer_names_that_are_not_hostnames() {
         assert_eq!(
-            after_pointer(Reply::Missing { lifetime: missing }),
-            Step::Done {
-                hostname: None,
-                lifetime: missing
+            Resolution::Pointer { peer: GOOGLE }
+                .advance(names(&["a..example", "DNS.google."], DAY)),
+            Progress::Ask {
+                resolution: Resolution::Address {
+                    peer: GOOGLE,
+                    name: "dns.google".to_owned(),
+                    lifetime: DAY,
+                    remaining: VecDeque::new(),
+                    fallback: None
+                },
+                question: Question::Address("dns.google".to_owned())
             }
         );
         let long_label = "a".repeat(64);
@@ -369,12 +510,20 @@ mod tests {
         for hostile in [
             "\u{1b}[2J.example",
             "a..example",
+            "-",
+            "-example",
+            "a-.example",
+            "example.-com",
+            "_example",
+            "a._example",
+            "example_.com",
             long_label.as_str(),
             long_name.as_str(),
         ] {
             assert_eq!(
-                after_pointer(names(&[hostile], DAY)),
-                Step::Done {
+                Resolution::Pointer { peer: GOOGLE }.advance(names(&[hostile], DAY)),
+                Progress::Done {
+                    peer: GOOGLE,
                     hostname: None,
                     lifetime: DAY
                 },
@@ -384,15 +533,199 @@ mod tests {
     }
 
     #[test]
+    fn gives_no_hostname_for_a_missing_pointer_record() {
+        let missing = Duration::from_secs(517);
+        assert_eq!(
+            Resolution::Pointer { peer: GOOGLE }.advance(Reply::Missing { lifetime: missing }),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: None,
+                lifetime: missing
+            }
+        );
+    }
+
+    #[test]
+    fn verifies_a_name_whose_addresses_point_back_for_the_shorter_lifetime() {
+        let first = Resolution::Pointer { peer: GOOGLE }.advance(names(&["DNS.google."], DAY));
+        let verifying = Resolution::Address {
+            peer: GOOGLE,
+            name: "dns.google".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            first,
+            Progress::Ask {
+                resolution: verifying.clone(),
+                question: Question::Address("dns.google".to_owned())
+            }
+        );
+        let back = addresses(&[Ipv4Addr::new(8, 8, 4, 4), GOOGLE], MINUTE);
+        assert_eq!(
+            verifying.advance(back),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Verified("dns.google".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_a_name_that_points_elsewhere_or_nowhere_as_unverified() {
+        let elsewhere = Resolution::Address {
+            peer: GOOGLE,
+            name: "spoofed.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            elsewhere.advance(addresses(&[ELSEWHERE], MINUTE)),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Unverified("spoofed.example".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+        let nowhere = Resolution::Address {
+            peer: GOOGLE,
+            name: "gone.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            nowhere.advance(Reply::Missing { lifetime: MINUTE }),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Unverified("gone.example".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
     fn passes_a_failure_on_from_either_query() {
         let failed = || Reply::Failed("DNS status 9002".to_owned());
         assert_eq!(
-            after_pointer(failed()),
-            Step::Failed("DNS status 9002".to_owned())
+            Resolution::Pointer { peer: GOOGLE }.advance(failed()),
+            Progress::Failed {
+                peer: GOOGLE,
+                reason: "DNS status 9002".to_owned()
+            }
+        );
+        let address = Resolution::Address {
+            peer: GOOGLE,
+            name: "dns.google".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            address.advance(failed()),
+            Progress::Failed {
+                peer: GOOGLE,
+                reason: "DNS status 9002".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn walks_past_a_failed_forward_query() {
+        let broken = Resolution::Address {
+            peer: GOOGLE,
+            name: "broken.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::from(["dns.google".to_owned()]),
+            fallback: None,
+        };
+        let next = broken.advance(Reply::Failed("DNS status 9002".to_owned()));
+        let verifying = Resolution::Address {
+            peer: GOOGLE,
+            name: "dns.google".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: Some(Fallback::Failed("DNS status 9002".to_owned())),
+        };
+        assert_eq!(
+            next,
+            Progress::Ask {
+                resolution: verifying.clone(),
+                question: Question::Address("dns.google".to_owned())
+            }
         );
         assert_eq!(
-            after_address("dns.google".to_owned(), DAY, failed(), GOOGLE),
-            Step::Failed("DNS status 9002".to_owned())
+            verifying.advance(addresses(&[GOOGLE], MINUTE)),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Verified("dns.google".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_the_first_unverified_name_after_a_later_failure() {
+        let first = Resolution::Address {
+            peer: GOOGLE,
+            name: "a.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::from(["b.example".to_owned()]),
+            fallback: None,
+        };
+        let next = first.advance(addresses(&[ELSEWHERE], MINUTE));
+        let failed = Resolution::Address {
+            peer: GOOGLE,
+            name: "b.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: Some(Fallback::Unverified {
+                name: "a.example".to_owned(),
+                lifetime: MINUTE,
+            }),
+        };
+        assert_eq!(
+            next,
+            Progress::Ask {
+                resolution: failed.clone(),
+                question: Question::Address("b.example".to_owned())
+            }
+        );
+        assert_eq!(
+            failed.advance(Reply::Failed("DNS status 9002".to_owned())),
+            Progress::Done {
+                peer: GOOGLE,
+                hostname: Some(Hostname::Unverified("a.example".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
+    fn refuses_a_reply_that_answers_a_different_question() {
+        assert_eq!(
+            Resolution::Pointer { peer: GOOGLE }.advance(addresses(&[GOOGLE], MINUTE)),
+            Progress::Failed {
+                peer: GOOGLE,
+                reason: "Windows answered a different DNS question".to_owned()
+            }
+        );
+        let address = Resolution::Address {
+            peer: GOOGLE,
+            name: "dns.google".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            address.advance(names(&["dns.google"], MINUTE)),
+            Progress::Failed {
+                peer: GOOGLE,
+                reason: "Windows answered a different DNS question".to_owned()
+            }
         );
     }
 
@@ -401,10 +734,10 @@ mod tests {
         assert_eq!(
             reply(
                 Status::Answered,
-                &[record(Section::Answer, Data::Address(GOOGLE), u32::MAX)]
+                &[record(Section::Answer, Data::Address(GOOGLE), u32::MAX)],
+                &Question::Address("dns.google".to_owned())
             ),
-            Reply::Records {
-                names: vec![],
+            Reply::Addresses {
                 addresses: vec![GOOGLE],
                 lifetime: Duration::ZERO
             }

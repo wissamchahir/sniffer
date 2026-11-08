@@ -41,6 +41,10 @@ impl Ledger {
         *file == self.name || *file == self.lock
     }
 
+    pub(crate) fn is_holding(&self) -> bool {
+        self.held.is_some()
+    }
+
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, String> {
         let _ = self.claim(cache);
         let memories = match cache.read(&self.name) {

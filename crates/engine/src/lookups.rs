@@ -16,12 +16,13 @@ use crate::connectivity::Reach;
 use crate::http::{Exchange, Incoming, Outgoing};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
+use crate::special;
 
 pub use bootstrap::Bootstrap;
 pub use hostname::{Hostname, Question, Reply};
 pub use registration::Registration;
 pub use registry::{Fetch, Job, Wanted};
-pub use service::{Asked, Command, Event, LookupService};
+pub use service::{Command, Event, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsLookups;
 
@@ -65,12 +66,39 @@ impl Exchange for Unplugged {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pending {
+    Queued,
+    InFlight,
+    Retrying { reason: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Settled<T> {
+    Nothing,
+    Found(T),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stored<T> {
+    Pending(Pending),
+    Failed(String),
+    Settled(Settled<T>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup<T> {
-    Waiting,
+    Pending(Pending),
     Offline,
     Failed(String),
     Nothing,
     Found(T),
+}
+
+impl<T> Lookup<T> {
+    #[must_use]
+    pub fn is_in_progress(&self) -> bool {
+        matches!(self, Self::Pending(Pending::Queued | Pending::InFlight))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,9 +107,21 @@ pub struct Answers {
     pub hostname: Lookup<Hostname>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct StoredAnswers {
+    registration: Stored<Registration>,
+    hostname: Stored<Hostname>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct KeptAnswers {
+    pub(crate) registration: Option<Settled<Registration>>,
+    pub(crate) hostname: Option<Settled<Hostname>>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lookups {
-    found: HashMap<Ipv4Addr, Answers>,
+    found: HashMap<Ipv4Addr, StoredAnswers>,
     is_offline: bool,
 }
 
@@ -95,11 +135,76 @@ impl Lookups {
         })
     }
 
-    fn shown<T: Clone>(&self, lookup: &Lookup<T>) -> Lookup<T> {
-        match lookup {
-            Lookup::Waiting if self.is_offline => Lookup::Offline,
-            other => other.clone(),
+    fn shown<T: Clone>(&self, stored: &Stored<T>) -> Lookup<T> {
+        match stored {
+            Stored::Pending(_) if self.is_offline => Lookup::Offline,
+            Stored::Pending(pending) => Lookup::Pending(pending.clone()),
+            Stored::Failed(reason) => Lookup::Failed(reason.clone()),
+            Stored::Settled(Settled::Nothing) => Lookup::Nothing,
+            Stored::Settled(Settled::Found(found)) => Lookup::Found(found.clone()),
         }
+    }
+
+    #[must_use]
+    pub(crate) fn can_admit(&self, address: Ipv4Addr) -> bool {
+        special::is_public(address) && !self.found.contains_key(&address)
+    }
+
+    pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers) {
+        if !self.can_admit(address) {
+            return;
+        }
+        let registration = kept
+            .registration
+            .map_or(Stored::Pending(Pending::Queued), Stored::Settled);
+        let hostname = kept
+            .hostname
+            .map_or(Stored::Pending(Pending::Queued), Stored::Settled);
+        self.found.insert(
+            address,
+            StoredAnswers {
+                registration,
+                hostname,
+            },
+        );
+    }
+
+    pub(crate) fn work_registration(&mut self, address: Ipv4Addr, pending: Pending) {
+        if let Some(answers) = self.found.get_mut(&address) {
+            answers.registration = Stored::Pending(pending);
+        }
+    }
+
+    pub(crate) fn work_hostname(&mut self, address: Ipv4Addr, pending: Pending) {
+        if let Some(answers) = self.found.get_mut(&address) {
+            answers.hostname = Stored::Pending(pending);
+        }
+    }
+
+    pub(crate) fn fail_registration(&mut self, address: Ipv4Addr, reason: String) {
+        if let Some(answers) = self.found.get_mut(&address) {
+            answers.registration = Stored::Failed(reason);
+        }
+    }
+
+    pub(crate) fn settle_registration(
+        &mut self,
+        address: Ipv4Addr,
+        settled: Settled<Registration>,
+    ) {
+        if let Some(answers) = self.found.get_mut(&address) {
+            answers.registration = Stored::Settled(settled);
+        }
+    }
+
+    pub(crate) fn settle_hostname(&mut self, address: Ipv4Addr, settled: Settled<Hostname>) {
+        if let Some(answers) = self.found.get_mut(&address) {
+            answers.hostname = Stored::Settled(settled);
+        }
+    }
+
+    pub fn set_reach(&mut self, reach: Reach) {
+        self.is_offline = !reach.is_online();
     }
 
     #[must_use]
@@ -149,7 +254,7 @@ impl ip_types::Lookups for Answered {
             }),
             Some(Answer::Offline) => Answer::Offline,
             Some(Answer::Nothing) => Answer::Nothing,
-            _ => Answer::Waiting,
+            Some(Answer::Waiting) | None => Answer::Waiting,
         }
     }
 
@@ -160,9 +265,9 @@ impl ip_types::Lookups for Answered {
 
 fn answer<T, U>(lookup: Lookup<T>, read: impl FnOnce(T) -> U) -> Answer<U> {
     match lookup {
-        Lookup::Waiting | Lookup::Failed(_) => Answer::Waiting,
+        Lookup::Pending(_) => Answer::Waiting,
         Lookup::Offline => Answer::Offline,
-        Lookup::Nothing => Answer::Nothing,
+        Lookup::Failed(_) | Lookup::Nothing => Answer::Nothing,
         Lookup::Found(found) => Answer::Found(read(found)),
     }
 }
@@ -172,7 +277,7 @@ fn lent<Held: Borrow<Lent>, Lent: ?Sized>(answer: Option<&Answer<Held>>) -> Answ
         Some(Answer::Found(found)) => Answer::Found(found.borrow()),
         Some(Answer::Offline) => Answer::Offline,
         Some(Answer::Nothing) => Answer::Nothing,
-        _ => Answer::Waiting,
+        Some(Answer::Waiting) | None => Answer::Waiting,
     }
 }
 
@@ -184,8 +289,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Answered, Answers, Hostname, Lookup, LookupSystem, Lookups, Question, Registration, Reply,
-        UNPLUGGED, Unplugged,
+        Answered, Answers, Hostname, KeptAnswers, Lookup, LookupSystem, Lookups, Pending, Question,
+        Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED, Unplugged,
     };
     use crate::connectivity::Reach;
     use crate::http::{HttpsAddress, Outgoing};
@@ -201,9 +306,10 @@ mod tests {
     const FAILED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 162);
     const UNASKED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 163);
     const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
+    const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
 
     fn heard() -> Answered {
-        let answers = |registration, hostname| Answers {
+        let answers = |registration, hostname| StoredAnswers {
             registration,
             hostname,
         };
@@ -222,25 +328,53 @@ mod tests {
             found: HashMap::from([
                 (
                     MOBILE,
-                    answers(Lookup::Found(registration), Lookup::Found(mobile_name)),
+                    answers(
+                        Stored::Settled(Settled::Found(registration)),
+                        Stored::Settled(Settled::Found(mobile_name)),
+                    ),
                 ),
-                (FIXED, answers(Lookup::Nothing, Lookup::Found(fixed_name))),
+                (
+                    FIXED,
+                    answers(
+                        Stored::Settled(Settled::Nothing),
+                        Stored::Settled(Settled::Found(fixed_name)),
+                    ),
+                ),
                 (
                     FAILED,
-                    answers(Lookup::Nothing, Lookup::Failed("timed out".to_owned())),
+                    answers(
+                        Stored::Settled(Settled::Nothing),
+                        Stored::Pending(Pending::Retrying {
+                            reason: "timed out".to_owned(),
+                        }),
+                    ),
                 ),
-                (NO_NAME, answers(Lookup::Nothing, Lookup::Nothing)),
+                (
+                    REJECTED,
+                    answers(
+                        Stored::Failed("No registry lists this address".to_owned()),
+                        Stored::Settled(Settled::Nothing),
+                    ),
+                ),
+                (
+                    NO_NAME,
+                    answers(
+                        Stored::Settled(Settled::Nothing),
+                        Stored::Settled(Settled::Nothing),
+                    ),
+                ),
             ]),
             is_offline: false,
         }
-        .answered([MOBILE, FIXED, FAILED, NO_NAME, UNASKED])
+        .answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
     }
 
     #[test]
     fn answers_the_ip_types_with_what_each_lookup_found() {
         let answered = heard();
         assert_eq!(
-            [MOBILE, FIXED, FAILED, NO_NAME, UNASKED].map(|address| answered.host_name(address)),
+            [MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED]
+                .map(|address| answered.host_name(address)),
             [
                 Answer::Found(HostName {
                     name: "host-7.mobile.example.net",
@@ -252,6 +386,7 @@ mod tests {
                 }),
                 Answer::Waiting,
                 Answer::Nothing,
+                Answer::Nothing,
                 Answer::Waiting,
             ]
         );
@@ -261,29 +396,42 @@ mod tests {
             organization: Some("Example Mobile".to_owned()),
         };
         assert_eq!(
-            [MOBILE, FIXED, FAILED, NO_NAME, UNASKED].map(|address| answered.registered(address)),
+            [MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED]
+                .map(|address| answered.registered(address)),
             [
                 Answer::Found(&registered),
+                Answer::Nothing,
                 Answer::Nothing,
                 Answer::Nothing,
                 Answer::Nothing,
                 Answer::Waiting,
             ]
         );
-        let offline = Lookups {
-            found: HashMap::from([(
-                FAILED,
-                Answers {
-                    registration: Lookup::Waiting,
-                    hostname: Lookup::Waiting,
-                },
-            )]),
-            is_offline: true,
-        }
-        .answered([FAILED]);
+        let mut offline = Lookups::default();
+        offline.admit(FAILED, KeptAnswers::default());
+        offline.set_reach(Reach::Offline);
+        let offline = offline.answered([FAILED]);
         assert_eq!(
             (offline.host_name(FAILED), offline.registered(FAILED)),
             (Answer::Offline, Answer::Offline)
+        );
+    }
+
+    #[test]
+    fn answers_a_final_failure_as_nothing_and_lets_the_type_settle() {
+        let mut lookups = Lookups::default();
+        lookups.admit(REJECTED, KeptAnswers::default());
+        lookups.fail_registration(REJECTED, "No registry lists this address".to_owned());
+        lookups.settle_hostname(REJECTED, Settled::Nothing);
+        let answered = lookups.answered([REJECTED]);
+        assert_eq!(answered.registered(REJECTED), Answer::Nothing);
+        assert_eq!(
+            Lists::default().observe(REJECTED, &answered).classification,
+            Classification::Known(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            })
         );
     }
 
@@ -340,25 +488,95 @@ mod tests {
     #[test]
     fn an_unverified_mobile_name_does_not_make_a_peer_mobile() {
         let address = Ipv4Addr::new(81, 2, 69, 165);
-        let answered = Lookups {
-            found: HashMap::from([(
-                address,
-                Answers {
-                    registration: Lookup::Nothing,
-                    hostname: Lookup::Found(Hostname::Unverified(
-                        "host-9.mobile.example.net".to_owned(),
-                    )),
-                },
-            )]),
-            is_offline: false,
-        }
-        .answered([address]);
+        let mut lookups = Lookups::default();
+        lookups.admit(
+            address,
+            KeptAnswers {
+                registration: Some(Settled::Nothing),
+                hostname: Some(Settled::Found(Hostname::Unverified(
+                    "host-9.mobile.example.net".to_owned(),
+                ))),
+            },
+        );
+        let answered = lookups.answered([address]);
         assert_eq!(
             Lists::default().observe(address, &answered).classification,
             Classification::Known(Typing {
                 ip_type: IpType::Unknown,
                 matched: Matched::Nothing,
                 is_stale: false,
+            })
+        );
+    }
+
+    #[test]
+    fn shows_what_a_lookup_is_doing_and_hides_pending_work_offline() {
+        let address = Ipv4Addr::new(81, 2, 69, 167);
+        let mut lookups = Lookups::default();
+        assert!(lookups.can_admit(address));
+        lookups.admit(address, KeptAnswers::default());
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Pending(Pending::Queued))
+        );
+        lookups.work_hostname(address, Pending::InFlight);
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Pending(Pending::InFlight))
+        );
+        let reason = "timed out".to_owned();
+        lookups.work_hostname(
+            address,
+            Pending::Retrying {
+                reason: reason.clone(),
+            },
+        );
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Pending(Pending::Retrying {
+                reason: reason.clone()
+            }))
+        );
+        lookups.set_reach(Reach::Offline);
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Offline)
+        );
+        lookups.set_reach(Reach::Internet);
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Pending(Pending::Retrying { reason }))
+        );
+        lookups.settle_hostname(address, Settled::Nothing);
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Nothing)
+        );
+        assert!(!lookups.can_admit(address));
+        lookups.admit(address, KeptAnswers::default());
+        assert_eq!(
+            lookups.answers(address).map(|answers| answers.hostname),
+            Some(Lookup::Nothing)
+        );
+        assert!(!lookups.can_admit(Ipv4Addr::new(192, 168, 1, 1)));
+    }
+
+    #[test]
+    fn admits_a_kept_answer_ready_and_a_lookup_it_has_not_done_as_queued() {
+        let address = Ipv4Addr::new(81, 2, 69, 168);
+        let mut lookups = Lookups::default();
+        lookups.admit(
+            address,
+            KeptAnswers {
+                registration: Some(Settled::Nothing),
+                hostname: Some(Settled::Found(Hostname::Verified("dns.google".to_owned()))),
+            },
+        );
+        assert_eq!(
+            lookups.answers(address),
+            Some(Answers {
+                registration: Lookup::Nothing,
+                hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
             })
         );
     }

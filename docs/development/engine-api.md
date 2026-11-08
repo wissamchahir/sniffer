@@ -117,7 +117,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `Command::Start`                    | Starts capturing on the chosen adapter, with an empty peer list, and does nothing unless Npcap works and `source()` is `Found` |
 | `Command::Stop`                     | Stops; the peers stay until the next start                                                                                     |
-| `Command::Settle(Sink<()>)`         | Delivers `()` after every command and feed before it has been handled, so a recorder knows every close has reached it          |
+| `Command::Settle(Sink<()>)`         | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink      |
 | `Command::Choose(Choice)`           | Sets Automatic or a named adapter for the next start, without restarting a run                                                 |
 | `Command::CheckNpcap`               | Checks Npcap again, as after the user installs it                                                                              |
 | `Command::Subscribe(Sink<Feed>)`    | Delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live                                        |
@@ -284,9 +284,10 @@ The recorder creates the file exclusively, writes the first line and flushes it 
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+A read error ends the notes and publishes `Sniffer couldn't read a note: REASON`.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason }`, `Start(StartError)`, `Stopped(Stopped)` or `Write(String)`.
-`Write` carries the sentence the recorder published, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
+`Write` carries the sentence the recorder published for a file it could not write or a note it could not read, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
 
 ```rust
 let recording = sniffer
@@ -348,7 +349,8 @@ if let Some(session) = sniffer.session() {
 ## Lookups
 
 `sniffer.lookups` is a `Handle<lookups::LookupService>`.
-It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 
 ```rust
@@ -369,7 +371,8 @@ if let Some(answers) = answers {
 | Type                    | Values                                                                                                                                   |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `lookups::Answers`      | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                       |
-| `lookups::Lookup<T>`    | `Waiting`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`; `Nothing`, no record; `Found(T)`                              |
+| `lookups::Lookup<T>`    | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(String)`, a final failure; `Nothing`, no record; `Found(T)`    |
+| `lookups::Pending`      | `Queued`; `InFlight`; `Retrying { reason }`, shown with ", trying again"                                                                 |
 | `lookups::Registration` | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks` |
 | `lookups::Hostname`     | `Verified(String)`, `Unverified(String)`                                                                                                 |
 
@@ -404,7 +407,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
-`lookups::Answered` implements `ip_types::Lookups`; a failed lookup reads as still waiting, since the lookups service retries it, so that type stays provisional.
+`lookups::Answered` implements `ip_types::Lookups`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
 ## Hiding peers
 
