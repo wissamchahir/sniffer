@@ -2,7 +2,7 @@ use std::fmt;
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use flate2::write::GzDecoder;
 
@@ -22,6 +22,7 @@ use crate::special::SpecialBlocks;
 const CITIES: &str = "DBIP-City-Lite";
 const DATABASE: &str = ".mmdb";
 const NOT_FOUND: u16 = 404;
+const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) enum Index {
     Blocks(Blocks),
@@ -137,7 +138,12 @@ impl fmt::Display for Failure {
                 "{key} takes no other address, since it is built in or checked against its own files"
             ),
             Self::Unpacked(reason) => write!(formatter, "the download doesn't unpack: {reason}"),
-            Self::Stopped => formatter.write_str("a capture started, so the download waits"),
+            Self::Fetch(FetchError::TimedOut) => {
+                formatter.write_str("the server didn't answer in time")
+            }
+            Self::Fetch(FetchError::Stopped) | Self::Stopped => {
+                formatter.write_str("a capture started, so the download waits")
+            }
         }
     }
 }
@@ -213,6 +219,8 @@ pub(crate) fn trial(
             conditional: Conditional::Unconditional,
             ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
+            budget: BUDGET,
+            stop: None,
         },
         &mut download,
     )
@@ -462,11 +470,10 @@ fn fetch(
             conditional: expected.conditional,
             ceiling: Ceiling(expected.ceiling()),
             accept: Accept::Anything,
+            budget: BUDGET,
+            stop: Some(order.stop),
         },
-        &mut Stoppable {
-            inner: sink,
-            stop: order.stop,
-        },
+        sink,
     );
     match fetched {
         _ if order.stop.load(Ordering::Acquire) => Err(Failure::Stopped),
@@ -534,24 +541,6 @@ impl<W: Write> Write for Capped<W> {
         let written = self.inner.write(bytes)?;
         self.left -= u64::try_from(written).unwrap_or(u64::MAX).min(self.left);
         Ok(written)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.inner.flush()
-    }
-}
-
-struct Stoppable<'stop, W: Write + ?Sized> {
-    inner: &'stop mut W,
-    stop: &'stop AtomicBool,
-}
-
-impl<W: Write + ?Sized> Write for Stoppable<'_, W> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.stop.load(Ordering::Acquire) {
-            return Err(io::Error::other("a capture started"));
-        }
-        self.inner.write(bytes)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -1258,6 +1247,10 @@ mod tests {
                 "the download doesn't unpack: corrupt",
             ),
             (Failure::Stopped, "a capture started, so the download waits"),
+            (
+                Failure::Fetch(FetchError::TimedOut),
+                "the server didn't answer in time",
+            ),
         ];
         for (failure, words) in failures {
             assert_eq!(failure.to_string(), words);

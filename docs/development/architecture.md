@@ -22,6 +22,7 @@ The design keeps these, and a change that breaks one is refused.
 
 On any system but Windows, `sniffer.exe` only says that it runs on Windows 11, and every test still runs.
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
+Capture takes `npcap::Loaded`, which only a successful detection makes, so no pcap call can run before Sniffer has loaded the Npcap it found.
 
 ## Stack
 
@@ -71,10 +72,11 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, and returns a `Handle`.
 - The thread calls `begin`, then takes queued commands first, and otherwise waits for an event until `due()` and calls `wake` when that time comes.
+- A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, and a reader gets a shared snapshot, so reading never blocks a service.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
-- `Handle::stop` asks the thread to stop and waits for it, and dropping a `Handle` only asks.
-- When a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
+- `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued, runs `end` and waits; dropping a `Handle` only asks.
+- A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
 
 ### Threads
 

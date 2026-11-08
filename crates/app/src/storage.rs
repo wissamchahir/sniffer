@@ -352,6 +352,10 @@ mod tests {
         )
     }
 
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
     #[test]
     fn saves_a_label_note_and_lists_that_peer_prints_after_a_restart() {
         let scratch = Scratch::new("notes");
@@ -659,6 +663,7 @@ mod tests {
             clock: &crate::command::tests::now,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
         };
         let (started, is_started) = std::sync::mpsc::channel();
         let view = std::cell::RefCell::new(None);
@@ -713,12 +718,10 @@ mod tests {
             (1, "", held)
         );
         let watched = scratch.run(&["watch", "--for", "1"]);
-        assert!(
-            watched.output.contains(&format!("Storage: {held}")),
-            "{}",
-            watched.output
-        );
-        assert!(holder.stop());
+        assert_eq!(said(&watched), (1, "", held));
+        let typed = scratch.run(&["types", "--for", "1"]);
+        assert_eq!(said(&typed), (1, "", held));
+        assert!(holder.stop().is_ok());
     }
 
     #[test]
@@ -746,6 +749,7 @@ mod tests {
             clock: &crate::command::tests::now,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
         };
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
         let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];

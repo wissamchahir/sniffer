@@ -57,12 +57,17 @@ fn stored(sniffer: &Sniffer) -> Choice {
         .read(|stored| stored.notebook.choice().clone())
 }
 
-fn settle(sniffer: &Sniffer, is_done: impl Fn(&Frame) -> bool) -> Result<Frame, Failure> {
-    settle_within(sniffer, STARTUP_PATIENCE, is_done)
+fn settle(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    is_done: impl Fn(&Frame) -> bool,
+) -> Result<Frame, Failure> {
+    settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, is_done)
 }
 
 fn settle_within(
     sniffer: &Sniffer,
+    is_interrupted: &dyn Fn() -> bool,
     patience: Duration,
     is_done: impl Fn(&Frame) -> bool,
 ) -> Result<Frame, Failure> {
@@ -73,6 +78,7 @@ fn settle_within(
         &sniffer.changes,
         &sniffer.capture,
         Some(deadline),
+        is_interrupted,
         |capturing| {
             let frame = Frame::of(capturing);
             (frame.is_settled() && is_done(&frame)).then_some(frame)
@@ -93,7 +99,7 @@ fn unsettled(patience: Duration) -> String {
 fn adapters(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
     options(arguments, &[])?;
     with_engine(host, |sniffer| {
-        settle(sniffer, |_| true)?;
+        settle(sniffer, host, |_| true)?;
         let (frame, listing) = sniffer.capture.read(|capturing| {
             (
                 Frame::of(capturing),
@@ -120,7 +126,7 @@ fn status(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     with_engine(host, |sniffer| {
         let choice = choice(&options, sniffer);
         sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
-        let frame = settle(sniffer, |frame| frame.choice == choice)?;
+        let frame = settle(sniffer, host, |frame| frame.choice == choice)?;
         write!(output, "{}", frame.render((host.clock)(), location::locate))
             .map_err(|error| unwritable(&error))?;
         if frame.can_capture() {
@@ -156,12 +162,15 @@ pub(crate) fn follow(
     let choice = choice.unwrap_or_else(|| stored(sniffer));
     sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
     sniffer.capture.send(CaptureCommand::Start);
-    let mut frame = settle(sniffer, |frame| {
+    let mut frame = settle(sniffer, host, |frame| {
         frame.choice == choice && (frame.state != CaptureState::Stopped || !frame.can_capture())
     })?;
     frame.sessions = session::sessions(sniffer);
-    let book =
-        RuleBook::open(Box::new(StoredRules::open(&sniffer.storage))).map_err(Failure::Unable)?;
+    let book = RuleBook::open(Box::new(
+        StoredRules::open(&sniffer.storage)
+            .map_err(|problem| Failure::Unable(problem.to_string()))?,
+    ))
+    .map_err(Failure::Unable)?;
     let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
@@ -191,6 +200,9 @@ pub(crate) fn follow(
             }
             shown = Some(text);
         }
+        if !sniffer.capture.is_running() {
+            break Err(Failure::Unable(STOPPED.to_owned()));
+        }
         if matches!(
             frame.state,
             CaptureState::Stopped | CaptureState::Failed { .. }
@@ -202,13 +214,15 @@ pub(crate) fn follow(
                 .saturating_duration_since(Instant::now())
                 .min(STATISTICS_INTERVAL)
         });
-        if !sniffer.capture.is_running() {
-            break Err(Failure::Unable(STOPPED.to_owned()));
-        }
         if wait.is_zero() {
             break Ok(());
         }
-        thread::sleep(wait);
+        let started = Instant::now();
+        let _ = sniffer.changes.wait(wait);
+        if (host.is_interrupted)() {
+            break Ok(());
+        }
+        thread::sleep(wait.saturating_sub(started.elapsed()));
         frame = sniffer.capture.read(Frame::of);
         frame.sessions = session::sessions(sniffer);
     }
@@ -219,8 +233,9 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::thread;
+    use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
     use sniffer_engine::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
@@ -234,7 +249,7 @@ pub(crate) mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::settle_within;
+    use super::{STARTUP_PATIENCE, STOPPED, settle_within};
     use crate::command::Failure;
     use crate::command::tests::{Outcome, now, run_with};
 
@@ -270,6 +285,16 @@ pub(crate) mod tests {
         )
     }
 
+    static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
+    fn is_interrupted() -> bool {
+        IS_INTERRUPTED.load(Ordering::Acquire)
+    }
+
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
     pub(crate) enum Opening {
         Delivers(Vec<CaptureEvent>),
         Fails(String),
@@ -294,17 +319,13 @@ pub(crate) mod tests {
         pub(crate) fn unique() -> Self {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             let number = NEXT.fetch_add(1, Ordering::Relaxed);
-            Self(env::temp_dir().join(format!("sniffer-app-{}-{number}", process::id())))
+            let folder = env::temp_dir().join(format!("sniffer-app-{}-{number}", process::id()));
+            let _ = fs::remove_dir_all(&folder);
+            Self(folder)
         }
 
         pub(crate) fn folders(&self) -> Folders {
             Folders::under(&self.0.join("Roaming"), &self.0.join("Local"))
-        }
-    }
-
-    impl Drop for Folder {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -341,7 +362,7 @@ pub(crate) mod tests {
             self.npcap.expect("this PC's Npcap check fails")
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             self.adapters.lock().expect("the adapters").clone()
         }
 
@@ -913,13 +934,21 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_when_the_capture_service_dies_while_checking_npcap() {
-        let outcome = watch(&[], || Pc {
-            npcap: None,
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
-        });
-        assert_eq!(outcome.code, 1);
-        assert_eq!(outcome.output, "");
-        assert_eq!(outcome.errors, "Sniffer's capture service stopped.\n");
+        let (release, gate) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            Pc {
+                npcap: None,
+                gate: Some(Mutex::new(gate)),
+                ..Pc::with(vec![wi_fi()], Opening::Panics)
+            }
+            .parts(),
+        )
+        .expect("the Sniffer starts");
+        drop(release);
+        assert_eq!(
+            settle_within(&sniffer, &is_never_interrupted, STARTUP_PATIENCE, |_| true).err(),
+            Some(Failure::Unable(STOPPED.to_owned()))
+        );
     }
 
     #[test]
@@ -934,13 +963,13 @@ pub(crate) mod tests {
         )
         .expect("the Sniffer starts");
         assert_eq!(
-            settle_within(&sniffer, Duration::ZERO, |_| true).err(),
+            settle_within(&sniffer, &is_never_interrupted, Duration::ZERO, |_| true).err(),
             Some(Failure::Unable(
                 "Sniffer's capture service didn't finish starting within 0 seconds.".to_owned()
             ))
         );
         let _ = release.send(());
-        assert!(sniffer.stop());
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
@@ -948,13 +977,13 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts())
             .expect("the Sniffer starts");
         assert_eq!(
-            settle_within(&sniffer, Duration::MAX, |_| true).err(),
+            settle_within(&sniffer, &is_never_interrupted, Duration::MAX, |_| true).err(),
             Some(Failure::Unable(format!(
                 "Sniffer's capture service didn't finish starting within {} seconds.",
                 Duration::MAX.as_secs()
             )))
         );
-        assert!(sniffer.stop());
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
@@ -978,5 +1007,27 @@ pub(crate) mod tests {
             outcome.errors,
             "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
         );
+    }
+
+    #[test]
+    fn watch_ends_normally_when_the_console_asks_it_to_stop() {
+        IS_INTERRUPTED.store(false, Ordering::Release);
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let waiter = thread::spawn(move || {
+            while Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            IS_INTERRUPTED.store(true, Ordering::Release);
+        });
+        let outcome = crate::command::tests::run_creating_with(
+            &["watch", "--for", "10"],
+            || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            "",
+            crate::recording::create,
+            &is_interrupted,
+        );
+        assert!(waiter.join().is_ok());
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(outcome.errors, "");
     }
 }

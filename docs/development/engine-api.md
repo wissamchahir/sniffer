@@ -32,17 +32,19 @@ use sniffer_engine::sniffer::{Parts, Sniffer};
 let mut sniffer = Sniffer::assemble(Parts::windows())
     .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
 // ... run the window ...
-if !sniffer.stop() {
-    // a service thread had panicked
+if let Err(why) = sniffer.stop() {
+    // the last save failed, or a service thread had panicked
 }
 ```
 
-`Sniffer::stop(self) -> bool` stops the capture, has storage save the last counts, then stops storage, and returns `false` if either thread had panicked; call it on exit so history keeps the last seconds.
-The lookups, lists and session services are asked to stop when `Sniffer` drops.
+`Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
+Each service handles every command and event already queued in it, runs `end`, and is joined.
+`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names a service thread that had panicked.
 `Parts::windows()` exists only on Windows, and its four fields, `capture`, `folders`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
 
-`assemble` fails with `service::StartError { thread, reason }` when a thread can't start; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
-`Handle::stop` stops the service, waits for its thread, and returns `false` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
+`assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
+`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread })` when the thread had panicked.
+`Handle::stop` stops at once without draining, waits for its thread, and returns `false` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
 
 ## Waiting for changes
 
@@ -80,14 +82,14 @@ sniffer.capture.read(|capturing| {
 });
 ```
 
-| Type                      | Values                                                                                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                              |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                      |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                     |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                    |
-| `capturing::Source`       | `Unchecked`; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Npcap couldn't list the adapters |
+| Type                      | Values                                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                        |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                          |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                               |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                              |
+| `capturing::Source`       | `Unchecked`; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Sniffer has no usable adapter list, such as Npcap failing or a console adapter whose netmask it can't read |
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
@@ -391,13 +393,14 @@ let is_final = matches!(classification, Classification::Known(_));              
 
 Hiding only changes what a window lists: hidden peers are still captured, counted, recorded and kept in history.
 Rules are kept in `Sniffer.sqlite` through `storage::StoredRules`, saved the moment they change, in the order they were added.
+`StoredRules::open` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule book as no rules.
 Rule numbers are given again at each start, so a window names a rule by its target, as `sniffer unhide` does.
 
 ```rust
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::storage::StoredRules;
 
-let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)))?;
+let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)?))?;
 match RuleBook::propose(Target::Block(block), Some("my router's neighbours".to_owned())) {
     Proposal::Clear(approved) => { book.add(approved)?; }
     Proposal::Warn(warned) => { /* say a Game server network carries relays and players; then */ book.add(warned.confirm())?; }

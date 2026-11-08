@@ -104,13 +104,13 @@ fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     };
     let text = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
-        wait(sniffer, deadline, Lists::is_idle);
+        wait(sniffer, host, deadline, Lists::is_idle);
         if let Some((key, from)) = &trial {
             sniffer.lists.send(ListsCommand::Try {
                 key: key.clone(),
                 from: from.clone(),
             });
-            wait(sniffer, deadline, |lists| lists.trial().is_some());
+            wait(sniffer, host, deadline, |lists| lists.trial().is_some());
         }
         Ok(sniffer
             .lists
@@ -132,8 +132,8 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         return Err(Failure::Usage("Give at least one IPv4 address.".to_owned()));
     }
     let text = with_engine(host, |sniffer| {
-        wait(sniffer, None, Lists::is_loaded);
-        settle(sniffer, addresses.iter().copied())?;
+        wait(sniffer, host, None, Lists::is_loaded);
+        settle(sniffer, host, addresses.iter().copied())?;
         let answered = sniffer
             .lookups
             .read(|lookups| lookups.answered(addresses.iter().copied()));
@@ -151,8 +151,11 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let approvals = approvals(arguments, &options)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
-        let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)))
-            .map_err(Failure::Unable)?;
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&sniffer.storage)
+                .map_err(|problem| Failure::Unable(problem.to_string()))?,
+        ))
+        .map_err(Failure::Unable)?;
         for (target, approved) in approvals {
             if !book.rules().iter().any(|kept| kept.target == target) {
                 book.add(approved).map_err(Failure::Unable)?;
@@ -161,16 +164,22 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         sniffer.capture.send(CaptureCommand::Choose(choice));
         sniffer.capture.send(CaptureCommand::Start);
         let deadline = Some(deadline_after(longest)?);
-        let _ = waiting::until(&sniffer.changes, &sniffer.capture, deadline, |capturing| {
-            let (npcap, source) = (capturing.npcap(), capturing.source());
-            ((frame::is_settled(npcap, &source) && !frame::can_capture(npcap, &source))
-                || matches!(capturing.state(), CaptureState::Failed { .. }))
-            .then_some(())
-        });
+        let _ = waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            deadline,
+            host.is_interrupted,
+            |capturing| {
+                let (npcap, source) = (capturing.npcap(), capturing.source());
+                ((frame::is_settled(npcap, &source) && !frame::can_capture(npcap, &source))
+                    || matches!(capturing.state(), CaptureState::Failed { .. }))
+                .then_some(())
+            },
+        );
         if !sniffer.capture.is_running() {
             return Err(Failure::Unable(STOPPED.to_owned()));
         }
-        wait(sniffer, None, Lists::is_loaded);
+        wait(sniffer, host, None, Lists::is_loaded);
         let frame = sniffer.capture.read(Frame::of);
         let sorted = sorted(sniffer, &book, &frame.peers);
         let mut rows = sorted.shown.iter().fold(String::new(), |mut rows, peer| {
@@ -216,8 +225,11 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
             return Err(Failure::Unable(problem.to_string()));
         }
-        let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)))
-            .map_err(Failure::Unable)?;
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&sniffer.storage)
+                .map_err(|problem| Failure::Unable(problem.to_string()))?,
+        ))
+        .map_err(Failure::Unable)?;
         let id = book
             .rules()
             .iter()
@@ -465,10 +477,19 @@ fn typed(classification: Classification<'_>) -> String {
     }
 }
 
-fn wait(sniffer: &Sniffer, deadline: Option<Instant>, is_done: impl Fn(&Lists) -> bool) {
-    let _ = waiting::until(&sniffer.changes, &sniffer.lists, deadline, |lists| {
-        is_done(lists).then_some(())
-    });
+fn wait(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    deadline: Option<Instant>,
+    is_done: impl Fn(&Lists) -> bool,
+) {
+    let _ = waiting::until(
+        &sniffer.changes,
+        &sniffer.lists,
+        deadline,
+        host.is_interrupted,
+        |lists| is_done(lists).then_some(()),
+    );
 }
 
 fn render(lists: &Lists, now: SystemTime, asked: Option<&(String, HttpsAddress)>) -> String {
@@ -915,20 +936,13 @@ pub(crate) mod tests {
 
     #[test]
     fn says_when_the_capture_service_stops_like_watch() {
-        let dying: [fn() -> Pc; 2] = [
-            || Pc::with(vec![wi_fi()], Opening::Panics),
-            || Pc {
-                npcap: None,
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
-            },
-        ];
-        for pc in dying {
-            let outcome = run_with(&["types", "--for", "1"], move || pc().parts());
-            assert_eq!(
-                (outcome.code, outcome.errors.as_str()),
-                (1, "Sniffer's capture service stopped.\n")
-            );
-        }
+        let outcome = run_with(&["types", "--for", "1"], || {
+            Pc::with(vec![wi_fi()], Opening::Panics).parts()
+        });
+        assert_eq!(
+            (outcome.code, outcome.errors.as_str()),
+            (1, "Sniffer's capture service stopped.\n")
+        );
     }
 
     fn datagram(remote: [u8; 4]) -> CaptureEvent {

@@ -16,6 +16,7 @@ const LACNIC: &str = "rdap.lacnic.net";
 const LACNIC_SPACING: Duration = Duration::from_secs(6);
 const RIPE: &str = "rdap.db.ripe.net";
 const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+const BUDGET: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wanted {
@@ -79,6 +80,8 @@ pub(crate) fn start_courier(
                             conditional: Conditional::Unconditional,
                             ceiling: job.ceiling,
                             accept: job.accept,
+                            budget: BUDGET,
+                            stop: None,
                         },
                         &mut body,
                     )
@@ -137,6 +140,7 @@ pub(crate) fn describe(error: &FetchError) -> String {
     match error {
         FetchError::Unreachable(reason) => format!("Couldn't reach the registry: {reason}"),
         FetchError::Status { code, .. } => format!("The registry answered {code}"),
+        FetchError::TimedOut => "The registry didn't answer in time".to_owned(),
         other => format!("The registry's answer failed: {other:?}"),
     }
 }
@@ -228,6 +232,10 @@ mod tests {
         assert_eq!(
             describe(&FetchError::TooLarge(Ceiling(73_904))),
             "The registry's answer failed: TooLarge(Ceiling(73904))"
+        );
+        assert_eq!(
+            describe(&FetchError::TimedOut),
+            "The registry didn't answer in time"
         );
     }
 }

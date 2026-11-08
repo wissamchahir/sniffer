@@ -442,7 +442,7 @@ impl Capturing {
 pub trait CaptureSystem: Send + 'static {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem>;
 
-    fn list_adapters(&self, npcap: &Npcap) -> Result<Vec<Adapter>, String>;
+    fn list_adapters(&self) -> Result<Vec<Adapter>, String>;
 
     fn internet_address(&self) -> Option<IpAddr>;
 
@@ -493,10 +493,10 @@ impl CaptureService {
     }
 
     fn listing(&self) -> Option<Result<Listing, String>> {
-        let Some(Ok(npcap)) = self.capturing.read(Capturing::npcap) else {
+        if !matches!(self.capturing.read(Capturing::npcap), Some(Ok(_))) {
             return None;
-        };
-        Some(self.system.list_adapters(&npcap).map(|adapters| Listing {
+        }
+        Some(self.system.list_adapters().map(|adapters| Listing {
             adapters,
             internet_address: self.system.internet_address(),
         }))
@@ -623,6 +623,10 @@ impl Service for CaptureService {
                 }
             }
         }
+    }
+
+    fn end(&mut self, _now: Moment) {
+        self.apply(Capturing::stop);
     }
 }
 
@@ -1368,7 +1372,7 @@ mod tests {
                 .unwrap_or(Err(NpcapProblem::Missing))
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             let mut machine = self.machine();
             machine.listings += 1;
             if let Some(state) = machine

@@ -1132,7 +1132,7 @@ pub(crate) mod tests {
             })
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             Ok(vec![Adapter {
                 name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),

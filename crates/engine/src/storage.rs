@@ -82,6 +82,7 @@ pub struct Stored {
     pub notebook: Notebook,
     pub unavailable: Option<Problem>,
     pub history: Option<Problem>,
+    pub final_save: Option<Problem>,
     pub saved: Option<SystemTime>,
 }
 
@@ -136,7 +137,6 @@ pub struct Rejoin {
 pub enum Event {
     Feed(Feed),
     Rejoin(Rejoin),
-    Flush(Reply<()>),
 }
 
 const TYPE_NAMES: [(IpType, &str); 8] = [
@@ -157,10 +157,9 @@ pub struct StoredRules {
 }
 
 impl StoredRules {
-    #[must_use]
-    pub fn open(storage: &Handle<StorageService>) -> Self {
-        let rules: Vec<Rule> = storage.read(|stored| {
-            stored
+    pub fn open(storage: &Handle<StorageService>) -> Result<Self, Problem> {
+        let (rules, unavailable) = storage.read(|stored| {
+            let rules: Vec<Rule> = stored
                 .notebook
                 .rules()
                 .iter()
@@ -172,13 +171,17 @@ impl StoredRules {
                     note: rule.note.clone(),
                     is_on: rule.is_on,
                 })
-                .collect()
+                .collect();
+            (rules, stored.unavailable.clone())
         });
-        Self {
+        if let Some(problem) = unavailable {
+            return Err(problem);
+        }
+        Ok(Self {
             commands: storage.commands(),
             next: rules.iter().map(|rule| rule.id.0).max().unwrap_or(0),
             rules,
-        }
+        })
     }
 
     fn save(&self, edit: Edit) -> Result<(), String> {
@@ -377,6 +380,27 @@ impl StorageService {
     fn report(&mut self, outcome: Result<(), Problem>) {
         self.stored.update(|stored| stored.history = outcome.err());
     }
+
+    fn save(&mut self, now: Moment) -> Result<(), Problem> {
+        let saved = self.storage.save(now);
+        self.stored.update(|stored| {
+            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
+            stored.history = saved.clone().err();
+        });
+        saved
+    }
+
+    fn finish(&mut self, now: Moment) {
+        if self.storage.history.is_err() {
+            return;
+        }
+        let saved = self.storage.save(now);
+        self.stored.update(|stored| {
+            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
+            stored.history = saved.clone().err();
+            stored.final_save = saved.err();
+        });
+    }
 }
 
 impl Service for StorageService {
@@ -412,11 +436,6 @@ impl Service for StorageService {
                 }
             }
             Event::Rejoin(rejoin) => self.storage.rejoin(&rejoin, now),
-            Event::Flush(reply) => {
-                let saved = self.storage.save(now);
-                self.report(saved.clone());
-                reply.send(saved);
-            }
         }
     }
 
@@ -425,15 +444,11 @@ impl Service for StorageService {
     }
 
     fn wake(&mut self, now: Moment) {
-        let saved = self.storage.save(now);
-        self.stored.update(|stored| {
-            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-            stored.history = saved.err();
-        });
+        let _ = self.save(now);
     }
 
     fn end(&mut self, now: Moment) {
-        let _ = self.storage.save(now);
+        self.finish(now);
     }
 }
 
@@ -443,7 +458,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{Command, Edit, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
+    use super::{Command, Edit, File, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Command as CaptureCommand};
     use crate::database::tests::Scratch;
@@ -452,7 +467,7 @@ mod tests {
     use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::service::tests::until;
-    use crate::sniffer::{Parts, Sniffer};
+    use crate::sniffer::{Parts, Sniffer, StopError};
     use crate::storage::history::tests::{OnePc, datagram_at};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
@@ -489,7 +504,10 @@ mod tests {
     fn hide_rules_saved_in_the_notebook_hide_the_same_peers_after_a_restart() {
         let scratch = Scratch::new("service-rules");
         let first = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        let mut book = RuleBook::open(Box::new(StoredRules::open(&first.storage))).expect("a book");
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&first.storage).expect("a notebook"),
+        ))
+        .expect("a book");
         let targets = [
             Target::Address(FRIEND),
             Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
@@ -522,9 +540,12 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let before = kept(&book);
-        assert!(first.stop());
+        assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        let book = RuleBook::open(Box::new(StoredRules::open(&second.storage))).expect("a book");
+        let book = RuleBook::open(Box::new(
+            StoredRules::open(&second.storage).expect("a notebook"),
+        ))
+        .expect("a book");
         let note = Some("Kept".to_owned());
         assert_eq!(kept(&book), before);
         assert_eq!(
@@ -566,7 +587,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [(Ipv4Addr::new(81, 2, 69, 160), targets[3].clone())]
         );
-        assert!(second.stop());
+        assert!(second.stop().is_ok());
     }
 
     #[test]
@@ -597,7 +618,7 @@ mod tests {
             )
         });
         assert_eq!(refused, Err(Problem::Refused(Refusal::EmptyListName)));
-        assert!(first.stop());
+        assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         let kept = second.storage.read(|stored| {
             stored
@@ -710,7 +731,7 @@ mod tests {
             [(FRIEND, 1)]
         );
         assert!(watching.capture.send(CaptureCommand::Stop));
-        assert!(watching.stop());
+        assert!(watching.stop().is_ok());
         let again = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         let everyone = ask(&again.storage, |reply| {
             Command::History(Query::Everyone, reply)
@@ -836,7 +857,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(2));
             release.send(())
         });
-        assert!(watching.stop());
+        assert!(watching.stop().is_ok());
         assert!(releasing.join().is_ok_and(|released| released.is_ok()));
         let again = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         let everyone = ask(&again.storage, |reply| {
@@ -847,6 +868,33 @@ mod tests {
     }
 
     #[test]
+    fn stop_says_when_the_last_save_failed() {
+        let scratch = Scratch::new("service-final-save");
+        let folders = folders(&scratch);
+        let database = File::History.open(folders.local()).expect("history opens");
+        database
+            .execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
+            )
+            .expect("a trigger that refuses");
+        drop(database);
+        let watching = sniffer(
+            Ok(folders),
+            OnePc::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
+        );
+        assert!(watching.capture.send(CaptureCommand::Start));
+        assert!(until(&watching.changes, Duration::from_secs(1), || {
+            watching
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        assert!(matches!(
+            watching.stop(),
+            Err(StopError::Save(Problem::Failed(_)))
+        ));
+    }
+
+    #[test]
     fn stop_says_when_the_capture_had_panicked() {
         let scratch = Scratch::new("service-panicked");
         let broken = sniffer(Ok(folders(&scratch)), OnePc::panicking());
@@ -854,6 +902,6 @@ mod tests {
         assert!(until(&broken.changes, Duration::from_secs(1), || !broken
             .capture
             .is_running()));
-        assert!(!broken.stop());
+        assert!(broken.stop().is_err());
     }
 }

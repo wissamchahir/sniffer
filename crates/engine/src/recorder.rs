@@ -255,7 +255,7 @@ mod tests {
             })
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             Ok(lock(&self.adapters).clone())
         }
 
@@ -486,5 +486,18 @@ mod tests {
             assert!(recorder.stop());
             assert_eq!(full.file.text().len(), room, "{room}");
         }
+    }
+
+    #[test]
+    fn saves_a_note_queued_just_before_it_finishes() {
+        let sniffer = engine(&Pc::with(Vec::new()));
+        let file = File::default();
+        let recorder = start(&sniffer, Box::new(file.clone())).expect("the recorder starts");
+        assert!(recorder.send(Command::Note(Note::new("friend left").expect("a note"))));
+        assert!(recorder.finish().is_ok());
+        assert_eq!(kinds(&file.entries()), ["note", "ended"]);
+        assert!(file.entries().iter().any(
+            |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
+        ));
     }
 }

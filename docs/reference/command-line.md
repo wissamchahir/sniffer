@@ -113,6 +113,7 @@ Lookups
 ```
 
 `watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails.
+Ctrl+C stops it through the same shutdown, so it saves what it holds.
 While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
 
 ## Your labels, lists and notes
@@ -141,7 +142,7 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
 Each frame of `watch` gains two lines, `Recording to FILE: N packets, M notes.` and the six notes to mark what you do.
-With `--for`, it ends with `Saved N packets and M notes to FILE.`, and Ctrl+C ends it without that line, with the file holding what was saved up to the last second.
+With `--for` or Ctrl+C, it ends with `Saved N packets and M notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
 
 `sniffer analyse FILE` prints the report, and `--numbers NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
@@ -215,4 +216,4 @@ Refreshes the lists that are due, waits until none is downloading or `--for` end
 An age reads `Not downloaded yet`, `Built in` or `Updated 3 hours ago`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
-A trial that can't start says why instead of waiting.
+A trial that can't start, or whose thread stops before it answers, says why instead of waiting.

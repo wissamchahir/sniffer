@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::io::{self, Read};
 use std::ptr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use windows::Win32::Networking::WinHttp::{
     URL_COMPONENTS, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
@@ -11,13 +11,14 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_QUERY_ETAG, WINHTTP_QUERY_LAST_MODIFIED, WINHTTP_QUERY_RETRY_AFTER,
     WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect, WinHttpCrackUrl, WinHttpOpen,
     WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption,
+    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{PCWSTR, PWSTR, w};
 
 use super::{Exchange, Header, Incoming, Outgoing};
 
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
+const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
 
 struct Internet(*mut c_void);
 
@@ -34,6 +35,19 @@ impl Internet {
     fn set(&self, option: u32, flags: u32) -> Result<(), String> {
         unsafe { WinHttpSetOption(Some(self.0), option, Some(&flags.to_ne_bytes())) }
             .map_err(|error| error.to_string())
+    }
+
+    fn set_timeouts(&self, milliseconds: i32) -> Result<(), String> {
+        unsafe {
+            WinHttpSetTimeouts(
+                self.0,
+                milliseconds,
+                milliseconds,
+                milliseconds,
+                milliseconds,
+            )
+        }
+        .map_err(|error| error.to_string())
     }
 }
 
@@ -64,6 +78,7 @@ impl WinHttp {
     }
 
     fn send(&self, outgoing: &Outgoing<'_>) -> Result<Exchanged, String> {
+        self.session.set_timeouts(milliseconds(outgoing.budget))?;
         let address: Vec<u16> = outgoing.address.text().encode_utf16().collect();
         let mut parts = URL_COMPONENTS {
             dwStructSize: u32::try_from(size_of::<URL_COMPONENTS>()).unwrap_or_default(),
@@ -218,6 +233,12 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+fn milliseconds(budget: Duration) -> i32 {
+    i32::try_from(budget.min(PLATFORM_PATIENCE).as_millis())
+        .unwrap_or(i32::MAX)
+        .max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
@@ -239,7 +260,7 @@ mod tests {
         Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http, HttpsAddress,
         Outgoing, Request, Validators,
     };
-    use super::{Body, Exchanged, Internet, WinHttp, header};
+    use super::{Body, Exchanged, Internet, WinHttp, header, milliseconds};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
     const RELEASE: &str =
@@ -271,6 +292,8 @@ mod tests {
                 conditional,
                 ceiling,
                 accept: Accept::Anything,
+                budget: Duration::from_secs(30),
+                stop: None,
             },
             sink,
         )
@@ -299,9 +322,27 @@ mod tests {
             .send(&Outgoing {
                 address: page,
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("GitHub answers");
         statistic(&exchanged.request, WinHttpRequestHeadersSize)
+    }
+
+    #[test]
+    fn times_each_http_stage_within_the_request_budget() {
+        assert_eq!(milliseconds(Duration::from_millis(250)), 250);
+        assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
+        assert_eq!(milliseconds(Duration::ZERO), 1);
+        let http = WinHttp::open().expect("WinHTTP opens");
+        for budget in [
+            Duration::ZERO,
+            Duration::from_secs(5),
+            Duration::from_hours(1),
+        ] {
+            http.session
+                .set_timeouts(milliseconds(budget))
+                .expect("WinHTTP takes the timeouts");
+        }
     }
 
     #[test]
@@ -374,6 +415,8 @@ mod tests {
                 conditional: Conditional::Unconditional,
                 ceiling: WHILE_CAPTURING,
                 accept: Accept::Anything,
+                budget: Duration::from_secs(30),
+                stop: None,
             },
             &mut relays,
         );
@@ -391,6 +434,7 @@ mod tests {
             http.send(&Outgoing {
                 address: &address(BOOTSTRAP),
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("IANA answers"),
         );
@@ -415,6 +459,7 @@ mod tests {
             .send(&Outgoing {
                 address: &address(BOOTSTRAP),
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("IANA answers");
         assert_eq!(
@@ -433,6 +478,7 @@ mod tests {
             .send(&Outgoing {
                 address: &address(BOOTSTRAP),
                 headers: vec![Header::AcceptRdapJson],
+                budget: Duration::from_secs(30),
             })
             .expect("IANA answers");
         assert_eq!(
@@ -451,6 +497,7 @@ mod tests {
             .exchange(&Outgoing {
                 address: &address(RELEASE),
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("GitHub answers");
         assert_eq!(incoming.status, 200);
@@ -469,6 +516,8 @@ mod tests {
                 conditional: Conditional::Unconditional,
                 ceiling: WHILE_CAPTURING,
                 accept: Accept::Anything,
+                budget: Duration::from_secs(30),
+                stop: None,
             },
             &mut relays,
         );
@@ -486,6 +535,7 @@ mod tests {
             .exchange(&Outgoing {
                 address: &address(RELEASE),
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("GitHub answers");
         let mut file = Vec::new();
@@ -561,6 +611,7 @@ mod tests {
             .send(&Outgoing {
                 address: &address(BOOTSTRAP),
                 headers: vec![],
+                budget: Duration::from_secs(30),
             })
             .expect("IANA answers");
         let Exchanged {

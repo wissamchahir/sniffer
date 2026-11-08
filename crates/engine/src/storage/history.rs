@@ -40,11 +40,11 @@ impl PeerHistory {
 }
 
 struct OpenJoin {
+    number: Option<i64>,
     first: SystemTime,
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
-    saved_first: Option<i64>,
     is_dirty: bool,
     is_rejoin: bool,
 }
@@ -52,11 +52,11 @@ struct OpenJoin {
 impl OpenJoin {
     fn starting(datagram: &Datagram) -> Self {
         Self {
+            number: None,
             first: datagram.time,
             last: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
-            saved_first: None,
             is_dirty: true,
             is_rejoin: false,
         }
@@ -89,6 +89,18 @@ impl Joins {
 
     fn each(&self) -> impl Iterator<Item = &OpenJoin> {
         self.earlier.iter().chain(iter::once(&self.latest))
+    }
+
+    fn each_mut(&mut self) -> impl Iterator<Item = &mut OpenJoin> {
+        self.earlier.iter_mut().chain(iter::once(&mut self.latest))
+    }
+
+    fn at_mut(&mut self, index: usize) -> Option<&mut OpenJoin> {
+        if index == self.earlier.len() {
+            Some(&mut self.latest)
+        } else {
+            self.earlier.get_mut(index)
+        }
     }
 }
 
@@ -205,27 +217,31 @@ impl Recorder {
         }
         let unsaved_open = self.open.as_ref().filter(|_| is_open_unsaved);
         let sniffs: Vec<&Sniff> = self.closed.iter().chain(unsaved_open).collect();
-        let numbers = history.transaction(|history| {
+        let written = history.transaction(|history| {
             sniffs
                 .iter()
                 .map(|sniff| write_sniff(history, sniff))
-                .collect::<Result<Vec<i64>, DatabaseError>>()
+                .collect::<Result<Vec<WrittenSniff>, DatabaseError>>()
         });
-        match numbers {
-            Ok(numbers) => {
+        match written {
+            Ok(written) => {
                 self.closed.clear();
-                if let (Some(sniff), Some(number)) = (
+                if let (Some(sniff), Some(written)) = (
                     self.open.as_mut().filter(|_| is_open_unsaved),
-                    numbers.last(),
+                    written.last(),
                 ) {
-                    sniff.number = Some(*number);
-                    for joins in sniff.joins.values_mut() {
-                        for open in joins
-                            .earlier
-                            .iter_mut()
-                            .chain(iter::once(&mut joins.latest))
+                    sniff.number = Some(written.number);
+                    for saved in &written.joins {
+                        if let Some(open) = sniff
+                            .joins
+                            .get_mut(&saved.peer)
+                            .and_then(|joins| joins.at_mut(saved.index))
                         {
-                            open.saved_first = Some(millis(open.first));
+                            open.number = Some(saved.number);
+                        }
+                    }
+                    for joins in sniff.joins.values_mut() {
+                        for open in joins.each_mut() {
                             open.is_dirty = false;
                         }
                     }
@@ -252,7 +268,18 @@ fn move_traffic(from: &mut OpenJoin, to: &mut OpenJoin, datagram: &Datagram) {
     to.bytes = to.bytes.saturating_add(u64::from(datagram.bytes));
 }
 
-fn write_sniff(history: &Database, sniff: &Sniff) -> Result<i64, DatabaseError> {
+struct WrittenSniff {
+    number: i64,
+    joins: Vec<WrittenJoin>,
+}
+
+struct WrittenJoin {
+    peer: Ipv4Addr,
+    index: usize,
+    number: i64,
+}
+
+fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, DatabaseError> {
     let sniff_number = if let Some(sniff_number) = sniff.number {
         sniff_number
     } else {
@@ -270,9 +297,10 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<i64, DatabaseError> 
     let mut count = history.prepare(COUNT_PEER)?;
     let mut rejoin = history.prepare(COUNT_REJOIN)?;
     let mut touch = history.prepare(TOUCH_PEER)?;
+    let mut written = Vec::new();
     for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
         let address = Value::Integer(number(*peer));
-        for open in joins.each().filter(|open| open.is_dirty) {
+        for (index, open) in joins.each().enumerate().filter(|(_, open)| open.is_dirty) {
             let first = Value::Integer(millis(open.first));
             let last = Value::Integer(millis(open.last));
             let traffic = [
@@ -282,25 +310,37 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<i64, DatabaseError> 
                 Value::Integer(stored(open.received.bytes)),
             ];
             let [packets_sent, bytes_sent, packets_received, bytes_received] = traffic;
-            match open.saved_first {
+            match open.number {
                 None => {
-                    insert.run(&[
-                        Value::Integer(sniff_number),
-                        address,
-                        first,
-                        last,
-                        packets_sent,
-                        bytes_sent,
-                        packets_received,
-                        bytes_received,
-                    ])?;
+                    let mut join_number = 0;
+                    insert.rows(
+                        &[
+                            Value::Integer(sniff_number),
+                            address,
+                            first,
+                            last,
+                            packets_sent,
+                            bytes_sent,
+                            packets_received,
+                            bytes_received,
+                        ],
+                        |row| {
+                            join_number = row.required_integer(0)?;
+                            Ok(())
+                        },
+                    )?;
+                    written.push(WrittenJoin {
+                        peer: *peer,
+                        index,
+                        number: join_number,
+                    });
                     if open.is_rejoin {
                         rejoin.run(&[address, first, last])?;
                     } else {
                         count.run(&[address, first, last])?;
                     }
                 }
-                Some(saved_first) => {
+                Some(join_number) => {
                     update.run(&[
                         first,
                         last,
@@ -308,20 +348,21 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<i64, DatabaseError> 
                         bytes_sent,
                         packets_received,
                         bytes_received,
-                        Value::Integer(sniff_number),
-                        address,
-                        Value::Integer(saved_first),
+                        Value::Integer(join_number),
                     ])?;
                     touch.run(&[address, first, last])?;
                 }
             }
         }
     }
-    Ok(sniff_number)
+    Ok(WrittenSniff {
+        number: sniff_number,
+        joins: written,
+    })
 }
 
-const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
-const UPDATE_JOIN: &str = "UPDATE joins SET first = ?, last = ?, packets_sent = ?, bytes_sent = ?, packets_received = ?, bytes_received = ? WHERE sniff = ? AND address = ? AND first = ?";
+const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING number";
+const UPDATE_JOIN: &str = "UPDATE joins SET first = ?, last = ?, packets_sent = ?, bytes_sent = ?, packets_received = ?, bytes_received = ? WHERE number = ?";
 const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 1, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), sniffs = sniffs + 1, joins = joins + 1";
 const COUNT_REJOIN: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 0, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), joins = joins + 1";
 const TOUCH_PEER: &str = "UPDATE peers SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3) WHERE address = ?1";
@@ -374,7 +415,7 @@ pub(crate) fn peer(
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first")?
+            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Integer(number(peer))], |row| {
                 found.joins.push(Join {
                     sniff: row.required_integer(0)?,
@@ -453,7 +494,7 @@ pub(crate) mod tests {
             })
         }
 
-        fn list_adapters(&self, _npcap: &Npcap) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
             Ok(vec![Adapter {
                 name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
@@ -691,6 +732,79 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
+        let scratch = Scratch::new("history-first-collision");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let run = real_run();
+        let mut recorder = Recorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 5),
+            clock.at(1),
+        );
+        recorder.save(&history, clock.at(6)).expect("it saves");
+        recorder.rejoin(
+            &Rejoin {
+                datagram: datagram_of(FRIEND, Direction::Received, 20, 9),
+                previous_last: wall(5),
+            },
+            clock.at(7),
+        );
+        recorder
+            .save(&history, clock.at(8))
+            .expect("it saves the rejoin");
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 30, 5),
+            clock.at(9),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Received, 40, 10),
+            clock.at(10),
+        );
+        recorder
+            .save(&history, clock.at(11))
+            .expect("it saves the join whose first moved");
+        let found = peer(&history, FRIEND)
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
+        assert_eq!((found.first_seen, found.last_seen), (wall(5), wall(10)));
+        let joins: Vec<(SystemTime, SystemTime, u64, u64, u64, u64)> = found
+            .joins
+            .iter()
+            .map(|join| {
+                (
+                    join.first,
+                    join.last,
+                    join.sent.packets,
+                    join.sent.bytes,
+                    join.received.packets,
+                    join.received.bytes,
+                )
+            })
+            .collect();
+        assert_eq!(
+            joins,
+            [
+                (wall(5), wall(5), 1, 10, 0, 0),
+                (wall(5), wall(10), 1, 30, 2, 60),
+            ]
+        );
+    }
+
+    #[test]
     fn counts_each_join_after_the_first_in_a_sniff_as_a_rejoin() {
         let found = super::PeerHistory {
             address: FRIEND,
@@ -894,7 +1008,7 @@ pub(crate) mod tests {
                 .is_err()
         );
         history
-            .execute("CREATE TABLE joins(sniff INTEGER NOT NULL, address INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, packets_sent INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, packets_received INTEGER NOT NULL, bytes_received INTEGER NOT NULL, PRIMARY KEY(sniff, address, first)) STRICT;")
+            .execute("CREATE TABLE joins(number INTEGER PRIMARY KEY, sniff INTEGER NOT NULL, address INTEGER NOT NULL, first INTEGER NOT NULL, last INTEGER NOT NULL, packets_sent INTEGER NOT NULL, bytes_sent INTEGER NOT NULL, packets_received INTEGER NOT NULL, bytes_received INTEGER NOT NULL) STRICT;")
             .expect("the table again");
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);

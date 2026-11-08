@@ -28,6 +28,7 @@ Both databases are SQLite, the copy that comes with Windows.
 
 A label, list or note is saved the moment you change it.
 History is counted in memory, and saved within 5 seconds of a change, when a capture starts, pauses or closes, and when Sniffer stops.
+A command exits 1 and says why when that last save failed.
 Sniffer never writes per packet, and never stores packet contents.
 A saved count or time that Sniffer can't read is reported as a storage problem, not shown as zero or as 1970.
 A database that can't roll back a failed write is reported as a storage problem, and later reads and writes are refused instead of lost.

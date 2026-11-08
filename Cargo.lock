@@ -371,6 +371,7 @@ name = "sniffer"
 version = "0.1.0"
 dependencies = [
  "sniffer-engine",
+ "windows",
 ]
 
 [[package]]

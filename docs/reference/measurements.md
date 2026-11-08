@@ -58,11 +58,13 @@ The party host networks are chosen, since the analyser's company list names them
 
 ## Storage and downloads
 
-| Number                      | Value                                                                                          | From                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| How often history is saved  | Within 5 seconds of a change                                                                   | Chosen                                      |
-| The longest cache file name | 255 characters                                                                                 | Microsoft's page on the maximum path length |
-| Download timeouts           | Windows' defaults: 60 s to connect, 30 s to send and receive, and no timeout to resolve a name | Microsoft's page on `WinHttpSetTimeouts`    |
+| Number                          | Value                                       | From                                                                                                                           |
+| ------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| How often history is saved      | Within 5 seconds of a change                | Chosen                                                                                                                         |
+| The longest cache file name     | 255 characters                              | Microsoft's page on the maximum path length                                                                                    |
+| An RDAP request's budget        | 30 seconds                                  | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
+| A list request's budget         | 1 hour                                      | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.7 Mbit/s                                             |
+| A Windows HTTP stage's patience | 30 seconds, or the request's shorter budget | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
 
 ## IP types
 

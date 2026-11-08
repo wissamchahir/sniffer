@@ -289,7 +289,8 @@ fn this_pc(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdap
     })
 }
 
-pub fn list() -> Result<Vec<Adapter>, String> {
+#[cfg(windows)]
+pub fn list(_loaded: &crate::npcap::Loaded) -> Result<Vec<Adapter>, String> {
     let devices = pcap::Device::list().map_err(|error| error.to_string())?;
     devices.into_iter().map(Adapter::try_from).collect()
 }
@@ -298,9 +299,11 @@ pub fn list() -> Result<Vec<Adapter>, String> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    #[cfg(windows)]
+    use super::list;
     use super::{
         Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, ReportedAddress,
-        Sharing, choose, chosen, find, list,
+        Sharing, choose, chosen, find,
     };
     use crate::block::AddressBlock;
 
@@ -385,6 +388,26 @@ mod tests {
             description.to_owned(),
             addresses,
         )
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn reads_what_pcap_reports_as_an_adapter() {
+        let adapters: Vec<Adapter> = pcap::Device::list()
+            .expect("the system lists its adapters")
+            .into_iter()
+            .map(Adapter::try_from)
+            .collect::<Result<_, _>>()
+            .expect("every adapter pcap reports");
+        let loopback = adapters
+            .iter()
+            .flat_map(|adapter| adapter.addresses.iter())
+            .find(|interface| interface.address == Ipv4Addr::LOCALHOST)
+            .expect("a loopback address");
+        assert_eq!(
+            loopback.network,
+            AddressBlock::try_from("127.0.0.0/8").expect("a block")
+        );
     }
 
     #[test]
@@ -658,9 +681,11 @@ mod tests {
         assert_eq!(Origin::ThisPc.to_string(), "This PC");
     }
 
+    #[cfg(windows)]
     #[test]
     fn lists_the_loopback_adapter_of_this_system_with_its_network() {
-        let adapters = list().expect("the system lists its adapters");
+        let loaded = crate::npcap::detect().expect("Npcap loads");
+        let adapters = list(&loaded).expect("the system lists its adapters");
         let loopback = adapters
             .iter()
             .flat_map(|adapter| adapter.addresses.iter())

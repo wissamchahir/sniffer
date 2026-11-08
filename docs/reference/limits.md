@@ -70,7 +70,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 ## Everything else
 
 - The beta is a command-line program, with no window.
-- Ctrl+C stops a command at once, so a recording loses up to its last second, and has no end line.
+- Ctrl+C stops a command through the same shutdown as the end of a run, so it drains and saves what it holds, while a crash still loses up to the last second.
 - A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
 - The City column says `Unknown` until DB-IP City Lite is downloaded, and a device shows no maker until the IEEE OUI list is downloaded.
 - From 19 January 2038, Npcap's 32-bit packet times turn negative, and Sniffer will drop every packet without a word.

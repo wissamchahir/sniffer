@@ -3,7 +3,8 @@ mod windows;
 
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::special;
 
@@ -178,6 +179,8 @@ pub struct Request<'request> {
     pub conditional: Conditional,
     pub ceiling: Ceiling,
     pub accept: Accept,
+    pub budget: Duration,
+    pub stop: Option<&'request AtomicBool>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +206,8 @@ pub enum FetchError {
     },
     TooLarge(Ceiling),
     Interrupted(String),
+    TimedOut,
+    Stopped,
     Unsaved(String),
 }
 
@@ -213,6 +218,7 @@ pub trait Exchange: Send {
 pub struct Outgoing<'request> {
     pub address: &'request HttpsAddress,
     pub headers: Vec<Header>,
+    pub budget: Duration,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -248,6 +254,13 @@ impl Http {
         request: &Request<'_>,
         sink: &mut dyn Write,
     ) -> Result<Fetched, FetchError> {
+        if request
+            .stop
+            .is_some_and(|stop| stop.load(Ordering::Acquire))
+        {
+            return Err(FetchError::Stopped);
+        }
+        let deadline = Instant::now().checked_add(request.budget);
         let condition = condition(request);
         let has_sent_a_validator = condition.is_some();
         let outgoing = Outgoing {
@@ -256,6 +269,7 @@ impl Http {
                 .into_iter()
                 .chain(condition)
                 .collect(),
+            budget: request.budget,
         };
         let Incoming {
             status,
@@ -273,10 +287,20 @@ impl Http {
         if !has_https_scheme(&final_address) {
             return Err(FetchError::LeftHttps(final_address));
         }
+        if is_overdue(deadline) {
+            return Err(FetchError::TimedOut);
+        }
         match status {
             NOT_MODIFIED if has_sent_a_validator => Ok(Fetched::Unchanged),
             OK => Ok(Fetched::Changed {
-                bytes: receive(&mut body, content_length, request.ceiling, sink)?,
+                bytes: receive(
+                    &mut body,
+                    content_length,
+                    request.ceiling,
+                    sink,
+                    deadline,
+                    request.stop,
+                )?,
                 validators: Validators {
                     entity_tag,
                     last_modified,
@@ -326,13 +350,31 @@ fn receive(
     content_length: Option<u64>,
     ceiling: Ceiling,
     sink: &mut dyn Write,
+    deadline: Option<Instant>,
+    stop: Option<&AtomicBool>,
 ) -> Result<u64, FetchError> {
     let mut saving = Saving {
         sink,
         has_failed: false,
     };
-    let bytes = io::copy(&mut body.take(ceiling.0.saturating_add(1)), &mut saving)
-        .map_err(|error| saving.failure(&error))?;
+    let mut guarded = Guarded {
+        body,
+        deadline,
+        stop,
+        reached: None,
+    };
+    let bytes = match io::copy(
+        &mut (&mut guarded).take(ceiling.0.saturating_add(1)),
+        &mut saving,
+    ) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            return Err(guarded
+                .reached
+                .take()
+                .unwrap_or_else(|| saving.failure(&error)));
+        }
+    };
     if bytes > ceiling.0 {
         return Err(FetchError::TooLarge(ceiling));
     }
@@ -343,6 +385,31 @@ fn receive(
     }
     saving.flush().map_err(|error| saving.failure(&error))?;
     Ok(bytes)
+}
+
+struct Guarded<'body> {
+    body: &'body mut dyn Read,
+    deadline: Option<Instant>,
+    stop: Option<&'body AtomicBool>,
+    reached: Option<FetchError>,
+}
+
+impl Read for Guarded<'_> {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+            self.reached = Some(FetchError::Stopped);
+            return Err(io::Error::other("a capture started"));
+        }
+        if is_overdue(self.deadline) {
+            self.reached = Some(FetchError::TimedOut);
+            return Err(io::Error::other("the request passed its budget"));
+        }
+        self.body.read(bytes)
+    }
+}
+
+fn is_overdue(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
 struct Saving<'sink> {
@@ -519,8 +586,9 @@ fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
 mod tests {
     use std::io::{self, Read, Write};
     use std::net::Ipv4Addr;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{
         Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http,
@@ -534,6 +602,15 @@ mod tests {
 
     type Heard = (String, Vec<Header>);
 
+    #[derive(Clone, Copy)]
+    enum Shape {
+        Whole,
+        Endless,
+        Broken,
+        Trickling,
+        Stopping,
+    }
+
     #[derive(Clone)]
     struct Server {
         answer: Result<u16, String>,
@@ -544,8 +621,9 @@ mod tests {
         received: SystemTime,
         content_length: Option<u64>,
         body: Vec<u8>,
-        is_endless: bool,
-        is_broken: bool,
+        shape: Shape,
+        stop: Arc<AtomicBool>,
+        reads: Arc<AtomicUsize>,
         heard: Arc<Mutex<Vec<Heard>>>,
     }
 
@@ -560,8 +638,9 @@ mod tests {
                 received: UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS),
                 content_length: None,
                 body: body.to_vec(),
-                is_endless: false,
-                is_broken: false,
+                shape: Shape::Whole,
+                stop: Arc::default(),
+                reads: Arc::default(),
                 heard: Arc::default(),
             }
         }
@@ -581,12 +660,15 @@ mod tests {
                 .expect("the fake server's log is writable")
                 .push((outgoing.address.text().to_owned(), outgoing.headers.clone()));
             let start: Box<dyn Read> = Box::new(io::Cursor::new(self.body.clone()));
-            let body: Box<dyn Read> = if self.is_endless {
-                Box::new(start.chain(io::repeat(b'x')))
-            } else if self.is_broken {
-                Box::new(start.chain(Broken))
-            } else {
-                start
+            let body: Box<dyn Read> = match self.shape {
+                Shape::Trickling => Box::new(Trickle),
+                Shape::Stopping => Box::new(Stopping {
+                    stop: Arc::clone(&self.stop),
+                    reads: Arc::clone(&self.reads),
+                }),
+                Shape::Endless => Box::new(start.chain(io::repeat(b'x'))),
+                Shape::Broken => Box::new(start.chain(Broken)),
+                Shape::Whole => start,
             };
             Ok(Incoming {
                 status: self.answer.clone()?,
@@ -598,6 +680,34 @@ mod tests {
                 content_length: self.content_length,
                 body,
             })
+        }
+    }
+
+    struct Trickle;
+
+    impl Read for Trickle {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_millis(1));
+            Ok(bytes.get_mut(..1).map_or(0, |first| {
+                first[0] = b'x';
+                1
+            }))
+        }
+    }
+
+    struct Stopping {
+        stop: Arc<AtomicBool>,
+        reads: Arc<AtomicUsize>,
+    }
+
+    impl Read for Stopping {
+        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            self.stop.store(true, Ordering::Release);
+            Ok(bytes.get_mut(..1).map_or(0, |first| {
+                first[0] = b'x';
+                1
+            }))
         }
     }
 
@@ -655,6 +765,8 @@ mod tests {
                 conditional,
                 ceiling,
                 accept: Accept::Anything,
+                budget: Duration::from_secs(30),
+                stop: None,
             },
             disk,
         )
@@ -666,6 +778,26 @@ mod tests {
             &Validators::default(),
             Conditional::Unconditional,
             Ceiling(u64::MAX),
+            &mut Disk::default(),
+        )
+    }
+
+    fn fetch_with(
+        server: &Server,
+        budget: Duration,
+        stop: Option<&AtomicBool>,
+    ) -> Result<Fetched, FetchError> {
+        let list = address(LIST);
+        Http::new(Box::new(server.clone())).fetch(
+            &Request {
+                address: &list,
+                validators: &Validators::default(),
+                conditional: Conditional::Unconditional,
+                ceiling: Ceiling(1_000),
+                accept: Accept::Anything,
+                budget,
+                stop,
+            },
             &mut Disk::default(),
         )
     }
@@ -864,6 +996,8 @@ mod tests {
                     conditional: Conditional::Unconditional,
                     ceiling: Ceiling(u64::MAX),
                     accept,
+                    budget: Duration::from_secs(30),
+                    stop: None,
                 },
                 &mut Disk::default(),
             );
@@ -1029,7 +1163,7 @@ mod tests {
     #[test]
     fn stops_reading_an_endless_list_past_its_ceiling() {
         let mut server = Server::answering(200, b"");
-        server.is_endless = true;
+        server.shape = Shape::Endless;
         let mut disk = Disk::default();
         let fetched = fetch(
             &server,
@@ -1043,9 +1177,59 @@ mod tests {
     }
 
     #[test]
+    fn stops_reading_a_body_that_trickles_past_the_request_budget() {
+        let mut server = Server::answering(200, b"");
+        server.shape = Shape::Trickling;
+        let started = Instant::now();
+        assert_eq!(
+            fetch_with(&server, Duration::from_millis(20), None),
+            Err(FetchError::TimedOut)
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn times_out_an_answer_that_arrives_after_the_budget() {
+        let server = Server::answering(304, b"");
+        let list = address(LIST);
+        let fetched = Http::new(Box::new(server)).fetch(
+            &Request {
+                address: &list,
+                validators: &both_validators(),
+                conditional: Conditional::IfChanged,
+                ceiling: Ceiling(u64::MAX),
+                accept: Accept::Anything,
+                budget: Duration::ZERO,
+                stop: None,
+            },
+            &mut Disk::default(),
+        );
+        assert_eq!(fetched, Err(FetchError::TimedOut));
+    }
+
+    #[test]
+    fn stops_reading_once_a_capture_starts() {
+        let mut server = Server::answering(200, b"");
+        server.shape = Shape::Stopping;
+        let stop = Arc::clone(&server.stop);
+        assert_eq!(
+            fetch_with(&server, Duration::from_secs(30), Some(stop.as_ref())),
+            Err(FetchError::Stopped)
+        );
+        assert_eq!(server.reads.load(Ordering::Relaxed), 1);
+        let stopped = AtomicBool::new(true);
+        let server = Server::answering(200, b"list");
+        assert_eq!(
+            fetch_with(&server, Duration::from_secs(30), Some(&stopped)),
+            Err(FetchError::Stopped)
+        );
+        assert_eq!(server.heard(), []);
+    }
+
+    #[test]
     fn tells_a_broken_download_from_a_failed_save() {
         let mut server = Server::answering(200, b"start");
-        server.is_broken = true;
+        server.shape = Shape::Broken;
         assert!(matches!(
             fetch_once(&server),
             Err(FetchError::Interrupted(_))

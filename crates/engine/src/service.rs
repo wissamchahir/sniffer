@@ -1,4 +1,6 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::fmt;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
@@ -52,6 +54,7 @@ struct Inbox<S: Service> {
     commands: Receiver<S::Command>,
     sender: Sender<Letter<S>>,
     backlog: Arc<AtomicU64>,
+    pending: Arc<AtomicU64>,
 }
 
 impl<S: Service> Inbox<S> {
@@ -77,18 +80,54 @@ pub struct StartError {
     pub reason: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stopped {
+    pub thread: String,
+}
+
+impl fmt::Display for Stopped {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Sniffer's {} service stopped.", self.thread)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Phase {
+    Running,
+    Stopping,
+    Draining,
+    Ended,
+}
+
 struct Lifecycle {
-    is_running: AtomicBool,
-    is_stopping: AtomicBool,
+    phase: AtomicU8,
 }
 
 impl Lifecycle {
+    fn phase(&self) -> Phase {
+        match self.phase.load(Ordering::Acquire) {
+            current if current == Phase::Running as u8 => Phase::Running,
+            current if current == Phase::Stopping as u8 => Phase::Stopping,
+            current if current == Phase::Draining as u8 => Phase::Draining,
+            _ => Phase::Ended,
+        }
+    }
+
     fn accepts_letters(&self) -> bool {
-        self.is_running.load(Ordering::Acquire) && !self.is_stopping.load(Ordering::Acquire)
+        self.phase() == Phase::Running
+    }
+
+    fn is_ended(&self) -> bool {
+        self.phase() == Phase::Ended
     }
 
     fn is_stopping(&self) -> bool {
-        self.is_stopping.load(Ordering::Acquire)
+        matches!(self.phase(), Phase::Stopping | Phase::Draining)
+    }
+
+    fn is_draining(&self) -> bool {
+        self.phase() == Phase::Draining
     }
 }
 
@@ -96,17 +135,42 @@ struct Posts<S: Service> {
     letters: Sender<Letter<S>>,
     commands: Sender<S::Command>,
     lifecycle: Arc<Lifecycle>,
+    pending: Arc<AtomicU64>,
 }
 
 impl<S: Service> Posts<S> {
     fn command(&self, command: S::Command) -> bool {
-        self.lifecycle.accepts_letters()
+        self.pending.fetch_add(1, Ordering::Relaxed);
+        let is_sent = self.lifecycle.accepts_letters()
             && self.commands.send(command).is_ok()
-            && self.letters.send(Letter::Ring).is_ok()
+            && self.letters.send(Letter::Ring).is_ok();
+        self.pending.fetch_sub(1, Ordering::Relaxed);
+        is_sent
     }
 
     fn stop(&self) {
-        self.lifecycle.is_stopping.store(true, Ordering::Release);
+        let _ = self.lifecycle.phase.compare_exchange(
+            Phase::Running as u8,
+            Phase::Stopping as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        let _ = self.letters.send(Letter::Ring);
+    }
+
+    fn finish(&self) {
+        let _ = self.lifecycle.phase.compare_exchange(
+            Phase::Running as u8,
+            Phase::Draining as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+        let _ = self.lifecycle.phase.compare_exchange(
+            Phase::Stopping as u8,
+            Phase::Draining as u8,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
         let _ = self.letters.send(Letter::Ring);
     }
 }
@@ -117,6 +181,7 @@ impl<S: Service> Clone for Posts<S> {
             letters: self.letters.clone(),
             commands: self.commands.clone(),
             lifecycle: Arc::clone(&self.lifecycle),
+            pending: Arc::clone(&self.pending),
         }
     }
 }
@@ -128,7 +193,9 @@ struct Running {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.lifecycle.is_running.store(false, Ordering::Release);
+        self.lifecycle
+            .phase
+            .store(Phase::Ended as u8, Ordering::Release);
         self.doorbell.ring();
     }
 }
@@ -153,17 +220,18 @@ fn start_on<S: Service>(
     build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
 ) -> Result<Handle<S>, StartError> {
     let lifecycle = Arc::new(Lifecycle {
-        is_running: AtomicBool::new(true),
-        is_stopping: AtomicBool::new(false),
+        phase: AtomicU8::new(Phase::Running as u8),
     });
     let (letters, letters_inbox) = mpsc::channel();
     let (commands, commands_inbox) = mpsc::channel();
     let backlog = Arc::new(AtomicU64::new(0));
+    let pending = Arc::new(AtomicU64::new(0));
     let inbox = Inbox {
         letters: letters_inbox,
         commands: commands_inbox,
         sender: letters,
         backlog: Arc::clone(&backlog),
+        pending: Arc::clone(&pending),
     };
     let shared = Arc::new(RwLock::new(Arc::new(initial)));
     let service = build(
@@ -181,6 +249,7 @@ fn start_on<S: Service>(
         letters: inbox.sender.clone(),
         commands,
         lifecycle: Arc::clone(&lifecycle),
+        pending: Arc::clone(&pending),
     };
     let running = Running {
         lifecycle: Arc::clone(&lifecycle),
@@ -201,25 +270,62 @@ fn start_on<S: Service>(
 }
 
 fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
-    service.begin(Moment::now());
-    while !lifecycle.is_stopping() {
+    let ran = panic::catch_unwind(AssertUnwindSafe(|| {
+        service.begin(Moment::now());
+        while !lifecycle.is_ended() {
+            if lifecycle.is_stopping() {
+                if lifecycle.is_draining() {
+                    drain(&mut service, inbox);
+                }
+                break;
+            }
+            if let Ok(command) = inbox.commands.try_recv() {
+                service.command(command, Moment::now());
+                continue;
+            }
+            let wait = service.due().map_or(Some(Duration::MAX), |due| {
+                due.checked_duration_since(Instant::now())
+                    .filter(|wait| !wait.is_zero())
+            });
+            let letter = wait.and_then(|wait| inbox.receive(wait));
+            if letter.is_none() {
+                service.wake(Moment::now());
+            }
+            if let Some(Letter::Event(event)) = letter.or_else(|| inbox.try_receive()) {
+                service.event(event, Moment::now());
+            }
+        }
+    }));
+    let ended = panic::catch_unwind(AssertUnwindSafe(|| service.end(Moment::now())));
+    if let Some(cause) = ran.err() {
+        panic::resume_unwind(cause);
+    }
+    if let Some(cause) = ended.err() {
+        panic::resume_unwind(cause);
+    }
+}
+
+fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>) {
+    loop {
         if let Ok(command) = inbox.commands.try_recv() {
             service.command(command, Moment::now());
             continue;
         }
-        let wait = service.due().map_or(Some(Duration::MAX), |due| {
-            due.checked_duration_since(Instant::now())
-                .filter(|wait| !wait.is_zero())
-        });
-        let letter = wait.and_then(|wait| inbox.receive(wait));
-        if letter.is_none() {
-            service.wake(Moment::now());
+        match inbox.try_receive() {
+            Some(Letter::Event(event)) => {
+                service.event(event, Moment::now());
+                continue;
+            }
+            Some(Letter::Ring) => continue,
+            None => {}
         }
-        if let Some(Letter::Event(event)) = letter.or_else(|| inbox.try_receive()) {
-            service.event(event, Moment::now());
+        let is_quiet = inbox.pending.load(Ordering::Acquire) == 0
+            && inbox.backlog.load(Ordering::Acquire) == 0;
+        if is_quiet {
+            return;
         }
+        thread::sleep(Duration::from_millis(1));
     }
-    service.end(Moment::now());
 }
 
 pub struct Handle<S: Service> {
@@ -265,6 +371,18 @@ impl<S: Service> Handle<S> {
             .take()
             .is_some_and(|thread| thread.join().is_ok())
     }
+
+    pub fn finish(mut self) -> Result<(), Stopped> {
+        self.posts.finish();
+        self.thread
+            .take()
+            .map(JoinHandle::join)
+            .map_or(Ok(()), |result| {
+                result.map_err(|_| Stopped {
+                    thread: S::THREAD.to_owned(),
+                })
+            })
+    }
 }
 
 impl<S: Service> Drop for Handle<S> {
@@ -303,10 +421,11 @@ impl<S: Service> Mailbox<S> {
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
         Sink::new(move |item| {
+            backlog.fetch_add(1, Ordering::Relaxed);
             if !lifecycle.accepts_letters() {
+                backlog.fetch_sub(1, Ordering::Relaxed);
                 return false;
             }
-            backlog.fetch_add(1, Ordering::Relaxed);
             let is_sent = letters.send(Letter::Event(wrap(item))).is_ok();
             if !is_sent {
                 backlog.fetch_sub(1, Ordering::Relaxed);
@@ -427,7 +546,7 @@ impl<T> View<T> {
 
     #[must_use]
     pub fn is_live(&self) -> bool {
-        self.lifecycle.is_running.load(Ordering::Acquire)
+        !self.lifecycle.is_ended()
     }
 }
 
@@ -440,7 +559,7 @@ pub(crate) mod tests {
     use std::cell::Cell;
     use std::iter;
     use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -922,6 +1041,146 @@ pub(crate) mod tests {
         assert!(ends(&changes, &view, PATIENCE));
     }
 
+    struct Keeping {
+        heard: Sender<u32>,
+    }
+
+    impl Service for Keeping {
+        type Command = u32;
+        type Event = u32;
+        type State = ();
+
+        const THREAD: &str = "keeping";
+
+        fn command(&mut self, number: u32, _now: Moment) {
+            let _ = self.heard.send(number);
+        }
+
+        fn event(&mut self, number: u32, _now: Moment) {
+            let _ = self.heard.send(number);
+        }
+
+        fn end(&mut self, _now: Moment) {
+            let _ = self.heard.send(u32::MAX);
+        }
+    }
+
+    struct Dying {
+        heard: Sender<u32>,
+    }
+
+    impl Service for Dying {
+        type Command = ();
+        type Event = ();
+        type State = ();
+
+        const THREAD: &str = "dying";
+
+        fn command(&mut self, (): (), now: Moment) {
+            self.event((), now);
+        }
+
+        fn event(&mut self, (): (), _now: Moment) {
+            panic!("the service gives up");
+        }
+
+        fn end(&mut self, _now: Moment) {
+            let _ = self.heard.send(u32::MAX);
+        }
+    }
+
+    struct DyingEnd;
+
+    impl Service for DyingEnd {
+        type Command = ();
+        type Event = ();
+        type State = ();
+
+        const THREAD: &str = "dying-end";
+
+        fn command(&mut self, (): (), _now: Moment) {}
+
+        fn event(&mut self, (): (), _now: Moment) {}
+
+        fn end(&mut self, _now: Moment) {
+            panic!("the end gives up");
+        }
+    }
+
+    #[test]
+    fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
+        let changes = Changes::default();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<Keeping>| {
+                let _ = sinks.send(mailbox.sink(|number: u32| number));
+                Keeping { heard }
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        let commands = handle.commands();
+        for number in 1..=3 {
+            assert!(sink.deliver(number));
+        }
+        assert!(commands.send(10));
+        assert!(commands.send(11));
+        assert_eq!(handle.finish(), Ok(()));
+        let mut heard = Vec::new();
+        while let Ok(number) = numbers.recv_timeout(PATIENCE) {
+            heard.push(number);
+            if number == u32::MAX {
+                break;
+            }
+        }
+        assert_eq!(heard.pop(), Some(u32::MAX));
+        heard.sort_unstable();
+        assert_eq!(heard, [1, 2, 3, 10, 11]);
+    }
+
+    #[test]
+    fn finish_ends_a_service_that_panics_and_says_its_thread_stopped() {
+        let changes = Changes::default();
+        let (heard, numbers) = mpsc::channel();
+        let handle =
+            start((), &changes.doorbell(), move |_, _| Dying { heard }).expect("it starts");
+        assert!(handle.send(()));
+        assert_eq!(
+            handle.finish(),
+            Err(super::Stopped {
+                thread: "dying".to_owned()
+            })
+        );
+        assert_eq!(numbers.recv_timeout(PATIENCE), Ok(u32::MAX));
+    }
+
+    #[test]
+    fn finish_says_when_end_panics() {
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<DyingEnd>| {
+                let _ = sinks.send(mailbox.sink(|()| ()));
+                DyingEnd
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        assert!(sink.deliver(()));
+        assert!(handle.send(()));
+        assert_eq!(
+            handle.finish(),
+            Err(super::Stopped {
+                thread: "dying-end".to_owned()
+            })
+        );
+    }
+
     #[test]
     fn stops_at_once_however_many_letters_wait() {
         let changes = Changes::default();
@@ -1067,8 +1326,7 @@ pub(crate) mod tests {
         let (letters, inbox) = mpsc::channel();
         drop(inbox);
         let lifecycle = Arc::new(Lifecycle {
-            is_running: AtomicBool::new(true),
-            is_stopping: AtomicBool::new(false),
+            phase: AtomicU8::new(super::Phase::Running as u8),
         });
         let backlog = Arc::new(AtomicU64::new(0));
         let mailbox: Mailbox<Counter> = Mailbox {

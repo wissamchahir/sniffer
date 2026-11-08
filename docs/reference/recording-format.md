@@ -62,7 +62,8 @@ A line that ends in a carriage return and a line feed reads as one that ends in 
 | Ends in the middle of a line             | The report, cut short, with that last line left out                              |
 | Ends after a whole line, with no `ended` | The report, stopped without its end line                                         |
 
-Sniffer writes the file through a buffer it empties every second and at the end, so Ctrl+C or a crash loses up to the last second, and leaves no `ended` line.
+Sniffer writes the file through a buffer it empties every second and at the end, so a crash loses up to the last second and leaves no `ended` line.
+Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `closed` and `ended`.
 `sniffer record` creates a new file, and never overwrites one.
 
 ## The session numbers file
