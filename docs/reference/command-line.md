@@ -134,7 +134,7 @@ Lists: Friends
 Never seen.
 ```
 
-An empty or missing `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
+A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniffs, 1 joins, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
@@ -217,7 +217,7 @@ How hiding works is in [hiding-peers.md](../guides/hiding-peers.md).
 ### `sniffer lists`
 
 Refreshes the lists that are due, waits until none is downloading or `--for` ends, and prints one row per list, `List`, `Owner`, `Age`, `Records` and `Last error`, then the credits.
-An age reads `Not downloaded yet`, `Built in` or `Updated 3 hours ago`, with `, stale` or `, refreshing` after it.
+An age reads `Not downloaded yet`, `Built in`, `Updated 3 hours ago` or `Downloaded, age unknown`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.

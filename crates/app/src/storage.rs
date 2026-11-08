@@ -6,7 +6,9 @@ use std::time::{Duration, SystemTime};
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask};
+use sniffer_engine::storage::{
+    Command as StorageCommand, Edit, PeerHistory, Query, Stored, ask, has_words,
+};
 
 use crate::command::{Command, Failure, Host, options, unwritable, with_engine};
 
@@ -67,10 +69,8 @@ fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Resu
 }
 
 fn text_of(options: &HashMap<&str, &str>) -> Option<String> {
-    options
-        .get("--text")
-        .filter(|text| !text.is_empty())
-        .map(|text| (*text).to_owned())
+    let text = options.get("--text")?;
+    has_words(text).then(|| (*text).to_owned())
 }
 
 fn label(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -126,7 +126,7 @@ fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     let options = options(arguments, &["--adapter"])?;
     let given = options
         .get("--adapter")
-        .filter(|given| !given.trim().is_empty())
+        .filter(|given| has_words(given))
         .ok_or_else(|| Failure::Usage("--adapter is needed.".to_owned()))?;
     let (choice, done) = if given.eq_ignore_ascii_case("automatic") {
         (
@@ -824,6 +824,10 @@ mod tests {
                 .run(&["label", "--peer", "203.0.113.7", "--text", "Friend"])
                 .code,
             0
+        );
+        assert_eq!(
+            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "   "])),
+            (0, "Cleared 203.0.113.7's label.\n", "")
         );
         assert_eq!(
             said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", ""])),

@@ -11,7 +11,7 @@ use super::registry::{
 };
 use super::{Bootstrap, KeptAnswers, LookupSystem, Lookups, Pending, Registration, Settled};
 use crate::capturing::Feed;
-use crate::connectivity::Reach;
+use crate::connectivity::Link;
 use crate::http::FetchError;
 use crate::json;
 use crate::service::{Mailbox, Moment, Publisher, Service};
@@ -25,7 +25,7 @@ pub enum Command {
 
 pub enum Event {
     Feed(Feed),
-    Reach(Reach),
+    Link(Link),
     Resolved(Reply),
     Fetched(Fetch),
 }
@@ -40,7 +40,7 @@ pub struct LookupService {
     system: Box<dyn LookupSystem>,
     mailbox: Mailbox<Self>,
     watch: Option<Box<dyn Send>>,
-    is_online: bool,
+    link: Link,
     hostnames: VecDeque<Waiting>,
     resolution: Option<Resolution>,
     failures: HashMap<Ipv4Addr, u32>,
@@ -68,7 +68,7 @@ impl LookupService {
             system,
             mailbox,
             watch: None,
-            is_online: false,
+            link: Link::Unsure,
             hostnames: VecDeque::new(),
             resolution: None,
             failures: HashMap::new(),
@@ -131,7 +131,7 @@ impl LookupService {
     }
 
     fn fetch_next(&mut self, now: Moment) {
-        if !self.is_online || self.is_fetching {
+        if !self.link.can_download() || self.is_fetching {
             return;
         }
         let job = match &self.bootstrap {
@@ -209,7 +209,7 @@ impl LookupService {
             self.bootstrap_failures = 0;
             return;
         }
-        if !self.is_online {
+        if !self.link.can_download() {
             return;
         }
         self.bootstrap_failures = self.bootstrap_failures.saturating_add(1);
@@ -268,7 +268,7 @@ impl LookupService {
                 });
                 self.retry_registration(address, "The registry answered 429".to_owned());
             }
-            Err(_) if !self.is_online => self.waiting_again(address, now),
+            Err(_) if !self.link.can_download() => self.waiting_again(address, now),
             Err(error) => self.registration_failed(address, describe(&error), now),
         }
     }
@@ -326,7 +326,7 @@ impl LookupService {
     }
 
     fn resolve_next(&mut self, now: Moment) {
-        if !self.is_online || self.resolution.is_some() {
+        if !self.link.can_download() || self.resolution.is_some() {
             return;
         }
         if let Some(waiting) = self.take_due(now) {
@@ -361,7 +361,7 @@ impl LookupService {
                     .update(|lookups| lookups.settle_hostname(peer, hostname));
                 self.resolve_next(now);
             }
-            Progress::Failed { peer, .. } if !self.is_online => {
+            Progress::Failed { peer, .. } if !self.link.can_download() => {
                 self.hostnames.push_front(Waiting {
                     address: peer,
                     not_before: now.instant,
@@ -392,9 +392,9 @@ impl LookupService {
         }
     }
 
-    fn reach(&mut self, reach: Reach, now: Moment) {
-        self.is_online = reach.is_online();
-        self.lookups.update(|lookups| lookups.set_reach(reach));
+    fn link(&mut self, link: Link, now: Moment) {
+        self.link = link;
+        self.lookups.update(|lookups| lookups.set_link(link));
         self.resolve_next(now);
         self.fetch_next(now);
     }
@@ -420,9 +420,12 @@ impl Service for LookupService {
             .system
             .exchange()
             .and_then(|exchange| start_courier(exchange, self.mailbox.sink(Event::Fetched)));
-        self.watch = self.system.watch_reach(self.mailbox.sink(Event::Reach));
+        self.watch = self.system.watch_reach(
+            self.mailbox
+                .sink(|reach| Event::Link(Link::from_reach(reach))),
+        );
         if self.watch.is_none() {
-            self.reach(Reach::Internet, now);
+            self.link(Link::Up, now);
         }
     }
 
@@ -439,14 +442,14 @@ impl Service for LookupService {
                     self.want(datagram.remote, now);
                 }
             }
-            Event::Reach(reach) => self.reach(reach, now),
+            Event::Link(link) => self.link(link, now),
             Event::Resolved(reply) => self.resolved(reply, now),
             Event::Fetched(fetch) => self.fetched(fetch, now),
         }
     }
 
     fn due(&self) -> Option<Instant> {
-        let hostname = (self.is_online && self.resolution.is_none())
+        let hostname = (self.link.can_download() && self.resolution.is_none())
             .then(|| {
                 self.hostnames
                     .iter()
@@ -454,7 +457,7 @@ impl Service for LookupService {
                     .min()
             })
             .flatten();
-        let registration = (self.is_online && !self.is_fetching && self.courier.is_ok())
+        let registration = (self.link.can_download() && !self.is_fetching && self.courier.is_ok())
             .then(|| match &self.bootstrap {
                 None => self.bootstrap_not_before,
                 Some(bootstrap) => self

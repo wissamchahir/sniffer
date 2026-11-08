@@ -75,13 +75,16 @@ mod tests {
         Lists {
             shelved: CATALOGUE
                 .iter()
-                .map(|entry| Shelved {
-                    index: kept
+                .map(|entry| {
+                    let mut shelved = Shelved::default();
+                    if let Some(index) = kept
                         .iter()
                         .find(|(key, _)| *key == entry.key)
                         .and_then(|(_, bytes)| parse(&entry.kind, bytes.to_vec()).ok())
-                        .map(Arc::new),
-                    ..Shelved::default()
+                    {
+                        shelved.hold(Arc::new(index));
+                    }
+                    shelved
                 })
                 .collect(),
             ..Lists::default()

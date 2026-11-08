@@ -46,8 +46,8 @@ impl Registry {
         Self(RwLock::new(parse_registry(text).map(Arc::new)))
     }
 
-    pub(crate) fn install(&self, blocks: SpecialBlocks) {
-        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(blocks.0));
+    pub(crate) fn install(&self, blocks: &SpecialBlocks) {
+        *self.0.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(blocks.0.clone()));
     }
 
     pub(crate) fn is_public(&self, address: Ipv4Addr) -> bool {
@@ -110,7 +110,7 @@ mod tests {
         )
         .expect("a registry");
         assert_eq!(refreshed.records(), 2);
-        registry.install(refreshed);
+        registry.install(&refreshed);
         assert!(!registry.is_public(google));
         assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
         assert!(is_public(google));
@@ -138,7 +138,7 @@ mod tests {
                 assert!(!registry.is_public(address), "{address} with {broken:?}");
             }
             registry.install(
-                SpecialBlocks::parse("Address Block,Globally Reachable\n10.0.0.0/8,False\n")
+                &SpecialBlocks::parse("Address Block,Globally Reachable\n10.0.0.0/8,False\n")
                     .expect("a registry"),
             );
             assert!(!registry.is_public(Ipv4Addr::new(10, 1, 2, 3)));

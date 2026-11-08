@@ -866,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn closes_a_run_that_fails_mid_capture() {
+    fn pauses_a_run_that_fails_mid_capture_and_closes_it() {
         let pc = Pc::with(Vec::new());
         let sniffer = engine(&pc);
         let file = File::default();
@@ -885,7 +885,10 @@ mod tests {
         )));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(1));
-        assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
+        assert_eq!(
+            kinds(&file.entries()),
+            ["started", "paused", "closed", "ended"]
+        );
     }
 
     #[test]

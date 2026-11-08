@@ -305,18 +305,16 @@ impl Session {
                 track.has_streamed = true;
                 track.stream.start
             });
-        if datagram.direction == Direction::Received {
-            let has_been_heard = track.received > 0;
-            track.received = track.received.saturating_add(1);
-            if track.presence.is_left() && has_been_heard {
-                let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
-                track.earlier.push(ended);
-                is_join_start = true;
-            }
-            track.presence = track.presence.heard(now);
-        } else {
-            track.sent = track.sent.saturating_add(1);
+        match datagram.direction {
+            Direction::Sent => track.sent = track.sent.saturating_add(1),
+            Direction::Received => track.received = track.received.saturating_add(1),
         }
+        if track.presence.is_left() {
+            let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
+            track.earlier.push(ended);
+            is_join_start = true;
+        }
+        track.presence = track.presence.heard(now);
         let join = &mut track.latest;
         join.last_packet = join.last_packet.max(datagram.time);
         match datagram.direction {
@@ -552,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn a_player_turns_quiet_then_left_and_only_a_packet_after_left_is_a_rejoin() {
+    fn a_packet_either_way_after_left_counts_a_rejoin() {
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
         assert_eq!(
@@ -606,9 +604,12 @@ mod tests {
         );
         assert_eq!(
             state(&session, PLAYERS[0]),
-            Some((Kind::Player, State::Left, 0, 1))
+            Some((Kind::Player, State::Active, 1, 2))
         );
-        assert_eq!(session.next_change(), None);
+        assert_eq!(
+            session.next_change(),
+            Some(at(60_000) + Duration::from_millis(4_218) + Duration::from_micros(1))
+        );
         packet(
             &mut session,
             PLAYERS[0],
@@ -623,18 +624,60 @@ mod tests {
         );
         assert_eq!(
             (peer.earlier[0].first_packet, peer.earlier[0].last_packet),
-            (at(0), at(60_000))
+            (at(0), at(20_000))
         );
         assert_eq!(
             (
                 peer.earlier[0].sent.packets,
                 peer.earlier[0].received.packets
             ),
-            (101, 101)
+            (100, 101)
         );
         assert_eq!(
             (peer.latest.first_packet, peer.latest.received.bytes),
-            (at(61_000), 120)
+            (at(60_000), 120)
+        );
+    }
+
+    #[test]
+    fn a_peer_the_console_keeps_sending_to_stays_active_until_both_directions_go_quiet() {
+        let mut session = session();
+        for moment in (0..60_000).step_by(1_000) {
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Sent,
+                moment,
+                Owner::Unlisted,
+            );
+        }
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Unconfirmed, State::Active, 0, 1))
+        );
+        let quiet_at = at(59_000) + Duration::from_millis(4_218) + Duration::from_micros(1);
+        assert_eq!(session.next_change(), Some(quiet_at));
+        session.advance(quiet_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Unconfirmed, State::Quiet, 0, 1))
+        );
+        let left_at = at(59_000) + Duration::from_millis(31_500) + Duration::from_micros(1);
+        session.advance(left_at);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Unconfirmed, State::Left, 0, 1))
+        );
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            100_000,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Unconfirmed, State::Active, 1, 2))
         );
     }
 

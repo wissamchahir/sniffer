@@ -83,16 +83,17 @@ sniffer.capture.read(|capturing| {
 });
 ```
 
-| Type                      | Values                                                                                                                                                                                                                                       |
-| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                        |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                          |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                               |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                              |
-| `capturing::Source`       | `Unchecked`; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Sniffer has no usable adapter list, such as Npcap failing or a console adapter whose netmask it can't read |
+| Type                      | Values                                                                                                                                                                                                                                                                                          |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                           |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                             |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                                                   |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                                  |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                                 |
+| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent`, no adapter to use, a named one that isn't there included; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
+A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 `Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
@@ -190,7 +191,9 @@ let country = location.country.map(|country| country.code).unwrap_or_default();
 
 ## Connectivity
 
-`connectivity::ConnectivityWatch::start(on_change) -> Option<Self>`, on Windows only, calls `on_change` with a `connectivity::Reach` at once and each time Windows' connectivity hint changes, until the watch is dropped: `Unknown`, `Offline`, `LocalOnly`, `Internet`, `CaptivePortal`, `Hidden`; `is_online()` is true only for `Internet`.
+`connectivity::ConnectivityWatch::start(on_change) -> Option<Self>`, on Windows only, calls `on_change` with a `connectivity::Reach` at once and each time Windows' connectivity hint changes, until the watch is dropped: `Unknown`, `Offline`, `LocalOnly`, `Internet`, `CaptivePortal`, `Hidden`.
+`connectivity::Link::from_reach` turns that into `Unsure`, `Down` or `Up`, and `Link::can_download` is true only for `Up`, so no list download or lookup starts until Windows reports the network.
+Only `Down` shows a waiting lookup as `Offline`; `Unsure` shows it as pending.
 
 ## Storage
 
@@ -205,6 +208,7 @@ History records itself from the capture feed; a window only reads it.
 | Field                          | Meaning                                                                    |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | `notebook: Notebook`           | labels, notes, your own lists, hide rules and the adapter choice, as saved |
+| `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
 | `history: Option<Problem>`     | why `History.sqlite` can't be used, if it can't                            |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
@@ -218,14 +222,14 @@ sniffer.storage.read(|stored| {
 });
 ```
 
-| Type                 | Fields                                                                                                                                                                                                     |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                               |
-| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                              |
-| `storage::HideRule`  | `kind: RuleKind`, `pattern`, `note: Option<String>`, `is_on`                                                                                                                                               |
-| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                      |
-| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Refused(Refusal)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::Refusal`   | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`                                                                                                                                                |
+| Type                 | Fields                                                                                                                                                                                                    |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                              |
+| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                             |
+| `storage::HideRule`  | `kind: RuleKind`, `pattern`, `note: Option<String>`, `is_on`                                                                                                                                              |
+| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                     |
+| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
+| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                    |
 
 ### Commands
 
@@ -237,7 +241,7 @@ Every edit is saved the moment it is made.
 | `Command::Edit(Edit, Reply<()>)`                   | `Ok(())`, or the `Problem`         |
 | `Command::History(Query, Reply<Vec<PeerHistory>>)` | every peer, or one, with its joins |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where `text: None` clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { kind, pattern }`; and `Choose(Choice)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `AddRule(HideRule)`, `ChangeRule(HideRule)`, `DeleteRule { kind, pattern }`; and `Choose(Choice)`.
 
 ```rust
 use sniffer_engine::storage::{self, Command, Edit, Query};
@@ -402,7 +406,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
 | `ip_types::Lookups`        | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
 
-`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn` or `Updated(SystemTime)`.
+`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download runs, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress }` fetches one list once from another address, and `Lists::trial()` gives its outcome.
@@ -414,7 +418,8 @@ let is_final = matches!(classification, Classification::Known(_));              
 
 Hiding only changes what a window lists: hidden peers are still captured, counted, recorded and kept in history.
 Rules are kept in `Sniffer.sqlite` through `storage::StoredRules`, saved the moment they change, in the order they were added.
-`StoredRules::open` refuses with the notebook's `Problem` when the notebook didn't open or a saved rule can't be read, so a window can't read an empty rule book as no rules.
+`StoredRules::open` refuses with the notebook's `Problem` when the notebook didn't open, so a window can't read an empty rule book as no rules.
+A saved rule Sniffer can't read is skipped and counted with the notebook's other bad rows.
 Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
 `storage::RuleKey` parses and prints a rule's kind and pattern, so the command line, the saved row and the shown line share one grammar.
 

@@ -18,14 +18,17 @@ use files::{File, Unopened};
 use history::Recorder;
 
 pub use history::{Join, PeerHistory};
-pub use notebook::{Edit, HideRule, Notebook, PeerNotes, Refusal, RuleKey, RuleKind, Stamped};
+use notebook::{Change, Loaded};
+pub use notebook::{
+    Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
     NoFolders(String),
     Held,
     Newer { found: i64, known: i64 },
-    Refused(Refusal),
+    Edit(EditError),
     Failed(String),
     Stopped,
 }
@@ -46,6 +49,15 @@ impl From<DatabaseError> for Problem {
     }
 }
 
+impl From<EditError> for Problem {
+    fn from(error: EditError) -> Self {
+        match error {
+            EditError::Failed(reason) => Self::Failed(reason),
+            refusal => Self::Edit(refusal),
+        }
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -59,16 +71,7 @@ impl fmt::Display for Problem {
                 formatter,
                 "A newer Sniffer saved this storage, in layout {found}; this one knows up to layout {known}, so it leaves the file as it is."
             ),
-            Self::Refused(Refusal::EmptyListName) => formatter.write_str("A list needs a name."),
-            Self::Refused(Refusal::NotOnList) => {
-                formatter.write_str("That peer isn't on that list.")
-            }
-            Self::Refused(Refusal::DuplicateRule) => {
-                formatter.write_str("That hide rule already exists.")
-            }
-            Self::Refused(Refusal::NoSuchRule) => {
-                formatter.write_str("There is no such hide rule.")
-            }
+            Self::Edit(error) => write!(formatter, "{error}"),
             Self::Failed(reason) => write!(formatter, "Sniffer couldn't use its storage: {reason}"),
             Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
         }
@@ -78,6 +81,7 @@ impl fmt::Display for Problem {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub notebook: Notebook,
+    pub skipped: usize,
     pub unavailable: Option<Problem>,
     pub history: Option<Problem>,
     pub final_save: Option<Problem>,
@@ -127,20 +131,17 @@ pub enum Event {
 pub struct StoredRules {
     commands: Commands<StorageService>,
     view: View<Stored>,
-    rules: Vec<Rule>,
 }
 
 impl StoredRules {
     pub fn open(storage: &Handle<StorageService>) -> Result<Self, Problem> {
-        let (rules, unavailable) =
-            storage.read(|stored| (stored.notebook.rules().to_vec(), stored.unavailable.clone()));
+        let unavailable = storage.read(|stored| stored.unavailable.clone());
         if let Some(problem) = unavailable {
             return Err(problem);
         }
         Ok(Self {
             commands: storage.commands(),
             view: storage.view(),
-            rules,
         })
     }
 
@@ -153,13 +154,13 @@ impl StoredRules {
             .map_err(|problem| problem.to_string())
     }
 
-    fn refresh(&mut self) {
-        self.rules = self.view.read(|stored| stored.notebook.rules().to_vec());
+    fn rules(&self) -> Vec<Rule> {
+        self.view.read(|stored| stored.notebook.rules().to_vec())
     }
 
-    fn found(&self, id: RuleId) -> Result<&Rule, String> {
-        self.rules
-            .iter()
+    fn found(&self, id: RuleId) -> Result<Rule, String> {
+        self.rules()
+            .into_iter()
             .find(|rule| rule.id == id)
             .ok_or_else(|| format!("no rule has the ID {}", id.0))
     }
@@ -167,21 +168,19 @@ impl StoredRules {
 
 impl RuleStore for StoredRules {
     fn rules(&self) -> Result<Vec<Rule>, String> {
-        Ok(self.rules.clone())
+        Ok(self.rules())
     }
 
     fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
         let key = RuleKey::of(&target);
         self.save(Edit::AddRule(HideRule {
             key: key.clone(),
-            note: note.clone(),
+            note,
             is_on: true,
         }))?;
-        self.refresh();
-        self.rules
-            .iter()
+        self.rules()
+            .into_iter()
             .find(|rule| rule.target == target)
-            .cloned()
             .ok_or_else(|| format!("the saved rule for {key} isn't published"))
     }
 
@@ -189,18 +188,14 @@ impl RuleStore for StoredRules {
         let rule = self.found(id)?;
         self.save(Edit::ChangeRule(HideRule {
             key: RuleKey::of(&rule.target),
-            note: rule.note.clone(),
+            note: rule.note,
             is_on,
-        }))?;
-        self.refresh();
-        Ok(())
+        }))
     }
 
     fn remove(&mut self, id: RuleId) -> Result<(), String> {
         let key = RuleKey::of(&self.found(id)?.target);
-        self.save(Edit::DeleteRule { key })?;
-        self.refresh();
-        Ok(())
+        self.save(Edit::DeleteRule { key })
     }
 }
 
@@ -241,15 +236,14 @@ impl Storage {
         }
     }
 
-    fn notebook(&self) -> Result<Notebook, Problem> {
+    fn load(&self) -> Result<Loaded, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
         Ok(Notebook::load(database)?)
     }
 
-    fn edit(&self, edit: &Edit, now: Moment) -> Result<Notebook, Problem> {
+    fn edit(&self, edit: &Edit, now: Moment) -> Result<Change, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        notebook::apply(database, edit, now.wall)?.map_err(Problem::Refused)?;
-        self.notebook()
+        Ok(notebook::apply(database, edit, now.wall)?)
     }
 
     fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
@@ -291,13 +285,14 @@ impl StorageService {
     #[must_use]
     pub fn new(mut stored: Publisher<Stored>, folders: Result<Folders, FolderError>) -> Self {
         let storage = Storage::open(folders);
-        let notebook = storage.notebook();
+        let loaded = storage.load();
         let history = storage.history.as_ref().err().cloned();
         stored.update(|stored| {
             stored.history = history;
-            match notebook {
-                Ok(notebook) => {
-                    stored.notebook = notebook;
+            match loaded {
+                Ok(loaded) => {
+                    stored.notebook = loaded.notebook;
+                    stored.skipped = loaded.skipped;
                 }
                 Err(problem) => {
                     stored.unavailable = Some(problem);
@@ -343,14 +338,13 @@ impl Service for StorageService {
 
     fn command(&mut self, command: Command, now: Moment) {
         match command {
-            Command::Edit(edit, reply) => {
-                let edited = self.storage.edit(&edit, now);
-                if let Ok(notebook) = &edited {
-                    let notebook = notebook.clone();
-                    self.stored.update(|stored| stored.notebook = notebook);
+            Command::Edit(edit, reply) => match self.storage.edit(&edit, now) {
+                Ok(change) => {
+                    self.stored.update(|stored| stored.notebook.apply(change));
+                    reply.send(Ok(()));
                 }
-                reply.send(edited.map(|_| ()));
-            }
+                Err(problem) => reply.send(Err(problem)),
+            },
             Command::History(query, reply) => {
                 let found = self.storage.history(&query, now);
                 self.report(found.as_ref().map(|_| ()).map_err(Clone::clone));
@@ -392,7 +386,7 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    use super::{Command, Edit, File, Problem, Query, Refusal, Reply, Stored, StoredRules, ask};
+    use super::{Command, Edit, EditError, File, Problem, Query, Reply, Stored, StoredRules, ask};
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand};
     use crate::database::tests::Scratch;
@@ -563,7 +557,7 @@ mod tests {
                 reply,
             )
         });
-        assert_eq!(refused, Err(Problem::Refused(Refusal::EmptyListName)));
+        assert_eq!(refused, Err(Problem::Edit(EditError::EmptyListName)));
         assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         let kept = second.storage.read(|stored| {
@@ -573,6 +567,47 @@ mod tests {
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
+    fn an_edit_answers_from_its_commit_and_a_bad_row_leaves_the_rest_readable() {
+        let scratch = Scratch::new("service-edit-bad-row");
+        let folders = folders(&scratch);
+        let database = File::Notebook.open(folders.local()).expect("a notebook");
+        database
+            .execute(&format!(
+                "INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Friend', 0); INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT));",
+                u32::from(FRIEND)
+            ))
+            .expect("a saved label and a bad list row");
+        drop(database);
+        let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
+        assert_eq!(opened.storage.read(|stored| stored.skipped), 1);
+        assert_eq!(
+            opened.storage.read(|stored| stored.unavailable.clone()),
+            None
+        );
+        let published = |sniffer: &Sniffer| {
+            sniffer.storage.read(|stored| {
+                stored
+                    .notebook
+                    .peer(FRIEND)
+                    .and_then(|notes| notes.label.clone())
+                    .map(|label| label.text)
+            })
+        };
+        assert_eq!(published(&opened), Some("Friend".to_owned()));
+        assert_eq!(
+            ask(&opened.storage, |reply| Command::Edit(
+                label("Best friend"),
+                reply
+            )),
+            Ok(())
+        );
+        assert_eq!(published(&opened), Some("Best friend".to_owned()));
+        assert!(opened.stop().is_ok());
+        let again = sniffer(Ok(folders), OnePc::quiet());
+        assert_eq!(published(&again), Some("Best friend".to_owned()));
     }
 
     #[test]
@@ -596,8 +631,7 @@ mod tests {
             .open(folders.roaming())
             .expect("the old notebook");
         super::notebook::apply(&old, &label("Friend"), crate::service::Moment::now().wall)
-            .expect("a stored label")
-            .expect("no refusal");
+            .expect("a stored label");
         drop(old);
         let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
         let kept = opened.storage.read(|stored| {
@@ -618,8 +652,7 @@ mod tests {
         for (folder, text) in [(&folders.local(), "Local"), (&folders.roaming(), "Roaming")] {
             let database = File::Notebook.open(folder).expect("a notebook");
             super::notebook::apply(&database, &label(text), crate::service::Moment::now().wall)
-                .expect("a stored label")
-                .expect("no refusal");
+                .expect("a stored label");
         }
         let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
         let kept = opened.storage.read(|stored| {
@@ -824,10 +857,10 @@ mod tests {
             Problem::NoFolders("Element not found.".to_owned()),
             Problem::Held,
             Problem::Newer { found: 2, known: 1 },
-            Problem::Refused(Refusal::EmptyListName),
-            Problem::Refused(Refusal::NotOnList),
-            Problem::Refused(Refusal::DuplicateRule),
-            Problem::Refused(Refusal::NoSuchRule),
+            Problem::Edit(EditError::EmptyListName),
+            Problem::Edit(EditError::NotOnList),
+            Problem::Edit(EditError::DuplicateRule),
+            Problem::Edit(EditError::NoSuchRule),
             Problem::Failed("disk I/O error".to_owned()),
             Problem::Stopped,
         ]
@@ -847,6 +880,18 @@ mod tests {
                 "Sniffer couldn't use its storage: disk I/O error",
                 "Sniffer's storage service stopped.",
             ]
+        );
+    }
+
+    #[test]
+    fn an_edit_failure_reads_like_a_storage_failure() {
+        assert_eq!(
+            Problem::from(EditError::Failed("disk I/O error".to_owned())),
+            Problem::Failed("disk I/O error".to_owned())
+        );
+        assert_eq!(
+            Problem::Edit(EditError::Failed("disk I/O error".to_owned())).to_string(),
+            "Sniffer couldn't use its storage: disk I/O error"
         );
     }
 

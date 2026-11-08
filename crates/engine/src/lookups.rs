@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::net::Ipv4Addr;
 
 use crate::cache::Shelf;
-use crate::connectivity::Reach;
+use crate::connectivity::{Link, Reach};
 use crate::http::{Exchange, Incoming, Outgoing};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
@@ -122,7 +122,7 @@ pub(crate) struct KeptAnswers {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lookups {
     found: HashMap<Ipv4Addr, StoredAnswers>,
-    is_offline: bool,
+    link: Link,
 }
 
 impl Lookups {
@@ -137,7 +137,7 @@ impl Lookups {
 
     fn shown<T: Clone>(&self, stored: &Stored<T>) -> Lookup<T> {
         match stored {
-            Stored::Pending(_) if self.is_offline => Lookup::Offline,
+            Stored::Pending(_) if self.link == Link::Down => Lookup::Offline,
             Stored::Pending(pending) => Lookup::Pending(pending.clone()),
             Stored::Failed(reason) => Lookup::Failed(reason.clone()),
             Stored::Settled(Settled::Nothing) => Lookup::Nothing,
@@ -203,8 +203,8 @@ impl Lookups {
         }
     }
 
-    pub fn set_reach(&mut self, reach: Reach) {
-        self.is_offline = !reach.is_online();
+    pub(crate) fn set_link(&mut self, link: Link) {
+        self.link = link;
     }
 
     #[must_use]
@@ -292,7 +292,7 @@ mod tests {
         Answered, Answers, Hostname, KeptAnswers, Lookup, LookupSystem, Lookups, Pending, Question,
         Registration, Reply, Settled, Stored, StoredAnswers, UNPLUGGED, Unplugged,
     };
-    use crate::connectivity::Reach;
+    use crate::connectivity::{Link, Reach};
     use crate::http::{HttpsAddress, Outgoing};
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
@@ -364,7 +364,7 @@ mod tests {
                     ),
                 ),
             ]),
-            is_offline: false,
+            link: Link::Up,
         }
         .answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
     }
@@ -409,7 +409,7 @@ mod tests {
         );
         let mut offline = Lookups::default();
         offline.admit(FAILED, KeptAnswers::default());
-        offline.set_reach(Reach::Offline);
+        offline.set_link(Link::Down);
         let offline = offline.answered([FAILED]);
         assert_eq!(
             (offline.host_name(FAILED), offline.registered(FAILED)),
@@ -537,12 +537,12 @@ mod tests {
                 reason: reason.clone()
             }))
         );
-        lookups.set_reach(Reach::Offline);
+        lookups.set_link(Link::Down);
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Offline)
         );
-        lookups.set_reach(Reach::Internet);
+        lookups.set_link(Link::Up);
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::Retrying { reason }))
