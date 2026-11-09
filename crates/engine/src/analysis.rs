@@ -29,7 +29,7 @@ pub fn owner(location: &Location) -> Owner {
         .and_then(|network| {
             COMPANIES
                 .iter()
-                .find(|(networks, _)| networks.contains(&network.number))
+                .find(|(networks, _)| networks.contains(&network.number.number()))
         })
         .map_or(Owner::Unlisted, |(_, owner)| *owner)
 }
@@ -332,7 +332,7 @@ fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
     let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let network = series.location.network.as_ref().map_or_else(
         || "unknown network".to_owned(),
-        |network| format!("{} (AS{})", network.name, network.number),
+        |network| format!("{} ({})", network.name, network.number),
     );
     let country = series
         .location
@@ -407,7 +407,7 @@ pub(crate) mod tests {
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::Direction;
-    use crate::location::{Location, Network};
+    use crate::location::{AsNumber, Location, NetworkName};
 
     pub(crate) const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     pub(crate) const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
@@ -420,12 +420,12 @@ pub(crate) mod tests {
         Location {
             country: None,
             network: match address {
-                RELAY => Some(Network {
-                    number: 46_555,
+                RELAY => Some(NetworkName {
+                    number: AsNumber(46_555),
                     name: "Rockstar Games".to_owned(),
                 }),
-                VOICE => Some(Network {
-                    number: 33_353,
+                VOICE => Some(NetworkName {
+                    number: AsNumber(33_353),
                     name: "Sony Interactive Entertainment".to_owned(),
                 }),
                 _ => None,
@@ -629,11 +629,11 @@ pub(crate) mod tests {
 
     #[test]
     fn sorts_rockstar_sony_and_microsoft_networks() {
-        let owned = |number| {
+        let owned = |number: u32| {
             owner(&Location {
                 country: None,
-                network: Some(Network {
-                    number,
+                network: Some(NetworkName {
+                    number: AsNumber(number),
                     name: String::new(),
                 }),
             })

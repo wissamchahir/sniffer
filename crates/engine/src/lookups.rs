@@ -22,7 +22,7 @@ use crate::special::Registry;
 use ranges::Ranges;
 
 pub use bootstrap::Bootstrap;
-pub use hostname::{Hostname, Question, Reply};
+pub use hostname::{DnsReply, Hostname, Question};
 pub use registration::Registration;
 pub use registry::{Fetch, Job, Wanted};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
@@ -30,7 +30,7 @@ pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 pub use windows::WindowsLookups;
 
 pub trait LookupSystem: Send + 'static {
-    fn resolve(&self, question: &Question, reply: Sink<Reply>);
+    fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
@@ -115,11 +115,11 @@ impl From<FetchError> for LookupFailure {
     }
 }
 
-pub struct Unplugged;
+pub struct UnpluggedLookups;
 
-impl LookupSystem for Unplugged {
-    fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
-        reply.deliver(Reply::Failed(UNPLUGGED.to_owned()));
+impl LookupSystem for UnpluggedLookups {
+    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+        reply.deliver(DnsReply::Failed(UNPLUGGED.to_owned()));
     }
 }
 
@@ -137,7 +137,7 @@ pub(crate) enum Settled<T> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Stored<T> {
+enum StoredAnswer<T> {
     Pending(Pending),
     Failed(LookupFailure),
     Settled(Settled<T>),
@@ -174,8 +174,8 @@ impl Answers {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StoredAnswers {
-    registration: Stored<Registration>,
-    hostname: Stored<Hostname>,
+    registration: StoredAnswer<Registration>,
+    hostname: StoredAnswer<Hostname>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -185,7 +185,7 @@ pub(crate) struct KeptAnswers {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Admission {
+pub(crate) enum LookupAdmission {
     Open,
     NotPublic,
     AlreadyKnown,
@@ -214,24 +214,24 @@ impl Lookups {
         self.problem.as_deref()
     }
 
-    fn shown<T: Clone>(&self, stored: &Stored<T>) -> Lookup<T> {
+    fn shown<T: Clone>(&self, stored: &StoredAnswer<T>) -> Lookup<T> {
         match stored {
-            Stored::Pending(_) if self.link == Link::Down => Lookup::Offline,
-            Stored::Pending(pending) => Lookup::Pending(pending.clone()),
-            Stored::Failed(reason) => Lookup::Failed(reason.clone()),
-            Stored::Settled(Settled::Nothing) => Lookup::Nothing,
-            Stored::Settled(Settled::Found(found)) => Lookup::Found(found.clone()),
+            StoredAnswer::Pending(_) if self.link == Link::Down => Lookup::Offline,
+            StoredAnswer::Pending(pending) => Lookup::Pending(pending.clone()),
+            StoredAnswer::Failed(reason) => Lookup::Failed(reason.clone()),
+            StoredAnswer::Settled(Settled::Nothing) => Lookup::Nothing,
+            StoredAnswer::Settled(Settled::Found(found)) => Lookup::Found(found.clone()),
         }
     }
 
     #[must_use]
-    pub(crate) fn admission(&self, address: Ipv4Addr, special: &Registry) -> Admission {
+    pub(crate) fn admission(&self, address: Ipv4Addr, special: &Registry) -> LookupAdmission {
         if !special.is_public(address) {
-            Admission::NotPublic
+            LookupAdmission::NotPublic
         } else if self.is_known(address) {
-            Admission::AlreadyKnown
+            LookupAdmission::AlreadyKnown
         } else {
-            Admission::Open
+            LookupAdmission::Open
         }
     }
 
@@ -242,7 +242,7 @@ impl Lookups {
 
     #[must_use]
     pub(crate) fn can_admit(&self, address: Ipv4Addr, special: &Registry) -> bool {
-        self.admission(address, special) == Admission::Open
+        self.admission(address, special) == LookupAdmission::Open
     }
 
     pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers, special: &Registry) {
@@ -258,10 +258,14 @@ impl Lookups {
                     .cloned()
                     .map(Settled::Found)
             })
-            .map_or(Stored::Pending(Pending::Queued), Stored::Settled);
-        let hostname = kept
-            .hostname
-            .map_or(Stored::Pending(Pending::Queued), Stored::Settled);
+            .map_or(
+                StoredAnswer::Pending(Pending::Queued),
+                StoredAnswer::Settled,
+            );
+        let hostname = kept.hostname.map_or(
+            StoredAnswer::Pending(Pending::Queued),
+            StoredAnswer::Settled,
+        );
         self.found.insert(
             address,
             StoredAnswers {
@@ -273,19 +277,19 @@ impl Lookups {
 
     pub(crate) fn work_registration(&mut self, address: Ipv4Addr, pending: Pending) {
         if let Some(answers) = self.found.get_mut(&address) {
-            answers.registration = Stored::Pending(pending);
+            answers.registration = StoredAnswer::Pending(pending);
         }
     }
 
     pub(crate) fn work_hostname(&mut self, address: Ipv4Addr, pending: Pending) {
         if let Some(answers) = self.found.get_mut(&address) {
-            answers.hostname = Stored::Pending(pending);
+            answers.hostname = StoredAnswer::Pending(pending);
         }
     }
 
     pub(crate) fn fail_registration(&mut self, address: Ipv4Addr, reason: LookupFailure) {
         if let Some(answers) = self.found.get_mut(&address) {
-            answers.registration = Stored::Failed(reason);
+            answers.registration = StoredAnswer::Failed(reason);
         }
     }
 
@@ -295,7 +299,7 @@ impl Lookups {
             .get(&address)
             .map(|answers| &answers.registration)
         {
-            Some(Stored::Settled(settled)) => Some(settled.clone()),
+            Some(StoredAnswer::Settled(settled)) => Some(settled.clone()),
             _ => self
                 .registrations
                 .covering(address)
@@ -315,21 +319,22 @@ impl Lookups {
                 .insert(registration.range(), registration.clone());
             for (peer, answers) in &mut self.found {
                 if *peer != address
-                    && matches!(answers.registration, Stored::Pending(_))
+                    && matches!(answers.registration, StoredAnswer::Pending(_))
                     && registration.contains(*peer)
                 {
-                    answers.registration = Stored::Settled(Settled::Found(registration.clone()));
+                    answers.registration =
+                        StoredAnswer::Settled(Settled::Found(registration.clone()));
                 }
             }
         }
         if let Some(answers) = self.found.get_mut(&address) {
-            answers.registration = Stored::Settled(settled);
+            answers.registration = StoredAnswer::Settled(settled);
         }
     }
 
     pub(crate) fn settle_hostname(&mut self, address: Ipv4Addr, settled: Settled<Hostname>) {
         if let Some(answers) = self.found.get_mut(&address) {
-            answers.hostname = Stored::Settled(settled);
+            answers.hostname = StoredAnswer::Settled(settled);
         }
     }
 
@@ -383,7 +388,7 @@ struct Named {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Answered(HashMap<Ipv4Addr, (Answer<Named>, Answer<Registered>)>);
 
-impl ip_types::Lookups for Answered {
+impl ip_types::LookupAnswers for Answered {
     fn host_name(&self, address: IpAddr) -> Answer<ip_types::HostName<'_>> {
         let IpAddr::V4(address) = address else {
             return Answer::Nothing;
@@ -432,15 +437,15 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Answered, Answers, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem, Lookups,
-        Pending, Question, Registration, Reply, Settled, UNPLUGGED, Unplugged,
+        Answered, Answers, DnsReply, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem,
+        Lookups, Pending, Question, Registration, Settled, UNPLUGGED, UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, Proposal, RuleBook, Target};
     use crate::lists::ip_types::{
-        Answer, Classification, HostName, IpType, Lookups as _, Matched, Registered, Typing,
+        Answer, Classification, HostName, IpType, LookupAnswers as _, Matched, Registered, Typing,
     };
     use crate::location::Locations;
     use crate::network::Network;
@@ -896,20 +901,20 @@ mod tests {
     fn an_unplugged_system_reports_offline_and_reaches_nothing() {
         let (sender, receiver) = mpsc::channel();
         let watch = Network::watch_reach(
-            &crate::network::Unplugged,
+            &crate::network::UnpluggedNetwork,
             Sink::new(move |reach| sender.send(reach).is_ok()),
         );
         assert!(watch.is_some());
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let (sender, receiver) = mpsc::channel();
-        Unplugged.resolve(
+        UnpluggedLookups.resolve(
             &Question::Pointer(GOOGLE),
             Sink::new(move |reply| sender.send(reply).is_ok()),
         );
-        assert!(matches!(receiver.try_recv(), Ok(Reply::Failed(_))));
+        assert!(matches!(receiver.try_recv(), Ok(DnsReply::Failed(_))));
         let address =
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
-        let refused = Network::exchange(&crate::network::Unplugged).map(|mut exchange| {
+        let refused = Network::exchange(&crate::network::UnpluggedNetwork).map(|mut exchange| {
             exchange
                 .exchange(&Outgoing {
                     address: &address,

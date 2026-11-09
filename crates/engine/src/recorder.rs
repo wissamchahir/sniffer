@@ -628,9 +628,9 @@ mod tests {
     fn engine(pc: &Pc) -> Sniffer {
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("recorder")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),

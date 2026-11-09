@@ -115,16 +115,132 @@ impl fmt::Display for AddressBlock {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct IpRange {
+    first: IpAddr,
+    last: IpAddr,
+}
+
+impl IpRange {
+    #[must_use]
+    pub fn new(first: impl Into<IpAddr>, last: impl Into<IpAddr>) -> Option<Self> {
+        let first = first.into();
+        let last = last.into();
+        let is_ordered = has_one_family(first, last) && first <= last;
+        is_ordered.then_some(Self { first, last })
+    }
+
+    #[must_use]
+    pub fn of(block: AddressBlock) -> Self {
+        match block {
+            AddressBlock::Ipv4 {
+                first,
+                prefix_length,
+            } => {
+                let last = first.to_bits() | !mask(prefix_length).unwrap_or(0);
+                Self {
+                    first: IpAddr::V4(first),
+                    last: IpAddr::V4(Ipv4Addr::from_bits(last)),
+                }
+            }
+            AddressBlock::Ipv6 {
+                first,
+                prefix_length,
+            } => {
+                let last = first.to_bits() | !mask6(prefix_length).unwrap_or(0);
+                Self {
+                    first: IpAddr::V6(first),
+                    last: IpAddr::V6(Ipv6Addr::from_bits(last)),
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn first(self) -> IpAddr {
+        self.first
+    }
+
+    #[must_use]
+    pub fn last(self) -> IpAddr {
+        self.last
+    }
+
+    #[must_use]
+    pub fn contains(self, address: impl Into<IpAddr>) -> bool {
+        let address = address.into();
+        has_one_family(self.first, address) && self.first <= address && address <= self.last
+    }
+
+    #[must_use]
+    pub(crate) fn is_next_to(self, other: Self) -> bool {
+        has_one_family(self.first, other.first)
+            && (other.first <= self.last || next(self.last) == Some(other.first))
+    }
+
+    #[must_use]
+    pub(crate) fn covering(self, other: Self) -> Self {
+        Self {
+            first: self.first.min(other.first),
+            last: self.last.max(other.last),
+        }
+    }
+}
+
+fn has_one_family(first: IpAddr, second: IpAddr) -> bool {
+    matches!(
+        (first, second),
+        (IpAddr::V4(_), IpAddr::V4(_)) | (IpAddr::V6(_), IpAddr::V6(_))
+    )
+}
+
+fn next(address: IpAddr) -> Option<IpAddr> {
+    match address {
+        IpAddr::V4(address) => address
+            .to_bits()
+            .checked_add(1)
+            .map(|next| IpAddr::V4(Ipv4Addr::from_bits(next))),
+        IpAddr::V6(address) => address
+            .to_bits()
+            .checked_add(1)
+            .map(|next| IpAddr::V6(Ipv6Addr::from_bits(next))),
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotABlock;
 
 impl TryFrom<&str> for AddressBlock {
     type Error = NotABlock;
 
     fn try_from(text: &str) -> Result<Self, Self::Error> {
-        let (address, prefix_length) = text.split_once('/').ok_or(NotABlock)?;
+        let (address, prefix_length) = match text.split_once('/') {
+            Some((address, prefix_length)) => (address, Some(prefix_length)),
+            None => (text, None),
+        };
         let address = address.parse::<IpAddr>().map_err(|_| NotABlock)?;
-        let prefix_length = prefix_length.parse::<u8>().map_err(|_| NotABlock)?;
+        let prefix_length = match prefix_length {
+            Some(prefix_length) => {
+                if prefix_length.is_empty()
+                    || !prefix_length.bytes().all(|byte| byte.is_ascii_digit())
+                {
+                    return Err(NotABlock);
+                }
+                prefix_length.parse::<u8>().map_err(|_| NotABlock)?
+            }
+            None => match address {
+                IpAddr::V4(_) => 32,
+                IpAddr::V6(_) => 128,
+            },
+        };
         Self::new(address, prefix_length).ok_or(NotABlock)
+    }
+}
+
+impl TryFrom<&str> for IpRange {
+    type Error = NotABlock;
+
+    fn try_from(text: &str) -> Result<Self, Self::Error> {
+        AddressBlock::try_from(text).map(Self::of)
     }
 }
 
@@ -132,10 +248,91 @@ impl TryFrom<&str> for AddressBlock {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
-    use super::{AddressBlock, NotABlock};
+    use super::{AddressBlock, IpRange, NotABlock};
 
     fn block(text: &str) -> AddressBlock {
         AddressBlock::try_from(text).expect("a valid block")
+    }
+
+    fn v4(bits: u32) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from_bits(bits))
+    }
+
+    fn v6(bits: u128) -> IpAddr {
+        IpAddr::V6(Ipv6Addr::from_bits(bits))
+    }
+
+    #[test]
+    fn reads_an_address_or_a_block_of_either_family() {
+        let range = |text| {
+            let range = IpRange::try_from(text).expect("a valid range");
+            (range.first(), range.last())
+        };
+        assert_eq!(range("104.28.0.0/14"), (v4(0x681C_0000), v4(0x681F_FFFF)));
+        assert_eq!(range("3.4.12.4/32"), (v4(0x0304_0C04), v4(0x0304_0C04)));
+        assert_eq!(range("155.133.248.36"), (v4(0x9B85_F824), v4(0x9B85_F824)));
+        assert_eq!(range("10.1.2.3/8"), (v4(0x0A00_0000), v4(0x0AFF_FFFF)));
+        assert_eq!(range("0.0.0.0/0"), (v4(0), v4(u32::MAX)));
+        assert_eq!(
+            range("2600:3c00::/32"),
+            (
+                v6(0x2600_3c00_0000_0000_0000_0000_0000_0000),
+                v6(0x2600_3C00_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF)
+            )
+        );
+        assert_eq!(
+            range("2a04:4e40::1"),
+            (
+                v6(0x2a04_4e40_0000_0000_0000_0000_0000_0001),
+                v6(0x2a04_4e40_0000_0000_0000_0000_0000_0001)
+            )
+        );
+        assert_eq!(range("::/0"), (v6(0), v6(u128::MAX)));
+    }
+
+    #[test]
+    fn refuses_text_that_is_not_a_block() {
+        for text in [
+            "192.168.0/16",
+            "192.168.0.0/x",
+            "192.168.0.0/33",
+            "fd00::/129",
+            "fd00::/x",
+            "10.0.0.0/",
+            "2600:3c00::/",
+            "10.0.0.0/+8",
+            "10.0.0/8",
+            "",
+            "10.0.0.0/8/8",
+        ] {
+            assert_eq!(IpRange::try_from(text), Err(NotABlock), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_a_bare_address_as_one_address() {
+        assert_eq!(
+            AddressBlock::try_from("155.133.248.36").map(AddressBlock::prefix_length),
+            Ok(32)
+        );
+        assert_eq!(
+            AddressBlock::try_from("155.133.248.36").map(|block| block.to_string()),
+            Ok("155.133.248.36/32".to_owned())
+        );
+        assert_eq!(
+            AddressBlock::try_from("2600:3c00::1").map(AddressBlock::prefix_length),
+            Ok(128)
+        );
+        assert_eq!(
+            AddressBlock::try_from("2600:3c00::1").map(|block| block.to_string()),
+            Ok("2600:3c00::1/128".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_a_range_whose_ends_are_reversed_or_of_two_families() {
+        assert_eq!(IpRange::new(Ipv4Addr::from(10), Ipv4Addr::from(9)), None);
+        assert_eq!(IpRange::new(Ipv4Addr::LOCALHOST, Ipv6Addr::LOCALHOST), None);
     }
 
     #[test]
@@ -218,20 +415,5 @@ mod tests {
             block("fc00::/7").first_address(),
             IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112))
         );
-    }
-
-    #[test]
-    fn refuses_text_that_is_not_a_block() {
-        for text in [
-            "192.168.0.0",
-            "192.168.0/16",
-            "192.168.0.0/x",
-            "192.168.0.0/33",
-            "fd00::/129",
-            "fd00::/x",
-            "fd00::",
-        ] {
-            assert_eq!(AddressBlock::try_from(text), Err(NotABlock), "{text}");
-        }
     }
 }

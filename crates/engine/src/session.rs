@@ -12,7 +12,9 @@ use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
 use clock::{Clock, TICK};
 
-pub use numbers::{Contradiction, Measured, Number, Numbers, Ratio, Recording, Refusal, Voice};
+pub use numbers::{
+    Contradiction, Measured, Number, Numbers, Ratio, RecordingFacts, Refusal, Voice,
+};
 pub use service::{EveryAddressUnlisted, SessionService};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

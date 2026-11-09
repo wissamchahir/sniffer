@@ -719,7 +719,7 @@ struct OpenRun {
     _cancel: Cancel,
 }
 
-enum Opening {
+enum OpeningRun {
     Opened,
     Refused(Vec<Transition>),
 }
@@ -783,7 +783,7 @@ impl CaptureService {
     fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
         let (result, mut transitions) = self.capturing.update(change);
         while let Some(opening) = self.settle_once() {
-            if let Opening::Refused(mut more) = opening {
+            if let OpeningRun::Refused(mut more) = opening {
                 transitions.append(&mut more);
             }
         }
@@ -821,7 +821,7 @@ impl CaptureService {
             .retain(|subscriber| subscriber.deliver(address));
     }
 
-    fn settle_once(&mut self) -> Option<Opening> {
+    fn settle_once(&mut self) -> Option<OpeningRun> {
         let open = self.open_run.as_ref().map(|open| open.number);
         let unopened = self.capturing.read(|capturing| {
             capturing
@@ -833,7 +833,7 @@ impl CaptureService {
         unopened.map(|run| self.open(&run))
     }
 
-    fn open(&mut self, run: &Run) -> Opening {
+    fn open(&mut self, run: &Run) -> OpeningRun {
         let number = run.number;
         let (events, cancel) = self
             .mailbox
@@ -848,10 +848,10 @@ impl CaptureService {
             .open(&run.adapter, events, Arc::clone(&self.special))
             .err()
         else {
-            return Opening::Opened;
+            return OpeningRun::Opened;
         };
         let listing = self.listing();
-        Opening::Refused(self.capturing.update(|capturing| {
+        OpeningRun::Refused(self.capturing.update(|capturing| {
             capturing.end(
                 number,
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),

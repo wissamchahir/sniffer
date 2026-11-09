@@ -8,43 +8,43 @@ use sniffer_engine::storage::{
 };
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, Command, Failure, Host, Options, PEER_FLAG, REMOVE_FLAG, TEXT_FLAG,
-    options, unwritable, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CommandFailure, Host, Options, PEER_FLAG, REMOVE_FLAG, Subcommand,
+    TEXT_FLAG, options, unwritable, with_storage,
 };
 use crate::wording;
 
-pub(crate) const COMMANDS: &[Command<'static>] = &[
-    Command {
+pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+    Subcommand {
         name: "label",
         usage: "sniffer label --peer ADDRESS [--text TEXT]",
         summary: "Saves a peer's label, or clears it without --text",
         run: label,
     },
-    Command {
+    Subcommand {
         name: "note",
         usage: "sniffer note --peer ADDRESS [--text TEXT]",
         summary: "Saves a peer's note, or clears it without --text",
         run: note,
     },
-    Command {
+    Subcommand {
         name: "list",
         usage: "sniffer list --peer ADDRESS (--add LIST | --remove LIST)",
         summary: "Adds a peer to one of your lists, or takes it off",
         run: list,
     },
-    Command {
+    Subcommand {
         name: "choose",
         usage: "sniffer choose --adapter (ID | automatic)",
         summary: "Remembers the adapter that watch and status capture on without --adapter",
         run: choose,
     },
-    Command {
+    Subcommand {
         name: "peer",
         usage: "sniffer peer --peer ADDRESS",
         summary: "Prints a peer's label, note, lists and history",
         run: peer,
     },
-    Command {
+    Subcommand {
         name: "history",
         usage: "sniffer history",
         summary: "Lists every peer in your history, with its sniffs and joins",
@@ -52,19 +52,24 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn address(options: &Options<'_>) -> Result<IpAddr, Failure> {
+fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
         .get(PEER_FLAG)
-        .ok_or_else(|| Failure::Usage(format!("{PEER_FLAG} is needed.")))?;
-    given
-        .parse()
-        .map_err(|_| Failure::Usage(format!("{PEER_FLAG} takes an IP address, not {given}.")))
+        .ok_or_else(|| CommandFailure::Usage(format!("{PEER_FLAG} is needed.")))?;
+    given.parse().map_err(|_| {
+        CommandFailure::Usage(format!("{PEER_FLAG} takes an IP address, not {given}."))
+    })
 }
 
-fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Result<(), Failure> {
+fn save(
+    host: &Host<'_>,
+    edit: Edit,
+    output: &mut dyn Write,
+    done: &str,
+) -> Result<(), CommandFailure> {
     with_storage(host, |storage| {
         ask(&storage.storage, |reply| StorageCommand::Edit(edit, reply))
-            .map_err(|problem| Failure::Unable(problem.to_string()))?;
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
         writeln!(output, "{done}").map_err(|error| unwritable(&error))
     })
 }
@@ -105,7 +110,7 @@ fn text(
     output: &mut dyn Write,
     host: &Host<'_>,
     kind: TextKind,
-) -> Result<(), Failure> {
+) -> Result<(), CommandFailure> {
     let options = options(arguments, &[PEER_FLAG, TEXT_FLAG])?;
     let peer = address(&options)?;
     let text = text_of(&options);
@@ -113,15 +118,27 @@ fn text(
     save(host, kind.edit(peer, text), output, &done)
 }
 
-fn label(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn label(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     text(arguments, output, host, TextKind::Label)
 }
 
-fn note(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn note(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     text(arguments, output, host, TextKind::Note)
 }
 
-fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn list(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG])?;
     let peer = address(&options)?;
     let (edit, done) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
@@ -140,7 +157,7 @@ fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
             format!("Took {peer} off {list}."),
         ),
         _ => {
-            return Err(Failure::Usage(format!(
+            return Err(CommandFailure::Usage(format!(
                 "Give {ADD_FLAG} or {REMOVE_FLAG}, not both."
             )));
         }
@@ -148,12 +165,16 @@ fn list(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
     save(host, edit, output, &done)
 }
 
-fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn choose(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let options = options(arguments, &[ADAPTER_FLAG])?;
     let given = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
-        .ok_or_else(|| Failure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
+        .ok_or_else(|| CommandFailure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
     let choice = Choice::parse(given);
     let done = match &choice {
         Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
@@ -162,14 +183,18 @@ fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     save(host, Edit::Choose(choice), output, &done)
 }
 
-fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Failure> {
+fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, CommandFailure> {
     ask(&storage.storage, |reply| {
         StorageCommand::History(query, reply)
     })
-    .map_err(|problem| Failure::Unable(problem.to_string()))
+    .map_err(|problem| CommandFailure::Unable(problem.to_string()))
 }
 
-fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn peer(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
     let text = with_storage(host, |storage| {
@@ -180,7 +205,7 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
             )
         });
         if let Some(problem) = unavailable {
-            return Err(Failure::Unable(problem.to_string()));
+            return Err(CommandFailure::Unable(problem.to_string()));
         }
         let mut lines = vec![peer.to_string()];
         lines.push(format!(
@@ -229,7 +254,11 @@ fn peer(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn history(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn history(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     options(arguments, &[])?;
     let text = with_storage(host, |storage| {
         let found = histories(storage, Query::Everyone)?;
@@ -271,11 +300,11 @@ mod tests {
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
-    use sniffer_engine::storage::{Problem, Reply, StoredRules};
+    use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
-    use crate::command::{Failure, Host, with_engine};
+    use crate::command::{CommandFailure, Host, with_engine};
 
     struct Scratch(PathBuf);
 
@@ -296,7 +325,7 @@ mod tests {
             run_with(arguments, move || Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
@@ -668,7 +697,7 @@ mod tests {
         let parts = || Parts {
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
             capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
             folders: Ok(Folders::under(
                 &folder.join("Roaming"),
@@ -686,7 +715,7 @@ mod tests {
         let view = std::cell::RefCell::new(None);
         let outcome = with_engine(&host, |sniffer| {
             *view.borrow_mut() = Some(sniffer.storage.view());
-            let busy = Reply::to(Sink::new(
+            let busy = StorageReply::to(Sink::new(
                 move |_: Result<Vec<super::PeerHistory>, Problem>| {
                     let _ = started.send(());
                     std::thread::sleep(Duration::from_secs(1));
@@ -699,11 +728,14 @@ mod tests {
             is_started
                 .recv_timeout(Duration::from_secs(5))
                 .expect("the storage thread takes the query");
-            Err::<(), Failure>(Failure::Unable("the work failed.".to_owned()))
+            Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
         });
         let view = view.into_inner().expect("the engine opened");
         assert!(!view.is_running());
-        assert_eq!(outcome, Err(Failure::Unable("the work failed.".to_owned())));
+        assert_eq!(
+            outcome,
+            Err(CommandFailure::Unable("the work failed.".to_owned()))
+        );
     }
 
     #[test]
@@ -718,7 +750,7 @@ mod tests {
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
@@ -767,7 +799,7 @@ mod tests {
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),

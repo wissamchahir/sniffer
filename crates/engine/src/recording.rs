@@ -438,19 +438,19 @@ impl fmt::Display for Hardware {
     }
 }
 
-struct Written<'entry> {
+struct WrittenReport<'entry> {
     entry: &'entry Entry,
     layout: Layout,
 }
 
-impl fmt::Display for Written<'_> {
+impl fmt::Display for WrittenReport<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.entry.write(formatter, self.layout)
     }
 }
 
 fn written(entry: &Entry, layout: Layout) -> String {
-    Written { entry, layout }.to_string()
+    WrittenReport { entry, layout }.to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

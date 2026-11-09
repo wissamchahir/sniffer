@@ -206,13 +206,14 @@ let rows: Vec<_> = sniffer.capture.read(|capturing| {
 A published `lists::Lists` answers from the `Locations` built from the lists it holds, so one snapshot gives one answer.
 `location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database, and `Locations::is_public` reads its special blocks, for either family.
 
-| Type                  | Fields                                                            |
-| --------------------- | ----------------------------------------------------------------- |
-| `location::Location`  | `country: Option<Country>`, `network: Option<Network>`            |
-| `location::Country`   | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
-| `location::Network`   | `number`, the AS number; `name`                                   |
-| `location::Place`     | `region: Option<String>`, `city: Option<String>`                  |
-| `location::Continent` | `Africa`, `Americas`, `Asia`, `Europe`, `Oceania`, with `Display` |
+| Type                    | Fields                                                            |
+| ----------------------- | ----------------------------------------------------------------- |
+| `location::Location`    | `country: Option<Country>`, `network: Option<Network>`            |
+| `location::Country`     | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
+| `location::NetworkName` | `number: AsNumber`, the AS number; `name`                         |
+| `location::AsNumber`    | the AS number, written `AS64512`                                  |
+| `location::Place`       | `region: Option<String>`, `city: Option<String>`                  |
+| `location::Continent`   | `Africa`, `Americas`, `Asia`, `Europe`, `Oceania`, with `Display` |
 
 ```rust
 let location = sniffer.lists.read(|lists| lists.locations().locate(peer.address));
@@ -291,13 +292,10 @@ let everyone = storage::ask(&sniffer.storage, |reply| Command::History(Query::Ev
 `ask` blocks until storage answers, so a window calls it off its own thread, or uses `Reply::to(Sink::new(..))` or `Reply::channel()` to get the answer as a message.
 A `Reply` dropped unanswered delivers `Err(Problem::Stopped)`, and `Notebook::peers()` gives every peer with notes.
 
-| Type                   | Fields                                                                                                                             |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<Join>`, `join_count`; `rejoins()` |
-| `storage::Join`        | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`                                                                     |
-
-Choosing an adapter in a window sends both `storage` `Edit::Choose(choice)`, to remember it, and the capture's `Command::Choose(choice)`, since `assemble` copies the saved choice into the capture only once, at start.
-`PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
+| Type                   | Fields                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()` |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`                                                                           |
 
 ## Limits on the peer table
 
@@ -441,12 +439,12 @@ let typing = classification.typing();
 let is_final = matches!(classification, Classification::Known(_));                   // Provisional while lookups wait
 ```
 
-| Type                       | Values                                                                                                                                        |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                              |
-| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type   |
-| `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                   |
-| `ip_types::Lookups`        | the trait that `Lists::observe` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                    |
+| Type                       | Values                                                                                                                                      |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
+| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type |
+| `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
+| `ip_types::LookupAnswers`  | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
@@ -454,7 +452,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
-`lookups::Answered` implements `ip_types::Lookups`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
+`lookups::Answered` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
 ## Hiding peers
 
@@ -481,7 +479,7 @@ let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden wi
 
 | Type               | Values                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(u32)`, `Organization(String)`, `Type(IpType)`                     |
+| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)`                |
 | `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                                               |
 | `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, note, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
 | `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                        |

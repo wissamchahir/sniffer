@@ -49,13 +49,13 @@ impl Key {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Answer {
+enum KeptAnswer {
     Nothing,
     Verified,
     Unverified,
 }
 
-impl Answer {
+impl KeptAnswer {
     const ALL: [Self; 3] = [Self::Nothing, Self::Verified, Self::Unverified];
 
     const fn word<'word>(self) -> &'word str {
@@ -107,13 +107,15 @@ impl Kept {
         let [(word, saved)] = lines.as_slice() else {
             return None;
         };
-        match (Answer::named(word)?, *saved) {
-            (Answer::Nothing, "") => Some(Settled::Nothing),
-            (Answer::Verified, name) => Some(Settled::Found(Hostname::Verified(name.to_owned()))),
-            (Answer::Unverified, name) => {
+        match (KeptAnswer::named(word)?, *saved) {
+            (KeptAnswer::Nothing, "") => Some(Settled::Nothing),
+            (KeptAnswer::Verified, name) => {
+                Some(Settled::Found(Hostname::Verified(name.to_owned())))
+            }
+            (KeptAnswer::Unverified, name) => {
                 Some(Settled::Found(Hostname::Unverified(name.to_owned())))
             }
-            (Answer::Nothing, _) => None,
+            (KeptAnswer::Nothing, _) => None,
         }
     }
 
@@ -142,12 +144,12 @@ impl Kept {
     ) {
         let line = match hostname {
             Settled::Found(Hostname::Verified(name)) => {
-                format!("{} {name}", Answer::Verified.word())
+                format!("{} {name}", KeptAnswer::Verified.word())
             }
             Settled::Found(Hostname::Unverified(name)) => {
-                format!("{} {name}", Answer::Unverified.word())
+                format!("{} {name}", KeptAnswer::Unverified.word())
             }
-            Settled::Nothing => Answer::Nothing.word().to_owned(),
+            Settled::Nothing => KeptAnswer::Nothing.word().to_owned(),
         };
         if !lifetime.is_zero()
             && let Some(name) = name("hostname", address)
@@ -172,7 +174,7 @@ impl Kept {
             }
             Settled::Nothing => {
                 if let Some(name) = name("registration", address) {
-                    self.store(&name, &[Answer::Nothing.word().to_owned()], until);
+                    self.store(&name, &[KeptAnswer::Nothing.word().to_owned()], until);
                     self.registrations.insert(
                         Range {
                             first: address,
@@ -257,7 +259,7 @@ fn expiry(text: &str) -> Option<SystemTime> {
 
 fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registration>> {
     let lines = lines(text);
-    if lines == [(Answer::Nothing.word(), "")] {
+    if lines == [(KeptAnswer::Nothing.word(), "")] {
         return Some(Settled::Nothing);
     }
     let mut first = None;
@@ -362,7 +364,7 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use std::{env, fs, process};
 
-    use super::{Answer, Kept, Key, REGISTRATION_LIFETIME, UNTIL};
+    use super::{Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Hostname, Registration, Settled};
@@ -461,11 +463,7 @@ pub(crate) mod tests {
         let unnamed = Registration {
             first: bare,
             last: bare,
-            name: None,
-            organization: None,
-            country: None,
-            abuse: None,
-            remarks: vec![],
+            ..Registration::default()
         };
         kept.keep_registration(bare, &Settled::Found(unnamed.clone()), now);
         kept.keep_hostname(bare, &Settled::Nothing, day, now);
@@ -494,11 +492,11 @@ pub(crate) mod tests {
             assert_eq!(Key::named(key.word()), Some(key));
         }
         assert_eq!(
-            Answer::ALL.map(Answer::word),
+            KeptAnswer::ALL.map(KeptAnswer::word),
             ["nothing", "verified", "unverified"]
         );
-        for answer in Answer::ALL {
-            assert_eq!(Answer::named(answer.word()), Some(answer));
+        for answer in KeptAnswer::ALL {
+            assert_eq!(KeptAnswer::named(answer.word()), Some(answer));
         }
         assert_eq!(UNTIL, "until ");
     }

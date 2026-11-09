@@ -321,7 +321,7 @@ fn this_pc(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdap
 }
 
 #[cfg(windows)]
-pub fn list(_loaded: &crate::npcap::Loaded) -> Result<Vec<Adapter>, String> {
+pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, String> {
     let devices = pcap::Device::list().map_err(|error| error.to_string())?;
     devices.into_iter().map(Adapter::try_from).collect()
 }

@@ -6,7 +6,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
-    Validators,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::time::SECONDS_PER_DAY;
@@ -92,7 +91,6 @@ pub(crate) fn start_courier(
                     http.fetch(
                         &Request {
                             address: &job.address,
-                            validators: &Validators::default(),
                             conditional: Conditional::Unconditional,
                             ceiling: job.ceiling,
                             accept: job.accept,

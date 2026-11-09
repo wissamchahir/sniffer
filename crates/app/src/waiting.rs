@@ -4,7 +4,7 @@ use std::time::Instant;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::service::{Changes, Handle, Service, Stopped};
 
-use crate::command::Failure;
+use crate::command::CommandFailure;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Waited<T> {
@@ -15,12 +15,12 @@ pub(crate) enum Waited<T> {
 }
 
 impl<T> Waited<T> {
-    pub(crate) fn ready(self, stopped: &str) -> Result<T, Failure> {
+    pub(crate) fn ready(self, stopped: &str) -> Result<T, CommandFailure> {
         match self {
             Self::Ready(found) => Ok(found),
-            Self::Stopped(Some(stopped)) => Err(Failure::Unable(stopped.to_string())),
-            Self::Stopped(None) | Self::Late => Err(Failure::Unable(stopped.to_owned())),
-            Self::Interrupted => Err(Failure::Reported),
+            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(stopped.to_string())),
+            Self::Stopped(None) | Self::Late => Err(CommandFailure::Unable(stopped.to_owned())),
+            Self::Interrupted => Err(CommandFailure::Reported),
         }
     }
 }
@@ -85,7 +85,7 @@ mod tests {
 
     use super::{Waited, answer, until};
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
-    use crate::command::Failure;
+    use crate::command::CommandFailure;
 
     fn is_never_interrupted() -> bool {
         false
@@ -161,7 +161,7 @@ mod tests {
     fn a_wait_that_ran_late_reports_its_fallback_sentence() {
         assert_eq!(
             Waited::<()>::Late.ready("the service stopped"),
-            Err(Failure::Unable("the service stopped".to_owned()))
+            Err(CommandFailure::Unable("the service stopped".to_owned()))
         );
     }
 
@@ -184,7 +184,7 @@ mod tests {
     fn an_interrupt_ends_the_wait_without_a_message() {
         assert_eq!(
             Waited::<()>::Interrupted.ready("the service stopped"),
-            Err(Failure::Reported)
+            Err(CommandFailure::Reported)
         );
     }
 

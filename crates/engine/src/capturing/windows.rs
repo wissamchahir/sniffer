@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter};
 use crate::capture::{self, CaptureEvent};
-use crate::npcap::{self, Loaded, Npcap, NpcapProblem};
+use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
 use crate::service::Sink;
 use crate::special::Registry;
 
@@ -12,7 +12,7 @@ const NOT_LOADED: &str = "Sniffer hasn't loaded Npcap yet";
 
 #[derive(Default)]
 pub struct WindowsCapture {
-    loaded: OnceLock<Loaded>,
+    loaded: OnceLock<NpcapLibrary>,
 }
 
 impl CaptureSystem for WindowsCapture {

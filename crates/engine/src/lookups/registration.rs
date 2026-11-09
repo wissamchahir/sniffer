@@ -43,6 +43,20 @@ pub struct Registration {
     pub remarks: Vec<String>,
 }
 
+impl Default for Registration {
+    fn default() -> Self {
+        Self {
+            first: Ipv4Addr::UNSPECIFIED,
+            last: Ipv4Addr::UNSPECIFIED,
+            name: None,
+            organization: None,
+            country: None,
+            abuse: None,
+            remarks: Vec::new(),
+        }
+    }
+}
+
 impl Registration {
     #[must_use]
     pub fn read(answer: &Json, address: Ipv4Addr) -> Option<Self> {
@@ -52,28 +66,29 @@ impl Registration {
             return None;
         }
         let entities = answer.member("entities").map_or(&[][..], Json::items);
-        Some(Self {
+        let mut registration = Self {
             first,
             last,
-            name: answer.member("name").and_then(Json::text).and_then(clean),
-            organization: organization(entities),
-            country: answer
-                .member("country")
-                .and_then(Json::text)
-                .filter(|code| {
-                    code.len() == COUNTRY_LETTERS
-                        && code.bytes().all(|byte| byte.is_ascii_alphabetic())
-                })
-                .map(str::to_ascii_uppercase),
-            abuse: abuse(entities),
-            remarks: answer
-                .member("remarks")
-                .map_or(&[][..], Json::items)
-                .iter()
-                .flat_map(|remark| remark.member("description").map_or(&[][..], Json::items))
-                .filter_map(|line| line.text().and_then(clean))
-                .collect(),
-        })
+            ..Self::default()
+        };
+        registration.name = answer.member("name").and_then(Json::text).and_then(clean);
+        registration.organization = organization(entities);
+        registration.country = answer
+            .member("country")
+            .and_then(Json::text)
+            .filter(|code| {
+                code.len() == COUNTRY_LETTERS && code.bytes().all(|byte| byte.is_ascii_alphabetic())
+            })
+            .map(str::to_ascii_uppercase);
+        registration.abuse = abuse(entities);
+        registration.remarks = answer
+            .member("remarks")
+            .map_or(&[][..], Json::items)
+            .iter()
+            .flat_map(|remark| remark.member("description").map_or(&[][..], Json::items))
+            .filter_map(|line| line.text().and_then(clean))
+            .collect();
+        Some(registration)
     }
 
     #[must_use]

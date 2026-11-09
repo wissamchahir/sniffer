@@ -1,15 +1,15 @@
 use std::net::IpAddr;
 
 use super::Lists;
-use super::ip_types::{self, Answer, Classification, IpType, Lookups};
+use super::ip_types::{self, Answer, Classification, IpType, LookupAnswers};
 use crate::block::AddressBlock;
-use crate::location::Locations;
+use crate::location::{AsNumber, Locations};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
     Address(IpAddr),
     Block(AddressBlock),
-    Network(u32),
+    Network(AsNumber),
     Organization(String),
     Type(IpType),
 }
@@ -89,7 +89,7 @@ pub struct Approved {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warned {
-    pub networks: Vec<(String, u32)>,
+    pub networks: Vec<(String, AsNumber)>,
     approved: Approved,
 }
 
@@ -109,14 +109,14 @@ pub enum Proposal {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observed {
     pub address: IpAddr,
-    pub network: Option<u32>,
+    pub network: Option<AsNumber>,
     pub organization: Option<String>,
     pub classification: Classification<'static>,
 }
 
 impl Lists {
     #[must_use]
-    pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn Lookups) -> Observed {
+    pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn LookupAnswers) -> Observed {
         let address = address.into();
         let network = self.network(address);
         Observed {
@@ -131,7 +131,7 @@ impl Lists {
     }
 }
 
-pub struct Sorted<'book> {
+pub struct SortedPeers<'book> {
     pub shown: Vec<Observed>,
     pub hidden: Vec<(Observed, &'book Rule)>,
 }
@@ -155,14 +155,14 @@ impl RuleBook {
     #[must_use]
     pub fn propose(target: Target, note: Option<String>, locations: &Locations) -> Proposal {
         let approved = Approved { target, note };
-        let inside: Vec<u32> = match &approved.target {
+        let inside: Vec<AsNumber> = match &approved.target {
             Target::Block(block) => locations.networks_within(*block),
             Target::Address(IpAddr::V4(address)) => {
                 locations.network_number(*address).into_iter().collect()
             }
             _ => Vec::new(),
         };
-        let networks: Vec<(String, u32)> = ip_types::game_networks()
+        let networks: Vec<(String, AsNumber)> = ip_types::game_networks()
             .filter(|(company, network)| match &approved.target {
                 Target::Network(hidden) => hidden == network,
                 Target::Block(_) | Target::Address(_) => inside.contains(network),
@@ -199,8 +199,8 @@ impl RuleBook {
     }
 
     #[must_use]
-    pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> Sorted<'_> {
-        let mut sorted = Sorted {
+    pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
+        let mut sorted = SortedPeers {
             shown: Vec::new(),
             hidden: Vec::new(),
         };
@@ -253,15 +253,15 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
-        Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
+        Answer, Classification, HostName, IpType, LookupAnswers, Matched, Registered, Typing,
     };
-    use crate::location::{Database, Layout, Locations};
+    use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
     use crate::test_support::fixtures::NETWORKS;
 
     struct Registry(Answer<Registered>);
 
-    impl Lookups for Registry {
+    impl LookupAnswers for Registry {
         fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
             Answer::Nothing
         }
@@ -278,7 +278,12 @@ mod tests {
         AddressBlock::try_from(text).expect("a valid block")
     }
 
-    fn peer(address: [u8; 4], network: Option<u32>, ip_type: IpType, is_known: bool) -> Observed {
+    fn peer(
+        address: [u8; 4],
+        network: Option<AsNumber>,
+        ip_type: IpType,
+        is_known: bool,
+    ) -> Observed {
         let typing = Typing {
             ip_type,
             matched: Matched::Nothing,
@@ -332,22 +337,22 @@ mod tests {
         let book = book(vec![
             Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
             Target::Block(block),
-            Target::Network(16_509),
+            Target::Network(AsNumber(16_509)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::Hosting),
             Target::Address(Ipv4Addr::new(203, 0, 113, 9).into()),
-            Target::Network(46_555),
+            Target::Network(AsNumber(46_555)),
         ]);
         let mut organized = peer([9, 9, 9, 9], None, IpType::Unknown, true);
         organized.organization = Some("Example Hosting".to_owned());
         let peers = vec![
             peer([1, 1, 1, 1], None, IpType::Isp, true),
             peer([203, 0, 113, 9], None, IpType::Isp, true),
-            peer([3, 5, 140, 1], Some(16_509), IpType::Isp, true),
+            peer([3, 5, 140, 1], Some(AsNumber(16_509)), IpType::Isp, true),
             organized,
             peer([8, 8, 8, 8], None, IpType::Hosting, true),
             peer([8, 8, 4, 4], None, IpType::Hosting, false),
-            peer([2, 58, 100, 1], Some(3_320), IpType::Isp, true),
+            peer([2, 58, 100, 1], Some(AsNumber(3_320)), IpType::Isp, true),
         ];
         assert_eq!(
             hidden_by(&book, peers),
@@ -467,12 +472,16 @@ mod tests {
             Proposal::Warn(warned) => Some(warned),
             Proposal::Clear(_) => None,
         };
-        assert_eq!(warning(Target::Network(16_509)), None);
-        let warned = warning(Target::Network(46_555)).expect("a game network warns");
-        assert_eq!(warned.networks, [("Rockstar".to_owned(), 46_555)]);
+        assert_eq!(warning(Target::Network(AsNumber(16_509))), None);
+        let warned = warning(Target::Network(AsNumber(46_555))).expect("a game network warns");
+        assert_eq!(warned.networks, [("Rockstar".to_owned(), AsNumber(46_555))]);
         let every = warning(Target::Type(IpType::GameServer)).expect("game servers warn");
         assert_eq!(every.networks.len(), 8);
-        assert!(every.networks.contains(&("Bungie".to_owned(), 394_073)));
+        assert!(
+            every
+                .networks
+                .contains(&("Bungie".to_owned(), AsNumber(394_073)))
+        );
         assert_eq!(warning(Target::Type(IpType::Hosting)), None);
         let mut book = book(Vec::new());
         assert_eq!(book.add(warned.confirm()), Ok(RuleId(1)));
@@ -480,7 +489,7 @@ mod tests {
             book.rules(),
             [Rule {
                 id: RuleId(1),
-                target: Target::Network(46_555),
+                target: Target::Network(AsNumber(46_555)),
                 note: None,
                 is_on: true,
             }]
@@ -497,7 +506,7 @@ mod tests {
         let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
         assert_eq!(
             warning(Target::Block(relay)),
-            Some(vec![("Rockstar".to_owned(), 46_555)])
+            Some(vec![("Rockstar".to_owned(), AsNumber(46_555))])
         );
         let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
         assert_eq!(warning(Target::Block(elsewhere)), None);
@@ -506,7 +515,7 @@ mod tests {
     #[test]
     fn decides_a_block_from_the_locations_it_is_given() {
         let mut locations = Locations::built_in();
-        let networks = Database::open(NETWORKS.to_vec(), Layout::Networks)
+        let networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
             .expect("the fixture is an ASN database");
         locations.set_networks(Arc::new(networks));
         let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
@@ -529,7 +538,7 @@ mod tests {
         };
         assert_eq!(
             warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
-            Some(vec![("Rockstar".to_owned(), 46_555)])
+            Some(vec![("Rockstar".to_owned(), AsNumber(46_555))])
         );
         assert_eq!(warning(Target::Address(GOOGLE.into())), None);
     }
@@ -544,8 +553,8 @@ mod tests {
         assert_eq!(
             warning(Target::Organization("Rockstar".to_owned())),
             Some(vec![
-                ("Rockstar".to_owned(), 46_555),
-                ("Rockstar".to_owned(), 202_021),
+                ("Rockstar".to_owned(), AsNumber(46_555)),
+                ("Rockstar".to_owned(), AsNumber(202_021)),
             ])
         );
         assert_eq!(
@@ -553,8 +562,8 @@ mod tests {
                 "Sony Interactive Entertainment LLC".to_owned()
             )),
             Some(vec![
-                ("Sony".to_owned(), 33_353),
-                ("Sony".to_owned(), 25_562)
+                ("Sony".to_owned(), AsNumber(33_353)),
+                ("Sony".to_owned(), AsNumber(25_562))
             ])
         );
         assert_eq!(
@@ -566,7 +575,12 @@ mod tests {
     #[test]
     fn hides_the_organization_the_warning_names_whatever_its_case() {
         let book = book(vec![Target::Organization("Rockstar".to_owned())]);
-        let mut relay = peer([104, 255, 104, 10], Some(46_555), IpType::GameServer, true);
+        let mut relay = peer(
+            [104, 255, 104, 10],
+            Some(AsNumber(46_555)),
+            IpType::GameServer,
+            true,
+        );
         relay.organization = Some("rockstar".to_owned());
         assert_eq!(
             hidden_by(&book, vec![relay]),

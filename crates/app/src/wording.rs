@@ -1,7 +1,7 @@
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::lists::AS_PREFIX;
-use sniffer_engine::location::Place;
+use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::time::{SECONDS_PER_DAY, date_of_days};
 
@@ -83,8 +83,8 @@ pub(crate) fn utc(time: SystemTime) -> String {
     )
 }
 
-pub(crate) fn as_number(number: u32) -> String {
-    format!("{AS_PREFIX}{number}")
+pub(crate) fn as_number(number: AsNumber) -> String {
+    format!("{AS_PREFIX}{}", number.number())
 }
 
 pub(crate) fn place_text(place: Option<Place>) -> String {
@@ -123,7 +123,7 @@ pub(crate) fn credits() -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::location::Place;
+    use sniffer_engine::location::{AsNumber, Place};
     use sniffer_engine::peers::Traffic;
 
     use super::{ago, as_number, counted, place_text, shown, traffic, utc};
@@ -188,9 +188,9 @@ mod tests {
 
     #[test]
     fn writes_an_as_number_with_its_prefix() {
-        assert_eq!(as_number(64_512), "AS64512");
-        assert_eq!(as_number(0), "AS0");
-        assert_eq!(as_number(4_294_967_295), "AS4294967295");
+        assert_eq!(as_number(AsNumber(64_512)), "AS64512");
+        assert_eq!(as_number(AsNumber(0)), "AS0");
+        assert_eq!(as_number(AsNumber(4_294_967_295)), "AS4294967295");
     }
 
     #[test]

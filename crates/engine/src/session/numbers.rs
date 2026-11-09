@@ -100,7 +100,7 @@ impl Ratio {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Recording {
+pub struct RecordingFacts {
     pub name: String,
     pub length: Duration,
     pub packets: u64,
@@ -114,7 +114,7 @@ pub struct Voice {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Numbers {
-    recording: Recording,
+    recording: RecordingFacts,
     quiet_after: Measured<Duration>,
     left_after: Measured<Duration>,
     packets_to_show: Measured<u32>,
@@ -250,7 +250,7 @@ impl<'report> Lines<'report> {
         }
     }
 
-    fn recording(&self) -> Result<Recording, Refusal> {
+    fn recording(&self) -> Result<RecordingFacts, Refusal> {
         let line = self.recording.ok_or(Refusal::NoRecording)?;
         let unreadable =
             || Refusal::Unreadable(format!("{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{line}"));
@@ -262,7 +262,7 @@ impl<'report> Lines<'report> {
         let length = seconds(length);
         let packets = amount(packets, PACKETS_SUFFIX);
         match (name.trim().is_empty(), length, packets) {
-            (false, Some(length), Some(packets)) => Ok(Recording {
+            (false, Some(length), Some(packets)) => Ok(RecordingFacts {
                 name: name.to_owned(),
                 length,
                 packets,
@@ -426,7 +426,7 @@ impl Numbers {
     }
 
     #[must_use]
-    pub fn recording(&self) -> &Recording {
+    pub fn recording(&self) -> &RecordingFacts {
         &self.recording
     }
 
@@ -480,7 +480,7 @@ impl Numbers {
 pub(crate) mod tests {
     use std::time::Duration;
 
-    use super::{Contradiction, HEADING, Number, Numbers, Recording, Refusal};
+    use super::{Contradiction, HEADING, Number, Numbers, RecordingFacts, Refusal};
 
     pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -546,7 +546,7 @@ Prose the model skips.
         let numbers = Numbers::read(REPORT).expect("the report reads");
         assert_eq!(
             numbers.recording(),
-            &Recording {
+            &RecordingFacts {
                 name: "synthetic, lobby.recording".to_owned(),
                 length: Duration::from_millis(600_500),
                 packets: 41_000,

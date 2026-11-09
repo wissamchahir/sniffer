@@ -105,7 +105,7 @@ impl fmt::Display for Stopped {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
-enum Phase {
+enum ServicePhase {
     Running,
     Stopping,
     Draining,
@@ -140,29 +140,32 @@ impl Lifecycle {
             .clone()
     }
 
-    fn phase(&self) -> Phase {
+    fn phase(&self) -> ServicePhase {
         match self.phase.load(Ordering::Acquire) {
-            current if current == Phase::Running as u8 => Phase::Running,
-            current if current == Phase::Stopping as u8 => Phase::Stopping,
-            current if current == Phase::Draining as u8 => Phase::Draining,
-            _ => Phase::Ended,
+            current if current == ServicePhase::Running as u8 => ServicePhase::Running,
+            current if current == ServicePhase::Stopping as u8 => ServicePhase::Stopping,
+            current if current == ServicePhase::Draining as u8 => ServicePhase::Draining,
+            _ => ServicePhase::Ended,
         }
     }
 
     fn accepts_letters(&self) -> bool {
-        self.phase() == Phase::Running
+        self.phase() == ServicePhase::Running
     }
 
     fn is_ended(&self) -> bool {
-        self.phase() == Phase::Ended
+        self.phase() == ServicePhase::Ended
     }
 
     fn is_stopping(&self) -> bool {
-        matches!(self.phase(), Phase::Stopping | Phase::Draining)
+        matches!(
+            self.phase(),
+            ServicePhase::Stopping | ServicePhase::Draining
+        )
     }
 
     fn is_draining(&self) -> bool {
-        self.phase() == Phase::Draining
+        self.phase() == ServicePhase::Draining
     }
 }
 
@@ -188,8 +191,8 @@ impl<S: Service> Commands<S> {
 
     fn stop(&self) {
         let _ = self.lifecycle.phase.compare_exchange(
-            Phase::Running as u8,
-            Phase::Stopping as u8,
+            ServicePhase::Running as u8,
+            ServicePhase::Stopping as u8,
             Ordering::AcqRel,
             Ordering::Acquire,
         );
@@ -198,14 +201,14 @@ impl<S: Service> Commands<S> {
 
     fn finish(&self) {
         let _ = self.lifecycle.phase.compare_exchange(
-            Phase::Running as u8,
-            Phase::Draining as u8,
+            ServicePhase::Running as u8,
+            ServicePhase::Draining as u8,
             Ordering::AcqRel,
             Ordering::Acquire,
         );
         let _ = self.lifecycle.phase.compare_exchange(
-            Phase::Stopping as u8,
-            Phase::Draining as u8,
+            ServicePhase::Stopping as u8,
+            ServicePhase::Draining as u8,
             Ordering::AcqRel,
             Ordering::Acquire,
         );
@@ -233,7 +236,7 @@ impl Drop for Running {
     fn drop(&mut self) {
         self.lifecycle
             .phase
-            .store(Phase::Ended as u8, Ordering::Release);
+            .store(ServicePhase::Ended as u8, Ordering::Release);
         self.doorbell.ring();
     }
 }
@@ -258,7 +261,7 @@ pub(crate) fn start_on<S: Service>(
     build: impl FnOnce(Publisher<S::State>, Mailbox<S>) -> S,
 ) -> Result<Handle<S>, StartError> {
     let lifecycle = Arc::new(Lifecycle {
-        phase: AtomicU8::new(Phase::Running as u8),
+        phase: AtomicU8::new(ServicePhase::Running as u8),
         deaths: Arc::clone(&doorbell.deaths),
         death: RwLock::new(None),
     });
@@ -748,8 +751,8 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Phase, Publisher, Reply, Service,
-        Sink, StartError, View, cause_of, start, start_on,
+        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service,
+        ServicePhase, Sink, StartError, View, cause_of, start, start_on,
     };
 
     pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
@@ -1609,7 +1612,7 @@ pub(crate) mod tests {
         let (letters, inbox) = mpsc::sync_channel(1);
         drop(inbox);
         let lifecycle = Arc::new(Lifecycle {
-            phase: AtomicU8::new(Phase::Running as u8),
+            phase: AtomicU8::new(ServicePhase::Running as u8),
             deaths: Arc::new(AtomicU64::new(0)),
             death: RwLock::new(None),
         });
@@ -1719,7 +1722,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let shared = Arc::new(RwLock::new(Arc::new(0u32)));
         let lifecycle = Arc::new(Lifecycle {
-            phase: AtomicU8::new(Phase::Running as u8),
+            phase: AtomicU8::new(ServicePhase::Running as u8),
             deaths: Arc::new(AtomicU64::new(0)),
             death: RwLock::new(None),
         });

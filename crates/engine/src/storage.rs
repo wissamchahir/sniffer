@@ -16,9 +16,9 @@ use crate::folders::{FolderError, Folders};
 use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
 use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink, View};
 use files::{File, Unopened};
-use history::{Health, Recorder};
+use history::{Health, HistoryRecorder};
 
-pub use history::{Join, PeerHistory};
+pub use history::{PeerHistory, StoredJoin};
 use notebook::{Change, Loaded};
 pub use notebook::{
     Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
@@ -96,9 +96,9 @@ pub struct Stored {
     pub warnings: Vec<Problem>,
 }
 
-pub struct Reply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
+pub struct StorageReply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
 
-impl<T: Send + 'static> Reply<T> {
+impl<T: Send + 'static> StorageReply<T> {
     #[must_use]
     pub fn to(sink: Sink<Result<T, Problem>>) -> Self {
         Self(crate::service::Reply::new(sink, Err(Problem::Stopped)))
@@ -124,8 +124,8 @@ pub enum Query {
 }
 
 pub enum Command {
-    Edit(Edit, Reply<()>),
-    History(Query, Reply<Vec<PeerHistory>>),
+    Edit(Edit, StorageReply<()>),
+    History(Query, StorageReply<Vec<PeerHistory>>),
 }
 
 pub enum Event {
@@ -154,7 +154,7 @@ impl StoredRules {
     }
 
     fn save(&self, edit: Edit) -> Result<(), String> {
-        let (reply, answer) = Reply::channel();
+        let (reply, answer) = StorageReply::channel();
         self.commands.send(Command::Edit(edit, reply));
         answer
             .recv()
@@ -209,9 +209,9 @@ impl RuleStore for StoredRules {
 
 pub fn ask<T: Send + 'static>(
     storage: &Handle<StorageService>,
-    command: impl FnOnce(Reply<T>) -> Command,
+    command: impl FnOnce(StorageReply<T>) -> Command,
 ) -> Result<T, Problem> {
-    let (reply, answer) = Reply::channel();
+    let (reply, answer) = StorageReply::channel();
     storage.send(command(reply));
     answer.recv().unwrap_or(Err(Problem::Stopped))
 }
@@ -219,7 +219,7 @@ pub fn ask<T: Send + 'static>(
 struct Storage {
     notebook: Result<Database, Problem>,
     history: Result<Database, Problem>,
-    recorder: Recorder,
+    recorder: HistoryRecorder,
     warnings: Vec<Problem>,
 }
 
@@ -251,7 +251,7 @@ impl Storage {
         Self {
             notebook,
             history,
-            recorder: Recorder::default(),
+            recorder: HistoryRecorder::default(),
             warnings,
         }
     }
@@ -430,8 +430,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Command, Edit, EditError, Event, File, Problem, Query, Reply, StorageService, Stored,
-        StoredRules, ask,
+        Command, Edit, EditError, Event, File, Problem, Query, StorageReply, StorageService,
+        Stored, StoredRules, ask,
     };
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
@@ -440,6 +440,7 @@ mod tests {
     use crate::folders::{FolderError, Folders};
     use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
+    use crate::location::AsNumber;
     use crate::service::tests::{settle_within, until};
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Parts, Sniffer, StopError};
@@ -459,9 +460,9 @@ mod tests {
     ) -> Sniffer {
         Sniffer::assemble(
             Parts {
-                network: std::sync::Arc::new(crate::network::Unplugged),
+                network: std::sync::Arc::new(crate::network::UnpluggedNetwork),
                 lists: std::sync::Arc::new(crate::lists::tests::Pc::offline("storage")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 capture: Box::new(pc),
                 folders,
             },
@@ -503,7 +504,7 @@ mod tests {
         let targets = [
             Target::Address(FRIEND.into()),
             Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
-            Target::Network(13_335),
+            Target::Network(AsNumber(13_335)),
             Target::Organization("Example Mobile".to_owned()),
             Target::Type(IpType::GameServer),
         ];
@@ -511,7 +512,7 @@ mod tests {
             .clone()
             .map(|target| book.add(approve(target)).expect("a saved rule"));
         assert_eq!(
-            book.add(approve(Target::Network(13_335))),
+            book.add(approve(Target::Network(AsNumber(13_335)))),
             Err("That hide rule already exists.".to_owned())
         );
         assert_eq!(
@@ -1030,11 +1031,11 @@ mod tests {
 
     #[test]
     fn a_reply_never_sent_answers_that_the_service_stopped() {
-        let (reply, answer) = Reply::<()>::channel();
+        let (reply, answer) = StorageReply::<()>::channel();
         drop(reply);
         assert_eq!(answer.recv(), Ok(Err(Problem::Stopped)));
         let (sender, heard) = mpsc::channel();
-        let reply = Reply::to(Sink::new(move |answer| sender.send(answer).is_ok()));
+        let reply = StorageReply::to(Sink::new(move |answer| sender.send(answer).is_ok()));
         reply.send(Ok(7));
         assert_eq!(heard.try_iter().collect::<Vec<_>>(), [Ok(7)]);
     }
@@ -1198,7 +1199,7 @@ mod tests {
         let watching = sniffer(Ok(folders(&scratch)), OnePc::delivering(datagrams));
         let (release, gate) = mpsc::channel::<()>();
         let gate = std::sync::Mutex::new(gate);
-        let busy = Reply::to(Sink::new(move |_| {
+        let busy = StorageReply::to(Sink::new(move |_| {
             gate.lock().is_ok_and(|gate| gate.recv().is_ok())
         }));
         assert!(

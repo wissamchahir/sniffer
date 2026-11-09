@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use super::hostname::{Progress, Reply, Resolution};
+use super::hostname::{DnsReply, LookupProgress, Resolution};
 use super::kept::Kept;
 use super::registry::{Fetch, Job, Wanted, pause_after_refusal, spacing, start_courier};
 use super::{
-    Admission, Bootstrap, KeptAnswers, LookupFailure, LookupSystem, Lookups, Pending, Registration,
-    Settled,
+    Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupSystem, Lookups, Pending,
+    Registration, Settled,
 };
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
@@ -49,7 +49,7 @@ impl Command {
 pub enum Event {
     Peer(IpAddr),
     Link(Link),
-    Resolved(Reply),
+    Resolved(DnsReply),
     Fetched(Fetch),
 }
 
@@ -124,13 +124,13 @@ impl LookupService {
             .lookups
             .read(|lookups| lookups.admission(address, &self.special))
         {
-            Admission::NotPublic => {
+            LookupAdmission::NotPublic => {
                 return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
             }
-            Admission::AlreadyKnown => {
+            LookupAdmission::AlreadyKnown => {
                 return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
             }
-            Admission::Open => self.admit(address, now),
+            LookupAdmission::Open => self.admit(address, now),
         }
         LookUpAnswer::Queued
     }
@@ -420,9 +420,9 @@ impl LookupService {
         }
     }
 
-    fn walk(&mut self, progress: Progress, now: Moment) {
+    fn walk(&mut self, progress: LookupProgress, now: Moment) {
         match progress {
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution,
                 question,
             } => {
@@ -430,7 +430,7 @@ impl LookupService {
                 let reply = self.mailbox.sink(Event::Resolved);
                 self.system.resolve(&question, reply);
             }
-            Progress::Done {
+            LookupProgress::Done {
                 peer,
                 hostname,
                 lifetime,
@@ -447,7 +447,7 @@ impl LookupService {
                 });
                 self.resolve_next(now);
             }
-            Progress::Failed { peer, .. } if !self.link.can_download() => {
+            LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
                 self.hostnames.push_front(Waiting {
                     address: peer,
                     not_before: now.instant,
@@ -456,7 +456,7 @@ impl LookupService {
                     .update(|lookups| lookups.work_hostname(peer, Pending::Queued));
                 self.resolve_next(now);
             }
-            Progress::Failed { peer, reason } => {
+            LookupProgress::Failed { peer, reason } => {
                 let failures = self.failures.entry(peer).or_insert(0);
                 *failures = failures.saturating_add(1);
                 let delay = retry::delay(*failures);
@@ -477,7 +477,7 @@ impl LookupService {
         }
     }
 
-    fn resolved(&mut self, reply: Reply, now: Moment) {
+    fn resolved(&mut self, reply: DnsReply, now: Moment) {
         if let Some(resolution) = self.resolution.take() {
             self.walk(resolution.advance(reply), now);
         }
@@ -609,8 +609,8 @@ pub(crate) mod tests {
     use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
-        Answers, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question, Reply,
-        Unplugged,
+        Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending,
+        Question, UnpluggedLookups,
     };
     use crate::network::Network;
     use crate::retry;
@@ -627,7 +627,7 @@ pub(crate) mod tests {
 
     #[derive(Clone, Default)]
     pub(crate) struct Fake {
-        pub(crate) replies: Arc<Mutex<HashMap<String, Reply>>>,
+        pub(crate) replies: Arc<Mutex<HashMap<String, DnsReply>>>,
         pub(crate) asked: Arc<Mutex<Vec<String>>>,
         pub(crate) reach: Shared<(Option<Sink<Reach>>, Option<Reach>)>,
         pub(crate) has_no_watch: bool,
@@ -687,7 +687,7 @@ pub(crate) mod tests {
     }
 
     impl Fake {
-        pub(crate) fn answering(replies: &[(&str, Reply)]) -> Self {
+        pub(crate) fn answering(replies: &[(&str, DnsReply)]) -> Self {
             let fake = Self::default();
             fake.replies
                 .lock()
@@ -744,7 +744,7 @@ pub(crate) mod tests {
     }
 
     impl LookupSystem for Fake {
-        fn resolve(&self, question: &Question, reply: Sink<Reply>) {
+        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
             let name = question.name();
             self.asked
                 .lock()
@@ -759,7 +759,7 @@ pub(crate) mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(&name)
                 .cloned()
-                .unwrap_or(Reply::Failed("no such name in the fake".to_owned()));
+                .unwrap_or(DnsReply::Failed("no such name in the fake".to_owned()));
             reply.deliver(answer);
         }
     }
@@ -801,27 +801,27 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn names(names: &[&str]) -> Reply {
-        Reply::Names {
+    pub(crate) fn names(names: &[&str]) -> DnsReply {
+        DnsReply::Names {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
             lifetime: Duration::from_secs(72_883),
         }
     }
 
-    pub(crate) fn addresses(addresses: &[Ipv4Addr]) -> Reply {
-        Reply::Addresses {
+    pub(crate) fn addresses(addresses: &[Ipv4Addr]) -> DnsReply {
+        DnsReply::Addresses {
             addresses: addresses.to_vec(),
             lifetime: Duration::from_secs(59),
         }
     }
 
-    pub(crate) struct Running {
+    pub(crate) struct LookupRun {
         pub(crate) changes: Changes,
         pub(crate) handle: Handle<LookupService>,
         pub(crate) peers: Sink<IpAddr>,
     }
 
-    pub(crate) fn run(fake: &Fake) -> Running {
+    pub(crate) fn run(fake: &Fake) -> LookupRun {
         run_with(
             Box::new(fake.clone()),
             Arc::new(fake.clone()),
@@ -833,7 +833,7 @@ pub(crate) mod tests {
         system: Box<dyn LookupSystem>,
         network: Arc<dyn Network>,
         folders: Result<Folders, FolderError>,
-    ) -> Running {
+    ) -> LookupRun {
         let changes = Changes::default();
         let peers = Arc::new(Mutex::new(None));
         let kept = Arc::clone(&peers);
@@ -859,7 +859,7 @@ pub(crate) mod tests {
             .unwrap_or_else(PoisonError::into_inner)
             .take()
             .expect("the build closure ran");
-        Running {
+        LookupRun {
             changes,
             handle,
             peers,
@@ -867,7 +867,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn settle(
-        running: &Running,
+        running: &LookupRun,
         address: Ipv4Addr,
         is_done: impl Fn(&Answers) -> bool,
     ) -> bool {
@@ -946,7 +946,7 @@ pub(crate) mod tests {
             ("spoofed.example", addresses(&[elsewhere])),
             (
                 "1.1.1.1.in-addr.arpa",
-                Reply::Missing {
+                DnsReply::Missing {
                     lifetime: Duration::from_secs(517),
                 },
             ),
@@ -967,7 +967,7 @@ pub(crate) mod tests {
     fn waits_offline_then_looks_up_when_the_network_returns() {
         let fake = Fake::answering(&[(
             "8.8.8.8.in-addr.arpa",
-            Reply::Missing {
+            DnsReply::Missing {
                 lifetime: Duration::ZERO,
             },
         )]);
@@ -1291,8 +1291,8 @@ pub(crate) mod tests {
                 "WinHTTP is missing".to_owned()
             ))));
         let unplugged = run_with(
-            Box::new(Unplugged),
-            Arc::new(crate::network::Unplugged),
+            Box::new(UnpluggedLookups),
+            Arc::new(crate::network::UnpluggedNetwork),
             Err(FolderError("the tests keep no cache".to_owned())),
         );
         assert!(unplugged.handle.send(Command::look_up(GOOGLE)));

@@ -19,18 +19,18 @@ const NPCAP_SERVICE: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap");
 const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\\Parameters");
 
 #[derive(Clone, Copy, Debug)]
-pub struct Loaded {
+pub struct NpcapLibrary {
     npcap: Npcap,
 }
 
-impl Loaded {
+impl NpcapLibrary {
     #[must_use]
     pub fn npcap(&self) -> Npcap {
         self.npcap
     }
 }
 
-pub fn detect() -> Result<Loaded, NpcapProblem> {
+pub fn detect() -> Result<NpcapLibrary, NpcapProblem> {
     let library = Library::load();
     let install = NpcapInstall {
         is_service_registered: has_registry_key(NPCAP_SERVICE),
@@ -40,7 +40,7 @@ pub fn detect() -> Result<Loaded, NpcapProblem> {
     let npcap = install.check()?;
     let library = library.ok_or(NpcapProblem::Broken)?;
     library.keep_loaded();
-    Ok(Loaded { npcap })
+    Ok(NpcapLibrary { npcap })
 }
 
 fn has_registry_key(key: PCWSTR) -> bool {

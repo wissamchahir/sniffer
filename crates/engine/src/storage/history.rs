@@ -127,7 +127,7 @@ const LAYOUT_4: &str = "
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Join {
+pub struct StoredJoin {
     pub sniff: i64,
     pub first: SystemTime,
     pub last: SystemTime,
@@ -141,7 +141,7 @@ pub struct PeerHistory {
     pub first_seen: SystemTime,
     pub last_seen: SystemTime,
     pub sniffs: u64,
-    pub joins: Vec<Join>,
+    pub joins: Vec<StoredJoin>,
     pub join_count: u64,
 }
 
@@ -257,13 +257,13 @@ impl Sniff {
 }
 
 #[derive(Default)]
-pub(crate) struct Recorder {
+pub(crate) struct HistoryRecorder {
     open: Option<Sniff>,
     closed: Vec<Sniff>,
     health: Health,
 }
 
-impl Recorder {
+impl HistoryRecorder {
     pub(crate) fn health(&self) -> &Health {
         &self.health
     }
@@ -572,7 +572,7 @@ pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistor
         history
             .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
-                found.joins.push(Join {
+                found.joins.push(StoredJoin {
                     sniff: row.required_integer(0)?,
                     first: time(row.required_integer(1)?)?,
                     last: time(row.required_integer(2)?)?,
@@ -591,7 +591,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Health, Join, Recorder, SAVE_INTERVAL, everyone, peer};
+    use super::{Health, HistoryRecorder, SAVE_INTERVAL, StoredJoin, everyone, peer};
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
@@ -720,11 +720,11 @@ pub(crate) mod tests {
         number(history, "SELECT count(*) FROM joins").expect("a count")
     }
 
-    fn feed(recorder: &mut Recorder, history: &Database, heard: &Feed, moment: Moment) {
+    fn feed(recorder: &mut HistoryRecorder, history: &Database, heard: &Feed, moment: Moment) {
         recorder.feed(heard, history, moment);
     }
 
-    fn is_failing(recorder: &Recorder) -> bool {
+    fn is_failing(recorder: &HistoryRecorder) -> bool {
         matches!(recorder.health(), Health::Failing { .. })
     }
 
@@ -734,7 +734,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
         recorder.heard(
             datagram_of(FRIEND, Direction::Sent, 10, 1),
@@ -782,7 +782,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -866,7 +866,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         assert_eq!(recorder.due(), None);
         feed(
             &mut recorder,
@@ -936,7 +936,7 @@ pub(crate) mod tests {
         assert_eq!((found.first_seen, found.last_seen), (wall(1), wall(9)));
         assert_eq!(
             found.joins,
-            [Join {
+            [StoredJoin {
                 sniff: 1,
                 first: wall(1),
                 last: wall(9),
@@ -965,7 +965,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1035,7 +1035,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("history-failed");
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1126,7 +1126,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1179,7 +1179,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1243,7 +1243,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         refuse_joins(&history);
         feed(
             &mut recorder,
@@ -1287,7 +1287,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         refuse_joins_for(&history, FRIEND);
         feed(
             &mut recorder,
@@ -1344,7 +1344,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1395,7 +1395,7 @@ pub(crate) mod tests {
         let clock = Clock::new();
         let run = real_run();
         let friend: IpAddr = "2001:4860:4860::8888".parse().expect("an address");
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1635,7 +1635,7 @@ pub(crate) mod tests {
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let run = real_run();
-        let mut recorder = Recorder::default();
+        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,

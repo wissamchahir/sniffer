@@ -20,11 +20,11 @@ use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing};
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
 const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
 
-struct Handle(*mut c_void);
+struct WinHttpHandle(*mut c_void);
 
-unsafe impl Send for Handle {}
+unsafe impl Send for WinHttpHandle {}
 
-impl Handle {
+impl WinHttpHandle {
     fn new(handle: *mut c_void) -> Result<Self, String> {
         if handle.is_null() {
             return Err(windows::core::Error::from_thread().to_string());
@@ -37,18 +37,18 @@ impl Handle {
     }
 }
 
-impl Drop for Handle {
+impl Drop for WinHttpHandle {
     fn drop(&mut self) {
         let _ = unsafe { WinHttpCloseHandle(self.0) };
     }
 }
 
-struct Session(Handle);
+struct HttpSession(WinHttpHandle);
 
-impl Session {
+impl HttpSession {
     fn open() -> Result<Self, String> {
         let agent = wide(concat!("Sniffer/", env!("CARGO_PKG_VERSION")));
-        let session = Self(Handle::new(unsafe {
+        let session = Self(WinHttpHandle::new(unsafe {
             WinHttpOpen(
                 PCWSTR(agent.as_ptr()),
                 WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
@@ -81,9 +81,9 @@ impl Session {
         .map_err(|error| error.to_string())
     }
 
-    fn connect(&self, address: &HttpsAddress) -> Result<Connection, String> {
+    fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, String> {
         let host = wide(address.host());
-        Ok(Connection(Handle::new(unsafe {
+        Ok(HttpConnection(WinHttpHandle::new(unsafe {
             WinHttpConnect(self.0.0, PCWSTR(host.as_ptr()), address.port(), 0)
         })?))
     }
@@ -94,12 +94,12 @@ impl Session {
     }
 }
 
-struct Connection(Handle);
+struct HttpConnection(WinHttpHandle);
 
-impl Connection {
-    fn get(&self, address: &HttpsAddress) -> Result<Request, String> {
+impl HttpConnection {
+    fn get(&self, address: &HttpsAddress) -> Result<ExchangeRequest, String> {
         let object = wide(address.object());
-        let request = Request(Handle::new(unsafe {
+        let request = ExchangeRequest(WinHttpHandle::new(unsafe {
             WinHttpOpenRequest(
                 self.0.0,
                 w!("GET"),
@@ -126,9 +126,9 @@ impl Connection {
     }
 }
 
-struct Request(Handle);
+struct ExchangeRequest(WinHttpHandle);
 
-impl Request {
+impl ExchangeRequest {
     fn send(&self, headers: &[Header]) -> Result<(), String> {
         let headers: Vec<u16> = headers
             .iter()
@@ -210,13 +210,13 @@ impl Request {
 }
 
 pub struct WinHttp {
-    session: Session,
+    session: HttpSession,
 }
 
 impl WinHttp {
     pub fn open() -> Result<Self, String> {
         Ok(Self {
-            session: Session::open()?,
+            session: HttpSession::open()?,
         })
     }
 
@@ -247,8 +247,8 @@ impl Exchange for WinHttp {
 }
 
 struct Exchanged {
-    request: Request,
-    _connection: Connection,
+    request: ExchangeRequest,
+    _connection: HttpConnection,
 }
 
 struct Body(Exchanged);
@@ -340,14 +340,18 @@ mod tests {
     fn fetch(
         http: &mut Http,
         validators: &Validators,
-        conditional: Conditional,
+        is_conditional: bool,
         ceiling: Ceiling,
         sink: &mut Vec<u8>,
     ) -> Result<Fetched, FetchError> {
+        let conditional = if is_conditional {
+            Conditional::IfChanged(validators)
+        } else {
+            Conditional::Unconditional
+        };
         http.fetch(
             &Request {
                 address: &address(BOOTSTRAP),
-                validators,
                 conditional,
                 ceiling,
                 accept: Accept::Anything,
@@ -358,7 +362,7 @@ mod tests {
         )
     }
 
-    fn statistic(request: &super::Request, entry: WINHTTP_REQUEST_STAT_ENTRY) -> u64 {
+    fn statistic(request: &super::ExchangeRequest, entry: WINHTTP_REQUEST_STAT_ENTRY) -> u64 {
         let mut statistics = WINHTTP_REQUEST_STATS {
             cStats: u32::try_from(WinHttpRequestStatLast.0).expect("a small count"),
             ..WINHTTP_REQUEST_STATS::default()
@@ -474,16 +478,15 @@ mod tests {
     fn answers_unchanged_when_the_rdap_bootstrap_has_not_changed_over_the_internet() {
         let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
         let mut list = Vec::new();
-        let Ok(Fetched::Changed { validators, bytes }) = fetch(
+        let Ok(Fetched::Changed { validators }) = fetch(
             &mut http,
             &Validators::default(),
-            Conditional::Unconditional,
+            false,
             WHILE_CAPTURING,
             &mut list,
         ) else {
             panic!("IANA sends the bootstrap");
         };
-        assert_eq!(bytes, u64::try_from(list.len()).expect("a small list"));
         assert!(list.starts_with(b"{"));
         assert!(
             validators.entity_tag.is_some(),
@@ -500,13 +503,7 @@ mod tests {
         for validators in [&validators, &only_date] {
             let mut unchanged = Vec::new();
             assert_eq!(
-                fetch(
-                    &mut http,
-                    validators,
-                    Conditional::IfChanged,
-                    WHILE_CAPTURING,
-                    &mut unchanged
-                ),
+                fetch(&mut http, validators, true, WHILE_CAPTURING, &mut unchanged),
                 Ok(Fetched::Unchanged),
                 "IANA answered a change to {validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
             );
@@ -522,7 +519,7 @@ mod tests {
             fetch(
                 &mut http,
                 &Validators::default(),
-                Conditional::Unconditional,
+                false,
                 BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP,
                 &mut list
             ),
@@ -543,7 +540,6 @@ mod tests {
         let fetched = http.fetch(
             &Request {
                 address: &address(STEAM_RELAYS),
-                validators: &Validators::default(),
                 conditional: Conditional::Unconditional,
                 ceiling: WHILE_CAPTURING,
                 accept: Accept::Anything,
@@ -646,7 +642,6 @@ mod tests {
         let fetched = http.fetch(
             &Request {
                 address: &address(MULLVAD_RELAYS),
-                validators: &Validators::default(),
                 conditional: Conditional::Unconditional,
                 ceiling: WHILE_CAPTURING,
                 accept: Accept::Anything,

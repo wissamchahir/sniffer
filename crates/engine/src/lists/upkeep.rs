@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::catalogue::{Downloadable, Entry, Every, Source};
+use super::catalogue::{CatalogueEntry, Downloadable, Every, ListSource};
 use super::failure::Failure;
 use crate::cache::FileName;
 use crate::http::{FetchError, Validators};
@@ -63,15 +63,15 @@ fn is_day(text: &str) -> bool {
     text.len() == 8 && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-pub(crate) fn file_name(entry: &Entry<'_>, stamp: Option<&Stamp>) -> Option<FileName> {
+pub(crate) fn file_name(entry: &CatalogueEntry<'_>, stamp: Option<&Stamp>) -> Option<FileName> {
     let name = match (&entry.source, stamp) {
-        (Source::Checksummed { .. }, Some(Stamp::Day(day))) => {
+        (ListSource::Checksummed { .. }, Some(Stamp::Day(day))) => {
             format!("{}-{day}{DATABASE}", entry.key)
         }
-        (Source::Monthly { .. }, Some(Stamp::Month(month))) => {
+        (ListSource::Monthly { .. }, Some(Stamp::Month(month))) => {
             format!("{}-{}{DATABASE}", entry.key, month.name())
         }
-        (Source::Checksummed { .. } | Source::Monthly { .. }, _) => return None,
+        (ListSource::Checksummed { .. } | ListSource::Monthly { .. }, _) => return None,
         _ => entry.key.to_owned(),
     };
     FileName::new(&name)
@@ -138,15 +138,15 @@ impl Memory {
     }
 }
 
-pub(crate) fn can_start(entry: &Entry<'_>, is_capturing: bool) -> bool {
+pub(crate) fn can_start(entry: &CatalogueEntry<'_>, is_capturing: bool) -> bool {
     !is_capturing || !entry.is_large()
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
-    lists: impl Iterator<Item = (&'list Entry<'list>, &'memory Memory)>,
+    lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
     is_capturing: bool,
     now: SystemTime,
-) -> Option<(usize, &'list Entry<'list>, Downloadable<'list>)> {
+) -> Option<(usize, &'list CatalogueEntry<'list>, Downloadable<'list>)> {
     lists.enumerate().find_map(|(position, (entry, memory))| {
         let download = entry.downloadable()?;
         (can_start(entry, is_capturing) && memory.is_due(entry.every, now))
@@ -155,7 +155,7 @@ pub(crate) fn next_to_start<'list, 'memory>(
 }
 
 pub(crate) fn next_wake<'list, 'memory>(
-    lists: impl Iterator<Item = (&'list Entry<'list>, &'memory Memory)>,
+    lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
     is_waiting: bool,
     is_capturing: bool,
     now: SystemTime,
@@ -275,7 +275,7 @@ mod tests {
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
-    use crate::lists::catalogue::{CATALOGUE, Entry, Every, Kind, Source};
+    use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Every, ListKind, ListSource};
     use crate::lists::failure::Failure;
     use crate::retry as retry_policy;
     use crate::test_support::NOW;
@@ -298,7 +298,7 @@ mod tests {
         Month::parse(name).expect("a month")
     }
 
-    fn entry(key: &str) -> &'static Entry<'static> {
+    fn entry(key: &str) -> &'static CatalogueEntry<'static> {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)
@@ -589,11 +589,11 @@ mod tests {
         assert_eq!(file_name(entry("origin-asn"), Some(&monthly)), None);
         assert_eq!(file_name(entry("dbip-city-lite"), Some(&day)), None);
         assert_eq!(file_name(entry("dbip-city-lite"), None), None);
-        let broken = Entry {
+        let broken = CatalogueEntry {
             key: "bad/name",
             owner: "somebody",
-            kind: Kind::Special,
-            source: Source::BuiltIn,
+            kind: ListKind::Special,
+            source: ListSource::BuiltIn,
             every: Every::Never,
             credit: None,
         };
@@ -604,7 +604,7 @@ mod tests {
     fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
         let now = at(NOW);
         let due = Memory::default();
-        let start = |entry: &'static Entry<'static>, memory: &Memory, is_capturing| {
+        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, is_capturing| {
             next_to_start([(entry, memory)].into_iter(), is_capturing, now)
                 .map(|(_, entry, _)| entry.key)
         };
