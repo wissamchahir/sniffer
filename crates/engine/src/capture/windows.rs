@@ -247,7 +247,7 @@ pub(super) mod tests {
             }
         }
 
-        fn statistics(&mut self) -> Option<crate::capture::Statistics> {
+        fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
             crate::capture::Frames::statistics(&mut self.live)
         }
     }
@@ -276,8 +276,8 @@ pub(super) mod tests {
             }
         }
 
-        fn statistics(&mut self) -> Option<crate::capture::Statistics> {
-            None
+        fn statistics(&mut self) -> Result<Option<crate::capture::Statistics>, CaptureFailure> {
+            Ok(None)
         }
     }
 

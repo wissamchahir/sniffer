@@ -109,7 +109,7 @@ trait Frames {
 
     fn next_frame(&mut self) -> Next<'_>;
 
-    fn statistics(&mut self) -> Option<Statistics>;
+    fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure>;
 }
 
 #[cfg(any(windows, test))]
@@ -128,8 +128,10 @@ impl<T: pcap::Activated> Frames for pcap::Capture<T> {
         }
     }
 
-    fn statistics(&mut self) -> Option<Statistics> {
-        self.stats().ok().map(Statistics::from)
+    fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
+        self.stats()
+            .map(|statistics| Some(Statistics::from(statistics)))
+            .map_err(|error| CaptureFailure::Npcap(error.to_string()))
     }
 }
 
@@ -229,7 +231,11 @@ fn run(
         }
         if last_statistics.elapsed() >= statistics_interval {
             last_statistics = Instant::now();
-            if let Some(statistics) = frames.statistics()
+            let statistics = match frames.statistics() {
+                Ok(statistics) => statistics,
+                Err(failure) => return CaptureEnd::Failed(failure),
+            };
+            if let Some(statistics) = statistics
                 && !send(CaptureEvent::Statistics(statistics))
             {
                 return CaptureEnd::Stopped;
@@ -684,7 +690,7 @@ mod tests {
     struct Script {
         link_type: pcap::Linktype,
         frames: Vec<Next<'static>>,
-        statistics: Option<Statistics>,
+        statistics: Result<Option<Statistics>, CaptureFailure>,
     }
 
     impl Frames for Script {
@@ -700,8 +706,8 @@ mod tests {
             }
         }
 
-        fn statistics(&mut self) -> Option<Statistics> {
-            self.statistics
+        fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
+            self.statistics.clone()
         }
     }
 
@@ -714,7 +720,7 @@ mod tests {
         let mut script = Script {
             link_type: pcap::Linktype::ETHERNET,
             frames: vec![Next::Idle, Next::Idle],
-            statistics: Some(statistics),
+            statistics: Ok(Some(statistics)),
         };
         let mut events = Vec::new();
         let end = run(
@@ -740,11 +746,40 @@ mod tests {
     }
 
     #[test]
+    fn says_why_it_stops_when_the_kernel_statistics_cannot_be_read() {
+        let mut script = Script {
+            link_type: pcap::Linktype::ETHERNET,
+            frames: vec![Next::Idle],
+            statistics: Err(CaptureFailure::Npcap(
+                "libpcap error: no statistics".to_owned(),
+            )),
+        };
+        let mut events = Vec::new();
+        let end = run(
+            &mut script,
+            this_computer(),
+            &special(),
+            Duration::ZERO,
+            &mut |event| {
+                events.push(event);
+                true
+            },
+        );
+        assert_eq!(
+            end,
+            CaptureEnd::Failed(CaptureFailure::Npcap(
+                "libpcap error: no statistics".to_owned()
+            ))
+        );
+        assert_eq!(events, [CaptureEvent::Idle]);
+    }
+
+    #[test]
     fn notices_nobody_listens_while_no_packet_or_statistics_arrive() {
         let mut script = Script {
             link_type: pcap::Linktype::ETHERNET,
             frames: vec![Next::Idle, Next::Idle, Next::Idle],
-            statistics: None,
+            statistics: Ok(None),
         };
         let mut sends = 0;
         let end = run(
@@ -768,7 +803,7 @@ mod tests {
                 time: SystemTime::UNIX_EPOCH,
                 bytes: &[],
             }],
-            statistics: Some(Statistics::default()),
+            statistics: Ok(Some(Statistics::default())),
         };
         assert_eq!(
             run(
@@ -899,7 +934,7 @@ mod tests {
                 time,
                 bytes: packet.leak(),
             }],
-            statistics: None,
+            statistics: Ok(None),
         };
         let (events, end) = replay(&mut script);
         assert_eq!(end, CaptureEnd::Finished);
@@ -973,7 +1008,7 @@ mod tests {
         let mut script = Script {
             link_type: pcap::Linktype::LINUX_SLL,
             frames: vec![Next::Idle],
-            statistics: Some(Statistics::default()),
+            statistics: Ok(Some(Statistics::default())),
         };
         assert_eq!(
             run(

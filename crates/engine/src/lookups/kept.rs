@@ -85,7 +85,7 @@ impl Kept {
             registrations: Ranges::default(),
         };
         kept.sweep(now);
-        for name in kept.shelf.names().unwrap_or_default() {
+        for name in kept.names() {
             if let Some((range, name)) = registration_file(&name) {
                 kept.registrations.insert(range, name);
             }
@@ -189,13 +189,9 @@ impl Kept {
 
     fn sweep(&mut self, now: SystemTime) {
         self.shelf.sweep();
-        for name in self.shelf.names().unwrap_or_default() {
+        for name in self.names() {
             let is_expired = self
-                .shelf
-                .read(&name)
-                .ok()
-                .flatten()
-                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .text(&name)
                 .and_then(|text| expiry(&text))
                 .is_some_and(|until| until <= now);
             if is_expired {
@@ -204,8 +200,42 @@ impl Kept {
         }
     }
 
+    fn names(&mut self) -> Vec<FileName> {
+        match self.shelf.names() {
+            Ok(names) => names,
+            Err(error) => {
+                self.problem = Some(format!(
+                    "Sniffer couldn't list its kept lookup answers: {error}"
+                ));
+                Vec::new()
+            }
+        }
+    }
+
+    fn text(&mut self, name: &FileName) -> Option<String> {
+        let bytes = match self.shelf.read(name) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return None,
+            Err(error) => {
+                self.problem = Some(format!(
+                    "Sniffer couldn't read a kept lookup answer: {error}"
+                ));
+                return None;
+            }
+        };
+        match String::from_utf8(bytes) {
+            Ok(text) => Some(text),
+            Err(error) => {
+                self.problem = Some(format!(
+                    "Sniffer couldn't read a kept lookup answer, since it isn't text: {error}"
+                ));
+                None
+            }
+        }
+    }
+
     fn load(&mut self, name: &FileName, now: SystemTime, longest: Duration) -> Option<String> {
-        let text = String::from_utf8(self.shelf.read(name).ok()??).ok()?;
+        let text = self.text(name)?;
         let (first, rest) = text.split_once('\n')?;
         let until = first
             .strip_prefix(UNTIL)
@@ -765,6 +795,39 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn reports_a_kept_answer_it_cannot_read() {
+        let scratch = Scratch::new("unreadable-answer");
+        let blocked = scratch.folder().join("hostname-8.8.8.8");
+        fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
+        let problem = kept.problem().map(str::to_owned);
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't read")),
+            "{problem:?}"
+        );
+    }
+
+    #[test]
+    fn reports_a_kept_answer_that_is_not_text() {
+        let scratch = Scratch::new("unreadable-text");
+        let folder = scratch.folder();
+        fs::create_dir_all(&folder).expect("the shelf folder is made");
+        fs::write(folder.join("hostname-8.8.8.8"), [0xff]).expect("the bytes are written");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
+        let problem = kept.problem().map(str::to_owned);
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("isn't text")),
+            "{problem:?}"
+        );
+    }
+
+    #[test]
     fn reports_a_kept_answer_it_cannot_write() {
         let scratch = Scratch::new("unwritable-answer");
         let blocked = scratch.folder().join("hostname-8.8.8.8");
@@ -799,6 +862,28 @@ pub(crate) mod tests {
         assert_eq!(kept.problem(), None);
         assert!(!scratch.folder().join("hostname-8.8.8.8").exists());
         assert!(scratch.folder().join("hostname-8.8.4.4").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reports_a_cache_it_cannot_list() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new("unlistable");
+        scratch.write("hostname-8.8.8.8", "until 1762503600\nnothing\n");
+        let folder = scratch.folder();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o000))
+            .expect("the folder is closed");
+        let kept = Kept::new(scratch.shelf(), at(NOW));
+        let problem = kept.problem().map(str::to_owned);
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
+            .expect("the folder is open again");
+        assert!(
+            problem
+                .as_deref()
+                .is_some_and(|problem| problem.contains("couldn't list")),
+            "{problem:?}"
+        );
     }
 
     #[cfg(unix)]

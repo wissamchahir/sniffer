@@ -44,8 +44,10 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
         AddressFormat::Lines => lines(text(download)?, Some)?,
         AddressFormat::Fixed(blocks) => blocks
             .iter()
-            .filter_map(|block| IpRange::try_from(*block).ok())
-            .collect(),
+            .map(|block| {
+                IpRange::try_from(*block).map_err(|_| ParseError::NotAnAddress((*block).to_owned()))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
     };
     Ok(Blocks::new(ranges))
 }

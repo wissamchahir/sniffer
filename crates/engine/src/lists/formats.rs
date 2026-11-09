@@ -383,6 +383,15 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_built_in_block_that_is_no_ip_block() {
+        let broken = AddressFormat::Fixed(&["104.28.0.0/14", "ten"]);
+        assert_eq!(
+            addresses(&broken, b""),
+            Err(ParseError::NotAnAddress("ten".to_owned()))
+        );
+    }
+
+    #[test]
     fn refuses_a_list_with_a_record_that_is_no_ip_block() {
         for (format, list, line) in [
             (&AddressFormat::Lines, "10.0.0.0/8\n<html>\n", 2),

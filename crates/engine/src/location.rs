@@ -295,6 +295,19 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_download_when_its_own_kind_cannot_be_read() {
+        assert_eq!(
+            MaxMindDatabase::opened(NETWORKS.to_vec(), None)
+                .err()
+                .map(|error| error.to_string()),
+            Some(
+                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind"
+                    .to_owned()
+            )
+        );
+    }
+
+    #[test]
     fn refuses_a_download_that_is_not_the_same_kind_of_database() {
         for (download, layout) in [
             (NETWORKS, MaxMindLayout::Countries),

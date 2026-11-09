@@ -307,7 +307,7 @@ mod tests {
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::session::{Kind, State};
     use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
-    use sniffer_engine::storage::Problem;
+    use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{
         SightingsLayout, describe, label, network, render, since, traffic, typed, typed_rows,
@@ -545,7 +545,10 @@ mod tests {
                 maker: Some("Intel Corporate".to_owned()),
             }],
             is_measured: false,
-            problems: vec![Problem::Held],
+            problems: vec![
+                Problem::Held,
+                Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned())),
+            ],
         };
         let text = render(
             &frame(),
@@ -565,6 +568,7 @@ mod tests {
             "1 hidden\n",
             "198.51.100.7     Hosting, Cloudflare, hidden by rule 1: address 198.51.100.7\n",
             "Storage: Another Sniffer is using your storage. Close it and try again.\n",
+            "Storage: Sniffer couldn't use its storage: disk I/O error\n",
             "Lookups\n  74.125.250.129  Cloudflare  dns.google, verified\n",
         ] {
             assert!(text.contains(expected), "{expected}\n{text}");
