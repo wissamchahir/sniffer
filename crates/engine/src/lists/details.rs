@@ -1,119 +1,35 @@
-use std::net::IpAddr;
-
-use super::Lists;
-use super::refresh::Index;
-use crate::location::Place;
-
-const LOCALLY_ADMINISTERED: u8 = 0b10;
-const MULTICAST: u8 = 0b1;
-const NOT_MAKERS: [&str; 2] = ["IEEE Registration Authority", "Private"];
-
-impl Lists {
-    #[must_use]
-    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
-        self.locations().place(address)
-    }
-
-    #[must_use]
-    pub fn maker(&self, hardware: [u8; 6]) -> Option<String> {
-        let [first, second, third, ..] = hardware;
-        if first & (LOCALLY_ADMINISTERED | MULTICAST) != 0 {
-            return None;
-        }
-        self.found(|index| match index {
-            Index::Makers(makers) => makers
-                .of(&[first, second, third])
-                .map(|maker| &**maker)
-                .filter(|maker| !NOT_MAKERS.contains(maker))
-                .map(str::to_owned),
-            _ => None,
-        })
-        .map(|(maker, ..)| maker)
-    }
-}
+mod makers;
+mod places;
 
 #[cfg(test)]
-mod tests {
-    use std::net::Ipv4Addr;
-    use std::sync::Arc;
+use std::sync::Arc;
 
-    use super::Lists;
-    use crate::lists::Shelved;
-    use crate::lists::catalogue::CATALOGUE;
-    use crate::lists::refresh::parse;
-    use crate::location::Place;
-    use crate::test_support::fixtures::{
-        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CLOUDFLARE_ONE_NETWORK,
-    };
+#[cfg(test)]
+use super::Lists;
+#[cfg(test)]
+use super::Shelved;
+#[cfg(test)]
+use super::catalogue::CATALOGUE;
+#[cfg(test)]
+use super::refresh::parse;
 
-    const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\nMA-L,B84C87,IEEE Registration Authority,Piscataway\r\nMA-L,E4F14C,Private,\r\nMA-L,02608C,3COM,\r\nMA-L,111111,Private,\r\n";
-
-    fn holding(kept: &[(&str, &[u8])]) -> Lists {
-        Lists {
-            shelved: CATALOGUE
-                .iter()
-                .map(|entry| {
-                    let mut shelved = Shelved::default();
-                    if let Some(index) = kept
-                        .iter()
-                        .find(|(key, _)| *key == entry.key)
-                        .and_then(|(_, bytes)| parse(&entry.kind, bytes.to_vec()).ok())
-                    {
-                        shelved.hold(Arc::new(index));
-                    }
-                    shelved
-                })
-                .collect(),
-            ..Lists::default()
-        }
-    }
-
-    #[test]
-    fn places_an_address_in_its_region_and_city() {
-        let lists = holding(&[
-            ("cloudflare", CLOUDFLARE_ONE_NETWORK),
-            ("dbip-city-lite", CITIES),
-        ]);
-        assert_eq!(
-            lists.place(Ipv4Addr::new(1, 2, 3, 4)),
-            Some(Place {
-                region: Some("Uusimaa".to_owned()),
-                city: Some("Helsinki".to_owned()),
+#[cfg(test)]
+pub(crate) fn holding(kept: &[(&str, &[u8])]) -> Lists {
+    Lists {
+        shelved: CATALOGUE
+            .iter()
+            .map(|entry| {
+                let mut shelved = Shelved::default();
+                if let Some(index) = kept
+                    .iter()
+                    .find(|(key, _)| *key == entry.key)
+                    .and_then(|(_, bytes)| parse(&entry.kind, bytes.to_vec()).ok())
+                {
+                    shelved.hold(Arc::new(index));
+                }
+                shelved
             })
-        );
-        assert_eq!(lists.place(Ipv4Addr::new(9, 9, 9, 9)), None);
-        assert_eq!(
-            holding(&[("dbip-city-lite", CITIES_CITY_ONLY)]).place(Ipv4Addr::new(1, 2, 3, 4)),
-            Some(Place {
-                region: None,
-                city: Some("Singapore (Bishan)".to_owned()),
-            })
-        );
-        assert_eq!(
-            holding(&[("dbip-city-lite", CITIES_NAMELESS)]).place(Ipv4Addr::new(1, 2, 3, 4)),
-            None
-        );
-        assert_eq!(Lists::default().place(Ipv4Addr::new(1, 2, 3, 4)), None);
-    }
-
-    #[test]
-    fn names_the_maker_of_a_hardware_address() {
-        let lists = holding(&[
-            ("cloudflare", CLOUDFLARE_ONE_NETWORK),
-            ("ieee-oui", REGISTRY),
-        ]);
-        assert_eq!(
-            lists.maker([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]).as_deref(),
-            Some("Nokia Shanghai Bell Co., Ltd.")
-        );
-        assert_eq!(lists.maker([0xac, 0xde, 0x48, 0, 0, 0]), None);
-        for unmade in [
-            [0xb8, 0x4c, 0x87, 0x12, 0x34, 0x56],
-            [0xe4, 0xf1, 0x4c, 0x12, 0x34, 0x56],
-            [0x02, 0x60, 0x8c, 0x9a, 0xbc, 0xde],
-            [0x11, 0x11, 0x11, 0, 0, 1],
-        ] {
-            assert_eq!(lists.maker(unmade), None, "{unmade:02x?}");
-        }
+            .collect(),
+        ..Lists::default()
     }
 }

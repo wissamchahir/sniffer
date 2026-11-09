@@ -1,17 +1,18 @@
 #[cfg(windows)]
 mod windows;
 
+mod date;
+
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime};
 
 #[cfg(windows)]
 pub use windows::WinHttp;
 
 use crate::special;
-use crate::time;
 
 const SCHEME: &str = "https://";
 const HTTPS_PORT: u16 = 443;
@@ -19,32 +20,6 @@ const OK: u16 = 200;
 const NOT_MODIFIED: u16 = 304;
 pub(crate) const NOT_FOUND: u16 = 404;
 pub(crate) const TOO_MANY_REQUESTS: u16 = 429;
-const FIRST_YEAR: i64 = 1900;
-const LAST_YEAR: i64 = 9999;
-const TWO_DIGIT_YEAR_REACH: i64 = 50;
-const MONTHS: [(&str, i64); 12] = [
-    ("Jan", 31),
-    ("Feb", 28),
-    ("Mar", 31),
-    ("Apr", 30),
-    ("May", 31),
-    ("Jun", 30),
-    ("Jul", 31),
-    ("Aug", 31),
-    ("Sep", 30),
-    ("Oct", 31),
-    ("Nov", 30),
-    ("Dec", 31),
-];
-const WEEK_FROM_THE_UNIX_EPOCH: [(&str, &str); 7] = [
-    ("Thu", "Thursday"),
-    ("Fri", "Friday"),
-    ("Sat", "Saturday"),
-    ("Sun", "Sunday"),
-    ("Mon", "Monday"),
-    ("Tue", "Tuesday"),
-    ("Wed", "Wednesday"),
-];
 const IPV6_LITERAL_NAME: [&str; 2] = ["net", "ipv6-literal"];
 const ENTITY_TAG: &str = "ETag";
 const LAST_MODIFIED: &str = "Last-Modified";
@@ -528,131 +503,7 @@ fn wait_asked_for(text: &str, received: SystemTime) -> Option<Duration> {
     if text.bytes().all(|byte| byte.is_ascii_digit()) {
         return text.parse().ok().map(Duration::from_secs);
     }
-    http_date(text, received).map(|at| at.duration_since(received).unwrap_or(Duration::ZERO))
-}
-
-enum Year {
-    Whole(i64),
-    LastTwoDigits(i64),
-}
-
-fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> {
-    let fields: Vec<&str> = text.split(' ').collect();
-    let (weekday, day, month, year, clock) = match fields.as_slice() {
-        [weekday, day, month, year, clock, "GMT"] => (
-            short_day(weekday.strip_suffix(',')?)?,
-            digits(day, 2)?,
-            month_number(month)?,
-            Year::Whole(digits(year, 4)?),
-            clock,
-        ),
-        [weekday, date, clock, "GMT"] => match date.split('-').collect::<Vec<_>>().as_slice() {
-            [day, month, year] => (
-                long_day(weekday.strip_suffix(',')?)?,
-                digits(day, 2)?,
-                month_number(month)?,
-                Year::LastTwoDigits(digits(year, 2)?),
-                clock,
-            ),
-            _ => return None,
-        },
-        [weekday, month, "", day, clock, year] => (
-            short_day(weekday)?,
-            digits(day, 1)?,
-            month_number(month)?,
-            Year::Whole(digits(year, 4)?),
-            clock,
-        ),
-        [weekday, month, day, clock, year] => (
-            short_day(weekday)?,
-            digits(day, 2)?,
-            month_number(month)?,
-            Year::Whole(digits(year, 4)?),
-            clock,
-        ),
-        _ => return None,
-    };
-    let clock = seconds_of_day(clock)?;
-    let year = match year {
-        Year::Whole(year) => year,
-        Year::LastTwoDigits(last_two_digits) => {
-            let received = match received.duration_since(UNIX_EPOCH) {
-                Ok(after) => i64::try_from(after.as_secs()).ok()?,
-                Err(before) => i64::try_from(before.duration().as_secs())
-                    .ok()?
-                    .checked_neg()?,
-            };
-            (FIRST_YEAR..=LAST_YEAR)
-                .rev()
-                .filter(|year| year % 100 == last_two_digits)
-                .find(|year| {
-                    days_in_month(*year, month).is_some_and(|days| day <= days)
-                        && seconds_since_epoch(year - TWO_DIGIT_YEAR_REACH, month, day, clock)
-                            <= received
-                })?
-        }
-    };
-    if year < FIRST_YEAR || day < 1 || day > days_in_month(year, month)? {
-        return None;
-    }
-    let midnight = seconds_since_epoch(year, month, day, 0);
-    if usize::try_from(midnight.div_euclid(time::SECONDS_PER_DAY).rem_euclid(7)).ok()? != weekday {
-        return None;
-    }
-    let seconds = midnight + clock;
-    match u64::try_from(seconds) {
-        Ok(after) => UNIX_EPOCH.checked_add(Duration::from_secs(after)),
-        Err(_) => UNIX_EPOCH.checked_sub(Duration::from_secs(seconds.unsigned_abs())),
-    }
-}
-
-fn short_day(text: &str) -> Option<usize> {
-    WEEK_FROM_THE_UNIX_EPOCH
-        .iter()
-        .position(|(short, _)| *short == text)
-}
-
-fn long_day(text: &str) -> Option<usize> {
-    WEEK_FROM_THE_UNIX_EPOCH
-        .iter()
-        .position(|(_, long)| *long == text)
-}
-
-fn month_number(text: &str) -> Option<usize> {
-    MONTHS.iter().position(|(name, _)| *name == text)
-}
-
-fn digits(text: &str, width: usize) -> Option<i64> {
-    if text.len() != width || !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    text.parse().ok()
-}
-
-fn seconds_of_day(clock: &str) -> Option<i64> {
-    match clock.split(':').collect::<Vec<_>>().as_slice() {
-        [hour, minute, second] => {
-            let (hour, minute, second) = (digits(hour, 2)?, digits(minute, 2)?, digits(second, 2)?);
-            (hour <= 23 && minute <= 59 && second <= 60)
-                .then_some((hour * 60 + minute) * 60 + second)
-        }
-        _ => None,
-    }
-}
-
-fn is_leap(year: i64) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
-fn days_in_month(year: i64, month: usize) -> Option<i64> {
-    MONTHS
-        .get(month)
-        .map(|(name, days)| days + i64::from(*name == "Feb" && is_leap(year)))
-}
-
-fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
-    let month = i64::try_from(month).unwrap_or_default() + 1;
-    time::days_of_date(year, month, day) * time::SECONDS_PER_DAY + clock
+    date::http_date(text, received).map(|at| at.duration_since(received).unwrap_or(Duration::ZERO))
 }
 
 #[cfg(test)]

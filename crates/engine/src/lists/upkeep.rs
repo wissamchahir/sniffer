@@ -1,11 +1,12 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use super::catalogue::{CatalogueEntry, Downloadable, Every, ListSource};
 use super::failure::Failure;
+use super::month::{Month, date_name};
 use crate::cache::FileName;
 use crate::http::{FetchError, Validators};
 use crate::retry;
-use crate::time::{SECONDS_PER_DAY, date_of_days};
+use crate::time::SECONDS_PER_DAY;
 
 const MISSED_FOR_STALE: u32 = 3;
 const LONGEST_MONTH_IN_DAYS: u64 = 31;
@@ -171,73 +172,6 @@ pub(crate) fn next_wake<'list, 'memory>(
         .min()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Month {
-    year: i64,
-    month: u8,
-}
-
-impl Month {
-    pub(crate) fn of(time: SystemTime) -> Self {
-        let (year, month, _) = civil(time);
-        Self {
-            year,
-            month: u8::try_from(month).unwrap_or(1),
-        }
-    }
-
-    pub(crate) fn previous(self) -> Self {
-        if self.month == 1 {
-            Self {
-                year: self.year - 1,
-                month: 12,
-            }
-        } else {
-            Self {
-                year: self.year,
-                month: self.month - 1,
-            }
-        }
-    }
-
-    pub(crate) fn name(self) -> String {
-        format!("{:04}-{:02}", self.year, self.month)
-    }
-
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        let (year, month) = name.split_once('-')?;
-        let is_digits = |digits: &str, width: usize| {
-            digits.len() == width && digits.bytes().all(|byte| byte.is_ascii_digit())
-        };
-        if !(is_digits(year, 4) && is_digits(month, 2)) {
-            return None;
-        }
-        let month: u8 = month.parse().ok()?;
-        (1..=12).contains(&month).then_some(Self {
-            year: year.parse().ok()?,
-            month,
-        })
-    }
-
-    fn count(self) -> i64 {
-        self.year * 12 + i64::from(self.month)
-    }
-}
-
-pub(crate) fn date_name(time: SystemTime) -> String {
-    let (year, month, day) = civil(time);
-    format!("{year:04}{month:02}{day:02}")
-}
-
-fn civil(time: SystemTime) -> (i64, i64, i64) {
-    let days = time
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs() / SECONDS_PER_DAY.unsigned_abs()).ok())
-        .unwrap_or(0);
-    date_of_days(days)
-}
-
 pub(crate) fn retry(
     previous: Option<Retry>,
     told: Option<Duration>,
@@ -271,12 +205,13 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Memory, Month, Retry, Stamp, can_start, file_name, is_day, next_to_start, next_wake, retry,
+        Memory, Retry, Stamp, can_start, file_name, is_day, next_to_start, next_wake, retry,
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Every, ListKind, ListSource};
     use crate::lists::failure::Failure;
+    use crate::lists::month::Month;
     use crate::retry as retry_policy;
     use crate::test_support::NOW;
 
@@ -508,23 +443,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_month_of_a_moment_in_utc() {
-        for (seconds, name) in [
-            (NOW, "2026-11"),
-            (0, "1970-01"),
-            (951_782_400, "2000-02"),
-            (1_709_251_199, "2024-02"),
-            (1_709_251_200, "2024-03"),
-            (946_684_799, "1999-12"),
-            (1_793_491_200, "2026-11"),
-            (1_793_491_199, "2026-10"),
-        ] {
-            assert_eq!(Month::of(at(seconds)).name(), name, "{seconds}");
-        }
-        assert_eq!(
-            Month::of(UNIX_EPOCH - Duration::from_secs(1)).name(),
-            "1970-01"
-        );
+    fn names_the_stamp_of_a_day_or_a_month() {
         assert_eq!(Stamp::day(at(NOW)), Stamp::Day("20261107".to_owned()));
         assert_eq!(Stamp::Month(month("2026-11")).name(), "2026-11");
         assert_eq!(
@@ -559,11 +478,6 @@ mod tests {
         }
         assert!(is_day("20261107"));
         assert!(!is_day("2026-11"));
-        assert_eq!(month("2026-01").previous().name(), "2025-12");
-        assert_eq!(month("2026-11").previous().name(), "2026-10");
-        for name in ["2026-13", "2026-00", "26-11", "2026-1", "abcd-ef", "2026"] {
-            assert_eq!(Month::parse(name), None, "{name}");
-        }
     }
 
     #[test]

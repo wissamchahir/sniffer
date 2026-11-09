@@ -7,6 +7,7 @@ pub mod hiding;
 mod index;
 pub mod ip_types;
 mod ledger;
+mod month;
 mod refresh;
 mod upkeep;
 #[cfg(windows)]

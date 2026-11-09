@@ -14,7 +14,8 @@ use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, chosen, deadline_after,
     options, seconds, unwritable, with_engine, with_session,
 };
-use crate::frame::{self, Frame};
+use crate::display;
+use crate::frame::Frame;
 use crate::lists;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
@@ -150,7 +151,7 @@ fn adapters(
         let (frame, listing) = sniffer.capture.read(|capturing| {
             (
                 Frame::of(capturing),
-                frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
+                display::adapters(capturing.adapters(), capturing.automatic().as_ref()),
             )
         });
         let is_listed = frame.snapshot.source.is_listed();

@@ -13,7 +13,8 @@ use super::catalogue::{
 use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
-use super::upkeep::{Month, Stamp, file_name};
+use super::month::Month;
+use super::upkeep::{Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
 use crate::http::{
     Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, NOT_FOUND, Request,
@@ -566,8 +567,9 @@ mod tests {
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
-    use crate::lists::index::Blocks;
-    use crate::lists::upkeep::{Month, Stamp};
+    use crate::lists::index::{Blocks, Range};
+    use crate::lists::month::Month;
+    use crate::lists::upkeep::Stamp;
     use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::NOW;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
