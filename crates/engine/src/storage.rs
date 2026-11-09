@@ -14,15 +14,19 @@ pub use files::FileFailure;
 #[cfg(test)]
 use files::{File, Unopened};
 pub use history::{PeerHistory, StoredJoin};
+use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
 pub use notebook::{
-    Edit, EditError, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
+    Edit, EditError, NonEmptyText, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use service::{Command, Event, Query, StorageService};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
-    pub notebook: Notebook,
+    pub(crate) notes: Notes,
+    pub(crate) lists: Lists,
+    pub(crate) rules: Rules,
+    pub(crate) settings: Settings,
     pub skipped: usize,
     pub notebook_problem: Option<Problem>,
     pub history_problem: Option<Problem>,
@@ -34,17 +38,32 @@ pub struct Stored {
 impl Stored {
     #[must_use]
     pub fn choice(&self) -> &Choice {
-        self.notebook.choice()
+        self.settings.choice()
     }
 
     #[must_use]
     pub fn notes(&self, peer: IpAddr) -> PeerNotes {
-        self.notebook.peer(peer).cloned().unwrap_or_default()
+        PeerNotes {
+            label: self.notes.label(peer).cloned(),
+            note: self.notes.note(peer).cloned(),
+            lists: self.lists.of(peer),
+        }
     }
 
     #[must_use]
     pub fn label(&self, peer: IpAddr) -> Option<&Stamped> {
-        self.notebook.peer(peer)?.label.as_ref()
+        self.notes.label(peer)
+    }
+
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::Note(change) => self.notes.apply(change),
+            Change::List(change) => self.lists.apply(change),
+            Change::AddedRule(rule) => self.rules.apply(RuleChange::Added(rule)),
+            Change::ChangedRule(rule) => self.rules.apply(RuleChange::Changed(rule)),
+            Change::RemovedRule(id) => self.rules.apply(RuleChange::Removed(id)),
+            Change::Chose(choice) => self.settings.apply(choice),
+        }
     }
 }
 
@@ -117,7 +136,7 @@ mod tests {
 
     fn kept(stored: &Stored) -> Vec<(RuleId, Target, bool)> {
         stored
-            .notebook
+            .rules
             .rules()
             .iter()
             .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
@@ -227,7 +246,7 @@ mod tests {
             }),
         };
         let (shown, hidden) = first.storage_handle().read(|stored| {
-            let sorted = stored.notebook.book().sort([
+            let sorted = stored.rules.book().sort([
                 peer(Ipv4Addr::new(192, 0, 2, 1), None),
                 peer(Ipv4Addr::new(81, 2, 69, 160), Some("Example Mobile")),
             ]);
@@ -333,12 +352,12 @@ mod tests {
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
         let (rules, shown, hidden) = second.storage_handle().read(|stored| {
             let rules = stored
-                .notebook
+                .rules
                 .rules()
                 .iter()
                 .map(|rule| (rule.id, rule.target.clone()))
                 .collect::<Vec<_>>();
-            let sorted = stored.notebook.book().sort([Observed {
+            let sorted = stored.rules.book().sort([Observed {
                 address: IpAddr::V6(FRIEND6),
                 network: None,
                 organization: None,

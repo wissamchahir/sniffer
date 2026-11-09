@@ -1,0 +1,870 @@
+use std::net::{IpAddr, Ipv4Addr};
+use std::sync::{Arc, Mutex, PoisonError};
+
+#[cfg(windows)]
+use crate::capturing::fixture::ready;
+#[cfg(windows)]
+use crate::peers::PEER_LIMIT;
+
+use crate::adapter::{Absence, Adapter, CaptureAdapter, ListFailure};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
+use crate::datagram::{Datagram, Direction};
+use crate::message::Message;
+use crate::npcap::{Npcap, NpcapProblem};
+use crate::service::{Changes, Doorbell, Sink, View, start};
+use crate::special::Registry;
+use crate::test_support::{settle, until};
+
+use super::{CaptureService, CaptureSystem, Command, Subscription};
+use crate::capturing::fixture::{
+    HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
+    datagram, from, ipv6_datagram, named, npcap, running,
+};
+use crate::capturing::{CaptureState, Capturing, Closing, Feed, Run, RunNumber, Source};
+
+#[derive(Default)]
+struct Machine {
+    detection: Option<Result<Npcap, NpcapProblem>>,
+    adapters: Option<Result<Vec<Adapter>, ListFailure>>,
+    listings: u32,
+    is_watchable: bool,
+    watches: Vec<Sink<()>>,
+    captures: Vec<(CaptureAdapter, Sink<CaptureEvent>)>,
+    refusal: Option<Unopened>,
+    reader: Option<View<Capturing>>,
+    read_while_listing: Vec<CaptureState>,
+}
+
+struct Fake {
+    machine: Arc<Mutex<Machine>>,
+    doorbell: Doorbell,
+}
+
+impl Fake {
+    fn machine(&self) -> std::sync::MutexGuard<'_, Machine> {
+        self.machine.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl CaptureSystem for Fake {
+    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
+        self.machine()
+            .detection
+            .unwrap_or(Err(NpcapProblem::Missing))
+    }
+
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
+        let mut machine = self.machine();
+        machine.listings += 1;
+        if let Some(state) = machine
+            .reader
+            .as_ref()
+            .map(|reader| reader.read(|capturing| capturing.state().clone()))
+        {
+            machine.read_while_listing.push(state);
+        }
+        machine.adapters.clone().unwrap_or_else(|| Ok(Vec::new()))
+    }
+
+    fn internet_address(&self) -> Option<IpAddr> {
+        Some(IpAddr::V4(Ipv4Addr::from(HOME)))
+    }
+
+    fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+        let mut machine = self.machine();
+        machine.watches.push(changes);
+        machine.is_watchable.then(|| Box::new(()) as Box<dyn Send>)
+    }
+
+    fn open(
+        &self,
+        adapter: &CaptureAdapter,
+        events: Sink<CaptureEvent>,
+        _special: Arc<Registry>,
+    ) -> Result<(), Unopened> {
+        let mut machine = self.machine();
+        machine.captures.push((adapter.clone(), events));
+        self.doorbell.ring();
+        machine.refusal.clone().map_or(Ok(()), Err)
+    }
+}
+
+struct Bench {
+    machine: Arc<Mutex<Machine>>,
+    changes: Changes,
+    handle: crate::service::Handle<CaptureService>,
+}
+
+impl Bench {
+    fn start(machine: Machine) -> Self {
+        let machine = Arc::new(Mutex::new(machine));
+        let changes = Changes::default();
+        let system = Fake {
+            machine: Arc::clone(&machine),
+            doorbell: changes.doorbell(),
+        };
+        let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(system),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
+        .expect("the capture service starts");
+        Self {
+            machine,
+            changes,
+            handle,
+        }
+    }
+
+    fn with<R>(&self, change: impl FnOnce(&mut Machine) -> R) -> R {
+        change(&mut self.machine.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn has_settled(&self, is_done: impl Fn(&Capturing) -> bool) -> bool {
+        settle(&self.changes, &self.handle, is_done)
+    }
+
+    fn until(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
+        until(&self.changes, PATIENCE, || {
+            self.with(|machine| is_done(machine))
+        })
+    }
+
+    fn has_opened(&self, count: usize) -> bool {
+        self.until(|machine| machine.captures.len() >= count)
+    }
+
+    fn has_captured(&self, index: usize, event: CaptureEvent) -> bool {
+        self.with(|machine| {
+            machine
+                .captures
+                .get(index)
+                .is_some_and(|(_, events)| events.has_delivered(event))
+        })
+    }
+
+    fn change_addresses(&self, adapters: Vec<Adapter>) {
+        self.with(|machine| {
+            machine.adapters = Some(Ok(adapters));
+            machine
+                .watches
+                .first()
+                .is_some_and(|changes| changes.has_delivered(()))
+        });
+    }
+}
+
+fn working(adapters: Vec<Adapter>) -> Machine {
+    Machine {
+        detection: Some(Ok(npcap())),
+        adapters: Some(Ok(adapters)),
+        is_watchable: true,
+        ..Machine::default()
+    }
+}
+
+#[test]
+fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
+    assert!(bench.handle.read(Capturing::is_following_adapters));
+    assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(bench.until(|machine| machine.listings >= 2));
+    assert_eq!(
+        bench.with(|machine| (machine.listings, machine.watches.len())),
+        (2, 1)
+    );
+}
+
+#[test]
+fn lists_no_adapter_while_npcap_is_missing() {
+    let bench = Bench::start(Machine {
+        detection: Some(Err(NpcapProblem::Missing)),
+        ..Machine::default()
+    });
+    assert!(bench.has_settled(|capturing| capturing.npcap().is_some()));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(bench.handle.has_flushed());
+    assert_eq!(
+        bench.with(|machine| (machine.listings, machine.watches.len())),
+        (0, 0)
+    );
+    assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
+    bench.with(|machine| machine.detection = Some(Ok(npcap())));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(
+        bench.has_settled(|capturing| { capturing.source() == Source::Absent(Absence::NoAdapter) })
+    );
+}
+
+#[test]
+fn says_when_windows_refuses_to_report_address_changes() {
+    let bench = Bench::start(Machine {
+        is_watchable: false,
+        ..working(computer_adapters(HOME, SHARED, IDLE))
+    });
+    assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
+    assert!(!bench.handle.read(Capturing::is_following_adapters));
+}
+
+#[test]
+fn opens_a_capture_once_however_much_it_delivers() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_captured(
+        0,
+        CaptureEvent::Statistics(Statistics {
+            received: 1,
+            dropped: 0,
+        })
+    ));
+    assert!(bench.has_settled(|capturing| matches!(
+        capturing.state(),
+        CaptureState::Capturing {
+            statistics: Some(_),
+            ..
+        }
+    ) && capturing.peers().count() == 1));
+    assert_eq!(bench.with(|machine| machine.captures.len()), 1);
+}
+
+#[test]
+fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_captured(0, CaptureEvent::Idle));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    let opened = heard.recv_timeout(PATIENCE).expect("a run opens");
+    assert!(matches!(
+        opened,
+        Feed::Started(Run {
+            number: RunNumber(1),
+            ..
+        })
+    ));
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram { bytes: 48, .. }))
+    ));
+    assert_eq!(
+        bench.with(|machine| machine
+            .captures
+            .first()
+            .map(|(adapter, _)| adapter.name.clone())),
+        Some(HOTSPOT.to_owned())
+    );
+}
+
+#[test]
+fn feeds_no_datagram_from_an_address_the_console_never_answered() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.has_captured(0, datagram(Direction::Received)));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram {
+            direction: Direction::Sent,
+            ..
+        }))
+    ));
+    assert_eq!(
+        bench
+            .handle
+            .read(|capturing| capturing.packets_before_console_sent().packets()),
+        1
+    );
+}
+
+#[test]
+fn announces_each_new_peer_once_however_many_packets_it_sends() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (peers, announced) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Peers(Sink::new(move |address| {
+                peers.send(address).is_ok()
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    for _ in 0..3 {
+        assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    }
+    let other = Ipv4Addr::new(203, 0, 113, 9);
+    assert!(bench.has_captured(0, from(other, Direction::Sent)));
+    let player = "2606:4700:4700::1111"
+        .parse::<std::net::Ipv6Addr>()
+        .expect("an address");
+    assert!(bench.has_captured(0, ipv6_datagram(Direction::Sent)));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 3));
+    assert_eq!(
+        announced.recv_timeout(PATIENCE),
+        Ok(IpAddr::V4(Ipv4Addr::from(PLAYER)))
+    );
+    assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V4(other)));
+    assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V6(player)));
+    assert!(announced.try_recv().is_err());
+}
+
+#[test]
+fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+    );
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert_eq!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Paused(Closing {
+            run: RunNumber(1),
+            statistics: None
+        }))
+    );
+    assert!(!bench.has_captured(0, datagram(Direction::Sent)));
+    bench.change_addresses(computer_adapters(HOME, IDLE, SHARED));
+    assert!(bench.has_opened(2));
+    assert!(bench.has_captured(1, datagram(Direction::Sent)));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    let delivered: Vec<Feed> = heard.try_iter().collect();
+    assert!(
+        delivered.iter().any(|item| matches!(item, Feed::Resumed(Run { number: RunNumber(2), adapter }) if adapter.name == OTHER_HOTSPOT)),
+        "{delivered:?}"
+    );
+}
+
+#[test]
+fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
+    let bench = Bench::start(Machine {
+        refusal: Some(Unopened::Thread(Message::new("no thread"))),
+        ..working(computer_adapters(HOME, SHARED, IDLE))
+    });
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_settled(|capturing| matches!(
+        capturing.state(),
+        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread")))
+    )));
+    bench.with(|machine| machine.refusal = None);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+    assert!(bench.handle.has_sent(Command::Stop));
+    assert!(bench.has_settled(|capturing| capturing.state() == &CaptureState::Stopped));
+    let delivered: Vec<Feed> = (0..4)
+        .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
+        .collect();
+    assert!(
+        matches!(
+            delivered.as_slice(),
+            [
+                Feed::Started(Run {
+                    number: RunNumber(1),
+                    ..
+                }),
+                Feed::Closed(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                }),
+                Feed::Started(Run {
+                    number: RunNumber(2),
+                    ..
+                }),
+                Feed::Closed(Closing {
+                    run: RunNumber(2),
+                    statistics: None
+                })
+            ]
+        ),
+        "{delivered:?}"
+    );
+}
+
+#[test]
+fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    let listings = bench.with(|machine| {
+        machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, IDLE)));
+        machine.listings
+    });
+    assert!(bench.has_captured(
+        0,
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+            "read error"
+        ))))
+    ));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+    );
+    assert_eq!(bench.with(|machine| machine.listings), listings + 1);
+}
+
+#[test]
+fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    let reader = bench.handle.view();
+    bench.with(|machine| {
+        machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, IDLE)));
+        machine.reader = Some(reader);
+    });
+    assert!(bench.has_captured(
+        0,
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+            "read error"
+        ))))
+    ));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+    );
+    let read = bench.with(|machine| machine.read_while_listing.clone());
+    assert!(
+        matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
+        "{read:?}"
+    );
+}
+
+fn subscribed(bench: &Bench) -> std::sync::mpsc::Receiver<Feed> {
+    let (feed, heard) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Feed(Sink::new(move |item| {
+                feed.send(item).is_ok()
+            })))
+    );
+    heard
+}
+
+#[test]
+fn the_same_hotspot_loss_announces_the_same_in_either_order() {
+    let mut feeds = Vec::new();
+    for is_failure_first in [false, true] {
+        let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+        let heard = subscribed(&bench);
+        assert!(bench.handle.has_sent(Command::start()));
+        assert!(bench.has_opened(1));
+        if is_failure_first {
+            assert!(bench.has_captured(
+                0,
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                    "read error"
+                ))))
+            ));
+            assert!(
+                bench.has_settled(|capturing| matches!(
+                    capturing.state(),
+                    CaptureState::Failed { .. }
+                ))
+            );
+            bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
+        } else {
+            bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
+        }
+        assert!(
+            bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
+        );
+        feeds.push(
+            (0..2)
+                .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(feeds.first(), feeds.last());
+    assert!(
+        matches!(
+            feeds.first().map(Vec::as_slice),
+            Some([
+                Feed::Started(_),
+                Feed::Paused(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                })
+            ])
+        ),
+        "{feeds:?}"
+    );
+}
+
+#[test]
+fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_either_order() {
+    let statistics = Statistics {
+        received: 5,
+        dropped: 1,
+    };
+    let mut feeds = Vec::new();
+    for is_failure_first in [false, true] {
+        let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+        let heard = subscribed(&bench);
+        assert!(bench.handle.has_sent(Command::start()));
+        assert!(bench.has_opened(1));
+        assert!(bench.has_captured(0, CaptureEvent::Statistics(statistics)));
+        assert!(bench.has_settled(|capturing| matches!(
+            capturing.state(),
+            CaptureState::Capturing {
+                statistics: Some(latest),
+                ..
+            } if *latest == statistics
+        )));
+        if is_failure_first {
+            assert!(bench.has_captured(
+                0,
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                    "read error"
+                ))))
+            ));
+            assert!(
+                bench.has_settled(|capturing| matches!(
+                    capturing.state(),
+                    CaptureState::Failed { .. }
+                ))
+            );
+            bench.change_addresses(computer_adapters(HOME, IDLE, SHARED));
+        } else {
+            bench.with(|machine| {
+                machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, SHARED)));
+            });
+            assert!(bench.has_captured(
+                0,
+                CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                    "read error"
+                ))))
+            ));
+        }
+        assert!(bench.has_opened(2));
+        assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+        feeds.push(
+            (0..3)
+                .filter_map(|_| heard.recv_timeout(PATIENCE).ok())
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(feeds.first(), feeds.last());
+    assert!(
+        matches!(
+            feeds.first().map(Vec::as_slice),
+            Some([
+                Feed::Started(Run {
+                    number: RunNumber(1),
+                    ..
+                }),
+                Feed::Paused(Closing {
+                    run: RunNumber(1),
+                    statistics: Some(latest)
+                }),
+                Feed::Resumed(Run {
+                    number: RunNumber(2),
+                    ..
+                })
+            ]) if *latest == statistics
+        ),
+        "{feeds:?}"
+    );
+}
+
+#[test]
+fn a_broken_npcap_hides_the_adapters_found_before() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
+    bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
+    assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
+    assert!(
+        bench
+            .handle
+            .read(|capturing| capturing.adapters().is_empty())
+    );
+}
+
+#[test]
+fn a_subscriber_that_joins_mid_run_hears_which_run_it_joined() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    let heard = subscribed(&bench);
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Resumed(Run {
+            number: RunNumber(1),
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn stops_listing_adapters_once_npcap_breaks() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
+    assert!(bench.handle.has_sent(Command::CheckNpcap));
+    assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
+    let listings = bench.with(|machine| machine.listings);
+    bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
+    assert!(bench.has_captured(
+        0,
+        CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+            "read error"
+        ))))
+    ));
+    assert!(
+        bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Failed { .. }))
+    );
+    assert_eq!(bench.with(|machine| machine.listings), listings);
+}
+
+#[test]
+fn opens_the_adapter_you_choose() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.handle.has_sent(Command::Choose(named(WIFI))));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert_eq!(
+        bench.with(|machine| machine
+            .captures
+            .first()
+            .map(|(adapter, _)| adapter.name.clone())),
+        Some(WIFI.to_owned())
+    );
+}
+
+#[test]
+fn a_later_history_sink_takes_the_feed_from_the_one_before() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (first_feed, first) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::History(Sink::new(move |item| {
+                first_feed.send(item).is_ok()
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    assert!(matches!(first.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert!(matches!(
+        first.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram { .. }))
+    ));
+    let (second_feed, second) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::History(Sink::new(move |item| {
+                second_feed.send(item).is_ok()
+            })))
+    );
+    assert!(matches!(
+        second.recv_timeout(PATIENCE),
+        Ok(Feed::Resumed(Run {
+            number: RunNumber(1),
+            ..
+        }))
+    ));
+    assert!(bench.has_captured(0, datagram(Direction::Received)));
+    assert!(matches!(
+        second.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram { .. }))
+    ));
+    assert!(first.try_recv().is_err());
+}
+
+#[test]
+fn a_dead_feed_sink_stops_hearing_the_feed() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let live = subscribed(&bench);
+    let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&visits);
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Feed(Sink::new(move |_| {
+                counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                false
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(until(&bench.changes, PATIENCE, || visits
+        .load(std::sync::atomic::Ordering::Acquire)
+        > 0));
+    assert!(matches!(
+        live.recv_timeout(PATIENCE),
+        Ok(Feed::Started(Run {
+            number: RunNumber(1),
+            ..
+        }))
+    ));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(matches!(
+        live.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram { .. }))
+    ));
+    assert_eq!(visits.load(std::sync::atomic::Ordering::Acquire), 1);
+}
+
+#[cfg(windows)]
+mod snapshot_benchmark {
+    use std::hint::black_box;
+    use std::marker::PhantomData;
+    use std::net::Ipv4Addr;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::Instant;
+
+    use super::{
+        Capturing, Direction, HOME, IDLE, PATIENCE, PEER_LIMIT, RunNumber, SHARED,
+        computer_adapters, from, ready,
+    };
+    use crate::service::{Changes, Moment, Publisher, Service, View, start};
+
+    struct Quiet<T>(PhantomData<T>);
+
+    impl<T: Clone + Send + Sync + 'static> Service for Quiet<T> {
+        type Command = ();
+        type Event = ();
+        type State = T;
+
+        const THREAD: &str = "quiet";
+
+        fn command(&mut self, (): (), _: Moment) {}
+
+        fn event(&mut self, (): (), _: Moment) {}
+    }
+
+    fn publishing(initial: Capturing) -> (Publisher<Capturing>, View<Capturing>) {
+        let changes = Changes::default();
+        let (sender, receiver) = mpsc::channel();
+        let handle = start(initial, &changes, move |publisher, _mailbox| {
+            let _ = sender.send(publisher);
+            Quiet(PhantomData)
+        })
+        .expect("the quiet service starts");
+        let publisher = receiver
+            .recv_timeout(PATIENCE)
+            .expect("the publisher arrives");
+        let view = handle.view();
+        handle.stop().expect("the quiet service stops");
+        (publisher, view)
+    }
+
+    #[test]
+    #[ignore = "a measurement of a snapshot read over a full peer table, run by hand on the PC with --ignored --nocapture"]
+    fn measures_a_snapshot_read_while_packets_arrive() {
+        const UPDATES: usize = 200_000;
+        let player = Ipv4Addr::from(0x5100_0000_u32);
+        let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+        capturing.start();
+        for host in 0..PEER_LIMIT {
+            let address = Ipv4Addr::from(
+                0x5100_0000_u32 + u32::try_from(host).expect("the limit fits an address"),
+            );
+            assert!(
+                capturing
+                    .captured(RunNumber(1), &from(address, Direction::Sent))
+                    .is_some()
+            );
+        }
+        assert_eq!(capturing.peers().count(), PEER_LIMIT);
+
+        let copy_started = Instant::now();
+        let copy = capturing.clone();
+        let copy_time = copy_started.elapsed();
+        black_box(&copy);
+        drop(copy);
+
+        let (mut publisher, view) = publishing(capturing);
+        let read_started = Instant::now();
+        let read_peers = view.read(|capturing| {
+            let peers: Vec<_> = capturing.peers().iter().copied().collect();
+            peers.len()
+        });
+        let read_time = read_started.elapsed();
+        black_box(read_peers);
+        let alone_started = Instant::now();
+        for _ in 0..UPDATES {
+            publisher.update(|capturing| {
+                let _ = capturing.captured(RunNumber(1), &from(player, Direction::Sent));
+            });
+        }
+        let alone = alone_started.elapsed();
+
+        let is_done = Arc::new(AtomicBool::new(false));
+        let finished = Arc::clone(&is_done);
+        let (begins, is_beginning) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let mut reads = 0usize;
+            let mut copied = 0usize;
+            let mut announced = false;
+            while !finished.load(Ordering::Acquire) {
+                copied += view.read(|capturing| {
+                    if !announced {
+                        announced = true;
+                        let _ = begins.send(());
+                    }
+                    let peers: Vec<_> = capturing.peers().iter().copied().collect();
+                    peers.len()
+                });
+                reads += 1;
+            }
+            (reads, copied)
+        });
+        is_beginning
+            .recv_timeout(PATIENCE)
+            .expect("the reader holds the table");
+        let shared_started = Instant::now();
+        for _ in 0..UPDATES {
+            publisher.update(|capturing| {
+                let _ = capturing.captured(RunNumber(1), &from(player, Direction::Sent));
+            });
+        }
+        let shared = shared_started.elapsed();
+        is_done.store(true, Ordering::Release);
+        let (reads, copied) = reader.join().expect("the reader ends");
+
+        let updates = u32::try_from(UPDATES).expect("the count fits");
+        println!(
+            "snapshot benchmark: {PEER_LIMIT} peers, one copy {copy_time:?}, one snapshot read {read_time:?}, {UPDATES} updates alone {alone:?} ({:?} each), {UPDATES} updates with a reader taking {reads} snapshots {shared:?} ({:?} each), {copied} peers copied",
+            alone / updates,
+            shared / updates
+        );
+        assert_eq!(reads * PEER_LIMIT, copied);
+        assert_eq!(
+            publisher.read(|capturing| capturing
+                .peers()
+                .get(player.into())
+                .map(|peer| peer.sent.packets)),
+            Some(1 + 2 * u64::try_from(UPDATES).expect("the count fits"))
+        );
+        assert_eq!(
+            publisher.read(|capturing| capturing.peers().count()),
+            PEER_LIMIT
+        );
+    }
+}

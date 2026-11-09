@@ -1,0 +1,661 @@
+use std::io;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, UNIX_EPOCH};
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+
+use super::super::testing::{
+    answer, answering, asked_headers, changed, day, entry, kept, month, order, ready, refresh,
+    serving, stored,
+};
+use super::super::{Existing, Index, Refreshed, load};
+use super::{Capped, Refresh, Unpacking, admit, request};
+use crate::block::IpRange;
+use crate::cache::FileName;
+use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
+use crate::lists::SHA_256_BYTES;
+use crate::lists::catalogue::{CATALOGUE, Expected, ListKind, ListSource};
+use crate::lists::failure::Failure;
+use crate::lists::formats::ParseError;
+use crate::lists::index::Blocks;
+use crate::lists::tests::published;
+use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
+use crate::test_support::{NOW, Page, ServedPages};
+
+fn refusing_digest(_bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+    None
+}
+
+#[test]
+fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
+    let validators = Validators::default();
+    let database = || {
+        ListKind::Networks
+            .parse(NETWORKS.to_vec())
+            .expect("the fixture opens")
+    };
+    let built = database().built();
+    let held = |records, built| Existing {
+        validators: &validators,
+        records,
+        built,
+        stamp: None,
+    };
+    let blocks = |records: usize| {
+        let ranges = (0..records)
+            .map(|index| {
+                let address = u32::try_from(index).expect("a small index");
+                let address = address.saturating_mul(2);
+                IpRange::new(Ipv4Addr::from(address), Ipv4Addr::from(address)).expect("a range")
+            })
+            .collect();
+        Index::Blocks(Blocks::new(ranges))
+    };
+    let cases = [
+        (blocks(0), held(0, None), Err(Failure::Empty)),
+        (blocks(0), held(4, None), Err(Failure::Empty)),
+        (
+            blocks(1),
+            held(3, None),
+            Err(Failure::TooFew {
+                records: 1,
+                held: 3,
+            }),
+        ),
+        (blocks(1), held(2, None), Ok(())),
+        (blocks(2), held(4, None), Ok(())),
+        (
+            blocks(4),
+            held(9, None),
+            Err(Failure::TooFew {
+                records: 4,
+                held: 9,
+            }),
+        ),
+        (blocks(5), held(10, None), Ok(())),
+        (
+            blocks(1),
+            held(4, None),
+            Err(Failure::TooFew {
+                records: 1,
+                held: 4,
+            }),
+        ),
+        (
+            database(),
+            held(0, built.map(|built| built + Duration::from_secs(1))),
+            Err(Failure::Older {
+                built,
+                held: built.map(|built| built + Duration::from_secs(1)),
+            }),
+        ),
+        (database(), held(0, built), Ok(())),
+    ];
+    for (index, held, expected) in cases {
+        let records = index.records();
+        assert_eq!(admit(&index, &held), expected, "{records} records");
+    }
+}
+
+#[test]
+fn keeps_a_good_download_and_reads_it_back_at_launch() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let (mut http, _) = answering(200, CLOUDFLARE);
+    let refreshed = refresh(
+        &order(entry("cloudflare"), 0, &stop, &validators),
+        &mut http,
+        &shelf,
+    );
+    let (index, validators) = changed(refreshed).expect("the list is kept");
+    assert_eq!(index.records(), 4);
+    assert_eq!(
+        validators.entity_tag.as_ref().map(EntityTag::text),
+        Some("\"seven\"")
+    );
+    assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
+    assert_eq!(
+        load(entry("cloudflare"), &shelf, None)
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        Some(4)
+    );
+    assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+}
+
+#[test]
+fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
+    let (_scratch, shelf, stop, _) = ready();
+    let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
+    let (mut http, heard) = answering(304, b"");
+    let refreshed = refresh(
+        &order(entry("mullvad"), 566, &stop, &validators),
+        &mut http,
+        &shelf,
+    );
+    assert!(matches!(&refreshed, Ok(Refreshed::Unchanged)));
+    assert_eq!(
+        asked_headers(&heard),
+        [vec![Header::IfNoneMatch(EntityTag::of(
+            "\"seven\"".to_owned()
+        ))]]
+    );
+    assert_eq!(shelf.names().expect("the shelf lists"), []);
+    assert!(kept(refreshed).is_none());
+    assert!(
+        changed(refresh(
+            &order(entry("mullvad"), 566, &stop, &validators),
+            &mut http,
+            &shelf
+        ))
+        .is_none()
+    );
+}
+
+#[test]
+fn leaves_the_last_good_copy_when_a_download_is_refused() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let (mut http, _) = answering(200, CLOUDFLARE);
+    assert!(
+        refresh(
+            &order(entry("cloudflare"), 0, &stop, &validators),
+            &mut http,
+            &shelf
+        )
+        .is_ok()
+    );
+    let stopped = AtomicBool::new(true);
+    for (status, body, held, stop, failure) in [
+        (
+            200,
+            b"<html>".as_slice(),
+            4,
+            &stop,
+            Failure::Unparsed(ParseError::NoAddressBlock { line: 1 }),
+        ),
+        (200, b"# nothing\n".as_slice(), 0, &stop, Failure::Empty),
+        (
+            200,
+            b"10.0.0.0/8\n".as_slice(),
+            4,
+            &stop,
+            Failure::TooFew {
+                records: 1,
+                held: 4,
+            },
+        ),
+        (
+            503,
+            b"".as_slice(),
+            4,
+            &stop,
+            Failure::Fetch(FetchError::Status {
+                code: 503,
+                wait: None,
+            }),
+        ),
+        (200, CLOUDFLARE, 4, &stopped, Failure::Stopped),
+    ] {
+        let (mut http, _) = answering(status, body);
+        assert_eq!(
+            refresh(
+                &order(entry("cloudflare"), held, stop, &validators),
+                &mut http,
+                &shelf
+            )
+            .err(),
+            Some(failure)
+        );
+        assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
+        assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    }
+}
+
+#[test]
+fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
+    let (_scratch, shelf, stopped, validators) = ready();
+    stopped.store(true, std::sync::atomic::Ordering::Release);
+    let (mut http, heard) = answering(200, CLOUDFLARE);
+    assert_eq!(
+        refresh(
+            &order(entry("cloudflare"), 0, &stopped, &validators),
+            &mut http,
+            &shelf
+        )
+        .err(),
+        Some(Failure::Stopped)
+    );
+    assert_eq!(asked_headers(&heard), Vec::<Vec<Header>>::new());
+    let mut staged = shelf
+        .stage(&FileName::new("cloudflare").expect("a file name"))
+        .expect("the shelf stages");
+    io::Write::write_all(&mut staged, CLOUDFLARE).expect("the stage writes");
+    let written = staged.written().expect("the stage completes");
+    let stopped_order = order(entry("cloudflare"), 0, &stopped, &validators);
+    assert_eq!(
+        Refresh::new(&stopped_order, &mut http, &shelf)
+            .keep(
+                &FileName::new("cloudflare").expect("a file name"),
+                written,
+                CLOUDFLARE.to_vec()
+            )
+            .err(),
+        Some(Failure::Stopped)
+    );
+    assert_eq!(shelf.names().expect("the shelf lists"), []);
+    let midway = Arc::new(AtomicBool::new(false));
+    let pages = ServedPages::default();
+    pages.serve_containing(
+        "",
+        Page::answering(200, CLOUDFLARE).stopping(Arc::clone(&midway)),
+    );
+    let mut http = Http::new(Box::new(pages));
+    assert_eq!(
+        refresh(
+            &order(entry("cloudflare"), 0, &midway, &validators),
+            &mut http,
+            &shelf
+        )
+        .err(),
+        Some(Failure::Stopped)
+    );
+    assert_eq!(shelf.names().expect("the shelf lists"), []);
+}
+
+#[test]
+fn keeps_ipverse_trimmed_to_its_hosting_and_isp_networks() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}}]"#;
+    let (mut http, _) = answering(200, networks);
+    assert!(
+        refresh(
+            &order(entry("ipverse"), 0, &stop, &validators),
+            &mut http,
+            &shelf
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        stored(&shelf, "ipverse").as_deref(),
+        Some(br#"[{"asn":1,"metadata":{"category":"isp"}}]"#.as_slice())
+    );
+    assert_eq!(
+        load(entry("ipverse"), &shelf, None)
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        Some(1)
+    );
+}
+
+#[test]
+fn refuses_a_database_older_than_the_one_in_use() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let index = ListKind::Networks
+        .parse(NETWORKS.to_vec())
+        .expect("the fixture opens");
+    let expected = UNIX_EPOCH + Duration::from_secs(NOW);
+    assert_eq!(index.built(), Some(expected));
+    let cities = ListKind::Cities
+        .parse(CITIES.to_vec())
+        .expect("the fixture opens");
+    assert_eq!(
+        cities.built(),
+        Some(UNIX_EPOCH + Duration::from_hours(498_192))
+    );
+    let iana = entry("iana");
+    let (mut http, _) = answering(200, b"Address Block,Globally Reachable\n10.0.0.0/8,False\n");
+    let mut later = order(iana, 0, &stop, &validators);
+    later.held.built = Some(UNIX_EPOCH + Duration::from_secs(1));
+    assert_eq!(
+        refresh(&later, &mut http, &shelf).err(),
+        Some(Failure::Older {
+            built: Some(UNIX_EPOCH),
+            held: Some(UNIX_EPOCH + Duration::from_secs(1)),
+        })
+    );
+    assert_eq!(
+        load(iana, &shelf, None)
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        None
+    );
+}
+
+#[test]
+fn takes_the_one_file_azures_page_names() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let link = "https://download.microsoft.com/download/7/1/d/71d86715-5596-4529-9b13-da13a5de5b63/ServiceTags_Public_20261102.json";
+    let page = format!(
+        r#"{{"name":"ServiceTags_Public_20261102.json","url":"{link}","size":"4570790"}}<a href="{link}" download="" class="dlcd">"#
+    );
+    let tags = br#"{"values":[{"properties":{"addressPrefixes":["4.145.74.52/30"]}}]}"#;
+    let (mut http, _) = serving(vec![
+        ("details.aspx", answer(200, page.as_bytes())),
+        ("ServiceTags", answer(200, tags)),
+    ]);
+    let refreshed = refresh(
+        &order(entry("azure"), 0, &stop, &validators),
+        &mut http,
+        &shelf,
+    );
+    assert_eq!(
+        changed(refreshed).map(|(index, _)| index.records()),
+        Some(1)
+    );
+    assert_eq!(stored(&shelf, "azure").as_deref(), Some(tags.as_slice()));
+    for page in [
+        "<html>no file</html>".to_owned(),
+        format!(
+            "<a href=\"{link}\"></a><a href=\"https://download.microsoft.com/other.json\"></a>"
+        ),
+    ] {
+        let (mut http, _) = serving(vec![
+            ("details.aspx", answer(200, page.as_bytes())),
+            ("ServiceTags", answer(200, tags)),
+        ]);
+        assert!(matches!(
+            refresh(
+                &order(entry("azure"), 0, &stop, &validators),
+                &mut http,
+                &shelf
+            ),
+            Err(Failure::Unparsed(_))
+        ));
+    }
+}
+
+#[test]
+fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let origin = entry("origin-asn");
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &published(NETWORKS))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    let mut held = order(origin, 0, &stop, &validators);
+    let old = day("20261101");
+    held.held.stamp = Some(&old);
+    assert!(refresh(&held, &mut http, &shelf).is_ok());
+    let mut newer = order(origin, 0, &stop, &validators);
+    let held_stamp = day("20261106");
+    newer.held.stamp = Some(&held_stamp);
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &published(NETWORKS))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    let refreshed = refresh(&newer, &mut http, &shelf);
+    let (stamp, kept) = kept(refreshed).expect("the database is kept");
+    assert_eq!(stamp, Some(day("20261107")));
+    assert_eq!(
+        kept.entity_tag.as_ref().map(EntityTag::text),
+        Some("\"seven\"")
+    );
+    assert_eq!(
+        load(origin, &shelf, Some(&day("20261107")))
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        Some(1)
+    );
+    assert_eq!(
+        load(origin, &shelf, None)
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        None
+    );
+    assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &published(b"another file"))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    assert_eq!(
+        refresh(&newer, &mut http, &shelf).err(),
+        Some(Failure::Checksum)
+    );
+    let (mut http, _) = serving(vec![("sha256", answer(304, b""))]);
+    let mut conditional = order(origin, 1, &stop, &kept);
+    let newest = day("20261107");
+    conditional.held.stamp = Some(&newest);
+    assert!(matches!(
+        refresh(&conditional, &mut http, &shelf),
+        Ok(Refreshed::Unchanged)
+    ));
+    assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+}
+
+#[test]
+fn says_when_the_download_cannot_be_hashed() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &published(NETWORKS))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    let mut order = order(entry("origin-asn"), 0, &stop, &validators);
+    order.digest = &refusing_digest;
+    assert_eq!(
+        refresh(&order, &mut http, &shelf).err(),
+        Some(Failure::Unhashed)
+    );
+    assert_eq!(shelf.names().expect("the shelf lists"), []);
+}
+
+#[test]
+fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let origin = entry("origin-asn");
+    let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+    let mut staged = shelf.stage(&old).expect("the shelf stages");
+    io::Write::write_all(&mut staged, NETWORKS).expect("the old file writes");
+    staged
+        .written()
+        .expect("the old file syncs")
+        .commit()
+        .expect("the old file commits");
+    let (mut http, _) = serving(vec![
+        ("sha256", answer(200, &published(NETWORKS))),
+        ("latest/origin-asn", answer(200, NETWORKS)),
+    ]);
+    let mut held = order(origin, 1, &stop, &validators);
+    let old_stamp = day("20200101");
+    held.held.stamp = Some(&old_stamp);
+    assert!(kept(refresh(&held, &mut http, &shelf)).is_some());
+    let names = shelf.names().expect("the shelf lists");
+    assert!(names.contains(&old), "{names:?}");
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn asks_for_each_monthly_packed_file_without_a_validator() {
+    let packed: Vec<Expected> = CATALOGUE
+        .iter()
+        .filter_map(|entry| match entry.source {
+            ListSource::Monthly { packed, .. } => Some(packed),
+            ListSource::BuiltIn
+            | ListSource::Feed(_)
+            | ListSource::Page { .. }
+            | ListSource::Checksummed { .. } => None,
+        })
+        .collect();
+    assert_eq!(packed.len(), 1);
+    let address =
+        HttpsAddress::parse_list("https://download.db-ip.com/free/dbip-city-lite-2026-11.mmdb.gz")
+            .expect("an HTTPS address");
+    let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
+    for expected in packed {
+        let request = request(&address, &validators, expected, None);
+        assert_eq!(request.conditional, Conditional::Unconditional);
+    }
+}
+
+#[test]
+fn keeps_last_months_city_file_until_this_months_is_published() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let cities = entry("dbip-city-lite");
+    let mut packed = GzEncoder::new(Vec::new(), Compression::default());
+    io::Write::write_all(&mut packed, CITIES).expect("the fixture packs");
+    let packed = packed.finish().expect("the fixture packs");
+    let (mut http, _) = serving(vec![
+        ("2026-11", answer(404, b"")),
+        ("2026-10", answer(200, &packed)),
+    ]);
+    let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
+    let (stamp, _) = kept(refreshed).expect("last month's file is kept");
+    assert_eq!(stamp, Some(month("2026-10")));
+    assert_eq!(
+        load(cities, &shelf, Some(&month("2026-10")))
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        Some(1)
+    );
+    let mut held = order(cities, 1, &stop, &validators);
+    let last = month("2026-10");
+    held.held.stamp = Some(&last);
+    let (mut http, _) = serving(vec![
+        ("2026-11", answer(404, b"")),
+        ("2026-10", answer(200, &packed)),
+    ]);
+    assert_eq!(
+        refresh(&held, &mut http, &shelf).err(),
+        Some(Failure::NotPublished("2026-11".to_owned()))
+    );
+    let mut older = order(cities, 1, &stop, &validators);
+    let older_stamp = month("2026-09");
+    older.held.stamp = Some(&older_stamp);
+    let (mut http, _) = serving(vec![
+        ("2026-11", answer(404, b"")),
+        ("2026-10", answer(200, &packed)),
+    ]);
+    let (stamp, _) = kept(refresh(&older, &mut http, &shelf)).expect("last month's file is kept");
+    assert_eq!(stamp, Some(month("2026-10")));
+    let cut = packed.get(..packed.len() - 9).expect("a long file");
+    let (mut http, _) = serving(vec![("2026-11", answer(200, cut))]);
+    assert!(matches!(
+        refresh(&held, &mut http, &shelf),
+        Err(Failure::Unpacked(_))
+    ));
+    let mut countries = GzEncoder::new(Vec::new(), Compression::default());
+    io::Write::write_all(&mut countries, COUNTRIES).expect("the fixture packs");
+    let countries = countries.finish().expect("the fixture packs");
+    let (mut http, _) = serving(vec![("2026-11", answer(200, &countries))]);
+    assert!(matches!(
+        refresh(&held, &mut http, &shelf),
+        Err(Failure::Unparsed(_))
+    ));
+    assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
+}
+
+#[test]
+fn keeps_a_city_file_that_arrived_already_unpacked() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let cities = entry("dbip-city-lite");
+    let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES))]);
+    let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
+    let (stamp, _) = kept(refreshed).expect("the unpacked file is kept");
+    assert_eq!(stamp, Some(month("2026-11")));
+    assert_eq!(
+        load(cities, &shelf, Some(&month("2026-11")))
+            .expect("the cache reads")
+            .map(|index| index.records()),
+        Some(1)
+    );
+}
+
+#[test]
+fn stops_an_unpacked_file_at_its_ceiling() {
+    let mut capped = Capped::recording(Vec::new(), 4);
+    assert_eq!(io::Write::write(&mut capped, b"1234").ok(), Some(4));
+    assert!(io::Write::write(&mut capped, b"5").is_err());
+    assert!(io::Write::flush(&mut capped).is_ok());
+    assert_eq!(capped.into_inner(), b"1234");
+}
+
+#[test]
+fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    io::Write::write_all(&mut encoder, CITIES).expect("the fixture packs");
+    let packed = encoder.finish().expect("the fixture packs");
+    for body in [CITIES, packed.as_slice()] {
+        let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
+        for byte in body {
+            io::Write::write_all(&mut unpacking, std::slice::from_ref(byte))
+                .expect("each byte writes");
+        }
+        assert_eq!(unpacking.finish().expect("the body unpacks"), CITIES);
+    }
+}
+
+#[test]
+fn refuses_to_write_after_the_unpacking_hands_its_file_back() {
+    let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
+    io::Write::write_all(&mut unpacking, b"[]").expect("the body writes");
+    unpacking.finish().expect("the body hands its file back");
+    assert!(io::Write::write(&mut unpacking, b"x").is_err());
+    assert!(io::Write::flush(&mut unpacking).is_ok());
+}
+
+#[test]
+fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let link = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
+    let page = format!("<a href=\"{link}\">");
+    let busy = || {
+        Failure::Fetch(FetchError::Status {
+            code: 503,
+            wait: None,
+        })
+    };
+    for (key, answers) in [
+        ("azure", vec![("details.aspx", answer(503, b""))]),
+        (
+            "azure",
+            vec![
+                ("details.aspx", answer(200, page.as_bytes())),
+                ("ServiceTags", answer(503, b"")),
+            ],
+        ),
+        ("origin-asn", vec![("sha256", answer(503, b""))]),
+        (
+            "origin-asn",
+            vec![
+                ("sha256", answer(200, &published(NETWORKS))),
+                ("latest/origin-asn", answer(503, b"")),
+            ],
+        ),
+        ("dbip-city-lite", vec![("2026-11", answer(503, b""))]),
+    ] {
+        let (mut http, _) = serving(answers);
+        assert_eq!(
+            refresh(&order(entry(key), 0, &stop, &validators), &mut http, &shelf).err(),
+            Some(busy()),
+            "{key}"
+        );
+    }
+    assert_eq!(shelf.names().expect("the shelf lists"), []);
+}
+
+#[cfg(unix)]
+#[test]
+fn says_when_the_shelf_cannot_be_written() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::test_support::Scratch;
+
+    let scratch = Scratch::new();
+    let local = scratch.path().join("Local");
+    fs::create_dir_all(&local).expect("the folder is made");
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).expect("the folder locks");
+    let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+    let stop = AtomicBool::new(false);
+    let validators = Validators::default();
+    let (mut http, _) = answering(200, CLOUDFLARE);
+    let failure = refresh(
+        &order(entry("cloudflare"), 0, &stop, &validators),
+        &mut http,
+        &shelf,
+    )
+    .err();
+    fs::set_permissions(&local, fs::Permissions::from_mode(0o700)).expect("the folder unlocks");
+    assert!(matches!(failure, Some(Failure::Unsaved(_))), "{failure:?}");
+}

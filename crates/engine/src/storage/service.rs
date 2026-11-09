@@ -9,7 +9,7 @@ use crate::folders::{FolderError, Folders};
 use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, Loaded, Notebook, RuleKey};
+use crate::storage::notebook::{Change, Edit, Lists, Loaded, Notes, RuleKey, Rules, Settings};
 
 use super::{history, notebook};
 
@@ -101,7 +101,7 @@ impl Storage {
 
     fn load(&self) -> Result<Loaded, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(Notebook::load(database)?)
+        Ok(notebook::load(database)?)
     }
 
     fn edit(&self, edit: &Edit) -> Result<Change, Problem> {
@@ -185,12 +185,18 @@ impl StorageService {
             stored.warnings = warnings;
             match loaded {
                 Ok(loaded) => {
-                    stored.notebook = loaded.notebook;
+                    stored.notes = loaded.notes;
+                    stored.lists = loaded.lists;
+                    stored.rules = loaded.rules;
+                    stored.settings = loaded.settings;
                     stored.skipped = loaded.skipped;
                 }
                 Err(problem) => {
                     stored.notebook_problem = Some(problem);
-                    stored.notebook = Notebook::default();
+                    stored.notes = Notes::default();
+                    stored.lists = Lists::default();
+                    stored.rules = Rules::default();
+                    stored.settings = Settings::default();
                 }
             }
         });
@@ -198,7 +204,7 @@ impl StorageService {
     }
 
     fn apply(&mut self, change: Change) {
-        self.stored.update(|stored| stored.notebook.apply(change));
+        self.stored.update(|stored| stored.apply(change));
     }
 
     fn switch(&mut self, id: RuleId, is_on: bool, reply: StorageReply<()>) {

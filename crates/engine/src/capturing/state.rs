@@ -1,0 +1,572 @@
+use std::fmt;
+use std::num::ParseIntError;
+use std::str::FromStr;
+
+use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
+use crate::datagram::{Datagram, Unread};
+use crate::devices::Devices;
+use crate::npcap::{Npcap, NpcapProblem};
+use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
+use crate::recording::{Opening, RunLifecycle, RunStatistics};
+
+use super::discovery::{Discovery, Listing, Source, StartRefusal};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Generation(u64);
+
+impl Generation {
+    fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    fn run(self) -> RunNumber {
+        RunNumber(self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RunNumber(pub(crate) u64);
+
+impl RunNumber {
+    #[must_use]
+    pub const fn of(number: u64) -> Self {
+        Self(number)
+    }
+}
+
+impl fmt::Display for RunNumber {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+impl FromStr for RunNumber {
+    type Err = ParseIntError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse::<u64>().map(Self)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub number: RunNumber,
+    pub adapter: CaptureAdapter,
+}
+
+impl Run {
+    #[must_use]
+    pub fn opening(&self) -> Opening {
+        Opening {
+            run: self.number,
+            origin: self.adapter.origin,
+            network: self.adapter.network,
+            adapter: self.adapter.id(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CaptureState {
+    Stopped,
+    Capturing {
+        run: Run,
+        statistics: Option<Statistics>,
+    },
+    Paused {
+        run: Run,
+    },
+    Failed {
+        run: Run,
+        reason: CaptureFailure,
+    },
+}
+
+impl CaptureState {
+    #[must_use]
+    pub fn run(&self) -> Option<&Run> {
+        match self {
+            Self::Stopped => None,
+            Self::Capturing { run, .. } | Self::Paused { run } | Self::Failed { run, .. } => {
+                Some(run)
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn live_run(&self) -> Option<&Run> {
+        match self {
+            Self::Capturing { run, .. } => Some(run),
+            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn statistics(&self) -> Option<Statistics> {
+        match self {
+            Self::Capturing { statistics, .. } => *statistics,
+            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn failure(&self) -> Option<&CaptureFailure> {
+        match self {
+            Self::Failed { reason, .. } => Some(reason),
+            Self::Stopped | Self::Capturing { .. } | Self::Paused { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Stopped | Self::Failed { .. })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Closing {
+    pub run: RunNumber,
+    pub statistics: Option<Statistics>,
+}
+
+impl Closing {
+    pub(crate) fn run_statistics(&self) -> Option<RunStatistics> {
+        Some(RunStatistics {
+            run: self.run,
+            statistics: self.statistics?,
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Feed {
+    Started(Run),
+    Resumed(Run),
+    Datagram(Datagram),
+    Paused(Closing),
+    Closed(Closing),
+}
+
+impl Feed {
+    #[must_use]
+    pub fn run_lifecycle(&self) -> Option<RunLifecycle> {
+        match self {
+            Self::Started(_) => Some(RunLifecycle::Started),
+            Self::Resumed(_) => Some(RunLifecycle::Resumed),
+            Self::Paused(_) => Some(RunLifecycle::Paused),
+            Self::Closed(_) => Some(RunLifecycle::Closed),
+            Self::Datagram(_) => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Transition {
+    Opened { run: Run, is_new_list: bool },
+    Paused(Closing),
+    Closed(Closing),
+}
+
+impl Transition {
+    pub(super) fn feed(&self) -> Feed {
+        match self {
+            Self::Opened {
+                run,
+                is_new_list: true,
+            } => Feed::Started(run.clone()),
+            Self::Opened {
+                run,
+                is_new_list: false,
+            } => Feed::Resumed(run.clone()),
+            Self::Paused(closing) => Feed::Paused(closing.clone()),
+            Self::Closed(closing) => Feed::Closed(closing.clone()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartAnswer {
+    Started(Run),
+    Refused(StartRefusal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Capturing {
+    discovery: Discovery,
+    state: CaptureState,
+    roster: Roster,
+    unread_ipv6: u64,
+    unread_teredo: u64,
+    last_run: Generation,
+    feeds_sent: u64,
+}
+
+impl Default for Capturing {
+    fn default() -> Self {
+        Self {
+            discovery: Discovery::default(),
+            state: CaptureState::Stopped,
+            roster: Roster::default(),
+            unread_ipv6: 0,
+            unread_teredo: 0,
+            last_run: Generation::default(),
+            feeds_sent: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub npcap: Option<Result<Npcap, NpcapProblem>>,
+    pub source: Source,
+    pub is_following_adapters: bool,
+    pub offer: Option<CaptureAdapter>,
+    pub state: CaptureState,
+    pub peer_count: usize,
+    pub packets_before_console_sent: u64,
+    pub addresses_before_console_sent: usize,
+    pub left_out: u64,
+    pub unread_ipv6: u64,
+    pub unread_teredo: u64,
+}
+
+impl Capturing {
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            npcap: self.npcap(),
+            source: self.source(),
+            is_following_adapters: self.is_following_adapters(),
+            offer: self.offer(),
+            state: self.state().clone(),
+            peer_count: self.peers().count(),
+            packets_before_console_sent: self.packets_before_console_sent().packets(),
+            addresses_before_console_sent: self.packets_before_console_sent().addresses(),
+            left_out: self.left_out(),
+            unread_ipv6: self.unread_ipv6(),
+            unread_teredo: self.unread_teredo(),
+        }
+    }
+
+    #[must_use]
+    pub fn npcap(&self) -> Option<Result<Npcap, NpcapProblem>> {
+        self.discovery.npcap()
+    }
+
+    #[must_use]
+    pub fn state(&self) -> &CaptureState {
+        &self.state
+    }
+
+    #[must_use]
+    pub fn peers(&self) -> &Peers {
+        self.roster.peers()
+    }
+
+    #[must_use]
+    pub fn devices(&self) -> &Devices {
+        self.roster.devices()
+    }
+
+    #[must_use]
+    pub fn packets_before_console_sent(&self) -> &PacketsBeforeConsoleSent {
+        self.roster.packets_before_console_sent()
+    }
+
+    #[must_use]
+    pub fn left_out(&self) -> u64 {
+        self.roster.left_out()
+    }
+
+    #[must_use]
+    pub fn unread_ipv6(&self) -> u64 {
+        self.unread_ipv6
+    }
+
+    #[must_use]
+    pub fn unread_teredo(&self) -> u64 {
+        self.unread_teredo
+    }
+
+    #[must_use]
+    pub fn feeds_sent(&self) -> u64 {
+        self.feeds_sent
+    }
+
+    pub(super) fn sent_feed(&mut self) {
+        self.feeds_sent = self.feeds_sent.saturating_add(1);
+    }
+
+    pub(super) fn sent_feeds(&mut self, count: usize) {
+        self.feeds_sent = self.feeds_sent.saturating_add(count as u64);
+    }
+
+    #[must_use]
+    pub fn is_following_adapters(&self) -> bool {
+        self.discovery.is_following_adapters()
+    }
+
+    #[must_use]
+    pub fn choice(&self) -> &Choice {
+        self.discovery.choice()
+    }
+
+    #[must_use]
+    pub fn adapters(&self) -> &[Adapter] {
+        self.discovery.adapters()
+    }
+
+    #[must_use]
+    pub fn automatic(&self) -> Option<CaptureAdapter> {
+        self.discovery.automatic()
+    }
+
+    #[must_use]
+    pub fn source(&self) -> Source {
+        self.discovery.source()
+    }
+
+    #[must_use]
+    pub fn can_start(&self) -> bool {
+        self.discovery.startable().is_ok()
+    }
+
+    #[must_use]
+    pub fn is_settled(&self) -> bool {
+        self.discovery.is_settled()
+    }
+
+    #[must_use]
+    pub fn start_refusal(&self) -> Option<StartRefusal> {
+        self.discovery.startable().err()
+    }
+
+    #[must_use]
+    pub fn offer(&self) -> Option<CaptureAdapter> {
+        let (CaptureState::Capturing { run, .. } | CaptureState::Paused { run }) = &self.state
+        else {
+            return None;
+        };
+        let listing = self.discovery.listing()?;
+        (run.adapter.origin == Origin::ThisComputer)
+            .then(|| listing.console())
+            .flatten()
+    }
+
+    pub(crate) fn choose(&mut self, choice: Choice) {
+        self.discovery.choose(choice);
+    }
+
+    pub(crate) fn follow_adapters(&mut self, is_following: bool) {
+        self.discovery.follow_adapters(is_following);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hold_peers(&mut self, limit: usize) {
+        self.roster = Roster::holding(limit);
+    }
+
+    pub(crate) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {
+        self.discovery.detected(detection);
+    }
+
+    fn closing(&self) -> Option<Closing> {
+        match &self.state {
+            CaptureState::Stopped
+            | CaptureState::Failed {
+                reason: CaptureFailure::Unopened(_),
+                ..
+            } => None,
+            CaptureState::Capturing { run, statistics } => Some(Closing {
+                run: run.number,
+                statistics: *statistics,
+            }),
+            CaptureState::Paused { run } | CaptureState::Failed { run, .. } => Some(Closing {
+                run: run.number,
+                statistics: None,
+            }),
+        }
+    }
+
+    fn close(&mut self) -> Vec<Transition> {
+        let closing = self.closing();
+        self.state = CaptureState::Stopped;
+        closing.into_iter().map(Transition::Closed).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start(&mut self) -> Vec<Transition> {
+        self.start_run().1
+    }
+
+    pub(crate) fn start_run(&mut self) -> (StartAnswer, Vec<Transition>) {
+        let adapter = match self.discovery.startable() {
+            Ok(adapter) => adapter,
+            Err(refusal) => return (StartAnswer::Refused(refusal), Vec::new()),
+        };
+        let mut transitions = self.close();
+        self.roster = Roster::default();
+        self.unread_ipv6 = 0;
+        self.unread_teredo = 0;
+        let run = self.next_run(adapter);
+        self.state = CaptureState::Capturing {
+            run: run.clone(),
+            statistics: None,
+        };
+        transitions.push(Transition::Opened {
+            run: run.clone(),
+            is_new_list: true,
+        });
+        (StartAnswer::Started(run), transitions)
+    }
+
+    pub(crate) fn stop(&mut self) -> Vec<Transition> {
+        self.close()
+    }
+
+    pub(crate) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Vec<Transition> {
+        let Some(listing) = self.discovery.listed(listing) else {
+            return Vec::new();
+        };
+        let mut transitions = Vec::new();
+        match &self.state {
+            CaptureState::Capturing { run, statistics } if !listing.is_holding(&run.adapter) => {
+                let closing = Closing {
+                    run: run.number,
+                    statistics: *statistics,
+                };
+                let held = run.clone();
+                if let Some(adapter) = listing.find(&held.adapter) {
+                    let next = self.next_run(adapter);
+                    self.state = CaptureState::Capturing {
+                        run: next.clone(),
+                        statistics: None,
+                    };
+                    transitions.push(Transition::Paused(closing));
+                    transitions.push(Transition::Opened {
+                        run: next,
+                        is_new_list: false,
+                    });
+                } else {
+                    self.state = CaptureState::Paused { run: held };
+                    transitions.push(Transition::Paused(closing));
+                }
+            }
+            CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
+                let held = run.clone();
+                let is_new_list = matches!(reason, CaptureFailure::Unopened(_));
+                match listing.find(&held.adapter) {
+                    Some(adapter) => {
+                        let next = self.next_run(adapter);
+                        self.state = CaptureState::Capturing {
+                            run: next.clone(),
+                            statistics: None,
+                        };
+                        transitions.push(Transition::Opened {
+                            run: next,
+                            is_new_list,
+                        });
+                    }
+                    None if is_new_list => {}
+                    None => self.state = CaptureState::Paused { run: held },
+                }
+            }
+            CaptureState::Paused { run } => {
+                let held = run.clone();
+                if let Some(adapter) = listing.find(&held.adapter) {
+                    let next = self.next_run(adapter);
+                    self.state = CaptureState::Capturing {
+                        run: next.clone(),
+                        statistics: None,
+                    };
+                    transitions.push(Transition::Opened {
+                        run: next,
+                        is_new_list: false,
+                    });
+                }
+            }
+            CaptureState::Capturing { .. }
+            | CaptureState::Failed { .. }
+            | CaptureState::Stopped => {}
+        }
+        transitions
+    }
+
+    pub(crate) fn captured(
+        &mut self,
+        number: RunNumber,
+        event: &CaptureEvent,
+    ) -> Option<Admission> {
+        let CaptureState::Capturing { run, statistics } = &mut self.state else {
+            return None;
+        };
+        if run.number != number {
+            return None;
+        }
+        match event {
+            CaptureEvent::Datagram(datagram) => Some(self.roster.record(*datagram)),
+            CaptureEvent::Unread(unread) => {
+                match unread {
+                    Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),
+                    Unread::Teredo => self.unread_teredo = self.unread_teredo.saturating_add(1),
+                }
+                None
+            }
+            CaptureEvent::Statistics(latest) => {
+                *statistics = Some(*latest);
+                None
+            }
+            CaptureEvent::Idle | CaptureEvent::Ended(_) => None,
+        }
+    }
+
+    pub(crate) fn end(
+        &mut self,
+        number: RunNumber,
+        end: CaptureEnd,
+        listing: Option<Result<Listing, ListFailure>>,
+    ) -> Vec<Transition> {
+        let CaptureState::Capturing { run, statistics } = &self.state else {
+            return Vec::new();
+        };
+        if run.number != number {
+            return Vec::new();
+        }
+        let (reason, is_closed) = match end {
+            CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => {
+                (CaptureFailure::Unopened(reason), true)
+            }
+            CaptureEnd::Failed(failure) => (failure, false),
+            CaptureEnd::Finished | CaptureEnd::Stopped => (CaptureFailure::EndedOnItsOwn, false),
+        };
+        let closing = Closing {
+            run: number,
+            statistics: *statistics,
+        };
+        self.state = CaptureState::Failed {
+            run: run.clone(),
+            reason,
+        };
+        let mut transitions = vec![if is_closed {
+            Transition::Closed(closing)
+        } else {
+            Transition::Paused(closing)
+        }];
+        if let Some(listing) = listing {
+            transitions.extend(self.listed(listing));
+        }
+        transitions
+    }
+
+    fn next_run(&mut self, adapter: CaptureAdapter) -> Run {
+        self.last_run = self.last_run.next();
+        Run {
+            number: self.last_run.run(),
+            adapter,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

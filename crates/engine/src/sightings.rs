@@ -59,7 +59,7 @@ impl Sniffer {
     pub fn sightings(&self) -> Sightings {
         let book = self
             .storage_handle()
-            .read(|stored| stored.notebook.book().clone());
+            .read(|stored| stored.rules.book().clone());
         let (peers, devices) = self.capture_handle().read(|capturing| {
             (
                 capturing.peers().iter().copied().collect::<Vec<_>>(),

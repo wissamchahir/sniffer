@@ -415,7 +415,7 @@ impl Sniffer {
         let (problem, rules) = self.storage.read(|stored| {
             (
                 stored.notebook_problem.clone(),
-                stored.notebook.rules().to_vec(),
+                stored.rules.rules().to_vec(),
             )
         });
         match problem {

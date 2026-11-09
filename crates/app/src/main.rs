@@ -46,13 +46,14 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 19] = [
+    const SOURCES: [(&str, &str); 21] = [
         ("capture.rs", include_str!("capture.rs")),
         ("command.rs", include_str!("command.rs")),
         ("display.rs", include_str!("display.rs")),
         ("frame.rs", include_str!("frame.rs")),
         ("interrupt.rs", include_str!("interrupt.rs")),
         ("lists.rs", include_str!("lists.rs")),
+        ("lists/render.rs", include_str!("lists/render.rs")),
         ("lookups.rs", include_str!("lookups.rs")),
         ("main.rs", include_str!("main.rs")),
         ("recording.rs", include_str!("recording.rs")),
@@ -61,6 +62,7 @@ mod tests {
         ("session.rs", include_str!("session.rs")),
         ("sightings.rs", include_str!("sightings.rs")),
         ("storage.rs", include_str!("storage.rs")),
+        ("storage/render.rs", include_str!("storage/render.rs")),
         ("table.rs", include_str!("table.rs")),
         ("test_support.rs", include_str!("test_support.rs")),
         ("waiting.rs", include_str!("waiting.rs")),
