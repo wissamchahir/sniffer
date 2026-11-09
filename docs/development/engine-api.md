@@ -245,6 +245,7 @@ History records itself from the capture feed; a window only reads it.
 | `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
 | `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
+| `final_save: Option<Problem>`  | why the last save before the stop failed                                   |
 | `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
 
@@ -479,10 +480,10 @@ let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden wi
 
 | Type               | Values                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(Ipv4Addr)`, `Block(AddressBlock)`, `Network(u32)`, `Organization(String)`, `Type(IpType)`                                    |
+| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(u32)`, `Organization(String)`, `Type(IpType)`                     |
 | `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                                               |
 | `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, note, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
-| `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                                                |
+| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                        |
 
 ## One read of a peer
 

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::iter;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
@@ -9,7 +9,7 @@ use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::service::Moment;
-use crate::storage::columns::{address, millis, number, time};
+use crate::storage::columns::{address, millis, time};
 
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -94,7 +94,37 @@ const LAYOUT_2: &str = "
 
 const LAYOUT_3: &str = "ALTER TABLE sniffs DROP COLUMN started;";
 
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3];
+const LAYOUT_4: &str = "
+    CREATE TABLE joins_by_text(
+        number INTEGER PRIMARY KEY,
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address TEXT NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO joins_by_text(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
+        SELECT number, sniff, printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
+    DROP TABLE joins;
+    ALTER TABLE joins_by_text RENAME TO joins;
+    CREATE INDEX joins_by_address ON joins(address, first);
+    CREATE TABLE peers_by_text(
+        address TEXT PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        sniffs INTEGER NOT NULL,
+        joins INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO peers_by_text(address, first_seen, last_seen, sniffs, joins)
+        SELECT printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first_seen, last_seen, sniffs, joins FROM peers;
+    DROP TABLE peers;
+    ALTER TABLE peers_by_text RENAME TO peers;
+";
+
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
@@ -107,7 +137,7 @@ pub struct Join {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PeerHistory {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub first_seen: SystemTime,
     pub last_seen: SystemTime,
     pub sniffs: u64,
@@ -210,7 +240,7 @@ impl Joins {
 
 struct Sniff {
     number: Option<i64>,
-    joins: BTreeMap<Ipv4Addr, Joins>,
+    joins: BTreeMap<IpAddr, Joins>,
 }
 
 impl Sniff {
@@ -268,10 +298,14 @@ impl Recorder {
     }
 
     pub(crate) fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
+        self.heard_at(datagram.remote.into(), datagram, is_join_start, now);
+    }
+
+    fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, is_join_start: bool, now: Moment) {
         let Some(sniff) = &mut self.open else {
             return;
         };
-        let (joins, is_join_start) = match sniff.joins.entry(datagram.remote) {
+        let (joins, is_join_start) = match sniff.joins.entry(remote) {
             Entry::Occupied(occupied) => (occupied.into_mut(), is_join_start),
             Entry::Vacant(vacant) => (vacant.insert(Joins::starting(&datagram)), false),
         };
@@ -350,14 +384,14 @@ struct WrittenSniff {
 }
 
 struct WrittenJoin {
-    peer: Ipv4Addr,
+    peer: IpAddr,
     index: usize,
     number: i64,
 }
 
 struct JoinRow {
     sniff: i64,
-    address: Ipv4Addr,
+    address: String,
     first: SystemTime,
     last: SystemTime,
     sent: Traffic,
@@ -368,7 +402,7 @@ impl JoinRow {
     fn inserting(&self) -> [(&str, Value<'_>); 8] {
         [
             (":sniff", Value::Integer(self.sniff)),
-            (":address", Value::Integer(number(self.address))),
+            (":address", Value::Text(&self.address)),
             (":first", Value::Integer(millis(self.first))),
             (":last", Value::Integer(millis(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
@@ -432,7 +466,7 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
     let mut touch = history.prepare(TOUCH_PEER)?;
     let mut written = Vec::new();
     for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
-        let address = Value::Integer(number(*peer));
+        let address = peer.to_string();
         for (index, open) in joins
             .each()
             .enumerate()
@@ -442,7 +476,7 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
             let last = Value::Integer(millis(open.last));
             let row = JoinRow {
                 sniff: sniff_number,
-                address: *peer,
+                address: address.clone(),
                 first: open.first,
                 last: open.last,
                 sent: open.sent,
@@ -457,9 +491,9 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
                         number: join_number,
                     });
                     if open.is_rejoin {
-                        rejoin.run(&[address, first, last])?;
+                        rejoin.run(&[Value::Text(&address), first, last])?;
                     } else {
-                        count.run(&[address, first, last])?;
+                        count.run(&[Value::Text(&address), first, last])?;
                     }
                 }
                 Some(join_number) => {
@@ -473,7 +507,7 @@ fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, Databa
                         index,
                         number,
                     });
-                    touch.run(&[address, first, last])?;
+                    touch.run(&[Value::Text(&address), first, last])?;
                 }
             }
         }
@@ -514,7 +548,7 @@ fn summaries(
     let mut found = Vec::new();
     history.prepare(sql)?.rows(values, |row| {
         found.push(PeerHistory {
-            address: address(row.required_integer(0)?)?,
+            address: address(&row.required_text(0)?)?,
             first_seen: time(row.required_integer(1)?)?,
             last_seen: time(row.required_integer(2)?)?,
             sniffs: counted(row.required_integer(3)?)?,
@@ -526,20 +560,18 @@ fn summaries(
     Ok(found)
 }
 
-pub(crate) fn peer(
-    history: &Database,
-    peer: Ipv4Addr,
-) -> Result<Option<PeerHistory>, DatabaseError> {
+pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistory>, DatabaseError> {
+    let text = peer.to_string();
     let mut found = summaries(
         history,
         "SELECT address, first_seen, last_seen, sniffs, joins FROM peers WHERE address = ?",
-        &[Value::Integer(number(peer))],
+        &[Value::Text(&text)],
     )?
     .pop();
     if let Some(found) = &mut found {
         history
             .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
-            .rows(&[Value::Integer(number(peer))], |row| {
+            .rows(&[Value::Text(&text)], |row| {
                 found.joins.push(Join {
                     sniff: row.required_integer(0)?,
                     first: time(row.required_integer(1)?)?,
@@ -555,7 +587,7 @@ pub(crate) fn peer(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
@@ -727,7 +759,7 @@ pub(crate) mod tests {
             clock.at(4),
         );
         recorder.save(&history, clock.at(5)).expect("it saves");
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
@@ -789,7 +821,7 @@ pub(crate) mod tests {
         recorder
             .save(&history, clock.at(11))
             .expect("it saves the join whose first moved");
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
@@ -820,7 +852,7 @@ pub(crate) mod tests {
     #[test]
     fn counts_each_join_after_the_first_in_a_sniff_as_a_rejoin() {
         let found = super::PeerHistory {
-            address: FRIEND,
+            address: FRIEND.into(),
             first_seen: wall(0),
             last_seen: wall(9),
             sniffs: 2,
@@ -899,7 +931,7 @@ pub(crate) mod tests {
             clock.at(13),
         );
         assert_eq!(recorder.due(), None);
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 1, 0));
@@ -920,13 +952,13 @@ pub(crate) mod tests {
                 },
             }]
         );
-        let addresses: Vec<Ipv4Addr> = everyone(&history)
+        let addresses: Vec<IpAddr> = everyone(&history)
             .expect("a query")
             .iter()
             .map(|found| found.address)
             .collect();
-        assert_eq!(addresses, [SERVER, FRIEND]);
-        assert_eq!(peer(&history, Ipv4Addr::new(192, 0, 2, 1)), Ok(None));
+        assert_eq!(addresses, [IpAddr::from(SERVER), IpAddr::from(FRIEND)]);
+        assert_eq!(peer(&history, Ipv4Addr::new(192, 0, 2, 1).into()), Ok(None));
     }
 
     #[test]
@@ -987,7 +1019,7 @@ pub(crate) mod tests {
             clock.at(10),
         );
         recorder.save(&history, clock.at(15)).expect("it saves");
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (2, 2));
@@ -1035,7 +1067,7 @@ pub(crate) mod tests {
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);
         history.execute("DROP TABLE peers;").expect("a broken file");
-        assert!(peer(&history, FRIEND).is_err());
+        assert!(peer(&history, FRIEND.into()).is_err());
         assert!(everyone(&history).is_err());
     }
 
@@ -1052,16 +1084,12 @@ pub(crate) mod tests {
     fn refuse_joins_for(history: &Database, peer: Ipv4Addr) {
         history
             .execute(&format!(
-                "CREATE TRIGGER refuse BEFORE INSERT ON joins WHEN NEW.address = {} BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
-                super::number(peer)
+                "CREATE TRIGGER refuse BEFORE INSERT ON joins WHEN NEW.address = '{peer}' BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
             ))
             .expect("a full disk");
     }
 
-    fn join_spans(
-        history: &Database,
-        address: Ipv4Addr,
-    ) -> Vec<(SystemTime, SystemTime, u64, u64)> {
+    fn join_spans(history: &Database, address: IpAddr) -> Vec<(SystemTime, SystemTime, u64, u64)> {
         peer(history, address)
             .expect("a query")
             .map(|found| {
@@ -1082,7 +1110,7 @@ pub(crate) mod tests {
     }
 
     fn spans(history: &Database) -> Vec<(i64, SystemTime, SystemTime)> {
-        peer(history, FRIEND)
+        peer(history, FRIEND.into())
             .expect("a query")
             .map(|found| {
                 found
@@ -1205,7 +1233,7 @@ pub(crate) mod tests {
             spans(&history),
             [(1, wall(1), wall(1)), (2, wall(11), wall(11))]
         );
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (2, 2));
@@ -1298,11 +1326,17 @@ pub(crate) mod tests {
             clock.at(4),
         );
         assert!(is_failing(&recorder));
-        assert_eq!(join_spans(&history, FRIEND), []);
-        assert_eq!(join_spans(&history, SERVER), [(wall(3), wall(3), 0, 1)]);
+        assert_eq!(join_spans(&history, FRIEND.into()), []);
+        assert_eq!(
+            join_spans(&history, SERVER.into()),
+            [(wall(3), wall(3), 0, 1)]
+        );
         make_room(&history);
         recorder.save(&history, clock.at(9)).expect("it saves now");
-        assert_eq!(join_spans(&history, FRIEND), [(wall(1), wall(1), 1, 0)]);
+        assert_eq!(
+            join_spans(&history, FRIEND.into()),
+            [(wall(1), wall(1), 1, 0)]
+        );
         assert_eq!(recorder.due(), None);
     }
 
@@ -1336,11 +1370,14 @@ pub(crate) mod tests {
         recorder
             .save(&history, clock.at(5))
             .expect("it saves again");
-        let found = peer(&history, FRIEND)
+        let found = peer(&history, FRIEND.into())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (1, 1));
-        assert_eq!(join_spans(&history, FRIEND), [(wall(1), wall(4), 1, 1)]);
+        assert_eq!(
+            join_spans(&history, FRIEND.into()),
+            [(wall(1), wall(4), 1, 1)]
+        );
         assert_eq!(
             (
                 found.first_seen,
@@ -1349,6 +1386,109 @@ pub(crate) mod tests {
                 found.joins[0].received.bytes
             ),
             (wall(1), wall(4), 10, 20)
+        );
+    }
+
+    #[test]
+    fn an_ipv6_peers_history_survives_a_reopened_file() {
+        let scratch = Scratch::new("history-ipv6");
+        let folder = scratch.path();
+        let history = File::History.open(folder).expect("it opens");
+        let clock = Clock::new();
+        let run = real_run();
+        let friend: IpAddr = "2001:4860:4860::8888".parse().expect("an address");
+        let mut recorder = Recorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        recorder.heard_at(
+            friend,
+            datagram_of(FRIEND, Direction::Sent, 100, 1),
+            false,
+            clock.at(1),
+        );
+        recorder.heard_at(
+            friend,
+            datagram_of(FRIEND, Direction::Received, 60, 2),
+            false,
+            clock.at(2),
+        );
+        recorder.save(&history, clock.at(6)).expect("it saves");
+        drop(history);
+        let history = File::History.open(folder).expect("it reopens");
+        let found = peer(&history, friend)
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(
+            (
+                found.address,
+                found.first_seen,
+                found.last_seen,
+                found.sniffs
+            ),
+            (friend, wall(1), wall(2), 1)
+        );
+        assert_eq!(
+            (
+                found.joins[0].sent.packets,
+                found.joins[0].sent.bytes,
+                found.joins[0].received.packets,
+                found.joins[0].received.bytes,
+            ),
+            (1, 100, 1, 60)
+        );
+        assert_eq!(
+            everyone(&history)
+                .expect("a query")
+                .iter()
+                .map(|found| found.address)
+                .collect::<Vec<_>>(),
+            [friend]
+        );
+    }
+
+    #[test]
+    fn moves_a_saved_layout_three_address_to_text_and_keeps_its_history() {
+        let scratch = Scratch::new("history-address-text");
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        for layout in [super::LAYOUT_1, super::LAYOUT_2, super::LAYOUT_3] {
+            history.execute(layout).expect("an older layout");
+        }
+        history
+            .execute(
+                "PRAGMA user_version = 3; \
+                 INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, 3405803783, 2000, 3000, 4, 400, 5, 500); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES (3405803783, 2000, 3000, 1, 1);",
+            )
+            .expect("a layout three history");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+            .expect("a query")
+            .expect("the peer");
+        assert_eq!(
+            (found.address.to_string(), found.first_seen, found.last_seen),
+            (
+                "203.0.113.7".to_owned(),
+                SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
+                SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            )
+        );
+        assert_eq!(
+            (
+                found.joins[0].sent.packets,
+                found.joins[0].sent.bytes,
+                found.joins[0].received.packets,
+                found.joins[0].received.bytes,
+            ),
+            (4, 400, 5, 500)
         );
     }
 
@@ -1369,7 +1509,7 @@ pub(crate) mod tests {
             .expect("an old join");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
         assert_eq!(
             number(&history, "PRAGMA application_id"),
             Ok(File::History.application())
@@ -1389,7 +1529,7 @@ pub(crate) mod tests {
                 rows.push((
                     row.required_integer(0)?,
                     row.required_integer(1)?,
-                    row.required_integer(2)?,
+                    row.required_text(2)?,
                     row.required_integer(3)?,
                     row.required_integer(4)?,
                     row.required_integer(5)?,
@@ -1400,11 +1540,14 @@ pub(crate) mod tests {
                 Ok(())
             })
             .expect("the old join");
-        assert_eq!(rows, [(1, 1, 3_405_803_783, 2000, 3000, 4, 400, 5, 500)]);
+        assert_eq!(
+            rows,
+            [(1, 1, "203.0.113.7".to_owned(), 2000, 3000, 4, 400, 5, 500)]
+        );
         history
             .execute(
                 "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
-                 VALUES (1, 3405803783, 2000, 4000, 1, 10, 1, 10);",
+                 VALUES (1, '203.0.113.7', 2000, 4000, 1, 10, 1, 10);",
             )
             .expect("a second join at the same first");
         assert_eq!(number(&history, "SELECT count(*) FROM joins"), Ok(2));
@@ -1424,7 +1567,7 @@ pub(crate) mod tests {
             .expect("a layout two sniff");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
         assert_eq!(
             number(
                 &history,
@@ -1440,11 +1583,11 @@ pub(crate) mod tests {
         let scratch = Scratch::new("history-address");
         let history = File::History.open(scratch.path()).expect("it opens");
         history
-            .execute("INSERT INTO peers VALUES (8589934592, 0, 0, 1, 1)")
-            .expect("SQLite stores any number");
+            .execute("INSERT INTO peers VALUES ('8589934592', 0, 0, 1, 1)")
+            .expect("SQLite stores any text");
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),
-            Some("the storage holds a number that isn't an address".to_owned())
+            Some("the storage holds a value that isn't an address".to_owned())
         );
     }
 
@@ -1453,7 +1596,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("history-count-below-zero");
         let history = File::History.open(scratch.path()).expect("it opens");
         history
-            .execute("INSERT INTO peers VALUES (3405803783, 0, 0, -1, 1)")
+            .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 0, -1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),
@@ -1466,7 +1609,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("history-time-before-1970");
         let history = File::History.open(scratch.path()).expect("it opens");
         history
-            .execute("INSERT INTO peers VALUES (3405803783, 0, -1, 1, 1)")
+            .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, -1, 1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),
@@ -1480,7 +1623,7 @@ pub(crate) mod tests {
         let scratch = Scratch::new("history-distant-time");
         let history = File::History.open(scratch.path()).expect("it opens");
         history
-            .execute("INSERT INTO peers VALUES (3405803783, 0, 9223372036854775807, 1, 1)")
+            .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 9223372036854775807, 1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),

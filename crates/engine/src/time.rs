@@ -62,4 +62,14 @@ mod tests {
         assert_eq!(days_of_date(2024, 3, 1), 19_783);
         assert_eq!(date_of_days(-1), (1969, 12, 31));
     }
+
+    #[test]
+    fn names_the_century_and_four_hundred_year_boundaries() {
+        assert_eq!(date_of_days(11_016), (2000, 2, 29));
+        assert_eq!(days_of_date(2000, 2, 29), 11_016);
+        assert_eq!(date_of_days(47_541), (2100, 3, 1));
+        assert_eq!(days_of_date(2100, 3, 1), 47_541);
+        assert_eq!(date_of_days(-25_508), (1900, 3, 1));
+        assert_eq!(days_of_date(1900, 3, 1), -25_508);
+    }
 }

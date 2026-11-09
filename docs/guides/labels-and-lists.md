@@ -5,7 +5,7 @@ All of it stays on the PC, in `Sniffer.sqlite`, saved the moment you change it, 
 
 ## Label a peer
 
-A label is a short name you give a peer's address, and `sniffer watch` shows it in the peer's row.
+A label is a short name you give a peer's address, IPv4 or IPv6, and `sniffer watch` shows it in the peer's row.
 
 ```text
 > sniffer label --peer 203.0.113.7 --text "Friend from GTA"

@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use super::Lists;
 use super::ip_types::{self, Answer, Classification, IpType, Lookups};
@@ -7,7 +7,7 @@ use crate::location::Locations;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
-    Address(Ipv4Addr),
+    Address(IpAddr),
     Block(AddressBlock),
     Network(u32),
     Organization(String),
@@ -108,7 +108,7 @@ pub enum Proposal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Observed {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub network: Option<u32>,
     pub organization: Option<String>,
     pub classification: Classification<'static>,
@@ -119,9 +119,9 @@ impl Lists {
     pub fn observe(&self, address: Ipv4Addr, lookups: &dyn Lookups) -> Observed {
         let network = self.network(address);
         Observed {
-            address,
+            address: address.into(),
             network,
-            organization: match lookups.registered(address) {
+            organization: match lookups.registered(IpAddr::V4(address)) {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },
@@ -156,7 +156,9 @@ impl RuleBook {
         let approved = Approved { target, note };
         let inside: Vec<u32> = match &approved.target {
             Target::Block(block) => locations.networks_within(*block),
-            Target::Address(address) => locations.network_number(*address).into_iter().collect(),
+            Target::Address(IpAddr::V4(address)) => {
+                locations.network_number(*address).into_iter().collect()
+            }
             _ => Vec::new(),
         };
         let networks: Vec<(String, u32)> = ip_types::game_networks()
@@ -241,7 +243,7 @@ fn fold_case(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
     use super::{
@@ -259,16 +261,20 @@ mod tests {
     struct Registry(Answer<Registered>);
 
     impl Lookups for Registry {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
+        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
             Answer::Nothing
         }
 
-        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+        fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
             match &self.0 {
                 Answer::Found(registered) => Answer::Found(registered),
                 _ => Answer::Waiting,
             }
         }
+    }
+
+    fn block(text: &str) -> AddressBlock {
+        AddressBlock::try_from(text).expect("a valid block")
     }
 
     fn peer(address: [u8; 4], network: Option<u32>, ip_type: IpType, is_known: bool) -> Observed {
@@ -278,7 +284,7 @@ mod tests {
             is_stale: false,
         };
         Observed {
-            address: Ipv4Addr::from(address),
+            address: Ipv4Addr::from(address).into(),
             network,
             organization: None,
             classification: if is_known {
@@ -304,7 +310,7 @@ mod tests {
         book
     }
 
-    fn hidden_by(book: &RuleBook, peers: Vec<Observed>) -> Vec<(Ipv4Addr, Option<RuleId>)> {
+    fn hidden_by(book: &RuleBook, peers: Vec<Observed>) -> Vec<(IpAddr, Option<RuleId>)> {
         let sorted = book.sort(peers);
         sorted
             .shown
@@ -323,12 +329,12 @@ mod tests {
     fn hides_each_peer_by_the_first_rule_that_matches_and_names_it() {
         let block = AddressBlock::new(Ipv4Addr::new(203, 0, 113, 0), 24).expect("a block");
         let book = book(vec![
-            Target::Address(Ipv4Addr::new(1, 1, 1, 1)),
+            Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
             Target::Block(block),
             Target::Network(16_509),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::Hosting),
-            Target::Address(Ipv4Addr::new(203, 0, 113, 9)),
+            Target::Address(Ipv4Addr::new(203, 0, 113, 9).into()),
             Target::Network(46_555),
         ]);
         let mut organized = peer([9, 9, 9, 9], None, IpType::Unknown, true);
@@ -345,31 +351,56 @@ mod tests {
         assert_eq!(
             hidden_by(&book, peers),
             vec![
-                (Ipv4Addr::new(8, 8, 4, 4), None),
-                (Ipv4Addr::new(2, 58, 100, 1), None),
-                (Ipv4Addr::new(1, 1, 1, 1), Some(RuleId(1))),
-                (Ipv4Addr::new(203, 0, 113, 9), Some(RuleId(2))),
-                (Ipv4Addr::new(3, 5, 140, 1), Some(RuleId(3))),
-                (Ipv4Addr::new(9, 9, 9, 9), Some(RuleId(4))),
-                (Ipv4Addr::new(8, 8, 8, 8), Some(RuleId(5))),
+                (Ipv4Addr::new(8, 8, 4, 4).into(), None),
+                (Ipv4Addr::new(2, 58, 100, 1).into(), None),
+                (Ipv4Addr::new(1, 1, 1, 1).into(), Some(RuleId(1))),
+                (Ipv4Addr::new(203, 0, 113, 9).into(), Some(RuleId(2))),
+                (Ipv4Addr::new(3, 5, 140, 1).into(), Some(RuleId(3))),
+                (Ipv4Addr::new(9, 9, 9, 9).into(), Some(RuleId(4))),
+                (Ipv4Addr::new(8, 8, 8, 8).into(), Some(RuleId(5))),
+            ]
+        );
+    }
+
+    #[test]
+    fn hides_an_ipv6_peer_by_the_ipv6_block_or_address_that_holds_it() {
+        let book = book(vec![
+            Target::Block(block("2001:4860::/32")),
+            Target::Address("2001:db9::7".parse().expect("an address")),
+        ]);
+        let mut inside = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        inside.address = "2001:4860:4860::8888".parse().expect("an address");
+        let mut elsewhere = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        elsewhere.address = "2001:4861::1".parse().expect("an address");
+        let mut exact = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        exact.address = "2001:db9::7".parse().expect("an address");
+        assert_eq!(
+            hidden_by(&book, vec![inside, elsewhere, exact]),
+            vec![
+                ("2001:4861::1".parse().expect("an address"), None),
+                (
+                    "2001:4860:4860::8888".parse().expect("an address"),
+                    Some(RuleId(1))
+                ),
+                ("2001:db9::7".parse().expect("an address"), Some(RuleId(2))),
             ]
         );
     }
 
     #[test]
     fn keeps_a_rule_that_is_off_without_using_it() {
-        let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1))]);
+        let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1).into())]);
         let peers = || vec![peer([1, 1, 1, 1], None, IpType::Isp, true)];
         book.switch(RuleId(1), false).expect("the rule exists");
         assert_eq!(
             hidden_by(&book, peers()),
-            vec![(Ipv4Addr::new(1, 1, 1, 1), None)]
+            vec![(Ipv4Addr::new(1, 1, 1, 1).into(), None)]
         );
         assert!(book.rules().iter().all(|rule| !rule.is_on));
         book.switch(RuleId(1), true).expect("the rule exists");
         assert_eq!(
             hidden_by(&book, peers()),
-            vec![(Ipv4Addr::new(1, 1, 1, 1), Some(RuleId(1)))]
+            vec![(Ipv4Addr::new(1, 1, 1, 1).into(), Some(RuleId(1)))]
         );
         book.remove(RuleId(1)).expect("the rule exists");
         assert_eq!(book.rules(), []);
@@ -415,7 +446,9 @@ mod tests {
         };
         let relay = || vec![peer([185, 56, 64, 1], None, IpType::Isp, true)];
         let id = book
-            .add(approved(Target::Address(Ipv4Addr::new(185, 56, 64, 1))))
+            .add(approved(Target::Address(
+                Ipv4Addr::new(185, 56, 64, 1).into(),
+            )))
             .expect("the store writes");
         book.switch(id, false).expect("the store writes");
         assert_eq!(
@@ -494,10 +527,13 @@ mod tests {
             Proposal::Clear(_) => None,
         };
         assert_eq!(
-            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10))),
+            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
             Some(vec![("Rockstar".to_owned(), 46_555)])
         );
-        assert_eq!(warning(Target::Address(Ipv4Addr::new(8, 8, 8, 8))), None);
+        assert_eq!(
+            warning(Target::Address(Ipv4Addr::new(8, 8, 8, 8).into())),
+            None
+        );
     }
 
     #[test]
@@ -536,7 +572,7 @@ mod tests {
         relay.organization = Some("rockstar".to_owned());
         assert_eq!(
             hidden_by(&book, vec![relay]),
-            vec![(Ipv4Addr::new(104, 255, 104, 10), Some(RuleId(1)))]
+            vec![(Ipv4Addr::new(104, 255, 104, 10).into(), Some(RuleId(1)))]
         );
     }
 

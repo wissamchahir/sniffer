@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::database::DatabaseError;
@@ -17,21 +17,17 @@ pub(crate) fn time(milliseconds: i64) -> Result<SystemTime, DatabaseError> {
         .ok_or_else(|| DatabaseError::refused("the storage holds a time Sniffer never saved"))
 }
 
-pub(crate) fn number(peer: Ipv4Addr) -> i64 {
-    i64::from(u32::from(peer))
-}
-
-pub(crate) fn address(number: i64) -> Result<Ipv4Addr, DatabaseError> {
-    u32::try_from(number)
-        .map(Ipv4Addr::from)
-        .map_err(|_| DatabaseError::refused("the storage holds a number that isn't an address"))
+pub(crate) fn address(text: &str) -> Result<IpAddr, DatabaseError> {
+    text.parse()
+        .map_err(|_| DatabaseError::refused("the storage holds a value that isn't an address"))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{millis, time};
+    use super::{address, millis, time};
 
     #[test]
     fn keeps_times_to_the_millisecond_and_refuses_a_time_sniffer_never_saved() {
@@ -40,5 +36,22 @@ mod tests {
         assert_eq!(time(millis(moment)), Ok(moment));
         assert_eq!(millis(SystemTime::UNIX_EPOCH - Duration::from_secs(1)), 0);
         assert!(time(-5).is_err());
+    }
+
+    #[test]
+    fn reads_an_address_of_either_family_and_refuses_anything_else() {
+        for address in [
+            IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+            IpAddr::V6(Ipv6Addr::LOCALHOST),
+            IpAddr::V6("2001:4860:4860::8888".parse().expect("an address")),
+        ] {
+            assert_eq!(super::address(&address.to_string()), Ok(address));
+        }
+        for text in ["203.0.113.7/24", "nowhere", "2001:db8::/32"] {
+            assert_eq!(
+                address(text).err().map(|error| error.to_string()),
+                Some("the storage holds a value that isn't an address".to_owned())
+            );
+        }
     }
 }

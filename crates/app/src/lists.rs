@@ -1119,6 +1119,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn saves_and_removes_an_ipv6_address_and_block_rule() {
+        let root = fresh("ipv6-rules");
+        let run =
+            |arguments: &[&str]| run_with(arguments, kept(root.clone(), vec![wi_fi()], Vec::new()));
+        for (option, kind, given) in [
+            ("--hide-address", "address", "2001:4860:4860::8888"),
+            ("--hide-block", "block", "2001:4860::/32"),
+        ] {
+            let added = run(&["types", "--for", "1", option, given]);
+            assert_eq!(added.code, 0, "{}", added.errors);
+            let removed = run(&["unhide", kind, given]);
+            assert_eq!(removed.code, 0, "{}", removed.errors);
+            assert!(
+                removed
+                    .output
+                    .contains(&format!("The rule for {kind} {given} hides no peer")),
+                "{}",
+                removed.output
+            );
+            assert_eq!(run(&["unhide", kind, given]).code, 1);
+        }
+    }
+
+    #[test]
     fn warns_before_hiding_a_game_server_network_until_confirmed() {
         for (case, (rule, confirmation, warning)) in [
             (
@@ -1190,11 +1214,11 @@ pub(crate) mod tests {
         for (rule, error) in [
             (
                 ["--hide-address", "nowhere"],
-                "--hide-address takes an IPv4 address, not nowhere.",
+                "--hide-address takes an IP address, not nowhere.",
             ),
             (
                 ["--hide-block", "1.2.3.4/40"],
-                "--hide-block takes an IPv4 block like 203.0.113.0/24, not 1.2.3.4/40.",
+                "--hide-block takes an IP block like 203.0.113.0/24 or 2001:db8::/32, not 1.2.3.4/40.",
             ),
             (
                 ["--hide-network", "ASX"],
@@ -1254,7 +1278,7 @@ pub(crate) mod tests {
         assert!(
             refused
                 .errors
-                .starts_with("unhide address takes an IPv4 address, not nowhere."),
+                .starts_with("unhide address takes an IP address, not nowhere."),
             "{}",
             refused.errors
         );

@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use super::Lists;
 use super::refresh::Index;
@@ -10,7 +10,7 @@ const NOT_MAKERS: [&str; 2] = ["IEEE Registration Authority", "Private"];
 
 impl Lists {
     #[must_use]
-    pub fn place(&self, address: Ipv4Addr) -> Option<Place> {
+    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
         self.locations().place(address)
     }
 

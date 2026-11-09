@@ -663,7 +663,7 @@ mod tests {
         assert!(until(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
-                StorageCommand::History(Query::Peer(PLAYER), reply)
+                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")
             .pop();
@@ -762,7 +762,7 @@ mod tests {
         assert!(until(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
-                StorageCommand::History(Query::Peer(PLAYER), reply)
+                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")
             .pop();

@@ -14,8 +14,8 @@ The list says how many peers are hidden, and names the rule that hid each one.
 
 | Hide by       | Matches                                                                                              | Comes from                             |
 | ------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Address       | One IPv4 address                                                                                     | Captured packets                       |
-| Address block | Every address in a block, such as `203.0.113.0/24`                                                   | You                                    |
+| Address       | One IP address, IPv4 or IPv6                                                                         | Captured packets                       |
+| Address block | Every address in a block, such as `203.0.113.0/24` or `2001:4860::/32`                               | You                                    |
 | Network       | Every address announced by one AS number                                                             | ip-location-db `origin-asn`            |
 | Organization  | Every address whose RDAP answer names that organization, or that block when it lists no organization | RDAP                                   |
 | Type          | Every peer of one type, such as Hosting                                                              | [ip-types.md](../concepts/ip-types.md) |

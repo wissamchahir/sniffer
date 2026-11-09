@@ -11,7 +11,7 @@ mod windows;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use crate::connectivity::Link;
 use crate::http::{AddressError, Ceiling, FetchError};
@@ -384,7 +384,10 @@ struct Named {
 pub struct Answered(HashMap<Ipv4Addr, (Answer<Named>, Answer<Registered>)>);
 
 impl ip_types::Lookups for Answered {
-    fn host_name(&self, address: Ipv4Addr) -> Answer<ip_types::HostName<'_>> {
+    fn host_name(&self, address: IpAddr) -> Answer<ip_types::HostName<'_>> {
+        let IpAddr::V4(address) = address else {
+            return Answer::Nothing;
+        };
         match self.0.get(&address).map(|(host_name, _)| host_name) {
             Some(Answer::Found(named)) => Answer::Found(ip_types::HostName {
                 name: &named.name,
@@ -396,7 +399,10 @@ impl ip_types::Lookups for Answered {
         }
     }
 
-    fn registered(&self, address: Ipv4Addr) -> Answer<&Registered> {
+    fn registered(&self, address: IpAddr) -> Answer<&Registered> {
+        let IpAddr::V4(address) = address else {
+            return Answer::Nothing;
+        };
         lent(self.0.get(&address).map(|(_, registered)| registered))
     }
 }
@@ -421,7 +427,7 @@ fn lent<Held: Borrow<Lent>, Lent: ?Sized>(answer: Option<&Answer<Held>>) -> Answ
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -582,7 +588,7 @@ mod tests {
         let answered = heard();
         assert_eq!(
             [MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED]
-                .map(|address| answered.host_name(address)),
+                .map(|address| answered.host_name(IpAddr::V4(address))),
             [
                 Answer::Found(HostName {
                     name: "host-7.mobile.example.net",
@@ -605,7 +611,7 @@ mod tests {
         };
         assert_eq!(
             [MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED]
-                .map(|address| answered.registered(address)),
+                .map(|address| answered.registered(IpAddr::V4(address))),
             [
                 Answer::Found(&registered),
                 Answer::Nothing,
@@ -620,7 +626,10 @@ mod tests {
         offline.set_link(Link::Down);
         let offline = offline.answered([FAILED]);
         assert_eq!(
-            (offline.host_name(FAILED), offline.registered(FAILED)),
+            (
+                offline.host_name(IpAddr::V4(FAILED)),
+                offline.registered(IpAddr::V4(FAILED)),
+            ),
             (Answer::Offline, Answer::Offline)
         );
     }
@@ -632,9 +641,31 @@ mod tests {
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
         lookups.settle_hostname(REJECTED, Settled::Nothing);
         let answered = lookups.answered([REJECTED]);
-        assert_eq!(answered.registered(REJECTED), Answer::Nothing);
+        assert_eq!(answered.registered(IpAddr::V4(REJECTED)), Answer::Nothing);
         assert_eq!(
             Lists::default().observe(REJECTED, &answered).classification,
+            Classification::Known(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            })
+        );
+    }
+
+    #[test]
+    fn says_nothing_about_an_ipv6_address_until_a_lookup_reads_one() {
+        let answered = heard();
+        let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+        assert_eq!(
+            (
+                answered.host_name(IpAddr::V6(address)),
+                answered.registered(IpAddr::V6(address)),
+            ),
+            (Answer::Nothing, Answer::Nothing)
+        );
+        let lists = Lists::default();
+        assert_eq!(
+            lists.classify_on(address, lists.network(address), &answered),
             Classification::Known(Typing {
                 ip_type: IpType::Unknown,
                 matched: Matched::Nothing,
@@ -690,7 +721,7 @@ mod tests {
                 .iter()
                 .map(|(peer, hiding)| (peer.address, hiding.id))
                 .collect::<Vec<_>>(),
-            [(MOBILE, rule)]
+            [(MOBILE.into(), rule)]
         );
     }
 

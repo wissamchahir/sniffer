@@ -327,7 +327,7 @@ impl StorageOnly {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, SystemTime};
 
@@ -621,7 +621,7 @@ mod tests {
         ));
         book.add(warned).expect("the warned rule is added");
         let approved = confirm(RuleBook::propose(
-            Target::Address(GOOGLE),
+            Target::Address(GOOGLE.into()),
             None,
             &Locations::built_in(),
         ));
@@ -687,14 +687,14 @@ mod tests {
             storage.storage.read(|stored| {
                 stored
                     .notebook
-                    .peer(friend)
+                    .peer(friend.into())
                     .and_then(|notes| notes.label.as_ref())
                     .map(|label| label.text.clone())
             })
         };
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
         let edit = Edit::Label {
-            peer: friend,
+            peer: friend.into(),
             text: Some("Friend".to_owned()),
         };
         assert_eq!(
@@ -766,7 +766,7 @@ mod tests {
             sniffer.storage.read(|stored| {
                 stored
                     .notebook
-                    .peer(GOOGLE)
+                    .peer(GOOGLE.into())
                     .and_then(|notes| notes.label.as_ref())
                     .map(|label| label.text.clone())
             })
@@ -774,7 +774,7 @@ mod tests {
         let found = crate::lookups::Hostname::Verified("dns.google".to_owned());
         let sniffer = Sniffer::assemble(parts(), None).expect("the services start");
         let edit = Edit::Label {
-            peer: GOOGLE,
+            peer: GOOGLE.into(),
             text: Some("Friend".to_owned()),
         };
         assert_eq!(
@@ -809,10 +809,14 @@ mod tests {
         let again = Sniffer::assemble(parts(), None).expect("the services start again");
         assert_eq!(friend(&again), Some("Friend".to_owned()));
         let history = ask(&again.storage, |reply| {
-            StorageCommand::History(crate::storage::Query::Peer(GOOGLE), reply)
+            StorageCommand::History(crate::storage::Query::Peer(GOOGLE.into()), reply)
         })
         .expect("the history reads");
-        assert!(history.iter().any(|peer| peer.address == GOOGLE));
+        assert!(
+            history
+                .iter()
+                .any(|peer| peer.address == IpAddr::from(GOOGLE))
+        );
         assert!(until(&again.changes, Duration::from_secs(10), || {
             again.lists.read(|lists| {
                 lists

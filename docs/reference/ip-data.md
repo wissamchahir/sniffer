@@ -5,6 +5,8 @@ How each list gets onto the PC and stays current is in [Updates](#updates).
 
 ## For IP types
 
+Each list is read for IPv4 and IPv6 ranges where its source publishes both.
+
 ### Local
 
 | Owner | Source                                                                                                                        | Refreshed                   |
@@ -34,17 +36,17 @@ Sniffer matches these companies by network number, so new address blocks count w
 
 ### Hosting
 
-| Owner        | Source                                                                               | Refreshed      |
-| ------------ | ------------------------------------------------------------------------------------ | -------------- |
-| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                       | Daily          |
-| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                          | Daily          |
-| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)       | Every 7 days   |
-| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)       | Every 7 days   |
-| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                          | Daily          |
-| Linode       | [Address list](https://geoip.linode.com/)                                            | Daily          |
-| Vultr        | [Address list](https://geofeed.constant.com/)                                        | Daily          |
-| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4)                                    | Every 30 days  |
-| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                | Every 30 days  |
+| Owner        | Source                                                                                               | Refreshed     |
+| ------------ | ---------------------------------------------------------------------------------------------------- | ------------- |
+| AWS          | [Address list](https://ip-ranges.amazonaws.com/ip-ranges.json)                                       | Daily         |
+| Google Cloud | [Address list](https://www.gstatic.com/ipranges/cloud.json)                                          | Daily         |
+| Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)                       | Every 7 days  |
+| Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)                       | Every 7 days  |
+| DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                                          | Daily         |
+| Linode       | [Address list](https://geoip.linode.com/)                                                            | Daily         |
+| Vultr        | [Address list](https://geofeed.constant.com/)                                                        | Daily         |
+| Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4) and [IPv6 list](https://www.cloudflare.com/ips-v6) | Every 30 days |
+| Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                                | Every 30 days |
 
 Sniffer also matches networks registered to hosting companies, through these lists.
 
@@ -82,9 +84,9 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 
 ### Country, ISP and AS number
 
-| Owner          | Source                                                                                                                                                                                                                          | Refreshed           |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| ip-location-db | [`user-country-ipv4`](https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb) and [`origin-asn-ipv4`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn-ipv4.mmdb) | Built in, and daily |
+| Owner          | Source                                                                                                                                                                                                      | Refreshed                                      |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| ip-location-db | [`user-country`](https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb) and [`origin-asn`](https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb) | Built in for IPv4, and daily for IPv4 and IPv6 |
 
 ### Region and city
 
@@ -93,6 +95,7 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 | DB-IP | [City Lite](https://db-ip.com/db/download/ip-to-city-lite), a new file each month | Monthly   |
 
 `sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
+The City Lite file answers for IPv4 and IPv6 addresses.
 
 ### Continent
 
@@ -126,11 +129,12 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 
 | Data                                                                                      | How it arrives                                                             |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| IANA special ranges, ip-location-db's country and AS files, UN M49, Cloudflare WARP range | Built into the .exe                                                        |
+| IANA special ranges, ip-location-db's country and AS files, UN M49, Cloudflare WARP range | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
-So country, AS number, continent and Local work on a first run offline.
+So country, AS number, continent and Local work on a first run offline for IPv4.
+The daily country and AS downloads add IPv6 answers.
 
 ### Refreshing
 

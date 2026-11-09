@@ -42,7 +42,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | Number                                 | Value                                     | From                                                                            |
 | -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says                       |
-| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-07, and the factor chosen                         |
+| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-09, and the factor chosen                         |
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
 | A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                          |

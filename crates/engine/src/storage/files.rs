@@ -212,7 +212,7 @@ mod tests {
             Some("wal".to_owned())
         );
         assert_eq!(number(&notebook, "PRAGMA synchronous"), Ok(2));
-        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(4));
         assert_eq!(number(&notebook, "PRAGMA foreign_keys"), Ok(1));
         let history = File::History.open(&folder).expect("History.sqlite opens");
         assert!(folder.join("History.sqlite").is_file());
@@ -221,7 +221,7 @@ mod tests {
             Some("wal".to_owned())
         );
         assert_eq!(number(&history, "PRAGMA synchronous"), Ok(1));
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
         assert_eq!(number(&history, "PRAGMA auto_vacuum"), Ok(0));
     }
 
@@ -396,7 +396,7 @@ mod tests {
         let before = std::fs::read(scratch.path().join("History.sqlite")).expect("its bytes");
         assert_eq!(
             File::History.open(scratch.path()).err(),
-            Some(Unopened::Newer { found: 9, known: 3 })
+            Some(Unopened::Newer { found: 9, known: 4 })
         );
         assert_eq!(
             std::fs::read(scratch.path().join("History.sqlite")).ok(),
@@ -456,6 +456,6 @@ mod tests {
             Ok("Sniffer.sqlite.corrupt2".to_owned())
         );
         let database = File::Notebook.open(&folder).expect("a fresh notebook");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
     }
 }

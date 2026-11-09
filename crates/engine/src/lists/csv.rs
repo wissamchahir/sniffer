@@ -124,4 +124,18 @@ mod tests {
         assert!(records("").next().is_none());
         assert_eq!(rows("a\r"), ["1:a"]);
     }
+
+    #[test]
+    fn reads_only_a_carriage_return_before_a_line_break_as_a_line_ending() {
+        assert_eq!(rows("a\rb"), ["1:a\rb"]);
+        let text = "a\r\nb\r";
+        assert_eq!(rows(text), ["1:a", "2:b"]);
+    }
+
+    #[test]
+    fn tells_a_blank_record_from_one_that_carries_a_field() {
+        assert!(records("\n").next().expect("a record").is_blank());
+        assert!(!records("AS123").next().expect("a record").is_blank());
+        assert!(!records(",").next().expect("a record").is_blank());
+    }
 }

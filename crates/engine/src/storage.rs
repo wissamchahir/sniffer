@@ -4,7 +4,7 @@ mod history;
 mod notebook;
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Instant, SystemTime};
@@ -120,7 +120,7 @@ impl<T: Send + 'static> Reply<T> {
 
 pub enum Query {
     Everyone,
-    Peer(Ipv4Addr),
+    Peer(IpAddr),
 }
 
 pub enum Command {
@@ -425,7 +425,7 @@ impl Service for StorageService {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
     use std::time::Duration;
 
@@ -475,9 +475,20 @@ mod tests {
         settle_within(&sniffer.changes, &sniffer.storage, within, is_done)
     }
 
+    fn approve(target: Target) -> crate::lists::hiding::Approved {
+        match RuleBook::propose(
+            target,
+            Some("Kept".to_owned()),
+            &crate::location::Locations::built_in(),
+        ) {
+            Proposal::Clear(approved) => approved,
+            Proposal::Warn(warned) => warned.confirm(),
+        }
+    }
+
     fn label(text: &str) -> Edit {
         Edit::Label {
-            peer: FRIEND,
+            peer: FRIEND.into(),
             text: Some(text.to_owned()),
         }
     }
@@ -491,18 +502,12 @@ mod tests {
         ))
         .expect("a book");
         let targets = [
-            Target::Address(FRIEND),
+            Target::Address(FRIEND.into()),
             Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
             Target::Network(13_335),
             Target::Organization("Example Mobile".to_owned()),
             Target::Type(IpType::GameServer),
         ];
-        let locations = crate::location::Locations::built_in();
-        let approve = |target| match RuleBook::propose(target, Some("Kept".to_owned()), &locations)
-        {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) => warned.confirm(),
-        };
         let ids = targets
             .clone()
             .map(|target| book.add(approve(target)).expect("a saved rule"));
@@ -542,16 +547,20 @@ mod tests {
             ]
         );
         let added = book
-            .add(approve(Target::Address(Ipv4Addr::new(203, 0, 113, 8))))
+            .add(approve(Target::Address(
+                Ipv4Addr::new(203, 0, 113, 8).into(),
+            )))
             .expect("a saved rule");
         assert_eq!(added, RuleId(6));
         book.remove(added).expect("a removed rule");
         let reused = book
-            .add(approve(Target::Address(Ipv4Addr::new(203, 0, 113, 9))))
+            .add(approve(Target::Address(
+                Ipv4Addr::new(203, 0, 113, 9).into(),
+            )))
             .expect("a saved rule");
         assert_eq!(reused, RuleId(7));
-        let peer = |address, organization: Option<&str>| Observed {
-            address,
+        let peer = |address: Ipv4Addr, organization: Option<&str>| Observed {
+            address: address.into(),
             network: None,
             organization: organization.map(str::to_owned),
             classification: Classification::Known(Typing {
@@ -570,7 +579,7 @@ mod tests {
                 .iter()
                 .map(|peer| peer.address)
                 .collect::<Vec<_>>(),
-            [FRIEND]
+            [IpAddr::from(FRIEND)]
         );
         assert_eq!(
             sorted
@@ -578,7 +587,7 @@ mod tests {
                 .iter()
                 .map(|(peer, rule)| (peer.address, rule.target.clone()))
                 .collect::<Vec<_>>(),
-            [(Ipv4Addr::new(81, 2, 69, 160), targets[3].clone())]
+            [(Ipv4Addr::new(81, 2, 69, 160).into(), targets[3].clone())]
         );
         assert!(second.stop().is_ok());
     }
@@ -597,7 +606,7 @@ mod tests {
         let published = first.storage.read(|stored| {
             stored
                 .notebook
-                .peer(FRIEND)
+                .peer(FRIEND.into())
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(published.map(|label| label.text), Some("Friend".to_owned()));
@@ -605,7 +614,7 @@ mod tests {
             Command::Edit(
                 Edit::AddToList {
                     list: String::new(),
-                    peer: FRIEND,
+                    peer: FRIEND.into(),
                 },
                 reply,
             )
@@ -616,10 +625,76 @@ mod tests {
         let kept = second.storage.read(|stored| {
             stored
                 .notebook
-                .peer(FRIEND)
+                .peer(FRIEND.into())
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
+    fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
+        const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
+        let scratch = Scratch::new("service-ipv6");
+        let first = sniffer(Ok(folders(&scratch)), OnePc::quiet());
+        assert_eq!(
+            ask(&first.storage, |reply| Command::Edit(
+                Edit::Label {
+                    peer: IpAddr::V6(FRIEND6),
+                    text: Some("Friend".to_owned()),
+                },
+                reply
+            )),
+            Ok(())
+        );
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&first.storage).expect("a notebook"),
+        ))
+        .expect("a book");
+        let block = AddressBlock::try_from("2001:4860::/32").expect("an IPv6 block");
+        let id = book
+            .add(approve(Target::Block(block)))
+            .expect("a saved rule");
+        assert_eq!(id, RuleId(1));
+        assert!(first.stop().is_ok());
+        let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
+        let kept = second.storage.read(|stored| {
+            stored
+                .notebook
+                .peer(IpAddr::V6(FRIEND6))
+                .and_then(|notes| notes.label.clone())
+        });
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+        let book = RuleBook::open(Box::new(
+            StoredRules::open(&second.storage).expect("a notebook"),
+        ))
+        .expect("a book");
+        assert_eq!(
+            book.rules()
+                .iter()
+                .map(|rule| (rule.id, rule.target.clone()))
+                .collect::<Vec<_>>(),
+            [(RuleId(1), Target::Block(block))]
+        );
+        let sorted = book.sort([Observed {
+            address: IpAddr::V6(FRIEND6),
+            network: None,
+            organization: None,
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Isp,
+                matched: Matched::HostName,
+                is_stale: false,
+            }),
+        }]);
+        assert_eq!(sorted.shown.len(), 0);
+        assert_eq!(
+            sorted
+                .hidden
+                .iter()
+                .map(|(peer, rule)| (peer.address, rule.id))
+                .collect::<Vec<_>>(),
+            [(IpAddr::V6(FRIEND6), RuleId(1))]
+        );
+        assert!(second.stop().is_ok());
     }
 
     #[test]
@@ -628,10 +703,7 @@ mod tests {
         let folders = folders(&scratch);
         let database = File::Notebook.open(folders.local()).expect("a notebook");
         database
-            .execute(&format!(
-                "INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Friend', 0); INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT));",
-                u32::from(FRIEND)
-            ))
+            .execute("INSERT INTO peers(address, label, label_changed) VALUES ('203.0.113.7', 'Friend', 0); INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT));")
             .expect("a saved label and a bad list row");
         drop(database);
         let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
@@ -644,7 +716,7 @@ mod tests {
             sniffer.storage.read(|stored| {
                 stored
                     .notebook
-                    .peer(FRIEND)
+                    .peer(FRIEND.into())
                     .and_then(|notes| notes.label.clone())
                     .map(|label| label.text)
             })
@@ -690,7 +762,7 @@ mod tests {
         let kept = opened.storage.read(|stored| {
             stored
                 .notebook
-                .peer(FRIEND)
+                .peer(FRIEND.into())
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
@@ -711,7 +783,7 @@ mod tests {
         let kept = opened.storage.read(|stored| {
             stored
                 .notebook
-                .peer(FRIEND)
+                .peer(FRIEND.into())
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(kept.map(|label| label.text), Some("Local".to_owned()));
@@ -772,7 +844,7 @@ mod tests {
         let opened = sniffer(Ok(folders(&scratch)), OnePc::quiet());
         assert_eq!(
             opened.storage.read(|stored| stored.unavailable.clone()),
-            Some(Problem::Newer { found: 9, known: 3 })
+            Some(Problem::Newer { found: 9, known: 4 })
         );
         assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
     }
@@ -813,7 +885,7 @@ mod tests {
         let kept = again.storage.read(|stored| {
             stored
                 .notebook
-                .peer(FRIEND)
+                .peer(FRIEND.into())
                 .and_then(|notes| notes.label.clone())
         });
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
@@ -931,7 +1003,7 @@ mod tests {
             .saved
             .is_some()));
         let found = ask(&watching.storage, |reply| {
-            Command::History(Query::Peer(FRIEND), reply)
+            Command::History(Query::Peer(FRIEND.into()), reply)
         })
         .expect("history answers");
         assert_eq!(
@@ -939,7 +1011,7 @@ mod tests {
                 .iter()
                 .map(|found| (found.address, found.sniffs))
                 .collect::<Vec<_>>(),
-            [(FRIEND, 1)]
+            [(IpAddr::from(FRIEND), 1)]
         );
         assert!(watching.capture.send(CaptureCommand::Stop));
         assert!(watching.stop().is_ok());
