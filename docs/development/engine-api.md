@@ -208,7 +208,7 @@ A published `lists::Lists` answers from the `Locations` built from the lists it 
 
 | Type                    | Fields                                                            |
 | ----------------------- | ----------------------------------------------------------------- |
-| `location::Location`    | `country: Option<Country>`, `network: Option<Network>`            |
+| `location::Location`    | `country: Option<Country>`, `network: Option<NetworkName>`        |
 | `location::Country`     | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
 | `location::NetworkName` | `number: AsNumber`, the AS number; `name`                         |
 | `location::AsNumber`    | the AS number, written `AS64512`                                  |
@@ -296,6 +296,9 @@ A `Reply` dropped unanswered delivers `Err(Problem::Stopped)`, and `Notebook::pe
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()` |
 | `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`                                                                           |
+
+Choosing an adapter in a window sends both `storage` `Edit::Choose(choice)`, to remember it, and the capture's `Command::Choose(choice)`, since `assemble` copies the saved choice into the capture only once, at start.
+`PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 
 ## Limits on the peer table
 
@@ -450,7 +453,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
-`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
 `lookups::Answered` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
@@ -477,12 +480,12 @@ let observed: Vec<_> = peers.iter().map(|peer| sniffer.lists.read(|lists| lists.
 let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden with the rule that hid each
 ```
 
-| Type               | Values                                                                                                                          |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)`          |
-| `hiding::Rule`     | `id: RuleId`, `target`, `is_on`                                                                                                 |
-| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
-| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                  |
+| Type               | Values                                                                                                                                    |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)`                    |
+| `hiding::Rule`     | `id: RuleId`, `target`, `is_on`                                                                                                           |
+| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, locations)`, `add`, `turn_on(id)`, `turn_off(id)`, `remove(id)`, `sort(observed)` |
+| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                            |
 
 ## One read of a peer
 

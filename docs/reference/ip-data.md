@@ -129,11 +129,12 @@ The City Lite file answers for IPv4 and IPv6 addresses.
 
 | Data                                                                                      | How it arrives                                                             |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
-| IANA special ranges, ip-location-db's country and AS files, UN M49, Cloudflare WARP range | Built into the .exe for IPv4                                               |
+| IANA special ranges                                                                       | Built into the .exe for IPv4 and IPv6                                      |
+| ip-location-db's country and AS files, UN M49, Cloudflare WARP range                      | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
-So country, AS number, continent and Local work on a first run offline for IPv4.
+So country, AS number and continent work on a first run offline for IPv4, and Local works for either family.
 The daily country and AS downloads add IPv6 answers.
 
 ### Refreshing
