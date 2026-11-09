@@ -40,33 +40,50 @@ fn details(
     let address: IpAddr = address
         .parse()
         .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IP address.")))?;
-    with_engine(host, |sniffer| {
-        match request(sniffer, host, address)? {
-            LookupRequest::Waiting => wait_settled(sniffer, host, &[address])?,
-            LookupRequest::NotPublic => {
-                return Err(CommandFailure::Usage(format!(
-                    "{address} is not a public IP address."
-                )));
-            }
+    with_engine(host, |sniffer| look_up(sniffer, address, output, host))
+}
+
+fn look_up(
+    sniffer: &Sniffer,
+    address: IpAddr,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    match request(sniffer, host, address)? {
+        LookupRequest::Waiting => wait_settled(sniffer, host, &[address])?,
+        LookupRequest::NotPublic => {
+            return Err(CommandFailure::Usage(format!(
+                "{address} is not a public IP address."
+            )));
         }
-        crate::lists::wait_loaded(sniffer, host)?;
-        let answers = sniffer
-            .lookups
-            .read(|lookups| lookups.answers(address))
-            .ok_or_else(|| CommandFailure::Unable(STOPPED.to_owned()))?;
-        let place = sniffer.lists.read(|lists| lists.place(address));
-        if let Some(problem) = sniffer
-            .lookups
-            .read(|lookups| lookups.problem().map(str::to_owned))
-        {
-            writeln!(output, "{problem}").map_err(|error| unwritable(&error))?;
-        }
-        write!(output, "{}", render(address, &answers, place))
-            .map_err(|error| unwritable(&error))?;
-        (is_answered(&answers.registration) && is_answered(&answers.hostname))
-            .then_some(())
-            .ok_or(CommandFailure::Reported)
-    })
+    }
+    crate::lists::wait_loaded(sniffer, host)?;
+    let answers = read_answers(sniffer, address)?;
+    let place = sniffer.lists.read(|lists| lists.place(address));
+    if let Some(problem) = sniffer
+        .lookups
+        .read(|lookups| lookups.problem().map(str::to_owned))
+    {
+        writeln!(output, "{problem}").map_err(|error| unwritable(&error))?;
+    }
+    write!(output, "{}", render(address, &answers, place)).map_err(|error| unwritable(&error))?;
+    (is_answered(&answers.registration) && is_answered(&answers.hostname))
+        .then_some(())
+        .ok_or(CommandFailure::Reported)
+}
+
+fn read_answers(sniffer: &Sniffer, address: IpAddr) -> Result<Answers, CommandFailure> {
+    sniffer
+        .lookups
+        .read(|lookups| lookups.answers(address))
+        .ok_or_else(|| stop_failure(sniffer))
+}
+
+fn stop_failure(sniffer: &Sniffer) -> CommandFailure {
+    match crate::capture::stopped(sniffer) {
+        Err(failure) => failure,
+        Ok(()) => CommandFailure::Unable(STOPPED.to_owned()),
+    }
 }
 
 fn request(
@@ -95,15 +112,21 @@ fn request_within(
             Ok(LookupRequest::NotPublic)
         }
         waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => waiting::until(
-            &sniffer.changes,
-            &sniffer.lookups,
-            deadline,
-            host.is_interrupted,
-            |_| None,
-        )
-        .ready(STOPPED),
-        waiting::Waited::Late => Err(CommandFailure::Unable(STOPPED.to_owned())),
+        | waiting::Waited::Stopped(_) => {
+            match waiting::until(
+                &sniffer.changes,
+                &sniffer.lookups,
+                deadline,
+                host.is_interrupted,
+                |_| None::<()>,
+            ) {
+                waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+                waiting::Waited::Ready(())
+                | waiting::Waited::Stopped(_)
+                | waiting::Waited::Late => Err(stop_failure(sniffer)),
+            }
+        }
+        waiting::Waited::Late => Err(stop_failure(sniffer)),
         waiting::Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
@@ -113,7 +136,7 @@ fn wait_settled(
     host: &Host<'_>,
     addresses: &[IpAddr],
 ) -> Result<(), CommandFailure> {
-    waiting::until(
+    match waiting::until(
         &sniffer.changes,
         &sniffer.lookups,
         None,
@@ -129,8 +152,11 @@ fn wait_settled(
                 })
                 .then_some(())
         },
-    )
-    .ready(STOPPED)
+    ) {
+        waiting::Waited::Ready(()) => Ok(()),
+        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+        waiting::Waited::Stopped(_) | waiting::Waited::Late => Err(stop_failure(sniffer)),
+    }
 }
 
 pub(crate) fn settle(
@@ -199,6 +225,7 @@ fn listed(text: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime};
@@ -206,20 +233,22 @@ mod tests {
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
-        Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
-        ResolvedHostname,
+        Answers, DnsReply, Host as LookupHost, Lookup, LookupFailure, LookupSystem, Pending,
+        Question, Registration, ResolvedHostname,
     };
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
-    use super::{render, request_within};
+    use super::{look_up, read_answers, render, request_within, wait_settled};
     use crate::capture::tests::{IntoParts, Opening, TestCapture};
     use crate::command::CommandFailure;
     use crate::command::Host;
     use crate::command::tests::{run_creating, run_creating_with};
+    use crate::waiting::{Waited, until};
     use sniffer_engine::test_support::GOOGLE as GOOGLE_IPV4;
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -479,8 +508,11 @@ mod tests {
         let waiting = Answers {
             registration: Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503),
+                host: LookupHost::Open,
             }),
-            hostname: Lookup::Pending(Pending::Queued),
+            hostname: Lookup::Pending(Pending::Queued {
+                host: LookupHost::Open,
+            }),
         };
         assert!(
             render(GOOGLE, &waiting, None).contains("Couldn't look up: The registry answered 503")
@@ -506,8 +538,11 @@ mod tests {
         let retrying = Answers {
             registration: Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(429),
+                host: LookupHost::Open,
             }),
-            hostname: Lookup::Pending(Pending::InFlight),
+            hostname: Lookup::Pending(Pending::InFlight {
+                host: LookupHost::Open,
+            }),
         };
         let rendered = render(GOOGLE, &retrying, None);
         assert!(rendered.contains(
@@ -518,6 +553,7 @@ mod tests {
             registration: Lookup::Failed(LookupFailure::NoRegistry),
             hostname: Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Hostname("timed out".to_owned()),
+                host: LookupHost::Open,
             }),
         };
         let rendered = render(GOOGLE, &failed, None);
@@ -703,5 +739,161 @@ mod tests {
             "{}",
             outcome.output
         );
+    }
+
+    #[derive(Clone, Default)]
+    struct DyingServices {
+        gate: Option<Arc<Mutex<Receiver<()>>>>,
+    }
+
+    impl ListsSystem for DyingServices {
+        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+            None
+        }
+    }
+
+    impl Network for DyingServices {
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Err("the tests reach no server".to_owned())
+        }
+
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            match std::thread::current().name() {
+                Some("lists") => panic!("the lists service gives up"),
+                Some("lookups") => {
+                    if let Some(gate) = &self.gate {
+                        let _ = gate.lock().expect("the gate").recv();
+                    }
+                    panic!("the lookups service gives up");
+                }
+                _ => {
+                    changes.has_delivered(Reach::Internet);
+                    Some(Box::new(()))
+                }
+            }
+        }
+    }
+
+    fn sniffer_with_two_deaths() -> Sniffer {
+        let (release, gate) = mpsc::channel();
+        let network = Arc::new(DyingServices {
+            gate: Some(Arc::new(Mutex::new(gate))),
+        });
+        let sniffer = Sniffer::assemble(
+            Parts {
+                network: network.clone(),
+                lists: network,
+                ..TestCapture::with(vec![], Opening::Panics).parts()
+            },
+            None,
+        )
+        .expect("the Sniffer starts");
+        let lists = until(
+            &sniffer.changes,
+            &sniffer.lists,
+            Some(Instant::now() + Duration::from_secs(5)),
+            &is_never_interrupted,
+            |_| None::<()>,
+        );
+        assert!(
+            matches!(lists, Waited::Stopped(Some(ref stopped)) if stopped.cause == "the lists service gives up"),
+            "{lists:?}"
+        );
+        drop(release);
+        let lookups = until(
+            &sniffer.changes,
+            &sniffer.lookups,
+            Some(Instant::now() + Duration::from_secs(5)),
+            &is_never_interrupted,
+            |_| None::<()>,
+        );
+        assert!(
+            matches!(lookups, Waited::Stopped(Some(ref stopped)) if stopped.cause == "the lookups service gives up"),
+            "{lookups:?}"
+        );
+        sniffer
+    }
+
+    #[test]
+    fn details_names_the_service_that_died_first() {
+        let sniffer = sniffer_with_two_deaths();
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &SystemTime::now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Vec::new();
+        assert_eq!(
+            look_up(&sniffer, GOOGLE, &mut output, &host).err(),
+            Some(CommandFailure::Unable(
+                "Sniffer's lists service stopped: the lists service gives up".to_owned()
+            ))
+        );
+        assert_eq!(output, []);
+        let _ = sniffer.stop();
+        let fake = DyingServices::default();
+        assert_eq!(fake.sha256(b"abc"), None);
+        assert!(fake.watch_reach(Sink::new(|_| true)).is_some());
+    }
+
+    #[test]
+    fn details_names_the_service_that_died_first_while_it_waits_for_an_answer() {
+        let sniffer = sniffer_with_two_deaths();
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &SystemTime::now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        assert_eq!(
+            wait_settled(&sniffer, &host, &[GOOGLE]).err(),
+            Some(CommandFailure::Unable(
+                "Sniffer's lists service stopped: the lists service gives up".to_owned()
+            ))
+        );
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn details_says_nothing_when_interrupted_while_it_waits_for_a_dead_service() {
+        let sniffer = sniffer_with_two_deaths();
+        let calls = AtomicU64::new(0);
+        let is_interrupted = || calls.fetch_add(1, Ordering::Relaxed) > 0;
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &SystemTime::now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_interrupted,
+        };
+        sniffer.changes.doorbell().ring();
+        assert_eq!(
+            request_within(&sniffer, &host, GOOGLE, None).err(),
+            Some(CommandFailure::Reported)
+        );
+        sniffer.changes.doorbell().ring();
+        assert_eq!(
+            wait_settled(&sniffer, &host, &[GOOGLE]).err(),
+            Some(CommandFailure::Reported)
+        );
+        let _ = sniffer.stop();
+    }
+
+    #[test]
+    fn details_names_the_service_that_died_first_when_an_answer_vanishes() {
+        let sniffer = sniffer_with_two_deaths();
+        assert_eq!(
+            read_answers(&sniffer, GOOGLE).err(),
+            Some(CommandFailure::Unable(
+                "Sniffer's lists service stopped: the lists service gives up".to_owned()
+            ))
+        );
+        let _ = sniffer.stop();
     }
 }

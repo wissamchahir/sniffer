@@ -48,6 +48,7 @@ impl fmt::Display for GeoIpError {
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
     records: OnceLock<usize>,
+    layout: MaxMindLayout,
 }
 
 impl MaxMindDatabase {
@@ -59,16 +60,21 @@ impl MaxMindDatabase {
         Some(Self {
             reader: Reader::from_source(Cow::Borrowed(bytes)).ok()?,
             records: OnceLock::new(),
+            layout,
         })
     }
 
     pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
         let expected =
             Self::built_in(layout).map(|database| database.reader.metadata().database_type.clone());
-        Self::opened(download, expected)
+        Self::opened(download, expected, layout)
     }
 
-    pub(super) fn opened(download: Vec<u8>, kind: Option<String>) -> Result<Self, GeoIpError> {
+    pub(super) fn opened(
+        download: Vec<u8>,
+        kind: Option<String>,
+        layout: MaxMindLayout,
+    ) -> Result<Self, GeoIpError> {
         let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
         let reader = Reader::from_source(Cow::Owned(download))
             .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
@@ -79,7 +85,12 @@ impl MaxMindDatabase {
         Ok(Self {
             reader,
             records: OnceLock::new(),
+            layout,
         })
+    }
+
+    pub(crate) fn layout(&self) -> MaxMindLayout {
+        self.layout
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {

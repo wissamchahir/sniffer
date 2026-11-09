@@ -1,5 +1,5 @@
 use super::super::hostname::{DnsReply, LookupProgress, Resolution};
-use super::super::{LookupFailure, Pending, Settled};
+use super::super::{Host, LookupFailure, Pending, Settled};
 use super::{Event, LookupService};
 use crate::service::Moment;
 
@@ -10,7 +10,7 @@ impl LookupService {
         }
         if let Some(waiting) = self.hostnames.due(now) {
             self.lookups.update(|lookups| {
-                lookups.work_hostname(waiting.address, Pending::InFlight);
+                lookups.work_hostname(waiting.address, Pending::InFlight { host: Host::Open });
             });
             self.walk(Resolution::pointer(waiting.address), now);
         }
@@ -45,8 +45,9 @@ impl LookupService {
             }
             LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
                 self.hostnames.add_first(peer, now.instant);
-                self.lookups
-                    .update(|lookups| lookups.work_hostname(peer, Pending::Queued));
+                self.lookups.update(|lookups| {
+                    lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
+                });
                 self.resolve_next(now);
             }
             LookupProgress::Failed { peer, reason } => {
@@ -57,6 +58,7 @@ impl LookupService {
                         peer,
                         Pending::Retrying {
                             reason: LookupFailure::Hostname(reason),
+                            host: Host::Open,
                         },
                     );
                 });

@@ -27,9 +27,9 @@ const RETRY_AFTER: &str = "Retry-After";
 const CONTENT_LENGTH: &str = "Content-Length";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Host(String);
+pub(crate) struct HostName(String);
 
-impl Host {
+impl HostName {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         is_domain_name(text).then(|| Self(text.to_ascii_lowercase()))
     }
@@ -42,7 +42,7 @@ impl Host {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpsAddress {
     text: String,
-    host: Host,
+    host: HostName,
     port: u16,
     object: String,
 }
@@ -78,7 +78,7 @@ impl HttpsAddress {
             .find(['/', '?'])
             .map_or((after_scheme, ""), |start| after_scheme.split_at(start));
         let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
-        let host = Host::parse(host).ok_or(AddressError::NotHttps)?;
+        let host = HostName::parse(host).ok_or(AddressError::NotHttps)?;
         Ok(Self {
             text: text.to_owned(),
             host,
@@ -101,7 +101,7 @@ impl HttpsAddress {
     }
 
     #[must_use]
-    pub(crate) fn host(&self) -> &Host {
+    pub(crate) fn host(&self) -> &HostName {
         &self.host
     }
 
@@ -543,10 +543,7 @@ fn receive(
     deadline: Option<Instant>,
     stop: Option<&AtomicBool>,
 ) -> Result<u64, FetchError> {
-    let mut saving = Saving {
-        sink,
-        has_failed: false,
-    };
+    let mut saving = Saving::Writing(sink);
     let mut guarded = Guarded {
         body,
         deadline,
@@ -602,30 +599,49 @@ fn is_overdue(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
-struct Saving<'sink> {
-    sink: &'sink mut dyn Write,
-    has_failed: bool,
+enum Saving<'sink> {
+    Writing(&'sink mut dyn Write),
+    Failed,
 }
 
 impl Saving<'_> {
     fn failure(&self, error: &io::Error) -> FetchError {
-        if self.has_failed {
-            FetchError::Unsaved(error.to_string())
-        } else {
-            FetchError::Interrupted(error.to_string())
+        match self {
+            Self::Failed => FetchError::Unsaved(error.to_string()),
+            Self::Writing(_) => FetchError::Interrupted(error.to_string()),
         }
     }
 }
 
 impl Write for Saving<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.sink.write(bytes);
-        self.has_failed = !matches!(written, Ok(1..));
-        written
+        let written = match self {
+            Self::Writing(sink) => sink.write(bytes),
+            Self::Failed => return Err(io::Error::other("the save already failed")),
+        };
+        match written {
+            Ok(written) if written > 0 => Ok(written),
+            Ok(_) => {
+                *self = Self::Failed;
+                Ok(0)
+            }
+            Err(error) => {
+                *self = Self::Failed;
+                Err(error)
+            }
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.sink.flush().inspect_err(|_| self.has_failed = true)
+        let flushed = match self {
+            Self::Writing(sink) => sink.flush(),
+            Self::Failed => return Err(io::Error::other("the save already failed")),
+        };
+        if let Some(error) = flushed.err() {
+            *self = Self::Failed;
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -651,7 +667,7 @@ mod tests {
     use super::{
         Accept, AddressError, Ceiling, Conditional, EntityTag, Exchange, FetchError, Fetched,
         Header, Headers, Http, HttpsAddress, Incoming, LastModified, Outgoing, Request, RetryAfter,
-        Validators, date::http_date, wait_asked_for,
+        Saving, Validators, date::http_date, wait_asked_for,
     };
 
     const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -667,7 +683,7 @@ mod tests {
         let lower = HttpsAddress::parse("https://rdap.example.net/rdap").expect("an HTTPS address");
         assert_eq!(upper.host(), lower.host());
         assert_eq!(upper.host().text(), "rdap.example.net");
-        assert_eq!(super::Host::parse("rdap.example.net/rdap"), None);
+        assert_eq!(super::HostName::parse("rdap.example.net/rdap"), None);
     }
 
     #[test]
@@ -1395,6 +1411,51 @@ mod tests {
             );
             assert!(matches!(fetched, Err(FetchError::Unsaved(_))));
         }
+    }
+
+    #[test]
+    fn refuses_to_save_again_once_the_sink_has_failed() {
+        struct Broken {
+            attempts: usize,
+        }
+
+        impl Write for Broken {
+            fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+                self.attempts += 1;
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+        }
+
+        let mut sink = Broken { attempts: 0 };
+        let mut saving = Saving::Writing(&mut sink);
+        assert!(saving.write(b"list").is_err());
+        assert!(matches!(
+            saving.failure(&io::Error::other("the disk is full")),
+            FetchError::Unsaved(_)
+        ));
+        assert!(saving.write(b"more").is_err());
+        assert!(saving.flush().is_err());
+        assert_eq!(sink.attempts, 1);
+
+        let mut sink = Broken { attempts: 0 };
+        let mut saving = Saving::Writing(&mut sink);
+        assert!(saving.flush().is_err());
+        assert!(matches!(
+            saving.failure(&io::Error::other("the disk is full")),
+            FetchError::Unsaved(_)
+        ));
+        assert!(saving.write(b"more").is_err());
+        assert_eq!(sink.attempts, 0);
+
+        let mut disk = Vec::new();
+        let mut saving = Saving::Writing(&mut disk);
+        assert_eq!(saving.write(b"list").ok(), Some(4));
+        assert!(saving.flush().is_ok());
+        assert_eq!(disk, b"list");
     }
 
     #[test]

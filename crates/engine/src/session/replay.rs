@@ -1,3 +1,6 @@
+#[cfg(test)]
+use std::time::Instant;
+
 use super::Session;
 #[cfg(test)]
 use super::{Numbers, Owners};
@@ -15,10 +18,10 @@ impl Session {
         let mut runs = Runs::new();
         for entry in entries {
             if let Some(lifecycle) = runs.track(&entry)? {
-                session.apply(lifecycle, entry.time());
+                session.apply(lifecycle, entry.time(), Instant::now());
             }
             if let Entry::Datagram(datagram) = entry {
-                session.has_rejoined(datagram, owners.owner(datagram.remote));
+                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
             }
         }
         Ok(session)

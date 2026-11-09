@@ -261,14 +261,13 @@ impl DownloadState {
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
-    lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
+    mut lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
-) -> Option<(usize, &'list CatalogueEntry<'list>, Downloadable<'list>)> {
-    lists.enumerate().find_map(|(position, (entry, memory))| {
+) -> Option<(&'list CatalogueEntry<'list>, Downloadable<'list>)> {
+    lists.find_map(|(entry, memory)| {
         let download = entry.downloadable()?;
-        (state.can_start(entry) && entry.every.is_due(memory, now))
-            .then_some((position, entry, download))
+        (state.can_start(entry) && entry.every.is_due(memory, now)).then_some((entry, download))
     })
 }
 
@@ -618,7 +617,7 @@ mod tests {
         let now = at(NOW);
         let due = Memory::default();
         let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, state| {
-            next_to_start([(entry, memory)].into_iter(), state, now).map(|(_, entry, _)| entry.key)
+            next_to_start([(entry, memory)].into_iter(), state, now).map(|(entry, _)| entry.key)
         };
         assert_eq!(
             start(entry("cloudflare"), &due, DownloadState::Ready),
@@ -661,17 +660,20 @@ mod tests {
     #[test]
     fn wakes_for_the_soonest_retry_it_could_start() {
         let now = at(NOW);
-        let mut memories = vec![Memory::default(); CATALOGUE.len()];
+        let mut lists: Vec<(&CatalogueEntry<'static>, Memory)> = CATALOGUE
+            .iter()
+            .map(|entry| (entry, Memory::default()))
+            .collect();
         let position = |key| {
             CATALOGUE
                 .iter()
                 .position(|entry| entry.key == key)
                 .expect("a list")
         };
-        memories[position("ipverse")] = Memory::default().with_retry(waiting(NOW + 60));
-        memories[position("nordvpn")] = Memory::default().with_retry(waiting(NOW + 120));
-        memories[position("mullvad")] = Memory::default().with_retry(waiting(NOW - 1));
-        let lists = || CATALOGUE.iter().zip(&memories);
+        lists[position("ipverse")].1 = Memory::default().with_retry(waiting(NOW + 60));
+        lists[position("nordvpn")].1 = Memory::default().with_retry(waiting(NOW + 120));
+        lists[position("mullvad")].1 = Memory::default().with_retry(waiting(NOW - 1));
+        let lists = || lists.iter().map(|(entry, memory)| (*entry, memory));
         assert_eq!(
             next_wake(lists(), DownloadState::Ready, now),
             Some(at(NOW + 60))

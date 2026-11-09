@@ -32,8 +32,7 @@ pub(crate) enum Index {
     Shares(Shares),
     Makers(Makers),
     Special(SpecialBlocks),
-    Countries(Arc<MaxMindDatabase>),
-    Registry(Arc<MaxMindDatabase>),
+    Database(Arc<MaxMindDatabase>),
     Cities(Arc<Cities>),
 }
 
@@ -46,14 +45,14 @@ impl Index {
             Self::Shares(shares) => shares.records(),
             Self::Makers(makers) => makers.records(),
             Self::Special(blocks) => blocks.records(),
-            Self::Countries(database) | Self::Registry(database) => database.records(),
+            Self::Database(database) => database.records(),
             Self::Cities(cities) => cities.records(),
         }
     }
 
     pub(crate) fn built(&self) -> Option<SystemTime> {
         match self {
-            Self::Countries(database) | Self::Registry(database) => database.built(),
+            Self::Database(database) => database.built(),
             Self::Cities(cities) => cities.built(),
             Self::Blocks(_)
             | Self::Categories(_)
@@ -72,8 +71,7 @@ impl Index {
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
@@ -86,8 +84,7 @@ impl Index {
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
@@ -100,8 +97,7 @@ impl Index {
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
@@ -114,8 +110,7 @@ impl Index {
             | Self::Networks(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
@@ -128,8 +123,7 @@ impl Index {
             | Self::Shares(_)
             | Self::Makers(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => false,
         }
     }
@@ -142,8 +136,7 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Special(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
@@ -156,16 +149,17 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
-            | Self::Countries(_)
-            | Self::Registry(_)
+            | Self::Database(_)
             | Self::Cities(_) => None,
         }
     }
 
     pub(crate) fn install(&self, locations: &mut Locations) {
         match self {
-            Self::Countries(database) => locations.set_countries(Arc::clone(database)),
-            Self::Registry(database) => locations.set_networks(Arc::clone(database)),
+            Self::Database(database) => match database.layout() {
+                MaxMindLayout::Countries => locations.set_countries(Arc::clone(database)),
+                MaxMindLayout::Networks => locations.set_networks(Arc::clone(database)),
+            },
             Self::Cities(cities) => locations.set_cities(Arc::clone(cities)),
             Self::Special(blocks) => locations.set_special(blocks.clone()),
             Self::Blocks(_)
@@ -212,33 +206,32 @@ struct Install<'install> {
     stamp: Stamp,
 }
 
-pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
-    match kind {
-        ListKind::Addresses { format, .. } => {
-            formats::addresses(format, &download).map(Index::Blocks)
+impl ListKind<'_> {
+    pub(crate) fn parse(&self, download: Vec<u8>) -> Result<Index, ParseError> {
+        match self {
+            Self::Addresses { format, .. } => {
+                formats::addresses(format, &download).map(Index::Blocks)
+            }
+            Self::Categories => formats::categories(&download).map(Index::Categories),
+            Self::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
+            Self::Shares => formats::shares(&download).map(Index::Shares),
+            Self::Makers => formats::makers(&download).map(Index::Makers),
+            Self::Special => SpecialBlocks::parse(formats::text(&download)?)
+                .map(Index::Special)
+                .ok_or(ParseError::NoRegistryRows),
+            Self::Countries => database(download, MaxMindLayout::Countries),
+            Self::Networks => database(download, MaxMindLayout::Networks),
+            Self::Cities => Cities::open(download)
+                .map(|cities| Index::Cities(Arc::new(cities)))
+                .map_err(|error| ParseError::GeoIp(error.to_string())),
         }
-        ListKind::Categories => formats::categories(&download).map(Index::Categories),
-        ListKind::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
-        ListKind::Shares => formats::shares(&download).map(Index::Shares),
-        ListKind::Makers => formats::makers(&download).map(Index::Makers),
-        ListKind::Special => SpecialBlocks::parse(formats::text(&download)?)
-            .map(Index::Special)
-            .ok_or(ParseError::NoRegistryRows),
-        ListKind::Countries => database(download, MaxMindLayout::Countries),
-        ListKind::Networks => database(download, MaxMindLayout::Networks),
-        ListKind::Cities => Cities::open(download)
-            .map(|cities| Index::Cities(Arc::new(cities)))
-            .map_err(|error| ParseError::GeoIp(error.to_string())),
     }
 }
 
 fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseError> {
     let database = MaxMindDatabase::open(download, layout)
         .map_err(|error| ParseError::GeoIp(error.to_string()))?;
-    Ok(match layout {
-        MaxMindLayout::Countries => Index::Countries(Arc::new(database)),
-        MaxMindLayout::Networks => Index::Registry(Arc::new(database)),
-    })
+    Ok(Index::Database(Arc::new(database)))
 }
 
 pub(crate) fn load(
@@ -247,7 +240,7 @@ pub(crate) fn load(
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, Failure> {
     if matches!(entry.source, ListSource::BuiltIn) {
-        return Ok(parse(&entry.kind, Vec::new()).ok());
+        return Ok(entry.kind.parse(Vec::new()).ok());
     }
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
@@ -258,8 +251,10 @@ pub(crate) fn load(
     else {
         return Ok(None);
     };
-    let index =
-        parse(&entry.kind, download).map_err(|error| unreadable(entry, &error.to_string()))?;
+    let index = entry
+        .kind
+        .parse(download)
+        .map_err(|error| unreadable(entry, &error.to_string()))?;
     if index.records() == 0 {
         return Err(unreadable(entry, "it holds no records"));
     }
@@ -340,7 +335,7 @@ pub(crate) fn trial(
         &mut download,
     )
     .map_err(Failure::Fetch)?;
-    let index = parse(&entry.kind, download).map_err(Failure::Unparsed)?;
+    let index = entry.kind.parse(download).map_err(Failure::Unparsed)?;
     admit(&index, held)?;
     Ok(index.records())
 }
@@ -592,7 +587,12 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         written: Written,
         bytes: Vec<u8>,
     ) -> Result<Index, Failure> {
-        let index = parse(&self.order.entry.kind, bytes).map_err(Failure::Unparsed)?;
+        let index = self
+            .order
+            .entry
+            .kind
+            .parse(bytes)
+            .map_err(Failure::Unparsed)?;
         admit(&index, &self.order.held)?;
         if self.order.stop.load(Ordering::Acquire) {
             return Err(Failure::Stopped);
@@ -745,7 +745,7 @@ mod tests {
 
     use super::{
         Capped, Existing, Index, Order, Refresh, Refreshed, SHA_256_BYTES, Unpacking, admit, load,
-        parse, request,
+        request,
     };
     use crate::block::IpRange;
     use crate::cache::{FileName, Shelf};
@@ -933,7 +933,11 @@ mod tests {
     #[test]
     fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         let validators = Validators::default();
-        let database = || parse(&ListKind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
+        let database = || {
+            ListKind::Networks
+                .parse(NETWORKS.to_vec())
+                .expect("the fixture opens")
+        };
         let built = database().built();
         let held = |records, built| Existing {
             validators: &validators,
@@ -1255,22 +1259,24 @@ mod tests {
             (ListKind::Cities, CITIES),
         ];
         for (kind, fixture) in &kinds {
-            let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
+            let index = kind.parse(fixture.to_vec()).expect("the fixture opens");
             assert_eq!(index.records(), 1);
             assert!(index.blocks().is_none());
             for (other, wrong) in &kinds {
                 if !std::ptr::eq(fixture, wrong) {
-                    assert!(parse(other, fixture.to_vec()).is_err());
+                    assert!(other.parse(fixture.to_vec()).is_err());
                 }
             }
         }
-        assert!(parse(&ListKind::Cities, b"not a database".to_vec()).is_err());
-        let registry = parse(
-            &ListKind::Special,
-            b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec(),
-        );
+        assert!(ListKind::Cities.parse(b"not a database".to_vec()).is_err());
+        let registry = ListKind::Special
+            .parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec());
         assert_eq!(registry.map(|index| index.records()), Ok(1));
-        assert!(parse(&ListKind::Special, b"Prefix\n10.0.0.0/8\n".to_vec()).is_err());
+        assert!(
+            ListKind::Special
+                .parse(b"Prefix\n10.0.0.0/8\n".to_vec())
+                .is_err()
+        );
         for (kind, list) in [
             (
                 ListKind::HostingNetworks,
@@ -1283,7 +1289,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                parse(&kind, list.to_vec()).map(|index| index.records()),
+                kind.parse(list.to_vec()).map(|index| index.records()),
                 Ok(1)
             );
         }
@@ -1306,10 +1312,14 @@ mod tests {
     #[test]
     fn refuses_a_database_older_than_the_one_in_use() {
         let (_scratch, shelf, stop, validators) = ready("older");
-        let index = parse(&ListKind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
+        let index = ListKind::Networks
+            .parse(NETWORKS.to_vec())
+            .expect("the fixture opens");
         let expected = UNIX_EPOCH + Duration::from_secs(NOW);
         assert_eq!(index.built(), Some(expected));
-        let cities = parse(&ListKind::Cities, CITIES.to_vec()).expect("the fixture opens");
+        let cities = ListKind::Cities
+            .parse(CITIES.to_vec())
+            .expect("the fixture opens");
         assert_eq!(
             cities.built(),
             Some(UNIX_EPOCH + Duration::from_hours(498_192))

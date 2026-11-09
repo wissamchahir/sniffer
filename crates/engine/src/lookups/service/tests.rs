@@ -12,7 +12,7 @@ use crate::folders::{FolderError, Folders};
 use crate::http::{Exchange, Headers, Incoming, Outgoing, RetryAfter};
 use crate::lookups::kept::tests::Scratch;
 use crate::lookups::{
-    Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
+    Answers, DnsReply, Host, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
     ResolvedHostname, UnpluggedLookups,
 };
 use crate::network::Network;
@@ -345,8 +345,9 @@ fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-        == Lookup::Pending(Pending::Queued)
-        && answers.registration == Lookup::Pending(Pending::Queued)));
+        == Lookup::Pending(Pending::Queued { host: Host::Open })
+        && answers.registration
+            == Lookup::Pending(Pending::Queued { host: Host::Open })));
     assert_eq!(fake.asked(), Vec::<String>::new());
 }
 
@@ -397,7 +398,8 @@ fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Hostname("no such name in the fake".to_owned())
+            reason: LookupFailure::Hostname("no such name in the fake".to_owned()),
+            host: Host::Open,
         })));
     assert!(running.handle.has_sent(Command::look_up(CONSOLE)));
     assert!(!has_settled(&running, CONSOLE, |_| true));
@@ -450,7 +452,8 @@ fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
     running.peers.has_delivered(GOOGLE);
     assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Retrying {
-            reason: LookupFailure::Hostname("no such name in the fake".to_owned())
+            reason: LookupFailure::Hostname("no such name in the fake".to_owned()),
+            host: Host::Open,
         })));
 }
 

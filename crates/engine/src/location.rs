@@ -322,7 +322,7 @@ mod tests {
     #[test]
     fn refuses_a_download_when_its_own_kind_cannot_be_read() {
         assert_eq!(
-            MaxMindDatabase::opened(NETWORKS.to_vec(), None)
+            MaxMindDatabase::opened(NETWORKS.to_vec(), None, MaxMindLayout::Networks)
                 .err()
                 .map(|error| error.to_string()),
             Some(

@@ -5,7 +5,7 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
-    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Host, Http, HttpsAddress,
+    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     Request,
 };
 use crate::service::{Moment, Reply, Sink};
@@ -62,7 +62,7 @@ impl Job {
         })
     }
 
-    pub(crate) fn host(&self) -> &Host {
+    pub(crate) fn host(&self) -> &HostName {
         self.address().host()
     }
 
@@ -147,7 +147,7 @@ pub(crate) fn start_courier(
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn spacing(host: &Host) -> Duration {
+pub(crate) fn spacing(host: &HostName) -> Duration {
     if host.text().eq_ignore_ascii_case(LACNIC) {
         LACNIC_SPACING
     } else {
@@ -156,7 +156,7 @@ pub(crate) fn spacing(host: &Host) -> Duration {
 }
 
 pub(crate) fn pause_after_refusal(
-    host: &Host,
+    host: &HostName,
     wait: Option<Duration>,
     schedule: Duration,
     now: Moment,
@@ -190,7 +190,7 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{Job, base, pause_after_refusal, rdap, spacing};
-    use crate::http::{AddressError, Ceiling, Host, HttpsAddress};
+    use crate::http::{AddressError, Ceiling, HostName, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -240,7 +240,7 @@ mod tests {
 
     #[test]
     fn spaces_lacnic_requests_six_seconds_apart_and_no_one_else() {
-        let host = |text| Host::parse(text).expect("a host");
+        let host = |text| HostName::parse(text).expect("a host");
         assert_eq!(spacing(&host("rdap.lacnic.net")), Duration::from_secs(6));
         assert_eq!(spacing(&host("rdap.arin.net")), Duration::ZERO);
         let ported = address("https://rdap.example.net:8443/rdap");
@@ -306,7 +306,7 @@ mod tests {
         let now = at(10 * 86_400 + 86_000);
         let minute = Duration::from_mins(1);
         let pause = |host: &str, wait| {
-            pause_after_refusal(&Host::parse(host).expect("a host"), wait, minute, now)
+            pause_after_refusal(&HostName::parse(host).expect("a host"), wait, minute, now)
                 - now.instant
         };
         let hour = Duration::from_hours(1);
@@ -322,7 +322,7 @@ mod tests {
         let pause = |seconds| {
             let now = at(seconds);
             pause_after_refusal(
-                &Host::parse("rdap.db.ripe.net").expect("a host"),
+                &HostName::parse("rdap.db.ripe.net").expect("a host"),
                 None,
                 Duration::ZERO,
                 now,

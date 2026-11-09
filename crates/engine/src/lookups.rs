@@ -12,6 +12,7 @@ use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt;
 use std::net::IpAddr;
+use std::time::Instant;
 
 use crate::connectivity::Link;
 use crate::http::{AddressError, Ceiling, FetchError};
@@ -126,11 +127,27 @@ impl LookupSystem for UnpluggedLookups {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    Open,
+    Spaced { until: Instant },
+    Refused { count: u32, until: Instant },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pending {
-    Queued,
-    InFlight,
-    Retrying { reason: LookupFailure },
+    Queued { host: Host },
+    InFlight { host: Host },
+    Retrying { reason: LookupFailure, host: Host },
+}
+
+impl Pending {
+    fn set_host(&mut self, new: Host) {
+        let host = match self {
+            Self::Queued { host } | Self::InFlight { host } | Self::Retrying { host, .. } => host,
+        };
+        *host = new;
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,7 +175,10 @@ pub enum Lookup<T> {
 impl<T> Lookup<T> {
     #[must_use]
     pub fn is_in_progress(&self) -> bool {
-        matches!(self, Self::Pending(Pending::Queued | Pending::InFlight))
+        matches!(
+            self,
+            Self::Pending(Pending::Queued { .. } | Pending::InFlight { .. })
+        )
     }
 
     #[must_use]
@@ -166,10 +186,12 @@ impl<T> Lookup<T> {
         match self {
             Self::Found(found_value) => found(found_value),
             Self::Nothing => nothing.to_owned(),
-            Self::Pending(Pending::Retrying { reason }) => {
+            Self::Pending(Pending::Retrying { reason, .. }) => {
                 format!("Couldn't look up: {reason}, trying again")
             }
-            Self::Pending(Pending::Queued | Pending::InFlight) => "Looking up".to_owned(),
+            Self::Pending(Pending::Queued { .. } | Pending::InFlight { .. }) => {
+                "Looking up".to_owned()
+            }
             Self::Offline => "Not looked up, offline".to_owned(),
             Self::Failed(reason) => format!("Couldn't look up: {reason}"),
         }
@@ -283,11 +305,11 @@ impl Lookups {
                     .map(Settled::Found)
             })
             .map_or(
-                StoredAnswer::Pending(Pending::Queued),
+                StoredAnswer::Pending(Pending::Queued { host: Host::Open }),
                 StoredAnswer::Settled,
             );
         let hostname = kept.hostname.map_or(
-            StoredAnswer::Pending(Pending::Queued),
+            StoredAnswer::Pending(Pending::Queued { host: Host::Open }),
             StoredAnswer::Settled,
         );
         self.found.insert(
@@ -308,6 +330,14 @@ impl Lookups {
     pub(crate) fn work_hostname(&mut self, address: impl Into<IpAddr>, pending: Pending) {
         if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.hostname = StoredAnswer::Pending(pending);
+        }
+    }
+
+    pub(crate) fn show_host(&mut self, address: impl Into<IpAddr>, host: Host) {
+        if let Some(answers) = self.found.get_mut(&address.into())
+            && let StoredAnswer::Pending(pending) = &mut answers.registration
+        {
+            pending.set_host(host);
         }
     }
 
@@ -471,8 +501,9 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        AnswerSet, Answers, DnsReply, KeptAnswers, Lookup, LookupFailure, LookupSystem, Lookups,
-        Pending, Question, Registration, ResolvedHostname, Settled, UNPLUGGED, UnpluggedLookups,
+        AnswerSet, Answers, DnsReply, Host, KeptAnswers, Lookup, LookupFailure, LookupSystem,
+        Lookups, Pending, Question, Registration, ResolvedHostname, Settled, UNPLUGGED,
+        UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
@@ -512,11 +543,18 @@ mod tests {
                 "dns.google, verified",
             ),
             (Lookup::Nothing, "None"),
-            (Lookup::Pending(Pending::Queued), "Looking up"),
-            (Lookup::Pending(Pending::InFlight), "Looking up"),
+            (
+                Lookup::Pending(Pending::Queued { host: Host::Open }),
+                "Looking up",
+            ),
+            (
+                Lookup::Pending(Pending::InFlight { host: Host::Open }),
+                "Looking up",
+            ),
             (
                 Lookup::Pending(Pending::Retrying {
                     reason: LookupFailure::Status(503),
+                    host: Host::Open,
                 }),
                 "Couldn't look up: The registry answered 503, trying again",
             ),
@@ -665,6 +703,7 @@ mod tests {
             FAILED,
             Pending::Retrying {
                 reason: LookupFailure::Hostname("timed out".to_owned()),
+                host: Host::Open,
             },
         );
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
@@ -911,26 +950,28 @@ mod tests {
         assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
-            Some(Lookup::Pending(Pending::Queued))
+            Some(Lookup::Pending(Pending::Queued { host: Host::Open }))
         );
-        lookups.work_hostname(address, Pending::InFlight);
+        lookups.work_hostname(address, Pending::InFlight { host: Host::Open });
         assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
-            Some(Lookup::Pending(Pending::InFlight))
+            Some(Lookup::Pending(Pending::InFlight { host: Host::Open }))
         );
         let reason = LookupFailure::Hostname("timed out".to_owned());
         lookups.work_hostname(
             address,
             Pending::Retrying {
                 reason: reason.clone(),
+                host: Host::Open,
             },
         );
         assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::Retrying {
-                reason: reason.clone()
+                reason: reason.clone(),
+                host: Host::Open,
             }))
         );
         lookups.set_link(Link::Down);
@@ -943,7 +984,10 @@ mod tests {
         assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
-            Some(Lookup::Pending(Pending::Retrying { reason }))
+            Some(Lookup::Pending(Pending::Retrying {
+                reason,
+                host: Host::Open,
+            }))
         );
         lookups.settle_hostname(address, Settled::Nothing);
         assert!(!is_in_progress(&lookups));
@@ -972,7 +1016,7 @@ mod tests {
                 .is_settled()
         };
         assert!(!is_settled(&lookups));
-        lookups.work_hostname(address, Pending::InFlight);
+        lookups.work_hostname(address, Pending::InFlight { host: Host::Open });
         assert!(!is_settled(&lookups));
         lookups.settle_hostname(address, Settled::Nothing);
         assert!(!is_settled(&lookups));

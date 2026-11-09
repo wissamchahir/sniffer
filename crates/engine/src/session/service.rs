@@ -15,34 +15,9 @@ impl Owners for EveryAddressUnlisted {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Anchor {
-    time: SystemTime,
-    instant: Instant,
-}
-
-impl Anchor {
-    fn moment(self, instant: Instant) -> SystemTime {
-        self.time
-            .checked_add(instant.saturating_duration_since(self.instant))
-            .unwrap_or(self.time)
-    }
-
-    fn instant(self, moment: SystemTime) -> Instant {
-        let ahead = moment.duration_since(self.time).unwrap_or_default();
-        self.instant.checked_add(ahead).unwrap_or(self.instant)
-    }
-
-    #[cfg(test)]
-    fn at(time: SystemTime, instant: Instant) -> Self {
-        Self { time, instant }
-    }
-}
-
 pub struct SessionService {
     session: Publisher<Session>,
     owners: Box<dyn Owners>,
-    anchor: Option<Anchor>,
     history: Sink<StorageEvent>,
 }
 
@@ -56,13 +31,12 @@ impl SessionService {
         Self {
             session,
             owners,
-            anchor: None,
             history,
         }
     }
 
     fn moment(&self, now: Moment) -> Option<SystemTime> {
-        self.anchor.map(|anchor| anchor.moment(now.instant))
+        self.session.read(|session| session.time_at(now.instant))
     }
 }
 
@@ -81,34 +55,23 @@ impl Service for SessionService {
         let at = self.moment(now).unwrap_or(now.wall);
         if let Some(lifecycle) = feed.run_lifecycle() {
             self.session.update(|session| {
-                session.apply(lifecycle, at);
+                session.apply(lifecycle, at, now.instant);
                 session.saw_feed();
             });
         }
         match feed {
             Feed::Started(run) => {
-                self.anchor = None;
                 self.history
                     .has_delivered(StorageEvent::Feed(Feed::Started(run)));
             }
             Feed::Resumed(run) => {
-                self.anchor = Some(Anchor {
-                    time: at,
-                    instant: now.instant,
-                });
                 self.history
                     .has_delivered(StorageEvent::Feed(Feed::Resumed(run)));
             }
             Feed::Datagram(datagram) => {
-                if self.anchor.is_none_or(|anchor| datagram.time > anchor.time) {
-                    self.anchor = Some(Anchor {
-                        time: datagram.time,
-                        instant: now.instant,
-                    });
-                }
                 let owner = self.owners.owner(datagram.remote);
                 let is_join_start = self.session.update(|session| {
-                    let is_join_start = session.has_rejoined(datagram, owner);
+                    let is_join_start = session.has_rejoined(datagram, owner, now.instant);
                     session.saw_feed();
                     is_join_start
                 });
@@ -129,10 +92,7 @@ impl Service for SessionService {
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {
-        let anchor = self.anchor?;
-        self.session
-            .read(Session::next_change)
-            .map(|moment| anchor.instant(moment))
+        self.session.read(Session::next_wake)
     }
 
     fn wake(&mut self, now: Moment) {
@@ -150,7 +110,7 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Anchor, EveryAddressUnlisted};
+    use super::EveryAddressUnlisted;
     use crate::adapter::{Adapter, CaptureAdapter, ListFailure, Origin};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, Unopened};
@@ -906,6 +866,7 @@ mod tests {
                     time: SystemTime::UNIX_EPOCH + Duration::from_secs(1),
                 },
                 Owner::Unlisted,
+                Instant::now(),
             );
         }
         let changes = Changes::default();
@@ -949,35 +910,5 @@ mod tests {
             "the session did not drain its burst"
         );
         assert!(handle.stop().is_ok());
-    }
-
-    #[test]
-    fn maps_moments_onto_the_run_timeline_by_the_monotonic_clock() {
-        let instant = Instant::now();
-        let anchor = Anchor::at(
-            SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
-            instant,
-        );
-        let later = instant + Duration::from_millis(1_500);
-        assert_eq!(
-            anchor.moment(later),
-            anchor.time + Duration::from_millis(1_500)
-        );
-        assert_eq!(
-            anchor.moment(
-                instant
-                    .checked_sub(Duration::from_secs(1))
-                    .unwrap_or(instant)
-            ),
-            anchor.time
-        );
-        assert_eq!(
-            anchor.instant(anchor.time + Duration::from_millis(1_500)),
-            later
-        );
-        assert_eq!(
-            anchor.instant(anchor.time - Duration::from_secs(1)),
-            instant
-        );
     }
 }

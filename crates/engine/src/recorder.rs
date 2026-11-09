@@ -31,6 +31,28 @@ pub struct Progress {
     pub failure: Option<RecordingFailure>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Written {
+    datagrams: u64,
+    notes: u64,
+    closed: Option<RunNumber>,
+}
+
+impl Written {
+    fn count(&mut self, entry: &Entry) {
+        match entry {
+            Entry::Datagram(_) => self.datagrams = self.datagrams.saturating_add(1),
+            Entry::Note { .. } => self.notes = self.notes.saturating_add(1),
+            Entry::Closed { run, .. } => self.closed = Some(*run),
+            Entry::Started { .. }
+            | Entry::Resumed { .. }
+            | Entry::Paused { .. }
+            | Entry::Statistics { .. }
+            | Entry::Ended { .. } => {}
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecordingError {
     Create { path: String, reason: Message },
@@ -48,8 +70,13 @@ pub type Event = Feed;
 
 struct Output {
     path: PathBuf,
-    writer: BufWriter<Box<dyn Write + Send>>,
     is_kept: bool,
+    state: OutputState,
+}
+
+enum OutputState {
+    Writing(BufWriter<Box<dyn Write + Send>>),
+    Failed(RecordingFailure),
 }
 
 impl Output {
@@ -63,28 +90,49 @@ impl Output {
     fn new(path: impl Into<PathBuf>, writer: impl Write + Send + 'static) -> Self {
         Self {
             path: path.into(),
-            writer: BufWriter::new(Box::new(writer)),
             is_kept: false,
+            state: OutputState::Writing(BufWriter::new(Box::new(writer))),
         }
     }
 
-    fn write(&mut self, line: &dyn fmt::Display) -> io::Result<()> {
-        writeln!(self.writer, "{line}")
+    fn write(&mut self, line: &dyn fmt::Display) -> Option<io::Result<()>> {
+        match &mut self.state {
+            OutputState::Writing(writer) => Some(writeln!(writer, "{line}")),
+            OutputState::Failed(..) => None,
+        }
     }
 
-    fn flush(&mut self) -> io::Result<()> {
-        self.writer.flush()
+    fn flush(&mut self) -> Option<io::Result<()>> {
+        match &mut self.state {
+            OutputState::Writing(writer) => Some(writer.flush()),
+            OutputState::Failed(..) => None,
+        }
     }
 
     fn keep(&mut self) {
-        self.is_kept = true;
+        if matches!(&self.state, OutputState::Writing(..)) {
+            self.is_kept = true;
+        }
+    }
+
+    fn fail(&mut self, failure: RecordingFailure) {
+        self.state = OutputState::Failed(failure);
+    }
+
+    fn failure(&self) -> Option<&RecordingFailure> {
+        match &self.state {
+            OutputState::Writing(..) => None,
+            OutputState::Failed(failure) => Some(failure),
+        }
     }
 }
 
 impl Drop for Output {
     fn drop(&mut self) {
         if !self.is_kept {
-            self.writer = BufWriter::new(Box::new(io::sink()));
+            if let OutputState::Writing(writer) = &mut self.state {
+                *writer = BufWriter::new(Box::new(io::sink()));
+            }
             let _ = fs::remove_file(&self.path);
         }
     }
@@ -92,8 +140,9 @@ impl Drop for Output {
 
 pub struct Recorder {
     progress: Publisher<Progress>,
-    written: Progress,
-    output: Option<Output>,
+    written: Written,
+    output: Output,
+    read_failure: Option<RecordingFailure>,
     capture: View<Capturing>,
     statistics: Option<RunStatistics>,
     next_save: Option<Instant>,
@@ -234,8 +283,9 @@ impl Recorder {
         );
         Self {
             progress,
-            written: Progress::default(),
-            output: Some(output),
+            written: Written::default(),
+            output,
+            read_failure: None,
             capture: view,
             statistics: None,
             next_save: None,
@@ -243,25 +293,35 @@ impl Recorder {
         }
     }
 
-    fn write(&mut self, line: &dyn fmt::Display) {
-        let is_written = match self.output.as_mut() {
-            Some(output) => output.write(line),
-            None => return,
-        };
-        if let Some(error) = is_written.err() {
-            self.fail(&error);
+    fn write(&mut self, line: &dyn fmt::Display) -> bool {
+        match self.output.write(line) {
+            Some(Ok(())) => true,
+            Some(Err(error)) => {
+                self.fail(&error);
+                false
+            }
+            None => false,
         }
     }
 
     fn fail(&mut self, error: &io::Error) {
-        self.written.failure = Some(RecordingFailure::Write(Message::new(error.to_string())));
-        self.output = None;
+        let failure = RecordingFailure::Write(Message::new(error.to_string()));
+        self.output.fail(failure);
         self.publish();
     }
 
     fn publish(&mut self) {
-        let written = self.written.clone();
-        self.progress.update(|progress| *progress = written);
+        let progress = Progress {
+            datagrams: self.written.datagrams,
+            notes: self.written.notes,
+            closed: self.written.closed,
+            failure: self
+                .output
+                .failure()
+                .or(self.read_failure.as_ref())
+                .cloned(),
+        };
+        self.progress.update(|current| *current = progress);
     }
 
     fn statistics(&mut self, now: Moment) {
@@ -288,11 +348,7 @@ impl Recorder {
     }
 
     fn flush(&mut self) {
-        let is_flushed = match self.output.as_mut() {
-            Some(output) => output.flush(),
-            None => return,
-        };
-        if let Some(error) = is_flushed.err() {
+        if let Some(Err(error)) = self.output.flush() {
             self.fail(&error);
         }
         self.publish();
@@ -309,10 +365,8 @@ impl Service for Recorder {
     fn begin(&mut self, now: Moment) {
         self.write(&first_line());
         self.flush();
-        if self.is_joined.load(Ordering::Acquire)
-            && let Some(output) = self.output.as_mut()
-        {
-            output.keep();
+        if self.is_joined.load(Ordering::Acquire) {
+            self.output.keep();
         }
         self.next_save = now.instant.checked_add(STATISTICS_INTERVAL);
     }
@@ -320,16 +374,17 @@ impl Service for Recorder {
     fn command(&mut self, command: Command, now: Moment) {
         match command {
             Command::Note(note) => {
-                self.written.notes += 1;
-                self.write(&Entry::Note {
+                let entry = Entry::Note {
                     time: now.wall,
                     note,
-                });
+                };
+                if self.write(&entry) {
+                    self.written.count(&entry);
+                }
                 self.publish();
             }
             Command::Unread(error) => {
-                self.written.failure =
-                    Some(RecordingFailure::Read(Message::new(error.to_string())));
+                self.read_failure = Some(RecordingFailure::Read(Message::new(error.to_string())));
                 self.publish();
             }
         }
@@ -347,10 +402,7 @@ impl Service for Recorder {
                 time,
                 opening: run.opening(),
             },
-            Feed::Datagram(datagram) => {
-                self.written.datagrams += 1;
-                Entry::Datagram(datagram)
-            }
+            Feed::Datagram(datagram) => Entry::Datagram(datagram),
             Feed::Paused(closing) => {
                 self.record_statistics(now, closing.run_statistics());
                 Entry::Paused {
@@ -360,14 +412,15 @@ impl Service for Recorder {
             }
             Feed::Closed(closing) => {
                 self.record_statistics(now, closing.run_statistics());
-                self.written.closed = Some(closing.run);
                 Entry::Closed {
                     time,
                     run: closing.run,
                 }
             }
         };
-        self.write(&entry);
+        if self.write(&entry) {
+            self.written.count(&entry);
+        }
         if should_publish {
             self.publish();
         }
@@ -1126,36 +1179,40 @@ mod tests {
     }
 
     #[test]
-    fn reports_a_recording_it_cannot_write_and_writes_nothing_after() {
+    fn reports_a_recording_it_cannot_write_and_counts_nothing_it_lost() {
         let header = format!("{}\n", first_line());
-        for (room, note) in [(0, "friend left"), (header.len(), &*"long ".repeat(2000))] {
-            let sniffer = engine(&TestCapture::opened());
-            let full = Full::with_room(room);
-            let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
-            if room == 0 {
-                assert!(is_done_within(&sniffer.changes, PATIENCE, || recording
-                    .progress()
-                    .failure
-                    .is_some()));
-            } else {
-                assert!(is_done_within(&sniffer.changes, PATIENCE, || full
-                    .file
-                    .text()
-                    == header));
-            }
-            recording.take_notes(Box::new(Cursor::new(format!("{note}\n"))));
-            assert!(is_done_within(&sniffer.changes, PATIENCE, || recording
-                .progress()
-                .notes
-                == 1));
-            let error = recording.finish().expect_err("the disk is full");
-            assert!(matches!(
-                error,
-                RecordingError::Failed(RecordingFailure::Write(message))
-                    if message.text() == "the disk is full"
-            ));
-            assert_eq!(full.file.text().len(), room, "{room}");
-        }
+        let sniffer = engine(&TestCapture::opened());
+        let full = Full::with_room(0);
+        let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .failure
+            .is_some()));
+        assert_eq!(recording.progress().notes, 0);
+        let error = recording.finish().expect_err("the disk is full");
+        assert!(matches!(
+            error,
+            RecordingError::Failed(RecordingFailure::Write(message))
+                if message.text() == "the disk is full"
+        ));
+        assert_eq!(full.file.text(), "");
+
+        let sniffer = engine(&TestCapture::opened());
+        let full = Full::with_room(header.len());
+        let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
+        recording.take_notes(Box::new(Cursor::new(format!("{}\n", "long ".repeat(2000)))));
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .failure
+            .is_some()));
+        assert_eq!(recording.progress().notes, 0);
+        let error = recording.finish().expect_err("the disk is full");
+        assert!(matches!(
+            error,
+            RecordingError::Failed(RecordingFailure::Write(message))
+                if message.text() == "the disk is full"
+        ));
+        assert_eq!(full.file.text(), header);
     }
 
     #[test]

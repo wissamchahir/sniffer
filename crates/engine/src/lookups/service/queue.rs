@@ -1,9 +1,9 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use super::hosts::Hosts;
 use super::retries::Retries;
-use crate::http::Host;
 use crate::lookups::Bootstrap;
 use crate::service::Moment;
 
@@ -13,10 +13,10 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
-    pub(super) fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<Host, Instant>) -> Instant {
+    pub(super) fn due(&self, bootstrap: &Bootstrap, hosts: &Hosts) -> Instant {
         bootstrap
             .base(self.address)
-            .and_then(|base| paused.get(base.host()).copied())
+            .and_then(|base| hosts.until(base.host()))
             .map_or(self.not_before, |until| until.max(self.not_before))
     }
 }

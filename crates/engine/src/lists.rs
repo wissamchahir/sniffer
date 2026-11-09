@@ -79,8 +79,7 @@ pub struct Event(Happening);
 
 enum Happening {
     Finished {
-        list: usize,
-        entry: &'static CatalogueEntry<'static>,
+        key: StaticText<'static>,
         result: Result<Refreshed, Failure>,
     },
     Link(Link),
@@ -117,7 +116,13 @@ struct Upkeep {
 }
 
 #[derive(Clone)]
-enum Shelved {
+struct Shelved {
+    entry: &'static CatalogueEntry<'static>,
+    state: ShelvedState,
+}
+
+#[derive(Clone)]
+enum ShelvedState {
     Empty(Upkeep),
     Held {
         index: Arc<Index>,
@@ -127,22 +132,33 @@ enum Shelved {
     },
 }
 
-impl Default for Shelved {
+impl Default for ShelvedState {
     fn default() -> Self {
         Self::Empty(Upkeep::default())
     }
 }
 
 impl Shelved {
+    fn new(entry: &'static CatalogueEntry<'static>) -> Self {
+        Self {
+            entry,
+            state: ShelvedState::default(),
+        }
+    }
+
+    fn entry(&self) -> &'static CatalogueEntry<'static> {
+        self.entry
+    }
+
     fn upkeep(&self) -> &Upkeep {
-        match self {
-            Self::Empty(upkeep) | Self::Held { upkeep, .. } => upkeep,
+        match &self.state {
+            ShelvedState::Empty(upkeep) | ShelvedState::Held { upkeep, .. } => upkeep,
         }
     }
 
     fn upkeep_mut(&mut self) -> &mut Upkeep {
-        match self {
-            Self::Empty(upkeep) | Self::Held { upkeep, .. } => upkeep,
+        match &mut self.state {
+            ShelvedState::Empty(upkeep) | ShelvedState::Held { upkeep, .. } => upkeep,
         }
     }
 
@@ -155,23 +171,23 @@ impl Shelved {
     }
 
     fn index(&self) -> Option<&Index> {
-        match self {
-            Self::Empty(_) => None,
-            Self::Held { index, .. } => Some(index),
+        match &self.state {
+            ShelvedState::Empty(_) => None,
+            ShelvedState::Held { index, .. } => Some(index),
         }
     }
 
     fn records(&self) -> Option<usize> {
-        match self {
-            Self::Empty(_) => None,
-            Self::Held { records, .. } => Some(*records),
+        match &self.state {
+            ShelvedState::Empty(_) => None,
+            ShelvedState::Held { records, .. } => Some(*records),
         }
     }
 
     fn built(&self) -> Option<SystemTime> {
-        match self {
-            Self::Empty(_) => None,
-            Self::Held { built, .. } => *built,
+        match &self.state {
+            ShelvedState::Empty(_) => None,
+            ShelvedState::Held { built, .. } => *built,
         }
     }
 
@@ -180,8 +196,12 @@ impl Shelved {
     }
 
     #[cfg(test)]
-    fn holding(index: Option<Index>, is_stale: bool) -> Self {
-        let mut shelved = Self::default();
+    fn holding(
+        entry: &'static CatalogueEntry<'static>,
+        index: Option<Index>,
+        is_stale: bool,
+    ) -> Self {
+        let mut shelved = Self::new(entry);
         if let Some(index) = index {
             shelved.hold(Arc::new(index));
         }
@@ -193,7 +213,7 @@ impl Shelved {
         let records = index.records();
         let built = index.built();
         let upkeep = std::mem::take(self.upkeep_mut());
-        *self = Self::Held {
+        self.state = ShelvedState::Held {
             index,
             records,
             built,
@@ -264,15 +284,24 @@ impl Lists {
         &'lists self,
         pick: impl Fn(&'lists Index) -> Option<T>,
     ) -> Option<(T, &'lists CatalogueEntry<'static>, &'lists Shelved)> {
-        CATALOGUE
-            .iter()
-            .zip(&self.shelved)
-            .find_map(|(entry, shelved)| {
-                shelved
-                    .index()
-                    .and_then(&pick)
-                    .map(|found| (found, entry, shelved))
+        self.shelved.iter().find_map(|shelved| {
+            shelved.index().and_then(&pick).map(|found| {
+                let entry = shelved.entry();
+                (found, entry, shelved)
             })
+        })
+    }
+
+    fn row(&self, key: &str) -> Option<&Shelved> {
+        self.shelved
+            .iter()
+            .find(|shelved| shelved.entry().key == key)
+    }
+
+    fn row_mut(&mut self, key: &str) -> Option<&mut Shelved> {
+        self.shelved
+            .iter_mut()
+            .find(|shelved| shelved.entry().key == key)
     }
 
     #[must_use]
@@ -292,16 +321,16 @@ impl Lists {
 
     #[must_use]
     pub fn statuses(&self) -> Vec<ListStatus<'static>> {
-        CATALOGUE
+        self.shelved
             .iter()
-            .zip(&self.shelved)
-            .map(|(entry, shelved)| {
+            .map(|shelved| {
+                let entry = shelved.entry();
                 let upkeep = shelved.upkeep();
                 ListStatus {
                     key: entry.key,
                     owner: entry.owner,
                     records: shelved.records(),
-                    age: age(entry, shelved),
+                    age: age(shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
                     error: upkeep.memory.error().map(ToString::to_string),
@@ -320,16 +349,16 @@ pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
         .collect()
 }
 
-fn age(entry: &CatalogueEntry<'_>, shelved: &Shelved) -> Age {
-    if let Shelved::Held { upkeep, .. } = shelved
+fn age(shelved: &Shelved) -> Age {
+    if let ShelvedState::Held { upkeep, .. } = &shelved.state
         && let Some(confirmed) = upkeep.memory.confirmed()
     {
         return Age::Updated(confirmed);
     }
-    if entry.is_built_in {
+    if shelved.entry.is_built_in {
         return Age::BuiltIn;
     }
-    if matches!(shelved, Shelved::Held { .. }) {
+    if matches!(shelved.state, ShelvedState::Held { .. }) {
         return Age::Unknown;
     }
     Age::NotDownloadedYet
@@ -350,12 +379,11 @@ impl ListCache {
 }
 
 struct ListRun {
-    list: usize,
+    key: StaticText<'static>,
     stop: Arc<AtomicBool>,
 }
 
 struct Task {
-    list: usize,
     entry: &'static CatalogueEntry<'static>,
     download: Downloadable<'static>,
     cache: Shelf,
@@ -477,22 +505,16 @@ impl ListsService {
         self.publish(lists, now, &problems);
     }
 
-    fn publish(&mut self, lists: Vec<(Option<Index>, Memory)>, now: Moment, problems: &[String]) {
+    fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[String]) {
         let special = Arc::clone(&self.special);
         self.lists.update(|published| {
-            published.shelved = CATALOGUE
-                .iter()
-                .zip(lists)
-                .map(|(entry, (index, memory))| {
-                    let mut shelved = Shelved::Empty(Upkeep {
-                        memory,
-                        ..Upkeep::default()
-                    });
-                    if let Some(index) = index {
-                        install_special(&special, &index);
-                        shelved.hold(Arc::new(index));
+            published.shelved = shelved
+                .into_iter()
+                .map(|mut shelved| {
+                    if let Some(index) = shelved.index() {
+                        install_special(&special, index);
                     }
-                    let is_stale = entry.every.is_stale(shelved.memory(), now.wall);
+                    let is_stale = shelved.entry().every.is_stale(shelved.memory(), now.wall);
                     shelved.upkeep_mut().is_stale = is_stale;
                     shelved
                 })
@@ -543,16 +565,16 @@ impl ListsService {
         let state = self.download_state();
         let due = self.lists.read(|lists| {
             next_to_start(
-                CATALOGUE
+                lists
+                    .shelved
                     .iter()
-                    .zip(&lists.shelved)
-                    .map(|(entry, shelved)| (entry, shelved.memory())),
+                    .map(|shelved| (shelved.entry(), shelved.memory())),
                 state,
                 now.wall,
             )
         });
         match due {
-            Some((list, entry, download)) => self.start(list, entry, download, cache, now),
+            Some((entry, download)) => self.start(entry, download, cache, now),
             None => {
                 let _ = self
                     .lists
@@ -563,7 +585,6 @@ impl ListsService {
 
     fn task(
         &mut self,
-        list: usize,
         entry: &'static CatalogueEntry<'static>,
         download: Downloadable<'static>,
         cache: Shelf,
@@ -574,25 +595,24 @@ impl ListsService {
             .exchange()
             .map_err(|reason| Failure::Fetch(FetchError::Stack(reason)))?;
         Ok(Task {
-            list,
             entry,
             download,
             cache,
             now,
             held: self
                 .lists
-                .read(|lists| lists.shelved.get(list).cloned())
-                .unwrap_or_default(),
+                .read(|lists| lists.row(entry.key).cloned())
+                .unwrap_or_else(|| Shelved::new(entry)),
             stop: Arc::new(AtomicBool::new(false)),
             exchange,
         })
     }
 
-    fn mark_running(&mut self, list: usize, stop: Arc<AtomicBool>) {
-        self.running = Some(ListRun { list, stop });
+    fn mark_running(&mut self, key: StaticText<'static>, stop: Arc<AtomicBool>) {
+        self.running = Some(ListRun { key, stop });
         self.lists.update(|lists| {
             lists.is_idle = false;
-            if let Some(shelved) = lists.shelved.get_mut(list) {
+            if let Some(shelved) = lists.row_mut(key) {
                 shelved.upkeep_mut().is_fetching = true;
             }
         });
@@ -600,26 +620,24 @@ impl ListsService {
 
     fn start(
         &mut self,
-        list: usize,
         entry: &'static CatalogueEntry<'static>,
         download: Downloadable<'static>,
         cache: Shelf,
         now: Moment,
     ) {
-        let task = match self.task(list, entry, download, cache, now) {
+        let task = match self.task(entry, download, cache, now) {
             Ok(task) => task,
-            Err(failure) => return self.accept(list, entry, Err(failure), now),
+            Err(failure) => return self.accept(entry.key, Err(failure), now),
         };
         let stop = Arc::clone(&task.stop);
         match self.spawn(task) {
-            Ok(()) => self.mark_running(list, stop),
-            Err(error) => self.accept(list, entry, Err(Failure::Unstarted(error.to_string())), now),
+            Ok(()) => self.mark_running(entry.key, stop),
+            Err(error) => self.accept(entry.key, Err(Failure::Unstarted(error.to_string())), now),
         }
     }
 
     fn spawn(&self, task: Task) -> std::io::Result<()> {
         let Task {
-            list,
             entry,
             download,
             cache,
@@ -630,8 +648,7 @@ impl ListsService {
         } = task;
         let finished = self.mailbox.sink(move |result| {
             Event(Happening::Finished {
-                list,
-                entry,
+                key: entry.key,
                 result,
             })
         });
@@ -659,23 +676,18 @@ impl ListsService {
             .map(|_| ())
     }
 
-    fn accept(
-        &mut self,
-        list: usize,
-        entry: &CatalogueEntry<'_>,
-        result: Result<Refreshed, Failure>,
-        now: Moment,
-    ) {
-        self.running = self.running.take().filter(|running| running.list != list);
+    fn accept(&mut self, key: &str, result: Result<Refreshed, Failure>, now: Moment) {
+        self.running = self.running.take().filter(|running| running.key != key);
         let held = self
             .lists
-            .read(|lists| lists.shelved.get(list)?.memory().stamp().cloned());
-        let retiring = retiring(entry, held.as_ref(), &result);
+            .read(|lists| lists.row(key)?.memory().stamp().cloned());
+        let entry = self.lists.read(|lists| lists.row(key).map(Shelved::entry));
+        let retiring = entry.and_then(|entry| retiring(entry, held.as_ref(), &result));
         let special = Arc::clone(&self.special);
         self.lists.update(|lists| {
             lists.is_idle = false;
-            if let Some(shelved) = lists.shelved.get_mut(list) {
-                record(shelved, entry, result, &special, now.wall);
+            if let Some(shelved) = lists.row_mut(key) {
+                record(shelved, result, &special, now.wall);
             }
         });
         if self.has_remembered()
@@ -689,10 +701,10 @@ impl ListsService {
 
     fn has_remembered(&mut self) -> bool {
         let memories: Vec<(&str, Memory)> = self.lists.read(|lists| {
-            CATALOGUE
+            lists
+                .shelved
                 .iter()
-                .zip(&lists.shelved)
-                .map(|(entry, shelved)| (entry.key, shelved.memory().clone()))
+                .map(|shelved| (shelved.entry().key, shelved.memory().clone()))
                 .collect()
         });
         let problem = self
@@ -719,8 +731,9 @@ impl ListsService {
 
     fn restale(&mut self, now: Moment) {
         self.lists.update(|lists| {
-            for (entry, shelved) in CATALOGUE.iter().zip(&mut lists.shelved) {
-                let is_stale = entry.every.is_stale(shelved.memory(), now.wall);
+            for shelved in &mut lists.shelved {
+                let every = shelved.entry().every;
+                let is_stale = every.is_stale(shelved.memory(), now.wall);
                 shelved.upkeep_mut().is_stale = is_stale;
             }
         });
@@ -771,7 +784,7 @@ impl Service for ListsService {
             }
             Err(reason) => {
                 self.lists.update(|lists| {
-                    lists.shelved = vec![Shelved::default(); CATALOGUE.len()];
+                    lists.shelved = CATALOGUE.iter().map(Shelved::new).collect();
                     lists.is_idle = true;
                 });
                 self.publish_problem(Some(format!(
@@ -786,11 +799,9 @@ impl Service for ListsService {
             .mailbox
             .sink(|(number, trial): (u64, Trial)| Event(Happening::Tried(number, trial)));
         let held = self.lists.read(|lists| {
-            CATALOGUE
-                .iter()
-                .zip(&lists.shelved)
-                .find(|(entry, _)| entry.key == key)
-                .map(|(entry, shelved)| (entry, shelved.clone()))
+            lists
+                .row(&key)
+                .map(|shelved| (shelved.entry(), shelved.clone()))
         });
         let exchange = self.network.exchange();
         let spawn_failure_key = key.clone();
@@ -830,11 +841,7 @@ impl Service for ListsService {
 
     fn event(&mut self, Event(happening): Event, now: Moment) {
         match happening {
-            Happening::Finished {
-                list,
-                entry,
-                result,
-            } => self.accept(list, entry, result, now),
+            Happening::Finished { key, result } => self.accept(key, result, now),
             Happening::Link(link) => {
                 let is_up_before = self.link == Link::Up;
                 self.link = link;
@@ -852,9 +859,11 @@ impl Service for ListsService {
             Happening::CaptureStarted => {
                 self.is_capturing = true;
                 if let Some(running) = &self.running
-                    && CATALOGUE
-                        .get(running.list)
-                        .is_some_and(CatalogueEntry::is_large)
+                    && self.lists.read(|lists| {
+                        lists
+                            .row(running.key)
+                            .is_some_and(|shelved| shelved.entry().is_large())
+                    })
                 {
                     running.stop.store(true, Ordering::Release);
                 }
@@ -871,10 +880,10 @@ impl Service for ListsService {
         let state = self.download_state();
         let wake = self.lists.read(|lists| {
             next_wake(
-                CATALOGUE
+                lists
+                    .shelved
                     .iter()
-                    .zip(&lists.shelved)
-                    .map(|(entry, shelved)| (entry, shelved.memory())),
+                    .map(|shelved| (shelved.entry(), shelved.memory())),
                 state,
                 now.wall,
             )
@@ -920,7 +929,6 @@ fn retiring(
 
 fn record(
     shelved: &mut Shelved,
-    entry: &CatalogueEntry<'_>,
     result: Result<Refreshed, Failure>,
     special: &Registry,
     now: SystemTime,
@@ -939,9 +947,13 @@ fn record(
             memory.refreshed(validators, stamp, now);
         }
         Err(Failure::Stopped) => shelved.memory_mut().stopped(),
-        Err(failure) => shelved.memory_mut().failed(&failure, entry.every, now),
+        Err(failure) => {
+            let every = shelved.entry().every;
+            shelved.memory_mut().failed(&failure, every, now);
+        }
     }
-    let is_stale = entry.every.is_stale(shelved.memory(), now);
+    let every = shelved.entry().every;
+    let is_stale = every.is_stale(shelved.memory(), now);
     shelved.upkeep_mut().is_stale = is_stale;
 }
 
@@ -982,7 +994,7 @@ fn shelve(
     place: &ListCache,
     memories: &mut Vec<(String, Memory)>,
     problems: &mut Vec<String>,
-) -> Vec<(Option<Index>, Memory)> {
+) -> Vec<Shelved> {
     let cache = &place.shelf;
     CATALOGUE
         .iter()
@@ -992,14 +1004,20 @@ fn shelve(
                 .position(|(key, _)| key == entry.key)
                 .map(|position| memories.swap_remove(position).1)
                 .unwrap_or_default();
-            match refresh::load(entry, cache, memory.stamp()) {
+            let (index, memory) = match refresh::load(entry, cache, memory.stamp()) {
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),
                 Err(problem) => {
                     problems.push(problem.to_string());
                     (None, memory.without_index().with_error(problem))
                 }
+            };
+            let mut shelved = Shelved::new(entry);
+            *shelved.memory_mut() = memory;
+            if let Some(index) = index {
+                shelved.hold(Arc::new(index));
             }
+            shelved
         })
         .collect()
 }
@@ -1022,9 +1040,9 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use super::{
-        Age, CATALOGUE, Command as ListsCommand, Failure, ListStatus, Lists, ListsService,
-        ListsSystem, ParseError, SHA_256_BYTES, Settings, Shelved, Sources, Trial, TrialAnswer,
-        age, credits, ledger, retiring,
+        Age, CATALOGUE, CatalogueEntry, Command as ListsCommand, Failure, ListStatus, Lists,
+        ListsService, ListsSystem, ParseError, SHA_256_BYTES, Settings, Shelved, Sources, Trial,
+        TrialAnswer, age, credits, ledger, record, retiring,
     };
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
@@ -1036,6 +1054,8 @@ pub(crate) mod tests {
         EntityTag, Exchange, FetchError, Header, Headers, HttpsAddress, Incoming, Outgoing,
         RetryAfter, Validators,
     };
+    use crate::lists::index::Blocks;
+    use crate::lists::refresh::{Index, Refreshed};
     use crate::lists::upkeep::{Memory, Stamp};
     use crate::network::Network;
     use crate::service::tests::{has_settled_within, is_done_within};
@@ -1043,6 +1063,38 @@ pub(crate) mod tests {
     use crate::special::Registry;
     use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
     use crate::test_support::{Opening, THIS_COMPUTER};
+
+    #[test]
+    fn names_each_row_by_the_catalogue_entry_it_holds() {
+        let lists = Lists::holding(vec![
+            Shelved::holding(
+                entry("cloudflare"),
+                Some(Index::Blocks(Blocks::default())),
+                false,
+            ),
+            Shelved::holding(entry("iana"), None, false),
+        ]);
+        let keys: Vec<&str> = lists.statuses().iter().map(|status| status.key).collect();
+        assert_eq!(keys, ["cloudflare", "iana"]);
+    }
+
+    #[test]
+    fn updates_the_row_a_finished_job_names_by_key() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000);
+        let mut lists = Lists::holding(vec![
+            Shelved::holding(entry("iana"), None, false),
+            Shelved::holding(entry("cloudflare"), None, false),
+        ]);
+        let result = Ok(Refreshed::Changed {
+            index: Index::Blocks(Blocks::default()),
+            validators: Validators::default(),
+            stamp: None,
+        });
+        let shelved = lists.row_mut("cloudflare").expect("the named list");
+        record(shelved, result, &Registry::built_in(), now);
+        assert_eq!(lists.row("cloudflare").and_then(Shelved::records), Some(0));
+        assert_eq!(lists.row("iana").and_then(Shelved::records), None);
+    }
 
     #[test]
     fn shows_a_built_in_age_only_for_the_four_lists_that_ship_inside_the_program() {
@@ -1061,7 +1113,7 @@ pub(crate) mod tests {
             } else {
                 Age::NotDownloadedYet
             };
-            assert_eq!(age(entry, &Shelved::default()), expected, "{}", entry.key);
+            assert_eq!(age(&Shelved::new(entry)), expected, "{}", entry.key);
         }
     }
 
@@ -1081,6 +1133,13 @@ pub(crate) mod tests {
     }
 
     const PATIENCE: Duration = crate::test_support::PATIENCE;
+
+    fn entry(key: &str) -> &'static CatalogueEntry<'static> {
+        CATALOGUE
+            .iter()
+            .find(|entry| entry.key == key)
+            .expect("a catalogue entry")
+    }
 
     const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
     const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
@@ -1794,13 +1853,8 @@ pub(crate) mod tests {
         let retry = refresher
             .handle
             .read(|lists| {
-                let index = CATALOGUE
-                    .iter()
-                    .position(|entry| entry.key == "cloudflare")
-                    .expect("a list");
                 lists
-                    .shelved
-                    .get(index)
+                    .row("cloudflare")
                     .and_then(|shelved| shelved.memory().retry())
             })
             .expect("the list waits to retry");
@@ -1966,9 +2020,11 @@ pub(crate) mod tests {
             .iter()
             .find(|entry| entry.key == "origin-asn")
             .expect("a list");
-        let index =
-            super::refresh::parse(&origin.kind, NETWORKS.to_vec()).expect("the list parses");
-        let changed = Ok(super::refresh::Refreshed::Changed {
+        let index = origin
+            .kind
+            .parse(NETWORKS.to_vec())
+            .expect("the list parses");
+        let changed = Ok(Refreshed::Changed {
             index,
             validators: Validators::default(),
             stamp: Some(Stamp::Day("20261108".to_owned())),
@@ -1986,11 +2042,11 @@ pub(crate) mod tests {
             retiring(
                 origin,
                 Some(&Stamp::Day("20261107".to_owned())),
-                &Ok(super::refresh::Refreshed::Unchanged)
+                &Ok(Refreshed::Unchanged)
             ),
             None
         );
-        let failed: Result<super::refresh::Refreshed, Failure> = Err(Failure::Stopped);
+        let failed: Result<Refreshed, Failure> = Err(Failure::Stopped);
         assert_eq!(
             retiring(origin, Some(&Stamp::Day("20261107".to_owned())), &failed),
             None
