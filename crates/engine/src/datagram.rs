@@ -673,6 +673,13 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn does_not_count_a_readable_ipv6_peer() {
+        let frame = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
+        assert!(read(&frame).is_some());
+        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
+    }
+
+    #[test]
     fn drops_the_ipv6_domain_name_time_and_multicast_traffic_it_should_not_count() {
         for (ports, is_from_console) in [
             ((60_795, 53), true),

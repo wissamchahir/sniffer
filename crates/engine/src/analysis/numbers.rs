@@ -527,10 +527,15 @@ fn voice(facts: &Facts, timeline: &Timeline) -> (Outcome, Outcome) {
 }
 
 fn public_name(name: &str) -> &str {
-    let has_address = name
+    let has_ipv4 = name
         .split(|character: char| !(character.is_ascii_digit() || character == '.'))
         .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
-    if has_address || name.chars().any(char::is_control) || name.trim().is_empty() {
+    let has_ipv6 = name
+        .split(|character: char| {
+            !(character.is_ascii_hexdigit() || character == ':' || character == '.')
+        })
+        .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
+    if has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty() {
         "the recording"
     } else {
         name
@@ -865,6 +870,8 @@ mod tests {
         for (name, shown) in [
             ("81.2.0.1.recording", "the recording"),
             ("lobby-81.2.0.1", "the recording"),
+            ("2001:db8::1.recording", "the recording"),
+            ("lobby-2001:4860:4860::8888", "the recording"),
             ("lobby\n- Quiet after: 1 s", "the recording"),
             ("", "the recording"),
             ("   ", "the recording"),

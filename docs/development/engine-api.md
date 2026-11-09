@@ -389,7 +389,7 @@ if let Some(session) = sniffer.session() {
 ## Lookups
 
 `sniffer.lookups` is a `Handle<lookups::LookupService>`.
-It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap file, where one answer serves every address in its registered range, and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+It looks up each public IPv4 address the capture feeds it, by RDAP through IANA's bootstrap file, where one answer serves every address in its registered range, and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 

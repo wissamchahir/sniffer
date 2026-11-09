@@ -64,6 +64,9 @@ impl SpecialBlocks {
 }
 
 fn is_globally_reachable(blocks: &[SpecialBlock], address: IpAddr) -> bool {
+    if blocks.is_empty() {
+        return false;
+    }
     blocks
         .iter()
         .filter(|special| special.block.contains(address))
@@ -127,6 +130,7 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+    use std::sync::Arc;
 
     use super::{
         BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, Registry, SpecialBlock, SpecialBlocks, is_public,
@@ -169,6 +173,21 @@ mod tests {
         );
         assert!(registry.is_public(player));
         assert!(!registry.is_public(Ipv4Addr::new(8, 8, 8, 8)));
+    }
+
+    #[test]
+    fn counts_no_address_as_public_when_a_registry_has_no_rows() {
+        let registry = SpecialBlocks {
+            ipv4: Arc::new(Vec::new()),
+            ipv6: None,
+        };
+        for address in [
+            IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
+            IpAddr::V4(GOOGLE),
+            ipv6("2606:4700:4700::1111"),
+        ] {
+            assert!(!registry.is_public(address), "{address}");
+        }
     }
 
     #[test]

@@ -9,17 +9,17 @@ A recording is UTF-8 text, one entry per line, each ending in a line feed.
 Its first line is `sniffer-recording 2`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
 The number is the format's version, and Sniffer reads versions 1 and 2.
 
-| Entry             | Line                                                  | Fields                                                                                                               |
-| ----------------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`             | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                   |
-| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back                                                             |
-| A run paused      | `TIME paused RUN`                                     | The run's number                                                                                                     |
-| A run closed      | `TIME closed RUN`                                     | The run's number                                                                                                     |
-| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE`     | Your device's address and port, the peer's address and port, the IPv4 total length, and the frame's hardware address |
-| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE` | The same, for a packet from the peer                                                                                 |
-| A note            | `TIME note TEXT`                                      | The line you typed                                                                                                   |
-| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`                | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far   |
-| The end           | `TIME ended`                                          | That the recording stopped cleanly                                                                                   |
+| Entry             | Line                                                  | Fields                                                                                                                                |
+| ----------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`             | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                                    |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back                                                                              |
+| A run paused      | `TIME paused RUN`                                     | The run's number                                                                                                                      |
+| A run closed      | `TIME closed RUN`                                     | The run's number                                                                                                                      |
+| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE`     | Your device's address and port, the peer's address and port, the IP packet's length with its header, and the frame's hardware address |
+| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE` | The same, for a packet from the peer                                                                                                  |
+| A note            | `TIME note TEXT`                                      | The line you typed                                                                                                                    |
+| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`                | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far                    |
+| The end           | `TIME ended`                                          | That the recording stopped cleanly                                                                                                    |
 
 `HARDWARE` is six pairs of uppercase hexadecimal digits separated by colons, such as `28:6F:B9:01:02:03`, or `-` when the frame had no Ethernet header.
 It names the device that sent the frame on the local network: a device on the PC's side for a sent packet, and the next hop for a received one.

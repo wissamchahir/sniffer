@@ -563,7 +563,11 @@ fn datagram(
     );
     Some(Datagram {
         remote: remote.ip(),
-        reading: AddressReading::Ipv4Header,
+        reading: if remote.is_ipv4() && local.is_ipv4() {
+            AddressReading::Ipv4Header
+        } else {
+            AddressReading::Ipv6Header
+        },
         local: local.ip(),
         hardware,
         ports: Ports {
@@ -825,6 +829,7 @@ mod tests {
         let entry = Entry::Datagram(Datagram {
             remote: player.into(),
             local: console.into(),
+            reading: AddressReading::Ipv6Header,
             ..datagram(Direction::Sent, 3478)
         });
         let line = entry.to_string();
