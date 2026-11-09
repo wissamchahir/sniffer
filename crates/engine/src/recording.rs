@@ -787,10 +787,6 @@ mod tests {
 
     fn datagram(direction: Direction, remote_port: u16) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::new(162, 159, 207, 0).into(),
-            reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17).into(),
-            hardware: None,
             ports: Ports {
                 local: 57_365,
                 remote: remote_port,
@@ -798,6 +794,7 @@ mod tests {
             direction,
             bytes: 48,
             time: at(1_793_999_534_137_643),
+            ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
         }
     }
 

@@ -73,7 +73,7 @@ mod tests {
 
     use super::{FolderError, Folders};
     use crate::cache::{FileName, LISTS_SHELF};
-    use crate::database::tests::Scratch;
+    use crate::test_support::Scratch;
 
     #[test]
     fn keeps_each_folder_of_sniffer_under_its_own_application_data() {
@@ -84,7 +84,7 @@ mod tests {
 
     #[test]
     fn names_a_shelf_under_the_local_cache_and_refuses_a_name_no_file_can_hold() {
-        let scratch = Scratch::new("folders-cache");
+        let scratch = Scratch::new();
         let folders = Folders::under(
             &scratch.path().join("Roaming"),
             &scratch.path().join("Local"),

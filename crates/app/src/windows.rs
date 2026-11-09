@@ -21,6 +21,7 @@ pub(crate) fn main() -> ExitCode {
         &Host {
             parts: &Parts::windows,
             clock: &SystemTime::now,
+            pacer: &command::REAL_PACER,
             typed: &Mutex::new(Some(Box::new(io::BufReader::new(io::stdin())))),
             create: &recording::create,
             is_interrupted: &interrupt::is_requested,

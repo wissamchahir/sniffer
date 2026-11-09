@@ -60,19 +60,19 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
-    use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
     use crate::lists::hiding::{Observed, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
-    use crate::service::tests::{has_settled_within, is_done_within};
     use crate::service::{Changes, Sink, start};
-    use crate::sniffer::{Parts, Sniffer, StopError};
+    use crate::sniffer::{Sniffer, StopError};
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
-    use crate::test_support::{FRIEND, TestCapture, approved};
+    use crate::test_support::Scratch;
+    use crate::test_support::{FRIEND, TestCapture, TestEngine, approved};
+    use crate::test_support::{settle_within, until};
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(
@@ -82,26 +82,11 @@ mod tests {
     }
 
     fn sniffer(folders: Result<Folders, FolderError>, computer: TestCapture) -> Sniffer {
-        Sniffer::assemble(
-            Parts {
-                network: std::sync::Arc::new(crate::network::UnpluggedNetwork),
-                lists: std::sync::Arc::new(crate::lists::tests::Computer::offline("storage")),
-                lookups: Box::new(crate::lookups::UnpluggedLookups),
-                capture: Box::new(computer),
-                folders,
-            },
-            None,
-        )
-        .expect("the services start")
-    }
-
-    fn has_settled(sniffer: &Sniffer, within: Duration, is_done: impl Fn(&Stored) -> bool) -> bool {
-        has_settled_within(
-            sniffer.changes_handle(),
-            sniffer.storage_handle(),
-            within,
-            is_done,
-        )
+        TestEngine::new(std::sync::Arc::new(crate::lists::tests::Computer::offline()))
+            .capturing(computer)
+            .with_folders(folders)
+            .build()
+            .expect("the services start")
     }
 
     fn label(text: &str) -> Edit {
@@ -141,7 +126,7 @@ mod tests {
 
     #[test]
     fn hide_rules_saved_in_the_notebook_hide_the_same_peers_after_a_restart() {
-        let scratch = Scratch::new("service-rules");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let targets = rule_targets();
         let ids = saved_rules(&first);
@@ -194,7 +179,7 @@ mod tests {
 
     #[test]
     fn a_removed_rule_number_is_never_reused() {
-        let scratch = Scratch::new("service-rule-numbers");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
             saved_rules(&first),
@@ -227,7 +212,7 @@ mod tests {
 
     #[test]
     fn a_saved_organization_rule_hides_the_peer_it_names() {
-        let scratch = Scratch::new("service-rule-sort");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let targets = rule_targets();
         saved_rules(&first);
@@ -269,7 +254,7 @@ mod tests {
 
     #[test]
     fn a_rule_saved_after_its_storage_stopped_says_its_storage_stopped() {
-        let scratch = Scratch::new("service-rules-stopped");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let commands = first.storage_handle().commands();
         let (reply, answer) = StorageReply::channel();
@@ -283,7 +268,7 @@ mod tests {
 
     #[test]
     fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
-        let scratch = Scratch::new("service-label");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let (published, heard) = mpsc::channel();
         let view = first.storage_handle().view();
@@ -322,7 +307,7 @@ mod tests {
     #[test]
     fn an_ipv6_label_and_an_ipv6_block_rule_survive_a_restart_and_hide_the_peer() {
         const FRIEND6: Ipv6Addr = Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888);
-        let scratch = Scratch::new("service-ipv6");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
             ask(first.storage_handle(), |reply| Command::Edit(
@@ -381,7 +366,7 @@ mod tests {
 
     #[test]
     fn an_edit_answers_from_its_commit_and_a_bad_row_leaves_the_rest_readable() {
-        let scratch = Scratch::new("service-edit-bad-row");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let database = File::Notebook.open(folders.local()).expect("a notebook");
         database
@@ -417,7 +402,7 @@ mod tests {
 
     #[test]
     fn keeps_a_new_notebook_in_the_local_folder() {
-        let scratch = Scratch::new("service-notebook-local");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         assert_eq!(
@@ -432,7 +417,7 @@ mod tests {
 
     #[test]
     fn moves_a_notebook_left_in_the_roaming_folder_to_the_local_one() {
-        let scratch = Scratch::new("service-notebook-move");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let old = File::Notebook
             .open(folders.roaming())
@@ -450,7 +435,7 @@ mod tests {
 
     #[test]
     fn keeps_the_local_notebook_when_the_roaming_folder_also_holds_one() {
-        let scratch = Scratch::new("service-notebook-both");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         for (folder, text) in [(&folders.local(), "Local"), (&folders.roaming(), "Roaming")] {
             let database = File::Notebook.open(folder).expect("a notebook");
@@ -466,7 +451,7 @@ mod tests {
 
     #[test]
     fn a_held_storage_is_a_problem_and_the_capture_still_runs() {
-        let scratch = Scratch::new("service-held");
+        let scratch = Scratch::new();
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let second = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
@@ -496,7 +481,7 @@ mod tests {
             Err(Problem::Held)
         );
         assert!(second.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(is_done_within(
+        assert!(until(
             second.changes_handle(),
             Duration::from_secs(1),
             || second
@@ -514,7 +499,7 @@ mod tests {
 
     #[test]
     fn leaves_a_newer_sniffers_file_alone_and_says_so() {
-        let scratch = Scratch::new("service-newer");
+        let scratch = Scratch::new();
         let local = folders(&scratch).local().to_owned();
         std::fs::create_dir_all(&local).expect("a folder");
         crate::database::Database::open(&local.join("Sniffer.sqlite"))
@@ -537,7 +522,7 @@ mod tests {
 
     #[test]
     fn sets_a_corrupt_notebook_aside_and_starts_a_fresh_one() {
-        let scratch = Scratch::new("service-corrupt");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         std::fs::create_dir_all(folders.local()).expect("a folder");
         std::fs::write(folders.local().join("Sniffer.sqlite"), "not a database")
@@ -584,7 +569,7 @@ mod tests {
     fn refuses_a_corrupt_file_it_cannot_set_aside() {
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("service-corrupt-read-only");
+        let scratch = Scratch::new();
         let folder = scratch.path().join("Sniffer");
         std::fs::create_dir_all(&folder).expect("a folder");
         std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
@@ -605,7 +590,7 @@ mod tests {
 
     #[test]
     fn refuses_the_notebook_when_its_new_folder_cannot_be_made() {
-        let scratch = Scratch::new("service-notebook-blocked");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let old = File::Notebook
             .open(folders.roaming())
@@ -656,7 +641,7 @@ mod tests {
 
     #[test]
     fn stopping_ends_the_capture_service() {
-        let scratch = Scratch::new("service-stop-capture");
+        let scratch = Scratch::new();
         let sniffer = sniffer(Ok(folders(&scratch)), TestCapture::delivering(Vec::new()));
         let (feeds, receiver) = mpsc::channel();
         assert!(
@@ -667,7 +652,7 @@ mod tests {
                     .is_ok())))
         );
         assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(is_done_within(
+        assert!(until(
             sniffer.changes_handle(),
             Duration::from_secs(1),
             || sniffer
@@ -695,7 +680,7 @@ mod tests {
 
     #[test]
     fn records_the_capture_feed_saves_it_after_five_seconds_and_again_at_the_end() {
-        let scratch = Scratch::new("service-history");
+        let scratch = Scratch::new();
         let watching = sniffer(
             Ok(folders(&scratch)),
             TestCapture::delivering(vec![
@@ -704,9 +689,12 @@ mod tests {
             ]),
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(has_settled(&watching, Duration::from_secs(7), |stored| {
-            stored.saved.is_some()
-        }));
+        assert!(settle_within(
+            watching.changes_handle(),
+            watching.storage_handle(),
+            Duration::from_secs(7),
+            |stored| { stored.saved.is_some() }
+        ));
         let found = ask(watching.storage_handle(), |reply| {
             Command::History(Query::Peer(FRIEND.into()), reply)
         })
@@ -747,7 +735,7 @@ mod tests {
 
     #[test]
     fn says_each_problem_in_words() {
-        let scratch = Scratch::new("problem-corrupt-sqlite");
+        let scratch = Scratch::new();
         let path = scratch.path().join("broken.sqlite");
         std::fs::write(&path, "not a database").expect("a broken file");
         let corrupt = crate::database::Database::open(&path)
@@ -821,7 +809,7 @@ mod tests {
 
     #[test]
     fn a_packet_after_a_failed_save_leaves_the_problem_standing() {
-        let scratch = Scratch::new("service-failed-save");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let database = File::History.open(folders.local()).expect("history opens");
         database
@@ -849,7 +837,7 @@ mod tests {
             run: run.number,
             statistics: None,
         }))));
-        assert!(has_settled_within(
+        assert!(settle_within(
             &changes,
             &watching,
             Duration::from_secs(1),
@@ -865,7 +853,7 @@ mod tests {
 
     #[test]
     fn a_resumed_capture_keeps_a_failed_history_save_visible() {
-        let scratch = Scratch::new("service-resumed-history");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let database = File::History.open(folders.local()).expect("history opens");
         database
@@ -894,14 +882,10 @@ mod tests {
             run: run.number,
             statistics: None,
         }))));
-        assert!(is_done_within(
-            &changes,
-            Duration::from_secs(1),
-            || matches!(
-                watching.read(|stored| stored.history_problem.clone()),
-                Some(Problem::Failed(_))
-            )
-        ));
+        assert!(until(&changes, Duration::from_secs(1), || matches!(
+            watching.read(|stored| stored.history_problem.clone()),
+            Some(Problem::Failed(_))
+        )));
         assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
         assert!(changes.has_woken_within(Duration::from_secs(1)));
         assert!(matches!(
@@ -913,21 +897,13 @@ mod tests {
 
     #[test]
     fn stop_saves_every_packet_the_capture_already_fed() {
-        let scratch = Scratch::new("service-stop");
+        let scratch = Scratch::new();
         let count = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits");
         let datagrams = (0..count)
             .map(|index| crate::datagram::Datagram {
-                ports: crate::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote: Ipv4Addr::from(0x0A00_0000 + index).into(),
-                reading: crate::datagram::AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17).into(),
-                hardware: None,
-                direction: Direction::Sent,
                 bytes: 60,
                 time: std::time::SystemTime::now(),
+                ..crate::datagram::Datagram::sample(Ipv4Addr::from(0x0A00_0000 + index).into())
             })
             .collect();
         let watching = sniffer(Ok(folders(&scratch)), TestCapture::delivering(datagrams));
@@ -942,7 +918,7 @@ mod tests {
                 .has_sent(Command::History(Query::Everyone, busy))
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(is_done_within(
+        assert!(until(
             watching.changes_handle(),
             Duration::from_secs(60),
             || watching
@@ -966,7 +942,7 @@ mod tests {
 
     #[test]
     fn stop_says_when_the_last_save_failed() {
-        let scratch = Scratch::new("service-final-save");
+        let scratch = Scratch::new();
         let folders = folders(&scratch);
         let database = File::History.open(folders.local()).expect("history opens");
         database
@@ -980,7 +956,7 @@ mod tests {
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
         );
         assert!(watching.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(is_done_within(
+        assert!(until(
             watching.changes_handle(),
             Duration::from_secs(1),
             || {
@@ -997,10 +973,10 @@ mod tests {
 
     #[test]
     fn stop_says_when_the_capture_had_panicked() {
-        let scratch = Scratch::new("service-panicked");
+        let scratch = Scratch::new();
         let broken = sniffer(Ok(folders(&scratch)), TestCapture::panicking());
         assert!(broken.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(is_done_within(
+        assert!(until(
             broken.changes_handle(),
             Duration::from_secs(1),
             || !broken.capture_handle().is_running()

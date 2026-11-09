@@ -615,16 +615,15 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, Instant};
 
-    use super::{Parts, Sniffer, StopError, StorageOnly, Wiring, wait_for_answer};
+    use super::{Sniffer, StopError, StorageOnly, Wiring, wait_for_answer};
     use crate::adapter::Choice;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
     use crate::connectivity::Reach;
-    use crate::database::tests::Scratch;
-    use crate::datagram::{AddressReading, Datagram, Direction};
-    use crate::folders::{FolderError, Folders};
+    use crate::datagram::Datagram;
+    use crate::folders::Folders;
     use crate::http::Exchange;
     use crate::lists::Lists;
     use crate::lists::hiding::{RuleId, Target};
@@ -632,38 +631,27 @@ mod tests {
     use crate::lists::tests::Computer;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::service::tests::{Fake, addresses, names};
-    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, UnpluggedLookups};
+    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup};
     use crate::message::Message;
     use crate::network::Network;
     use crate::peers::Traffic;
     use crate::service::Sink;
-    use crate::service::tests::{has_settled_within, is_done_within};
     use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
-    use crate::test_support::{GOOGLE, Opening, THIS_COMPUTER, TestCapture};
+    use crate::test_support::Scratch;
+    use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
+    use crate::test_support::{settle_within, until};
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
     fn datagram(remote: Ipv4Addr) -> Datagram {
-        Datagram {
-            ports: crate::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: IpAddr::V4(remote),
-            reading: AddressReading::Ipv4Header,
-            local: THIS_COMPUTER.into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
-            time: SystemTime::UNIX_EPOCH,
-        }
+        Datagram::sample(remote.into())
     }
 
     fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
         let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
-        is_done_within(&sniffer.changes, Duration::from_secs(10), || {
+        until(&sniffer.changes, Duration::from_secs(10), || {
             sniffer.lookups.read(|lookups| {
                 lookups
                     .answers(GOOGLE)
@@ -682,14 +670,12 @@ mod tests {
     const PLAYER_V6: &str = "2606:4700:4700::1111";
 
     fn ipv6_datagram(remote: &str) -> Datagram {
-        Datagram {
-            remote: remote
+        Datagram::sample(
+            remote
                 .parse::<std::net::Ipv6Addr>()
                 .expect("an address")
                 .into(),
-            reading: AddressReading::Ipv6Header,
-            ..datagram(GOOGLE)
-        }
+        )
     }
 
     fn two_pcs() -> TestCapture {
@@ -784,15 +770,6 @@ mod tests {
         }
     }
 
-    fn has_settled(sniffer: &Sniffer, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        has_settled_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            is_done,
-        )
-    }
-
     #[test]
     fn keeps_the_kind_of_a_stop_that_fell_short() {
         let save = StopError::Save(crate::storage::Problem::Failed(
@@ -848,17 +825,10 @@ mod tests {
 
     #[test]
     fn a_wait_stops_when_the_caller_is_interrupted_after_it_began() {
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(one_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(Computer::offline("interrupted-wait")),
-            },
-            None,
-        )
-        .expect("the services start");
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
         sniffer.doorbell().ring();
         let calls = AtomicUsize::new(0);
         let is_interrupted = || calls.fetch_add(1, Ordering::Relaxed) > 0;
@@ -871,69 +841,55 @@ mod tests {
 
     #[test]
     fn starts_every_service_on_the_shared_doorbell() {
-        let computer = Computer::offline("sniffer");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(two_pcs()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(has_settled(&sniffer, |capturing| matches!(
-            capturing.state(),
-            CaptureState::Capturing { .. }
-        )));
-        assert!(is_done_within(
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(two_pcs())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer.lookups.read(|lookups| {
-                    [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
-                        lookups
-                            .answers(address)
-                            .is_some_and(|answers| answers.hostname == Lookup::Offline)
-                    })
-                })
-            }
+            |capturing| capturing.npcap().is_some()
         ));
-        assert!(is_done_within(
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(settle_within(
             &sniffer.changes,
-            Duration::from_secs(10),
-            || sniffer.lists.read(Lists::is_idle)
+            &sniffer.capture,
+            Duration::from_secs(1),
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.lookups.read(|lookups| {
+                [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
+                    lookups
+                        .answers(address)
+                        .is_some_and(|answers| answers.hostname == Lookup::Offline)
+                })
+            })
+        }));
+        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+            .lists
+            .read(Lists::is_idle)));
     }
 
     #[test]
     fn says_which_service_died_first_and_why() {
-        let computer = Computer::offline("sniffer-died");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(panicking_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(panicking_pc())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || { sniffer.died().is_some() }
+            |capturing| capturing.npcap().is_some()
         ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.died().is_some()
+        }));
         let died = sniffer.died().expect("the capture service died");
         assert_eq!(died.thread, "capturing");
         assert_eq!(
@@ -953,31 +909,23 @@ mod tests {
 
     #[test]
     fn one_sightings_read_joins_the_peer_with_its_capture() {
-        let computer = Computer::offline("sightings");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(one_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer
-                    .capture
-                    .read(|capturing| capturing.peers().count() == 1)
-            }
+            |capturing| capturing.npcap().is_some()
         ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
         let sightings = sniffer.sightings();
         assert_eq!(sightings.rows.len(), 1);
         let row = &sightings.rows[0];
@@ -1000,35 +948,25 @@ mod tests {
 
     #[test]
     fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
-        let scratch = Scratch::new("sightings-ipv6");
-        let computer = Computer::offline("sightings-ipv6");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(two_pcs()),
-                folders: Ok(Folders::under(
-                    &scratch.path().join("Roaming"),
-                    &scratch.path().join("Local"),
-                )),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+        let scratch = Scratch::new();
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(two_pcs())
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer
-                    .capture
-                    .read(|capturing| capturing.peers().count() == 3)
-            }
+            |capturing| capturing.npcap().is_some()
         ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 3)
+        }));
         let sightings = sniffer.sightings();
         let player = IpAddr::V6(PLAYER_V6.parse().expect("an address"));
         let row = sightings
@@ -1104,7 +1042,7 @@ mod tests {
 
     #[test]
     fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
-        let scratch = Scratch::new("sniffer-storage-only");
+        let scratch = Scratch::new();
         let folders = Folders::under(
             &scratch.path().join("Roaming"),
             &scratch.path().join("Local"),
@@ -1133,24 +1071,17 @@ mod tests {
 
     #[test]
     fn both_services_watch_the_one_network_parts_built() {
-        let computer = Computer::new("sniffer-one-watch");
+        let computer = Computer::new();
         let watching = Watching::new(&computer);
-        let sniffer = Sniffer::assemble(
-            Parts {
-                capture: Box::new(one_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                network: Arc::new(watching.clone()),
-                lookups: Box::new(Fake::default()),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || { watching.count() == 2 }
-        ));
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .watching(watching.clone())
+            .resolving(Fake::default())
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            watching.count() == 2
+        }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(
@@ -1158,84 +1089,71 @@ mod tests {
                 .lookups
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || {
-                sniffer
-                    .lookups
-                    .read(|lookups| lookups.answers(GOOGLE).is_some())
-            }
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .lookups
+                .read(|lookups| lookups.answers(GOOGLE).is_some())
+        }));
         assert!(watching.has_rung(Reach::Offline));
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || {
-                sniffer.lookups.read(|lookups| {
-                    lookups
-                        .answers(GOOGLE)
-                        .is_some_and(|answers| answers.hostname == Lookup::Offline)
-                })
-            }
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.lookups.read(|lookups| {
+                lookups
+                    .answers(GOOGLE)
+                    .is_some_and(|answers| answers.hostname == Lookup::Offline)
+            })
+        }));
         assert!(sniffer.stop().is_ok());
     }
 
     #[test]
     fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
-        let scratch = Scratch::new("sniffer-first-reading");
+        let scratch = Scratch::new();
         let folders = Folders::under(
             &scratch.path().join("Roaming"),
             &scratch.path().join("Local"),
         );
-        let computer = Computer::new("sniffer-first-reading");
+        let computer = Computer::new();
         let watching = Watching::new(&computer);
-        let sniffer = Sniffer::assemble(
-            Parts {
-                capture: Box::new(one_pc()),
-                folders: Ok(folders),
-                network: Arc::new(watching),
-                lookups: Box::new(Fake::default()),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(5),
-            || sniffer.lists.read(|lists| lists
-                .statuses()
-                .iter()
-                .any(|status| status.key == "cloudflare" && status.records == Some(4)))
-        ));
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .with_folders(Ok(folders))
+            .watching(watching)
+            .resolving(Fake::default())
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, Duration::from_secs(5), || sniffer
+            .lists
+            .read(|lists| lists.statuses().iter().any(|status| status.key
+                == "cloudflare"
+                && status.records == Some(4)))));
         assert!(sniffer.stop().is_ok());
     }
 
     #[test]
     fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
-        let scratch = Scratch::new("sniffer-one-root");
+        let scratch = Scratch::new();
         let root = scratch.path().to_path_buf();
         let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-        let computer = Computer::new("sniffer-one-root");
+        let computer = Computer::new();
         let fake = Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
             ("dns.google", addresses(&[GOOGLE.into()])),
         ]);
-        let parts = || Parts {
-            capture: Box::new(one_pc()),
-            folders: Ok(folders.clone()),
-            network: Arc::new(OneList(computer.clone())),
-            lookups: Box::new(fake.clone()),
-            lists: Arc::new(computer.clone()),
+        let parts = || {
+            TestEngine::new(Arc::new(computer.clone()))
+                .capturing(one_pc())
+                .with_folders(Ok(folders.clone()))
+                .watching(OneList(computer.clone()))
+                .resolving(fake.clone())
+                .build()
+                .expect("the services start")
         };
         let friend = |sniffer: &Sniffer| {
             sniffer
                 .storage
                 .read(|stored| stored.label(GOOGLE.into()).map(|label| label.text.clone()))
         };
-        let sniffer = Sniffer::assemble(parts(), None).expect("the services start");
+        let sniffer = parts();
         let edit = Edit::Label {
             peer: GOOGLE.into(),
             text: NonEmptyText::parse("Friend"),
@@ -1253,11 +1171,9 @@ mod tests {
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
         assert!(has_found_hostname(&sniffer, "dns.google"));
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(10),
-            || sniffer.lists.read(Lists::is_idle)
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+            .lists
+            .read(Lists::is_idle)));
         assert!(sniffer.stop().is_ok());
         for file in [
             "Sniffer.sqlite",
@@ -1269,7 +1185,7 @@ mod tests {
             assert!(path.is_file(), "{}", path.display());
         }
         let asked = fake.asked().len();
-        let again = Sniffer::assemble(parts(), None).expect("the services start again");
+        let again = parts();
         assert_eq!(friend(&again), Some("Friend".to_owned()));
         let history = ask(&again.storage, |reply| {
             StorageCommand::History(crate::storage::Query::Peer(GOOGLE.into()), reply)
@@ -1280,18 +1196,14 @@ mod tests {
                 .iter()
                 .any(|peer| peer.address == IpAddr::from(GOOGLE))
         );
-        assert!(is_done_within(
-            &again.changes,
-            Duration::from_secs(10),
-            || {
-                again.lists.read(|lists| {
-                    lists
-                        .statuses()
-                        .iter()
-                        .any(|status| status.key == "cloudflare" && status.records.is_some())
-                })
-            }
-        ));
+        assert!(until(&again.changes, Duration::from_secs(10), || {
+            again.lists.read(|lists| {
+                lists
+                    .statuses()
+                    .iter()
+                    .any(|status| status.key == "cloudflare" && status.records.is_some())
+            })
+        }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(

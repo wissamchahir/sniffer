@@ -228,7 +228,7 @@ fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
     use sniffer_engine::devices::Device;
@@ -247,9 +247,7 @@ mod tests {
     use super::{SightingsLayout, classification_rows, render, session_text, since, traffic};
     use crate::frame::Frame;
 
-    fn now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000)
-    }
+    use sniffer_engine::test_support::clock as now;
 
     fn place(region: Option<&str>, city: Option<&str>) -> Place {
         Place {

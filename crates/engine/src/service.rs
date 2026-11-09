@@ -797,7 +797,6 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
-    use std::iter;
     use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, RwLock};
@@ -809,6 +808,7 @@ pub(crate) mod tests {
         ServicePhase, Sink, StartError, StartFailure, View, cause_of, start, start_on,
     };
     use crate::message::Message;
+    use crate::test_support::settle;
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -883,39 +883,8 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn is_done_within(
-        changes: &Changes,
-        within: Duration,
-        is_done: impl Fn() -> bool,
-    ) -> bool {
-        let deadline = Instant::now() + within;
-        iter::repeat_with(|| {
-            changes.wait(deadline.saturating_duration_since(Instant::now()));
-            is_done()
-        })
-        .find(|&is_settled| is_settled || Instant::now() >= deadline)
-            == Some(true)
-    }
-
-    pub(crate) fn has_settled<T>(
-        changes: &Changes,
-        view: &View<T>,
-        is_done: impl Fn(&T) -> bool,
-    ) -> bool {
-        has_settled_within(changes, view, PATIENCE, is_done)
-    }
-
-    pub(crate) fn has_settled_within<T>(
-        changes: &Changes,
-        view: &View<T>,
-        within: Duration,
-        is_done: impl Fn(&T) -> bool,
-    ) -> bool {
-        is_done_within(changes, within, || view.read(&is_done))
-    }
-
     fn has_ended<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
-        is_done_within(changes, within, || !view.is_running())
+        crate::test_support::until(changes, within, || !view.is_running())
     }
 
     struct Plain {
@@ -1005,7 +974,7 @@ pub(crate) mod tests {
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::Add(2)));
         assert!(handle.commands().has_sent(Order::Add(3)));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 5));
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 5));
         assert_eq!(handle.read(|tally| tally.added), 5);
         assert!(handle.is_running());
     }
@@ -1015,7 +984,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::Relay("ping".to_owned())));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.heard == ["ping"]));
+        assert!(settle(&changes, &handle.view(), |tally| tally.heard == ["ping"]));
     }
 
     #[test]
@@ -1023,9 +992,9 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::WakeIn(Duration::from_millis(20))));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.wakes == 1));
+        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 1));
         assert!(handle.has_sent(Order::WakeIn(Duration::ZERO)));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.wakes == 2));
+        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 2));
     }
 
     struct Alarmed {
@@ -1090,7 +1059,7 @@ pub(crate) mod tests {
     #[test]
     fn a_batch_of_waiting_events_is_heard_before_its_timer_rings_again() {
         let (changes, handle) = alarmed(3, 0);
-        assert!(has_settled(&changes, &handle.view(), |log| log.len() >= 5));
+        assert!(settle(&changes, &handle.view(), |log| log.len() >= 5));
         assert_eq!(
             handle.read(Clone::clone),
             ["wake", "event", "event", "event", "wake"]
@@ -1140,11 +1109,11 @@ pub(crate) mod tests {
             },
         )
         .expect("it starts");
-        assert!(has_settled(&changes, &handle.view(), |log| log.len() == 3));
+        assert!(settle(&changes, &handle.view(), |log| log.len() == 3));
         thread::sleep(Duration::from_millis(50));
         assert_eq!(dues.load(Ordering::Relaxed), 2);
         assert!(handle.has_sent("command".to_owned()));
-        assert!(has_settled(&changes, &handle.view(), |log| {
+        assert!(settle(&changes, &handle.view(), |log| {
             log.iter().any(|word| word == "command")
         }));
     }
@@ -1152,10 +1121,10 @@ pub(crate) mod tests {
     #[test]
     fn a_command_is_heard_while_due_work_remains() {
         let (changes, handle) = alarmed(0, 200);
-        assert!(has_settled(&changes, &handle.view(), |log| !log.is_empty()));
+        assert!(settle(&changes, &handle.view(), |log| !log.is_empty()));
         let sent = Instant::now();
         assert!(handle.has_sent("label".to_owned()));
-        assert!(has_settled(&changes, &handle.view(), |log| {
+        assert!(settle(&changes, &handle.view(), |log| {
             log.iter().any(|word| word == "label")
         }));
         let waited = sent.elapsed();
@@ -1189,7 +1158,7 @@ pub(crate) mod tests {
     #[test]
     fn hears_each_waiting_event_while_due_work_remains() {
         let (changes, handle) = alarmed(3, 200);
-        assert!(has_settled(&changes, &handle.view(), |log| {
+        assert!(settle(&changes, &handle.view(), |log| {
             log.iter().filter(|word| *word == "event").count() == 3
         }));
     }
@@ -1351,7 +1320,7 @@ pub(crate) mod tests {
         })
         .expect("it starts");
         assert!(handle.has_sent("hello".to_owned()));
-        assert!(has_settled(&changes, &handle.view(), |log| *log == ["hello again"]));
+        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
     }
 
     #[test]
@@ -1361,7 +1330,7 @@ pub(crate) mod tests {
             start(Vec::new(), &changes, |log, mailbox| Plain { log, mailbox }).expect("it starts");
         let commands = handle.commands().clone();
         assert!(commands.has_sent("hello".to_owned()));
-        assert!(has_settled(&changes, &handle.view(), |log| *log == ["hello again"]));
+        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
     }
 
     #[test]
@@ -1615,7 +1584,7 @@ pub(crate) mod tests {
         });
         assert_eq!(reading.recv_timeout(PATIENCE), Ok(()));
         assert!(handle.has_sent(Order::Add(1)));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 1));
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
         assert!(!reader.is_finished());
         assert_eq!(reader.join().ok(), Some(0));
     }
@@ -1702,7 +1671,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes, counter).expect("it starts");
         assert!(handle.has_sent(Order::Add(2)));
-        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 2));
+        assert!(settle(&changes, &handle.view(), |tally| tally.added == 2));
         assert_eq!(handle.backlog(), 0);
     }
 

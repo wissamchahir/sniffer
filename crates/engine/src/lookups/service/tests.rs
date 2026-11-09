@@ -9,17 +9,16 @@ use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
 use crate::http::Exchange;
-use crate::lookups::kept::tests::Scratch;
 use crate::lookups::{
     Answers, DnsReply, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem,
-    Lookups, Pending, Question, ResolvedHostname, UnpluggedLookups,
+    Lookups, Pending, Question, ResolvedHostname,
 };
 use crate::message::Message;
 use crate::network::Network;
-use crate::service::tests::{has_settled_within, is_done_within};
 use crate::service::{Changes, Clock, Handle, Moment, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
+use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
+use crate::test_support::{settle_within, until};
 
 pub(crate) const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 pub(crate) const GOOGLE_V6: IpAddr =
@@ -267,6 +266,17 @@ pub(crate) struct LookupRun {
     pub(crate) peers: Sink<IpAddr>,
 }
 
+impl LookupRun {
+    pub(crate) fn has_settled(&self, address: IpAddr, is_done: impl Fn(&Answers) -> bool) -> bool {
+        settle_within(
+            &self.changes,
+            &self.handle,
+            Duration::from_secs(1),
+            |lookups| lookups.answers(address).as_ref().is_some_and(&is_done),
+        )
+    }
+}
+
 pub(crate) fn run(fake: &Fake) -> LookupRun {
     run_with(
         Box::new(fake.clone()),
@@ -309,19 +319,6 @@ pub(crate) fn run_with(
     }
 }
 
-pub(crate) fn has_settled(
-    running: &LookupRun,
-    address: IpAddr,
-    is_done: impl Fn(&Answers) -> bool,
-) -> bool {
-    has_settled_within(
-        &running.changes,
-        &running.handle,
-        Duration::from_secs(1),
-        |lookups| lookups.answers(address).as_ref().is_some_and(&is_done),
-    )
-}
-
 #[test]
 fn answers_queued_or_refused_for_a_lookup() {
     let fake = Fake::answering(&[]);
@@ -356,13 +353,13 @@ fn waits_offline_then_looks_up_when_the_network_returns() {
     let running = run(&fake);
     fake.set_reach(Reach::LocalOnly);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-        == Lookup::Offline
-        && answers.registration == Lookup::Offline));
+    assert!(
+        running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline
+            && answers.registration == Lookup::Offline)
+    );
     assert_eq!(fake.asked(), Vec::<String>::new());
     fake.set_reach(Reach::Internet);
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-        == Lookup::Nothing));
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Nothing));
 }
 
 #[test]
@@ -373,7 +370,7 @@ fn looks_up_as_soon_as_the_watch_registers() {
     ]);
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| {
+    assert!(running.has_settled(GOOGLE, |answers| {
         answers.hostname == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))
     }));
 }
@@ -383,10 +380,9 @@ fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
     let fake = Fake::waiting_for_windows();
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Queued { host: Host::Open })
-        && answers.registration
-            == Lookup::Pending(Pending::Queued { host: Host::Open })));
+        && answers.registration == Lookup::Pending(Pending::Queued { host: Host::Open })));
     assert_eq!(fake.asked(), Vec::<String>::new());
 }
 
@@ -399,15 +395,13 @@ fn counts_no_failure_when_the_network_went_away_mid_lookup() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-        == Lookup::Offline));
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline));
     assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa"]);
     fake.set_reach(Reach::Internet);
-    assert!(is_done_within(
-        &running.changes,
-        Duration::from_secs(1),
-        || fake.asked().len() == 2
-    ));
+    assert!(until(&running.changes, Duration::from_secs(1), || fake
+        .asked()
+        .len()
+        == 2));
 }
 
 #[test]
@@ -416,11 +410,9 @@ fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     assert!(running.changes.has_woken_within(Duration::from_secs(1)));
-    assert!(is_done_within(
-        &running.changes,
-        Duration::from_secs(1),
-        || { running.handle.read(|lookups| lookups.has_link(Link::Up)) }
-    ));
+    assert!(until(&running.changes, Duration::from_secs(1), || {
+        running.handle.read(|lookups| lookups.has_link(Link::Up))
+    }));
     while running.changes.has_woken_within(Duration::ZERO) {}
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_flushed());
@@ -435,13 +427,13 @@ fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
     };
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Retrying {
             reason: LookupFailure::Hostname(HostnameFailure::NoResult),
             host: Host::Open,
         })));
     assert!(running.handle.has_sent(Command::look_up(CONSOLE)));
-    assert!(!has_settled(&running, CONSOLE, |_| true));
+    assert!(!running.has_settled(CONSOLE, |_| true));
 }
 
 #[test]
@@ -453,11 +445,10 @@ fn says_why_when_windows_http_stack_cannot_open() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers
-        .registration
-        == Lookup::Failed(LookupFailure::HttpUnavailable(
-            Message::new("WinHTTP is missing")
-        ))));
+    assert!(running.has_settled(GOOGLE, |answers| answers.registration
+        == Lookup::Failed(LookupFailure::HttpUnavailable(Message::new(
+            "WinHTTP is missing"
+        )))));
     let unplugged = run_with(
         Box::new(UnpluggedLookups),
         Arc::new(crate::network::UnpluggedNetwork),
@@ -465,10 +456,10 @@ fn says_why_when_windows_http_stack_cannot_open() {
         &Clock::system(),
     );
     assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&unplugged, GOOGLE, |answers| answers
-        .registration
-        == Lookup::Offline
-        && answers.hostname == Lookup::Offline));
+    assert!(
+        unplugged.has_settled(GOOGLE, |answers| answers.registration == Lookup::Offline
+            && answers.hostname == Lookup::Offline)
+    );
 }
 
 #[test]
@@ -478,21 +469,17 @@ fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
         ..Fake::default()
     };
     let running = run(&fake);
-    assert!(is_done_within(
-        &running.changes,
-        Duration::from_secs(1),
-        || {
-            running.handle.read(|lookups| {
-                lookups.problem()
-                    == Some(&LookupProblem::KeptFolder(FolderError::Windows(
-                        "Windows named no folder".to_owned(),
-                    )))
-            })
-        }
-    ));
+    assert!(until(&running.changes, Duration::from_secs(1), || {
+        running.handle.read(|lookups| {
+            lookups.problem()
+                == Some(&LookupProblem::KeptFolder(FolderError::Windows(
+                    "Windows named no folder".to_owned(),
+                )))
+        })
+    }));
     fake.set_reach(Reach::Internet);
     running.peers.has_delivered(GOOGLE);
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname
         == Lookup::Pending(Pending::Retrying {
             reason: LookupFailure::Hostname(HostnameFailure::NoResult),
             host: Host::Open,
@@ -501,17 +488,12 @@ fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
 
 #[test]
 fn reports_a_kept_answer_it_cannot_write() {
-    let scratch = Scratch::new("unwritable-answer-service");
-    let folder = scratch
-        .0
-        .join("Local")
-        .join("Sniffer")
-        .join("Cache")
-        .join("lookups");
+    let scratch = Scratch::new();
+    let folder = scratch.shelf_folder("lookups");
     fs::create_dir_all(folder.join("hostname-8.8.8.8"))
         .expect("a folder where the kept answer belongs");
     let fake = Fake {
-        shelf_root: Some(scratch.0.clone()),
+        shelf_root: Some(scratch.path().to_path_buf()),
         ..Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
             ("dns.google", addresses(&[GOOGLE])),
@@ -520,10 +502,8 @@ fn reports_a_kept_answer_it_cannot_write() {
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-        == Lookup::Found(ResolvedHostname::Verified(
-            "dns.google".to_owned()
-        ))));
+    assert!(running.has_settled(GOOGLE, |answers| answers.hostname
+        == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
     let problem = running.handle.read(|lookups| lookups.problem().cloned());
     assert!(
         matches!(problem, Some(LookupProblem::KeptSaving(_))),

@@ -38,7 +38,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
@@ -66,10 +66,6 @@ mod tests {
             .flat_map(|moment| {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     Entry::Datagram(Datagram {
-                        remote: Ipv4Addr::from(remote).into(),
-                        reading: AddressReading::Ipv4Header,
-                        local: Ipv4Addr::new(192, 168, 18, 17).into(),
-                        hardware: None,
                         ports: Ports {
                             local: 6672,
                             remote: 6672,
@@ -77,6 +73,7 @@ mod tests {
                         direction,
                         bytes: 120,
                         time: at(moment),
+                        ..Datagram::sample(Ipv4Addr::from(remote).into())
                     })
                 })
             })

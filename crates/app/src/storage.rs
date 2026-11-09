@@ -288,70 +288,48 @@ fn history(
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, SystemTime};
-    use std::{env, fs, process};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
     use sniffer_engine::capture::CaptureEvent;
-    use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
+    use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lists::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{Command as StorageCommand, Problem, Query, StorageReply};
-    use sniffer_engine::test_support::WI_FI_ID;
+    use sniffer_engine::test_support::{Scratch, WI_FI_ID};
 
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, PEER_FLAG, options, with_engine};
     use crate::storage::address;
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(test: &str) -> Self {
-            let folder =
-                env::temp_dir().join(format!("sniffer-app-storage-{test}-{}", process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
-        fn run(&self, arguments: &[&str]) -> Outcome {
-            self.run_on(arguments, Vec::new())
-        }
-
-        fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
-            let folder = self.0.clone();
-            run_creating(
-                arguments,
-                move || Parts {
-                    lists: Arc::new(crate::lists::tests::Served),
-                    network: Arc::new(crate::lists::tests::Unplugged),
-                    lookups: Box::new(crate::test_support::UnpluggedLookups),
-                    capture: Box::new(TestCapture::with(
-                        vec![wi_fi()],
-                        Opening::Delivers(events.clone()),
-                    )),
-                    folders: Ok(Folders::under(
-                        &folder.join("Roaming"),
-                        &folder.join("Local"),
-                    )),
-                },
-                "",
-                crate::recording::create,
-            )
-        }
+    fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
+        run_on(scratch, arguments, Vec::new())
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
+        let folders = scratch.folders();
+        run_creating(
+            arguments,
+            move || Parts {
+                lists: Arc::new(crate::lists::tests::Served),
+                network: Arc::new(crate::lists::tests::Unplugged),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(events.clone()),
+                )),
+                folders: Ok(folders.clone()),
+            },
+            "",
+            crate::recording::create,
+        )
     }
 
     fn said(outcome: &Outcome) -> (u8, &str, &str) {
@@ -391,29 +369,44 @@ mod tests {
 
     #[test]
     fn saves_a_label_note_and_lists_that_peer_prints_after_a_restart() {
-        let scratch = Scratch::new("notes");
+        let scratch = Scratch::new();
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "Friend"])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "Friend"]
+            )),
             (0, "Saved 203.0.113.7's label, Friend.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["note", "--peer", "203.0.113.7", "--text", "Plays evenings"])),
+            said(&run(
+                &scratch,
+                &["note", "--peer", "203.0.113.7", "--text", "Plays evenings"]
+            )),
             (0, "Saved 203.0.113.7's note.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--add", "Friends"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--add", "Friends"]
+            )),
             (0, "Added 203.0.113.7 to Friends.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--add", "Watch"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--add", "Watch"]
+            )),
             (0, "Added 203.0.113.7 to Watch.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", "Watch"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--remove", "Watch"]
+            )),
             (0, "Took 203.0.113.7 off Watch.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
             (
                 0,
                 "203.0.113.7\nLabel: Friend\nNote: Plays evenings\nLists: Friends\nNever seen.\n",
@@ -421,19 +414,22 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["label", "--peer", "203.0.113.7"])),
             (0, "Cleared 203.0.113.7's label.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["note", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["note", "--peer", "203.0.113.7"])),
             (0, "Cleared 203.0.113.7's note.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", "Friends"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--remove", "Friends"]
+            )),
             (0, "Took 203.0.113.7 off Friends.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
             (
                 0,
                 "203.0.113.7\nLabel: none\nNote: none\nLists: none\nNever seen.\n",
@@ -444,18 +440,24 @@ mod tests {
 
     #[test]
     fn saves_an_ipv6_peers_label_and_lists() {
-        let scratch = Scratch::new("ipv6-notes");
+        let scratch = Scratch::new();
         let peer = "2001:4860:4860::8888";
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", peer, "--text", "Friend"])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", peer, "--text", "Friend"]
+            )),
             (0, "Saved 2001:4860:4860::8888's label, Friend.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", peer, "--add", "Friends"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", peer, "--add", "Friends"]
+            )),
             (0, "Added 2001:4860:4860::8888 to Friends.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", peer])),
+            said(&run(&scratch, &["peer", "--peer", peer])),
             (
                 0,
                 "2001:4860:4860::8888\nLabel: Friend\nNote: none\nLists: Friends\nNever seen.\n",
@@ -466,9 +468,9 @@ mod tests {
 
     #[test]
     fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
-        let scratch = Scratch::new("refusals");
+        let scratch = Scratch::new();
         assert_eq!(
-            said(&scratch.run(&["label", "--text", "Friend"])),
+            said(&run(&scratch, &["label", "--text", "Friend"])),
             (
                 2,
                 "",
@@ -476,7 +478,7 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&["note", "--peer", "example.com"])),
+            said(&run(&scratch, &["note", "--peer", "example.com"])),
             (
                 2,
                 "",
@@ -484,15 +486,18 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&[
-                "list",
-                "--peer",
-                "203.0.113.7",
-                "--add",
-                "A",
-                "--remove",
-                "B"
-            ])),
+            said(&run(
+                &scratch,
+                &[
+                    "list",
+                    "--peer",
+                    "203.0.113.7",
+                    "--add",
+                    "A",
+                    "--remove",
+                    "B"
+                ]
+            )),
             (
                 2,
                 "",
@@ -500,11 +505,14 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--add", " "])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--add", " "]
+            )),
             (1, "", "A list needs a name.\n")
         );
         assert_eq!(
-            said(&scratch.run(&["choose"])),
+            said(&run(&scratch, &["choose"])),
             (
                 2,
                 "",
@@ -515,40 +523,38 @@ mod tests {
 
     #[test]
     fn status_and_watch_capture_on_the_remembered_adapter() {
-        let scratch = Scratch::new("choice");
+        let scratch = Scratch::new();
         assert_eq!(
-            said(&scratch.run(&["choose", "--adapter", "{0000-MISSING}"])),
+            said(&run(&scratch, &["choose", "--adapter", "{0000-MISSING}"])),
             (
                 0,
                 "Sniffer will capture on the adapter {0000-MISSING}.\n",
                 ""
             )
         );
-        let remembered = scratch.run(&["status"]);
+        let remembered = run(&scratch, &["status"]);
         assert_eq!(
             remembered.output,
-            scratch
-                .run(&["status", "--adapter", "{0000-MISSING}"])
-                .output
+            run(&scratch, &["status", "--adapter", "{0000-MISSING}"]).output
         );
         assert_ne!(remembered.code, 0);
         assert_eq!(
-            said(&scratch.run(&["choose", "--adapter", "Automatic"])),
+            said(&run(&scratch, &["choose", "--adapter", "Automatic"])),
             (0, "Sniffer will capture on Automatic's adapter.\n", "")
         );
-        let fresh = Scratch::new("choice-fresh");
+        let fresh = Scratch::new();
         assert_eq!(
-            scratch.run(&["status"]).output,
-            fresh.run(&["status"]).output
+            run(&scratch, &["status"]).output,
+            run(&fresh, &["status"]).output
         );
-        let chosen = scratch.run(&["choose", "--adapter", WI_FI_ID]);
+        let chosen = run(&scratch, &["choose", "--adapter", WI_FI_ID]);
         assert_eq!(chosen.code, 0);
         assert_eq!(
             chosen.output,
             format!("Sniffer will capture on the adapter {WI_FI_ID}.\n")
         );
         assert_eq!(chosen.errors, "");
-        let watched = scratch.run_on(&["watch", "--for", "1"], Vec::new());
+        let watched = run_on(&scratch, &["watch", "--for", "1"], Vec::new());
         assert_eq!(watched.code, 0, "{}", watched.errors);
         assert!(
             watched
@@ -561,33 +567,29 @@ mod tests {
 
     #[test]
     fn watch_records_history_and_shows_labels() {
-        let scratch = Scratch::new("history");
+        let scratch = Scratch::new();
         assert_eq!(
-            said(&scratch.run(&["history"])),
+            said(&run(&scratch, &["history"])),
             (0, "Your history is empty.\n", "")
         );
         assert_eq!(
-            scratch
-                .run(&["label", "--peer", "74.125.250.129", "--text", "Google"])
-                .code,
+            run(
+                &scratch,
+                &["label", "--peer", "74.125.250.129", "--text", "Google"]
+            )
+            .code,
             0
         );
         let event = |direction, bytes| {
             CaptureEvent::Datagram(Datagram {
-                ports: sniffer_engine::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote: "74.125.250.129".parse().expect("an address"),
-                reading: AddressReading::Ipv4Header,
-                local: "192.168.1.17".parse().expect("an address"),
-                hardware: None,
                 direction,
                 bytes,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+                ..Datagram::sample("74.125.250.129".parse().expect("an address"))
             })
         };
-        let watched = scratch.run_on(
+        let watched = run_on(
+            &scratch,
             &["watch", "--for", "1"],
             vec![event(Direction::Sent, 48), event(Direction::Received, 60)],
         );
@@ -599,14 +601,14 @@ mod tests {
         );
         assert!(!watched.output.contains("Label: "), "{}", watched.output);
         assert_eq!(
-            said(&scratch.run(&["history"])),
+            said(&run(&scratch, &["history"])),
             (
                 0,
                 "74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:16:25 UTC\n",
                 ""
             )
         );
-        let peer = scratch.run(&["peer", "--peer", "74.125.250.129"]);
+        let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
         assert!(
             peer.output.ends_with("  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n"),
             "{}",
@@ -616,38 +618,34 @@ mod tests {
 
     #[test]
     fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
-        let scratch = Scratch::new("joined");
+        let scratch = Scratch::new();
         let google = "74.125.250.129";
         assert_eq!(
-            scratch
-                .run(&["label", "--peer", google, "--text", "Google"])
-                .code,
+            run(&scratch, &["label", "--peer", google, "--text", "Google"]).code,
             0
         );
-        let hiding = scratch.run(&["types", "--for", "1", "--hide-address", "198.51.100.7"]);
+        let hiding = run(
+            &scratch,
+            &["types", "--for", "1", "--hide-address", "198.51.100.7"],
+        );
         assert_eq!(hiding.code, 0, "{}", hiding.errors);
         assert_eq!(
-            scratch
-                .run(&["label", "--peer", "198.51.100.7", "--text", "Hidden"])
-                .code,
+            run(
+                &scratch,
+                &["label", "--peer", "198.51.100.7", "--text", "Hidden"]
+            )
+            .code,
             0
         );
         let event = |remote: &str| {
             CaptureEvent::Datagram(Datagram {
-                ports: sniffer_engine::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
-                },
-                remote: remote.parse().expect("an address"),
-                reading: AddressReading::Ipv4Header,
-                local: "192.168.1.17".parse().expect("an address"),
-                hardware: None,
-                direction: Direction::Sent,
                 bytes: 48,
                 time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+                ..Datagram::sample(remote.parse().expect("an address"))
             })
         };
-        let watched = scratch.run_on(
+        let watched = run_on(
+            &scratch,
             &["watch", "--for", "1"],
             vec![event(google), event("198.51.100.7")],
         );
@@ -675,14 +673,17 @@ mod tests {
 
     #[test]
     fn unhide_removes_the_kept_rule_it_names() {
-        let scratch = Scratch::new("unhide");
+        let scratch = Scratch::new();
         for address in ["198.51.100.1", "198.51.100.2"] {
-            let hiding = scratch.run(&["types", "--for", "1", "--hide-address", address]);
+            let hiding = run(
+                &scratch,
+                &["types", "--for", "1", "--hide-address", address],
+            );
             assert_eq!(hiding.code, 0, "{}", hiding.errors);
         }
         for address in ["198.51.100.1", "198.51.100.2"] {
             assert_eq!(
-                said(&scratch.run(&["unhide", "address", address])),
+                said(&run(&scratch, &["unhide", "address", address])),
                 (
                     0,
                     format!("The rule for address {address} hides no peer from now on.\n").as_str(),
@@ -691,7 +692,7 @@ mod tests {
             );
         }
         assert_eq!(
-            said(&scratch.run(&["unhide", "address", "198.51.100.2"])),
+            said(&run(&scratch, &["unhide", "address", "198.51.100.2"])),
             (1, "", "No kept hide rule hides address 198.51.100.2.\n")
         );
         for (hiding, named) in [
@@ -706,23 +707,23 @@ mod tests {
             ),
             (&["--hide-type", "hosting"], "hosting"),
         ] {
-            let hidden = scratch.run(&[&["types", "--for", "1"][..], hiding].concat());
+            let hidden = run(&scratch, &[&["types", "--for", "1"][..], hiding].concat());
             assert_eq!(hidden.code, 0, "{}", hidden.errors);
-            assert_eq!(scratch.run(&["unhide", "type", named]).code, 0);
+            assert_eq!(run(&scratch, &["unhide", "type", named]).code, 0);
         }
         for wrong in [
             &["unhide", "colour", "red"][..],
             &["unhide", "address", "nowhere"],
             &["unhide", "address"],
         ] {
-            assert_eq!(scratch.run(wrong).code, 2);
+            assert_eq!(run(&scratch, wrong).code, 2);
         }
     }
 
     #[test]
     fn a_command_that_fails_lets_go_of_the_storage_before_it_returns() {
-        let scratch = Scratch::new("failing");
-        let folder = scratch.0.clone();
+        let scratch = Scratch::new();
+        let folder = scratch.path().to_path_buf();
         let parts = || Parts {
             lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
@@ -739,6 +740,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &crate::command::tests::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -770,12 +772,12 @@ mod tests {
 
     #[test]
     fn types_switches_a_switched_off_rule_back_on_and_keeps_its_number() {
-        let scratch = Scratch::new("restore-rule");
+        let scratch = Scratch::new();
         let hidden = "198.51.100.9";
         let hiding = ["types", "--for", "1", "--hide-address", hidden];
-        let added = scratch.run(&hiding);
+        let added = run(&scratch, &hiding);
         assert_eq!(added.code, 0, "{}", added.errors);
-        let folder = scratch.0.clone();
+        let folder = scratch.path().to_path_buf();
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Served),
@@ -796,19 +798,11 @@ mod tests {
         sniffer.turn_rule_off(RuleId(1)).expect("the rule exists");
         assert!(sniffer.stop().is_ok());
         let event = CaptureEvent::Datagram(Datagram {
-            ports: sniffer_engine::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: hidden.parse().expect("an address"),
-            reading: AddressReading::Ipv4Header,
-            local: "192.168.1.17".parse().expect("an address"),
-            hardware: None,
-            direction: Direction::Sent,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            ..Datagram::sample(hidden.parse().expect("an address"))
         });
-        let restored = scratch.run_on(&hiding, vec![event]);
+        let restored = run_on(&scratch, &hiding, vec![event]);
         assert_eq!(restored.code, 0, "{}", restored.errors);
         assert!(
             restored.output.contains("1 hidden\n")
@@ -822,8 +816,8 @@ mod tests {
 
     #[test]
     fn says_when_another_sniffer_holds_the_storage() {
-        let scratch = Scratch::new("held");
-        let folder = scratch.0.clone();
+        let scratch = Scratch::new();
+        let folder = scratch.path().to_path_buf();
         let holder = Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Served),
@@ -843,21 +837,24 @@ mod tests {
         .expect("the first Sniffer starts");
         let held = "Another Sniffer is using your storage. Close it and try again.\n";
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "x"])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "x"]
+            )),
             (1, "", held)
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
             (1, "", held)
         );
-        assert_eq!(said(&scratch.run(&["history"])), (1, "", held));
+        assert_eq!(said(&run(&scratch, &["history"])), (1, "", held));
         assert_eq!(
-            said(&scratch.run(&["unhide", "address", "203.0.113.7"])),
+            said(&run(&scratch, &["unhide", "address", "203.0.113.7"])),
             (1, "", held)
         );
-        let watched = scratch.run(&["watch", "--for", "1"]);
+        let watched = run(&scratch, &["watch", "--for", "1"]);
         assert_eq!(said(&watched), (1, "", held));
-        let typed = scratch.run(&["types", "--for", "1"]);
+        let typed = run(&scratch, &["types", "--for", "1"]);
         assert_eq!(said(&typed), (1, "", held));
         assert!(holder.stop().is_ok());
     }
@@ -868,6 +865,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &crate::command::tests::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -884,27 +882,38 @@ mod tests {
 
     #[test]
     fn empty_text_clears_and_odd_text_prints_on_one_line() {
-        let scratch = Scratch::new("odd-text");
+        let scratch = Scratch::new();
         assert_eq!(
-            scratch
-                .run(&["label", "--peer", "203.0.113.7", "--text", "Friend"])
-                .code,
+            run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "Friend"]
+            )
+            .code,
             0
         );
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "   "])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "   "]
+            )),
             (0, "Cleared 203.0.113.7's label.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", ""])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", ""]
+            )),
             (0, "Cleared 203.0.113.7's label.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["note", "--peer", "203.0.113.7", "--text", ""])),
+            said(&run(
+                &scratch,
+                &["note", "--peer", "203.0.113.7", "--text", ""]
+            )),
             (0, "Cleared 203.0.113.7's note.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["choose", "--adapter", " "])),
+            said(&run(&scratch, &["choose", "--adapter", " "])),
             (
                 2,
                 "",
@@ -912,27 +921,37 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", " "])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--remove", " "]
+            )),
             (1, "", "A list needs a name.\n")
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", "Never"])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--remove", "Never"]
+            )),
             (1, "", "That peer isn't on that list.\n")
         );
         assert_eq!(
-            scratch
-                .run(&["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"])
-                .code,
+            run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"]
+            )
+            .code,
             0
         );
         assert_eq!(
-            scratch
-                .run(&["list", "--peer", "203.0.113.7", "--add", "Odd\tList"])
-                .code,
+            run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--add", "Odd\tList"]
+            )
+            .code,
             0
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
             (
                 0,
                 "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: Odd\\tList\nNever seen.\n",
@@ -943,17 +962,23 @@ mod tests {
 
     #[test]
     fn a_label_echoes_on_one_line_and_keeps_its_quotes() {
-        let scratch = Scratch::new("label-echo");
+        let scratch = Scratch::new();
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "Bob's \"x\""])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "Bob's \"x\""]
+            )),
             (0, "Saved 203.0.113.7's label, Bob's \"x\".\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"])),
+            said(&run(
+                &scratch,
+                &["label", "--peer", "203.0.113.7", "--text", "a\nLabel: Fake"]
+            )),
             (0, "Saved 203.0.113.7's label, a\\nLabel: Fake.\n", "")
         );
         assert_eq!(
-            said(&scratch.run(&["peer", "--peer", "203.0.113.7"])),
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
             (
                 0,
                 "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: none\nNever seen.\n",
@@ -964,10 +989,13 @@ mod tests {
 
     #[test]
     fn a_list_name_echoes_on_one_line_with_its_tab_and_newline_escaped() {
-        let scratch = Scratch::new("list-echo");
+        let scratch = Scratch::new();
         let list = "Odd\tList\nName\u{1b}[31m";
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--add", list])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--add", list]
+            )),
             (
                 0,
                 "Added 203.0.113.7 to Odd\\tList\\nName\\u{1b}[31m.\n",
@@ -975,7 +1003,10 @@ mod tests {
             )
         );
         assert_eq!(
-            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", list])),
+            said(&run(
+                &scratch,
+                &["list", "--peer", "203.0.113.7", "--remove", list]
+            )),
             (
                 0,
                 "Took 203.0.113.7 off Odd\\tList\\nName\\u{1b}[31m.\n",

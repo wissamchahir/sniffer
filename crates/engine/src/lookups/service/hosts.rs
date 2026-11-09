@@ -62,19 +62,13 @@ impl Hosts {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::Duration;
 
     use super::Hosts;
     use crate::http::HostName;
     use crate::lookups::Host;
-    use crate::service::Moment;
 
-    fn now() -> Moment {
-        Moment {
-            instant: Instant::now(),
-            wall: SystemTime::UNIX_EPOCH,
-        }
-    }
+    use crate::test_support::moment as now;
 
     fn host(text: &str) -> HostName {
         HostName::parse(text).expect("a host")

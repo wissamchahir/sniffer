@@ -609,7 +609,7 @@ mod tests {
     use super::clock::TICK;
     use super::numbers::tests::report_with;
     use super::{Kind, Numbers, Owner, Phase, Session, State};
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
 
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
     const RELAY: [u8; 4] = [185, 56, 65, 10];
@@ -639,10 +639,7 @@ mod tests {
     ) {
         session.has_rejoined(
             Datagram {
-                remote: Ipv4Addr::from(remote).into(),
-                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                hardware: None,
                 ports: Ports {
                     local: 6672,
                     remote: 6672,
@@ -650,6 +647,7 @@ mod tests {
                 direction,
                 bytes: 120,
                 time: at(milliseconds),
+                ..Datagram::sample(Ipv4Addr::from(remote).into())
             },
             owner,
             Instant::now(),
@@ -659,17 +657,14 @@ mod tests {
     fn ipv6_packet(session: &mut Session, address: &str, milliseconds: u64) {
         session.has_rejoined(
             Datagram {
-                remote: address.parse::<Ipv6Addr>().expect("an address").into(),
-                reading: AddressReading::Ipv6Header,
                 local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                hardware: None,
                 ports: Ports {
                     local: 6672,
                     remote: 6672,
                 },
-                direction: Direction::Sent,
                 bytes: 120,
                 time: at(milliseconds),
+                ..Datagram::sample(address.parse::<Ipv6Addr>().expect("an address").into())
             },
             Owner::Unlisted,
             Instant::now(),

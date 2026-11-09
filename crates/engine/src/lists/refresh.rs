@@ -734,11 +734,9 @@ impl<W: Write> Write for Unpacking<W> {
 #[cfg(test)]
 mod tests {
     use std::io;
-    use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::time::{Duration, UNIX_EPOCH};
-    use std::{env, fs};
 
     use std::net::Ipv4Addr;
 
@@ -751,7 +749,6 @@ mod tests {
     };
     use crate::block::IpRange;
     use crate::cache::{FileName, Shelf};
-    use crate::folders::Folders;
     use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Expected, ListKind, ListSource};
     use crate::lists::failure::Failure;
@@ -763,35 +760,11 @@ mod tests {
     use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
     use crate::message::Message;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
-    use crate::test_support::{NOW, Page, ServedPages};
+    use crate::test_support::{NOW, Page, Scratch, ServedPages};
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(test: &str) -> Self {
-            let folder =
-                env::temp_dir().join(format!("sniffer-lists-{test}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
-        fn shelf(&self) -> Shelf {
-            Shelf::open(
-                &Folders::under(&self.0.join("Roaming"), &self.0.join("Local")),
-                &FileName::new("lists").expect("a file name"),
-            )
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn ready(test: &str) -> (Scratch, Shelf, AtomicBool, Validators) {
-        let scratch = Scratch::new(test);
-        let shelf = scratch.shelf();
+    fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         (
             scratch,
             shelf,
@@ -966,7 +939,7 @@ mod tests {
 
     #[test]
     fn keeps_a_good_download_and_reads_it_back_at_launch() {
-        let (_scratch, shelf, stop, validators) = ready("good");
+        let (_scratch, shelf, stop, validators) = ready();
         let (mut http, _) = answering(200, CLOUDFLARE);
         let refreshed = refresh(
             &order(entry("cloudflare"), 0, &stop, &validators),
@@ -991,7 +964,7 @@ mod tests {
 
     #[test]
     fn says_when_a_saved_list_cannot_be_read() {
-        let (_scratch, shelf, ..) = ready("broken");
+        let (_scratch, shelf, ..) = ready();
         let origin = entry("origin-asn");
         let name = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
         let mut staged = shelf.stage(&name).expect("the shelf stages");
@@ -1031,7 +1004,7 @@ mod tests {
 
     #[test]
     fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
-        let (_scratch, shelf, stop, _) = ready("unchanged");
+        let (_scratch, shelf, stop, _) = ready();
         let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
         let (mut http, heard) = answering(304, b"");
         let refreshed = refresh(
@@ -1060,7 +1033,7 @@ mod tests {
 
     #[test]
     fn leaves_the_last_good_copy_when_a_download_is_refused() {
-        let (_scratch, shelf, stop, validators) = ready("refused");
+        let (_scratch, shelf, stop, validators) = ready();
         let (mut http, _) = answering(200, CLOUDFLARE);
         assert!(
             refresh(
@@ -1119,7 +1092,7 @@ mod tests {
 
     #[test]
     fn stops_before_asking_and_before_keeping_once_a_capture_starts() {
-        let (_scratch, shelf, stopped, validators) = ready("stopped");
+        let (_scratch, shelf, stopped, validators) = ready();
         stopped.store(true, std::sync::atomic::Ordering::Release);
         let (mut http, heard) = answering(200, CLOUDFLARE);
         assert_eq!(
@@ -1170,7 +1143,7 @@ mod tests {
 
     #[test]
     fn keeps_ipverse_trimmed_to_its_hosting_and_isp_networks() {
-        let (_scratch, shelf, stop, validators) = ready("ipverse");
+        let (_scratch, shelf, stop, validators) = ready();
         let networks = br#"[{"asn":1,"metadata":{"category":"isp","handle":"LVLT-1"}},{"asn":2,"metadata":{"category":"education_research"}}]"#;
         let (mut http, _) = answering(200, networks);
         assert!(
@@ -1253,7 +1226,7 @@ mod tests {
 
     #[test]
     fn refuses_a_database_older_than_the_one_in_use() {
-        let (_scratch, shelf, stop, validators) = ready("older");
+        let (_scratch, shelf, stop, validators) = ready();
         let index = ListKind::Networks
             .parse(NETWORKS.to_vec())
             .expect("the fixture opens");
@@ -1287,7 +1260,7 @@ mod tests {
 
     #[test]
     fn takes_the_one_file_azures_page_names() {
-        let (_scratch, shelf, stop, validators) = ready("azure");
+        let (_scratch, shelf, stop, validators) = ready();
         let link = "https://download.microsoft.com/download/7/1/d/71d86715-5596-4529-9b13-da13a5de5b63/ServiceTags_Public_20261102.json";
         let page = format!(
             r#"{{"name":"ServiceTags_Public_20261102.json","url":"{link}","size":"4570790"}}<a href="{link}" download="" class="dlcd">"#
@@ -1330,7 +1303,7 @@ mod tests {
 
     #[test]
     fn keeps_a_geoip_file_that_matches_its_published_checksum_under_a_dated_name() {
-        let (_scratch, shelf, stop, validators) = ready("checksum");
+        let (_scratch, shelf, stop, validators) = ready();
         let origin = entry("origin-asn");
         let (mut http, _) = serving(vec![
             ("sha256", answer(200, &published(NETWORKS))),
@@ -1388,7 +1361,7 @@ mod tests {
 
     #[test]
     fn says_when_the_download_cannot_be_hashed() {
-        let (_scratch, shelf, stop, validators) = ready("unhashed");
+        let (_scratch, shelf, stop, validators) = ready();
         let (mut http, _) = serving(vec![
             ("sha256", answer(200, &published(NETWORKS))),
             ("latest/origin-asn", answer(200, NETWORKS)),
@@ -1404,7 +1377,7 @@ mod tests {
 
     #[test]
     fn keeps_the_old_geoip_file_until_the_ledger_names_the_new_one() {
-        let (_scratch, shelf, stop, validators) = ready("swap");
+        let (_scratch, shelf, stop, validators) = ready();
         let origin = entry("origin-asn");
         let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
         let mut staged = shelf.stage(&old).expect("the shelf stages");
@@ -1453,7 +1426,7 @@ mod tests {
 
     #[test]
     fn keeps_last_months_city_file_until_this_months_is_published() {
-        let (_scratch, shelf, stop, validators) = ready("monthly");
+        let (_scratch, shelf, stop, validators) = ready();
         let cities = entry("dbip-city-lite");
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
         io::Write::write_all(&mut packed, CITIES).expect("the fixture packs");
@@ -1511,7 +1484,7 @@ mod tests {
 
     #[test]
     fn keeps_a_city_file_that_arrived_already_unpacked() {
-        let (_scratch, shelf, stop, validators) = ready("monthly-unpacked");
+        let (_scratch, shelf, stop, validators) = ready();
         let cities = entry("dbip-city-lite");
         let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES))]);
         let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
@@ -1560,7 +1533,7 @@ mod tests {
 
     #[test]
     fn leaves_everything_as_it_was_when_any_step_of_a_source_fails() {
-        let (_scratch, shelf, stop, validators) = ready("steps");
+        let (_scratch, shelf, stop, validators) = ready();
         let link = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
         let page = format!("<a href=\"{link}\">");
         let busy = || {
@@ -1601,13 +1574,14 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn says_when_the_shelf_cannot_be_written() {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("unwritable");
-        let local = scratch.0.join("Local");
+        let scratch = Scratch::new();
+        let local = scratch.path().join("Local");
         fs::create_dir_all(&local).expect("the folder is made");
         fs::set_permissions(&local, fs::Permissions::from_mode(0o500)).expect("the folder locks");
-        let shelf = scratch.shelf();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let stop = AtomicBool::new(false);
         let validators = Validators::default();
         let (mut http, _) = answering(200, CLOUDFLARE);

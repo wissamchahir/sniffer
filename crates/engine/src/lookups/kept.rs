@@ -404,10 +404,10 @@ fn lines(text: &str) -> Vec<(&str, &str)> {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::fs;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
-    use std::{env, fs, process};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -416,47 +416,25 @@ pub(crate) mod tests {
         Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL, found_lines, lines, read_registration,
     };
     use crate::cache::{Durability, FileName, Shelf};
-    use crate::folders::Folders;
     use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
-    use crate::test_support::GOOGLE as GOOGLE_IPV4;
+    use crate::test_support::{GOOGLE as GOOGLE_IPV4, Scratch};
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
     const NOW: Duration = Duration::from_mins(29_375_000);
 
-    pub(crate) struct Scratch(pub(crate) PathBuf);
-
-    impl Scratch {
-        pub(crate) fn new(name: &str) -> Self {
-            let path = env::temp_dir().join(format!("sniffer-lookups-{name}-{}", process::id()));
-            let _ = fs::remove_dir_all(&path);
-            Self(path)
-        }
-
-        pub(crate) fn shelf(&self) -> Shelf {
-            let folders = Folders::under(&self.0.join("Roaming"), &self.0.join("Local"));
-            Shelf::open(&folders, &FileName::new("lookups").expect("a plain name"))
-        }
-
-        fn write(&self, name: &str, text: &str) {
-            let name = FileName::new(name).expect("a plain name");
-            self.shelf()
-                .put(&name, text.as_bytes(), Durability::Synced)
-                .expect("the record is written");
-        }
-
-        fn folder(&self) -> PathBuf {
-            self.0
-                .join("Local")
-                .join("Sniffer")
-                .join("Cache")
-                .join("lookups")
-        }
+    fn shelf(scratch: &Scratch) -> Shelf {
+        scratch.shelf("lookups").expect("a plain test shelf name")
     }
 
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
+    fn folder(scratch: &Scratch) -> PathBuf {
+        scratch.shelf_folder("lookups")
+    }
+
+    fn write(scratch: &Scratch, name: &str, text: &str) {
+        let name = FileName::new(name).expect("a plain name");
+        shelf(scratch)
+            .put(&name, text.as_bytes(), Durability::Synced)
+            .expect("the record is written");
     }
 
     fn ipv4(address: [u8; 4]) -> IpAddr {
@@ -548,8 +526,8 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_each_answer_and_reads_it_back_while_it_is_valid() {
-        let scratch = Scratch::new("round-trip");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         let day = Duration::from_secs(72_883);
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
@@ -629,18 +607,19 @@ pub(crate) mod tests {
 
     #[test]
     fn reads_the_ends_of_a_registration_whatever_order_they_come_in() {
-        let scratch = Scratch::new("end-order");
+        let scratch = Scratch::new();
         let valid = at(NOW + Duration::from_hours(1))
             .duration_since(UNIX_EPOCH)
             .expect("after the epoch")
             .as_secs();
-        scratch.write(
+        write(
+            &scratch,
             "registration-8.8.8.8",
             &format!(
                 "until {valid}\nlast 8.8.8.255\nfirst 8.8.8.0\nname GOGL\norganization Google LLC\ncountry US\nabuse network-abuse@google.com\nremark first remark\nremark second remark\n"
             ),
         );
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(
             kept.registration(GOOGLE, at(NOW)),
             Some(Settled::Found(google()))
@@ -649,8 +628,8 @@ pub(crate) mod tests {
 
     #[test]
     fn serves_one_answer_to_every_address_in_its_range() {
-        let scratch = Scratch::new("range");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         let day = Duration::from_secs(72_883);
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
@@ -666,13 +645,13 @@ pub(crate) mod tests {
             kept.registration(neighbour, later),
             Some(Settled::Found(google()))
         );
-        let mut restarted = Kept::new(scratch.shelf(), at(NOW));
+        let mut restarted = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(
             restarted.registration(neighbour, later),
             Some(Settled::Found(google()))
         );
         assert_eq!(
-            scratch.shelf().names().expect("the names"),
+            shelf(&scratch).names().expect("the names"),
             [
                 FileName::new("hostname-8.8.8.8").expect("a plain name"),
                 FileName::new("registration-8.8.8.0-8.8.8.255").expect("a plain name")
@@ -682,8 +661,8 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_an_ipv6_answer_under_a_file_name_windows_can_hold() {
-        let scratch = Scratch::new("ipv6");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         let peer = IpAddr::V6(
             "2001:4860:4860::8888"
@@ -722,7 +701,7 @@ pub(crate) mod tests {
             )))
         );
         assert_eq!(
-            scratch.shelf().names().expect("the names"),
+            shelf(&scratch).names().expect("the names"),
             [
                 FileName::new("hostname-20014860486000000000000000008888").expect("a plain name"),
                 FileName::new(
@@ -731,7 +710,7 @@ pub(crate) mod tests {
                 .expect("a plain name")
             ]
         );
-        let mut restarted = Kept::new(scratch.shelf(), at(NOW));
+        let mut restarted = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(
             restarted.registration(peer, later),
             Some(Settled::Found(registration))
@@ -740,8 +719,8 @@ pub(crate) mod tests {
 
     #[test]
     fn prefers_the_narrower_range_for_an_address_inside_both() {
-        let scratch = Scratch::new("narrow");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         let narrow = Registration {
             first_address: GOOGLE,
@@ -756,16 +735,17 @@ pub(crate) mod tests {
 
     #[test]
     fn falls_back_to_a_wider_answer_when_a_narrower_one_expired() {
-        let scratch = Scratch::new("fallback");
+        let scratch = Scratch::new();
         let valid = at(NOW + Duration::from_hours(1))
             .duration_since(UNIX_EPOCH)
             .expect("after the epoch")
             .as_secs();
-        scratch.write(
+        write(
+            &scratch,
             "registration-8.8.8.8",
             &format!("until {valid}\nfirst 8.8.8.8\nlast 8.8.8.8\n"),
         );
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         let later = at(NOW + Duration::from_hours(2));
@@ -777,8 +757,8 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_nothing_with_no_lifetime_and_forgets_what_expires() {
-        let scratch = Scratch::new("expiry");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
         kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::ZERO, now);
         assert_eq!(kept.hostname(GOOGLE, now), None);
@@ -793,8 +773,7 @@ pub(crate) mod tests {
         let expired = at(NOW + REGISTRATION_LIFETIME);
         assert_eq!(kept.registration(GOOGLE, expired), None);
         assert_eq!(
-            scratch
-                .shelf()
+            shelf(&scratch)
                 .read(&FileName::new("registration-8.8.8.8").expect("a plain name"))
                 .ok()
                 .flatten(),
@@ -804,7 +783,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_record_it_cannot_trust() {
-        let scratch = Scratch::new("garbled");
+        let scratch = Scratch::new();
         let now = at(NOW);
         for (name, text) in [
             ("hostname-8.8.8.8", "until soon\nverified dns.google\n"),
@@ -833,9 +812,9 @@ pub(crate) mod tests {
             ("registration-2.2.2.2", "\u{ff}"),
             ("registration-3.3.3.3", "until 1762503600\nnothing\n"),
         ] {
-            scratch.write(name, text);
+            write(&scratch, name, text);
         }
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         for address in [
             GOOGLE,
             ipv4([8, 8, 4, 4]),
@@ -857,8 +836,8 @@ pub(crate) mod tests {
 
     #[test]
     fn forgets_an_answer_kept_while_the_clock_ran_ahead() {
-        let scratch = Scratch::new("clock");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let ahead = at(NOW + Duration::from_hours(24 * 365));
         kept.keep_registration(GOOGLE, &Settled::Found(google()), ahead);
         assert_eq!(kept.registration(GOOGLE, at(NOW)), None);
@@ -866,10 +845,10 @@ pub(crate) mod tests {
 
     #[test]
     fn reports_a_kept_answer_it_cannot_read() {
-        let scratch = Scratch::new("unreadable-answer");
-        let blocked = scratch.folder().join("hostname-8.8.8.8");
+        let scratch = Scratch::new();
+        let blocked = folder(&scratch).join("hostname-8.8.8.8");
         fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
         assert!(matches!(
             kept.problem(),
@@ -879,21 +858,21 @@ pub(crate) mod tests {
 
     #[test]
     fn reports_a_kept_answer_that_is_not_text() {
-        let scratch = Scratch::new("unreadable-text");
-        let folder = scratch.folder();
+        let scratch = Scratch::new();
+        let folder = folder(&scratch);
         fs::create_dir_all(&folder).expect("the shelf folder is made");
         fs::write(folder.join("hostname-8.8.8.8"), [0xff]).expect("the bytes are written");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
         assert!(matches!(kept.problem(), Some(LookupProblem::KeptText(_))));
     }
 
     #[test]
     fn reports_a_kept_answer_it_cannot_write() {
-        let scratch = Scratch::new("unwritable-answer");
-        let blocked = scratch.folder().join("hostname-8.8.8.8");
+        let scratch = Scratch::new();
+        let blocked = folder(&scratch).join("hostname-8.8.8.8");
         fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
-        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
         kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::from_hours(1), at(NOW));
         assert!(matches!(kept.problem(), Some(LookupProblem::KeptSaving(_))));
         fs::remove_dir(&blocked).expect("the folder is taken");
@@ -903,20 +882,25 @@ pub(crate) mod tests {
 
     #[test]
     fn sweeps_an_expired_answer_at_the_start() {
-        let scratch = Scratch::new("start-sweep");
-        scratch.write("hostname-8.8.8.8", "until 1\nverified dns.google\n");
+        let scratch = Scratch::new();
+        write(
+            &scratch,
+            "hostname-8.8.8.8",
+            "until 1\nverified dns.google\n",
+        );
         let valid = at(NOW + Duration::from_hours(1))
             .duration_since(UNIX_EPOCH)
             .expect("after the epoch")
             .as_secs();
-        scratch.write(
+        write(
+            &scratch,
             "hostname-8.8.4.4",
             &format!("until {valid}\nverified dns.google\n"),
         );
-        let kept = Kept::new(scratch.shelf(), at(NOW));
+        let kept = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(kept.problem(), None);
-        assert!(!scratch.folder().join("hostname-8.8.8.8").exists());
-        assert!(scratch.folder().join("hostname-8.8.4.4").exists());
+        assert!(!folder(&scratch).join("hostname-8.8.8.8").exists());
+        assert!(folder(&scratch).join("hostname-8.8.4.4").exists());
     }
 
     #[cfg(unix)]
@@ -924,12 +908,12 @@ pub(crate) mod tests {
     fn reports_a_cache_it_cannot_list() {
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("unlistable");
-        scratch.write("hostname-8.8.8.8", "until 1762503600\nnothing\n");
-        let folder = scratch.folder();
+        let scratch = Scratch::new();
+        write(&scratch, "hostname-8.8.8.8", "until 1762503600\nnothing\n");
+        let folder = folder(&scratch);
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o000))
             .expect("the folder is closed");
-        let kept = Kept::new(scratch.shelf(), at(NOW));
+        let kept = Kept::new(shelf(&scratch), at(NOW));
         let problem = kept.problem().cloned();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
             .expect("the folder is open again");
@@ -944,12 +928,16 @@ pub(crate) mod tests {
     fn reports_an_expired_answer_it_cannot_remove() {
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("unremovable");
-        scratch.write("hostname-8.8.8.8", "until 1\nverified dns.google\n");
-        let folder = scratch.folder();
+        let scratch = Scratch::new();
+        write(
+            &scratch,
+            "hostname-8.8.8.8",
+            "until 1\nverified dns.google\n",
+        );
+        let folder = folder(&scratch);
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))
             .expect("the folder is read-only");
-        let kept = Kept::new(scratch.shelf(), at(NOW));
+        let kept = Kept::new(shelf(&scratch), at(NOW));
         assert!(matches!(
             kept.problem(),
             Some(LookupProblem::KeptRemoving(_))
@@ -984,8 +972,8 @@ pub(crate) mod tests {
 
         #[test]
         fn keeps_every_hostname_it_is_given(name in a_text(), is_verified in any::<bool>()) {
-            let scratch = Scratch::new("hostname-property");
-            let mut kept = Kept::new(scratch.shelf(), at(NOW));
+            let scratch = Scratch::new();
+            let mut kept = Kept::new(shelf(&scratch), at(NOW));
             let answer = if is_verified {
                 ResolvedHostname::Verified(name.clone())
             } else {

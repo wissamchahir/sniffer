@@ -264,37 +264,9 @@ mod tests {
     use crate::cache::FileName;
     use crate::cache::file_name::LONGEST_FILE_NAME;
     use crate::folders::Folders;
+    use crate::test_support::Scratch;
 
     const SCRATCH: &str = "SNIFFER_CACHE_SCRATCH";
-
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn new(test: &str) -> Self {
-            let folder =
-                env::temp_dir().join(format!("sniffer-cache-{test}-{}", std::process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
-        fn shelf(&self) -> Shelf {
-            shelf_under(&self.0)
-        }
-
-        fn cache_folder(&self) -> PathBuf {
-            self.0.join("Local").join("Sniffer").join("Cache")
-        }
-
-        fn shelf_folder(&self) -> PathBuf {
-            self.cache_folder().join("lists")
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn shelf_under(root: &Path) -> Shelf {
         let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
@@ -385,8 +357,8 @@ mod tests {
     #[test]
     fn saves_a_file_with_the_longest_name() {
         let longest = LONGEST_FILE_NAME - ".4294967295-18446744073709551615.partial".len();
-        let scratch = Scratch::new("longest");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let longest_name = name(&"a".repeat(longest));
         save(&shelf, &longest_name, b"relays");
         assert_eq!(
@@ -398,25 +370,28 @@ mod tests {
 
     #[test]
     fn names_and_owners_that_differ_only_in_case_are_one_file_and_one_folder() {
-        let scratch = Scratch::new("case");
-        let folders = Folders::under(&scratch.0.join("Roaming"), &scratch.0.join("Local"));
+        let scratch = Scratch::new();
+        let folders = Folders::under(
+            &scratch.path().join("Roaming"),
+            &scratch.path().join("Local"),
+        );
         let upper = Shelf::open(&folders, &name("Lists"));
         save(&upper, &name("GEO.mmdb"), b"first");
         save(&upper, &name("geo.MMDB"), b"second");
-        let lower = scratch.shelf();
+        let lower = scratch.shelf("lists").expect("a plain test shelf name");
         assert_eq!(
             lower.read(&name("geo.mmdb")).expect("a read"),
             Some(b"second".to_vec())
         );
         assert_eq!(lower.names().expect("the names"), [name("Geo.Mmdb")]);
         assert_eq!(files_in(&scratch.cache_folder()), ["lists"]);
-        assert_eq!(files_in(&scratch.shelf_folder()), ["geo.mmdb"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["geo.mmdb"]);
     }
 
     #[test]
     fn reads_back_a_committed_download() {
-        let scratch = Scratch::new("read");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         assert_eq!(shelf.read(&mullvad).expect("a read"), None);
         save(&shelf, &mullvad, b"relays");
@@ -424,27 +399,27 @@ mod tests {
             shelf.read(&mullvad).expect("a read"),
             Some(b"relays".to_vec())
         );
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn a_commit_replaces_the_old_file() {
-        let scratch = Scratch::new("replace");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"old relays");
         save(&shelf, &mullvad, b"new");
         assert_eq!(shelf.read(&mullvad).expect("a read"), Some(b"new".to_vec()));
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn a_commit_replaces_a_read_only_old_file() {
-        let scratch = Scratch::new("read-only-old");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"old relays");
-        let old_file = scratch.shelf_folder().join("mullvad.json");
+        let old_file = scratch.shelf_folder("lists").join("mullvad.json");
         let mut permissions = fs::metadata(&old_file).expect("the old file").permissions();
         permissions.set_readonly(true);
         fs::set_permissions(&old_file, permissions).expect("made read-only");
@@ -457,10 +432,10 @@ mod tests {
 
     #[test]
     fn a_commit_over_a_folder_reports_the_system_error() {
-        let scratch = Scratch::new("commit-over-folder");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
-        fs::create_dir_all(scratch.shelf_folder().join("mullvad.json")).expect("a folder");
+        fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
         #[cfg(windows)]
         let expected = ErrorKind::PermissionDenied;
         #[cfg(not(windows))]
@@ -473,21 +448,24 @@ mod tests {
 
     #[test]
     fn a_dropped_download_leaves_no_file() {
-        let scratch = Scratch::new("dropped");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"half of the rel").expect("written");
         staged.flush().expect("flushed");
         drop(staged);
-        assert_eq!(files_in(&scratch.shelf_folder()), Vec::<String>::new());
+        assert_eq!(
+            files_in(&scratch.shelf_folder("lists")),
+            Vec::<String>::new()
+        );
         assert_eq!(shelf.read(&mullvad).expect("a read"), None);
     }
 
     #[test]
     fn a_written_download_is_read_before_the_commit_and_dropped_without_it() {
-        let scratch = Scratch::new("written");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"old relays");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
@@ -499,7 +477,7 @@ mod tests {
             Some(b"old relays".to_vec())
         );
         drop(written);
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
             Some(b"old relays".to_vec())
@@ -508,8 +486,8 @@ mod tests {
 
     #[test]
     fn a_parsed_download_commits_the_bytes_the_parser_read() {
-        let scratch = Scratch::new("parsed");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"old relays");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
@@ -522,13 +500,13 @@ mod tests {
             shelf.read(&mullvad).expect("a read"),
             Some(b"new relays".to_vec())
         );
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn two_downloads_of_one_name_commit_their_own_bytes() {
-        let scratch = Scratch::new("two-downloads");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut first = shelf.stage(&mullvad).expect("a partial file");
         first.write_all(b"first relays").expect("written");
@@ -550,13 +528,13 @@ mod tests {
             shelf.read(&mullvad).expect("a read"),
             Some(b"second".to_vec())
         );
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn dropping_a_second_download_of_one_name_keeps_the_first() {
-        let scratch = Scratch::new("drop-second");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut first = shelf.stage(&mullvad).expect("a partial file");
         first.write_all(b"first relays").expect("written");
@@ -566,13 +544,13 @@ mod tests {
             shelf.read(&mullvad).expect("a read"),
             Some(b"first relays".to_vec())
         );
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn the_next_write_rebuilds_a_missing_cache() {
-        let scratch = Scratch::new("missing");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"relays");
         fs::remove_dir_all(scratch.cache_folder()).expect("the cache deleted");
@@ -604,17 +582,17 @@ mod tests {
     }
 
     fn put_in_the_way(depth: usize, in_the_way: InTheWay) -> (Outcome, Outcome) {
-        let scratch = Scratch::new(&format!("in-the-way-{depth}-{in_the_way:?}"));
+        let scratch = Scratch::new();
         let chain = [
-            scratch.0.join("Local").join("Sniffer"),
+            scratch.path().join("Local").join("Sniffer"),
             scratch.cache_folder(),
-            scratch.shelf_folder(),
+            scratch.shelf_folder("lists"),
         ];
         let folder = &chain[depth];
-        let outside = scratch.0.join("Documents");
+        let outside = scratch.path().join("Documents");
         let seen_through_the_link = outside.join(
             scratch
-                .shelf_folder()
+                .shelf_folder("lists")
                 .strip_prefix(folder)
                 .expect("a folder of the chain"),
         );
@@ -628,7 +606,7 @@ mod tests {
         fs::create_dir_all(folder.parent().expect("a parent")).expect("the parent made");
         match in_the_way {
             InTheWay::File => fs::write(folder, b"not a folder").expect("a file"),
-            InTheWay::DanglingLink => link(folder, &scratch.0.join("gone")),
+            InTheWay::DanglingLink => link(folder, &scratch.path().join("gone")),
             InTheWay::LinkOutside => link(folder, &outside),
             InTheWay::ReadOnlyLinkOutside => {
                 link(folder, &outside);
@@ -636,7 +614,7 @@ mod tests {
             }
         }
         let outside_before = snapshot(&outside);
-        let shelf = scratch.shelf();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let observed = Outcome {
             read_before: shelf.read(&mullvad).map_err(|error| error.kind()),
@@ -681,8 +659,8 @@ mod tests {
 
     #[test]
     fn puts_a_whole_file_in_one_call() {
-        let scratch = Scratch::new("put");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         shelf
             .put(&mullvad, b"old relays", Durability::Synced)
@@ -694,15 +672,15 @@ mod tests {
             shelf.read(&mullvad).expect("a read"),
             Some(b"new relays".to_vec())
         );
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
     #[test]
     fn a_put_over_a_folder_reports_the_system_error() {
-        let scratch = Scratch::new("put-over-folder");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
-        fs::create_dir_all(scratch.shelf_folder().join("mullvad.json")).expect("a folder");
+        fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
         #[cfg(windows)]
         let expected = ErrorKind::PermissionDenied;
         #[cfg(not(windows))]
@@ -717,13 +695,19 @@ mod tests {
 
     #[test]
     fn opening_a_shelf_deletes_nothing() {
-        let scratch = Scratch::new("open-keeps");
-        save(&scratch.shelf(), &name("mullvad.json"), b"relays");
-        let leftover = scratch.shelf_folder().join("geo.mmdb.4242-7.partial");
+        let scratch = Scratch::new();
+        save(
+            &scratch.shelf("lists").expect("a plain test shelf name"),
+            &name("mullvad.json"),
+            b"relays",
+        );
+        let leftover = scratch
+            .shelf_folder("lists")
+            .join("geo.mmdb.4242-7.partial");
         fs::write(&leftover, b"half").expect("a leftover");
-        let shelf = scratch.shelf();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         assert_eq!(
-            files_in(&scratch.shelf_folder()),
+            files_in(&scratch.shelf_folder("lists")),
             ["geo.mmdb.4242-7.partial", "mullvad.json"]
         );
         assert_eq!(
@@ -734,17 +718,23 @@ mod tests {
 
     #[test]
     fn sweeping_removes_the_partial_files_a_killed_run_left() {
-        let scratch = Scratch::new("sweep");
+        let scratch = Scratch::new();
         let mullvad = name("mullvad.json");
-        save(&scratch.shelf(), &mullvad, b"relays");
+        save(
+            &scratch.shelf("lists").expect("a plain test shelf name"),
+            &mullvad,
+            b"relays",
+        );
         fs::write(
-            scratch.shelf_folder().join("geo.mmdb.4242-7.partial"),
+            scratch
+                .shelf_folder("lists")
+                .join("geo.mmdb.4242-7.partial"),
             b"half",
         )
         .expect("a leftover");
-        let shelf = scratch.shelf();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         shelf.sweep();
-        assert_eq!(files_in(&scratch.shelf_folder()), ["mullvad.json"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
             Some(b"relays".to_vec())
@@ -753,12 +743,15 @@ mod tests {
 
     #[test]
     fn sweeping_keeps_a_download_in_flight() {
-        let scratch = Scratch::new("reopen");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"relays").expect("written");
-        scratch.shelf().sweep();
+        scratch
+            .shelf("lists")
+            .expect("a plain test shelf name")
+            .sweep();
         save_staged(staged);
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
@@ -768,13 +761,16 @@ mod tests {
 
     #[test]
     fn sweeping_keeps_a_checked_download() {
-        let scratch = Scratch::new("reopen-checked");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"relays").expect("written");
         let written = staged.written().expect("synced");
-        scratch.shelf().sweep();
+        scratch
+            .shelf("lists")
+            .expect("a plain test shelf name")
+            .sweep();
         written.commit().expect("the checked download committed");
         assert_eq!(
             shelf.read(&mullvad).expect("a read"),
@@ -784,8 +780,8 @@ mod tests {
 
     #[test]
     fn a_checked_download_never_blocks_a_reader() {
-        let scratch = Scratch::new("checked-reader");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mut staged = shelf.stage(&name("mullvad.json")).expect("a partial file");
         staged.write_all(b"relays").expect("written");
         let written = staged.written().expect("synced");
@@ -797,8 +793,8 @@ mod tests {
 
     #[test]
     fn another_process_sweeping_the_shelf_keeps_a_download_in_flight() {
-        let scratch = Scratch::new("other-process");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let mut staged = shelf.stage(&mullvad).expect("a partial file");
         staged.write_all(b"relays").expect("written");
@@ -809,7 +805,7 @@ mod tests {
                 "--ignored",
                 "--test-threads=1",
             ])
-            .env(SCRATCH, &scratch.0)
+            .env(SCRATCH, scratch.path())
             .output()
             .expect("the test binary runs");
         let report = format!(
@@ -844,8 +840,8 @@ mod tests {
 
     #[test]
     fn holds_a_file_against_a_second_holder_until_it_is_dropped() {
-        let scratch = Scratch::new("hold");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let held = name("ledger.lock");
         let first = shelf.hold(&held).expect("the first holder");
         assert!(shelf.hold(&held).is_err());
@@ -853,13 +849,13 @@ mod tests {
         let _second = shelf
             .hold(&held)
             .expect("the second holder once the first left");
-        assert_eq!(files_in(&scratch.shelf_folder()), ["ledger.lock"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["ledger.lock"]);
     }
 
     #[test]
     fn drops_a_held_file_even_while_a_fork_keeps_its_handle() {
-        let scratch = Scratch::new("forked-hold");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let held = name("ledger.lock");
         let first = shelf.hold(&held).expect("the first holder");
         let forked = first.forked().expect("the handle a fork keeps");
@@ -868,17 +864,17 @@ mod tests {
             .hold(&held)
             .expect("the second holder once the first left");
         drop(forked);
-        assert_eq!(files_in(&scratch.shelf_folder()), ["ledger.lock"]);
+        assert_eq!(files_in(&scratch.shelf_folder("lists")), ["ledger.lock"]);
     }
 
     #[test]
     fn names_the_committed_files_only() {
-        let scratch = Scratch::new("names");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         assert_eq!(shelf.names().expect("no folder yet"), []);
         save(&shelf, &name("b.mmdb"), b"second");
         save(&shelf, &name("a.mmdb"), b"first");
-        fs::create_dir(scratch.shelf_folder().join("c.mmdb")).expect("a folder");
+        fs::create_dir(scratch.shelf_folder("lists").join("c.mmdb")).expect("a folder");
         let _staged = shelf.stage(&name("d.mmdb")).expect("a partial file");
         assert_eq!(
             shelf.names().expect("the names"),
@@ -888,22 +884,25 @@ mod tests {
 
     #[test]
     fn removes_a_file_and_takes_a_missing_one_as_removed() {
-        let scratch = Scratch::new("remove");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let old = name("geo-2026-10.mmdb");
         save(&shelf, &old, b"october");
         save(&shelf, &name("geo-2026-11.mmdb"), b"november");
         shelf.remove(&old).expect("removed");
         shelf.remove(&old).expect("already removed");
-        assert_eq!(files_in(&scratch.shelf_folder()), ["geo-2026-11.mmdb"]);
+        assert_eq!(
+            files_in(&scratch.shelf_folder("lists")),
+            ["geo-2026-11.mmdb"]
+        );
     }
 
     #[test]
     fn a_folder_where_a_file_belongs_is_an_error_not_a_missing_file() {
-        let scratch = Scratch::new("folder-for-file");
-        let shelf = scratch.shelf();
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
-        fs::create_dir_all(scratch.shelf_folder().join("mullvad.json")).expect("a folder");
+        fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
         assert!(shelf.read(&mullvad).is_err());
         assert!(shelf.remove(&mullvad).is_err());
     }

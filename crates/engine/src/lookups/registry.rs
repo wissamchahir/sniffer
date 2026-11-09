@@ -184,7 +184,7 @@ fn until_midnight(wall: SystemTime) -> Duration {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::time::{Duration, Instant, UNIX_EPOCH};
+    use std::time::{Duration, UNIX_EPOCH};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -200,10 +200,7 @@ mod tests {
     }
 
     fn at(seconds: u64) -> Moment {
-        Moment {
-            instant: Instant::now(),
-            wall: UNIX_EPOCH + Duration::from_secs(seconds),
-        }
+        crate::test_support::moment_at(UNIX_EPOCH + Duration::from_secs(seconds))
     }
 
     #[test]

@@ -274,18 +274,18 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::tests::{
-        ARIN, Fake, GOOGLE, IANA, IANA_V6, ManualClock, addresses, bootstrap, has_settled, ipv4,
-        ipv6, names, organization, run,
+        ARIN, Fake, GOOGLE, IANA, IANA_V6, ManualClock, addresses, bootstrap, ipv4, ipv6, names,
+        organization, run,
     };
     use crate::connectivity::Reach;
     use crate::http::AddressError;
-    use crate::lookups::kept::tests::Scratch;
     use crate::lookups::registry::LACNIC_SPACING;
     use crate::lookups::{
         Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
     };
     use crate::message::Message;
-    use crate::service::tests::is_done_within;
+    use crate::test_support::Scratch;
+    use crate::test_support::until;
 
     fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
         matches!(
@@ -307,11 +307,8 @@ mod tests {
         fake.set_reach(Reach::Internet);
         running.peers.has_delivered(GOOGLE);
         running.peers.has_delivered(GOOGLE);
-        assert!(has_settled(&running, GOOGLE, |answers| organization(
-            answers
-        ) == Some(
-            "Google LLC"
-        )));
+        assert!(running.has_settled(GOOGLE, |answers| organization(answers)
+            == Some("Google LLC")));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
 
@@ -329,16 +326,12 @@ mod tests {
         let neighbour = ipv4([8, 8, 8, 9]);
         running.peers.has_delivered(GOOGLE);
         running.peers.has_delivered(neighbour);
-        assert!(has_settled(&running, GOOGLE, |answers| organization(
-            answers
-        ) == Some(
-            "Google LLC"
-        )));
-        assert!(has_settled(&running, neighbour, |answers| organization(
-            answers
-        ) == Some(
-            "Google LLC"
-        )));
+        assert!(running.has_settled(GOOGLE, |answers| organization(answers)
+            == Some("Google LLC")));
+        assert!(
+            running.has_settled(neighbour, |answers| organization(answers)
+                == Some("Google LLC"))
+        );
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
 
@@ -359,9 +352,8 @@ mod tests {
         let peer = ipv4([8, 8, 4, 4]);
         assert!(running.handle.has_sent(Command::look_up(waiting)));
         assert!(running.handle.has_sent(Command::look_up(peer)));
-        assert!(has_settled(&running, peer, |answers| organization(answers)
-            == Some("Example LLC")));
-        assert!(has_settled(&running, waiting, |answers| is_retrying(
+        assert!(running.has_settled(peer, |answers| organization(answers) == Some("Example LLC")));
+        assert!(running.has_settled(waiting, |answers| is_retrying(
             answers,
             &LookupFailure::Status(503)
         )));
@@ -370,9 +362,9 @@ mod tests {
 
     #[test]
     fn keeps_one_answer_for_every_address_in_its_range_across_a_restart() {
-        let scratch = Scratch::new("restart-range");
+        let scratch = Scratch::new();
         let first = Fake {
-            shelf_root: Some(scratch.0.clone()),
+            shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::default()
         };
         bootstrap(&first);
@@ -384,24 +376,20 @@ mod tests {
         let running = run(&first);
         first.set_reach(Reach::Internet);
         running.peers.has_delivered(GOOGLE);
-        assert!(has_settled(&running, GOOGLE, |answers| organization(
-            answers
-        ) == Some(
-            "Google LLC"
-        )));
+        assert!(running.has_settled(GOOGLE, |answers| organization(answers)
+            == Some("Google LLC")));
         let neighbour = ipv4([8, 8, 8, 9]);
         let again = Fake {
-            shelf_root: Some(scratch.0.clone()),
+            shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::default()
         };
         let running = run(&again);
         again.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(neighbour)));
-        assert!(has_settled(&running, neighbour, |answers| organization(
-            answers
-        ) == Some(
-            "Google LLC"
-        )));
+        assert!(
+            running.has_settled(neighbour, |answers| organization(answers)
+                == Some("Google LLC"))
+        );
         assert_eq!(again.fetched(), Vec::<String>::new());
     }
 
@@ -422,11 +410,8 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(second)));
-        assert!(has_settled(&running, second, |answers| organization(
-            answers
-        ) == Some(
-            "Example LLC"
-        )));
+        assert!(running.has_settled(second, |answers| organization(answers)
+            == Some("Example LLC")));
         let pending = running
             .handle
             .read(|lookups| lookups.answers(GOOGLE))
@@ -453,13 +438,13 @@ mod tests {
         for address in [unregistered, unlisted, GOOGLE] {
             assert!(running.handle.has_sent(Command::look_up(address)));
         }
-        assert!(has_settled(&running, unregistered, |answers| answers
-            .registration
-            == Lookup::Nothing));
-        assert!(has_settled(&running, unlisted, |answers| answers
-            .registration
+        assert!(
+            running.has_settled(unregistered, |answers| answers.registration
+                == Lookup::Nothing)
+        );
+        assert!(running.has_settled(unlisted, |answers| answers.registration
             == Lookup::Failed(LookupFailure::NoRegistry)));
-        assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
+        assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::AnswerUnreadable
         )));
@@ -476,7 +461,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| !matches!(
+        assert!(running.has_settled(GOOGLE, |answers| !matches!(
             &answers.registration,
             Lookup::Pending(Pending::Queued { .. })
         )));
@@ -503,7 +488,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(refused)));
-        assert!(has_settled(&running, refused, |answers| matches!(
+        assert!(running.has_settled(refused, |answers| matches!(
             &answers.registration,
             Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503),
@@ -511,7 +496,7 @@ mod tests {
             })
         )));
         assert!(running.handle.has_sent(Command::look_up(other)));
-        assert!(has_settled(&running, other, |answers| matches!(
+        assert!(running.has_settled(other, |answers| matches!(
             &answers.registration,
             Lookup::Pending(Pending::Queued {
                 host: Host::Refused { count: 1, .. },
@@ -530,7 +515,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(refused)));
-        assert!(has_settled(&running, refused, |answers| matches!(
+        assert!(running.has_settled(refused, |answers| matches!(
             &answers.registration,
             Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503),
@@ -540,7 +525,7 @@ mod tests {
         )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
         assert!(running.handle.has_sent(Command::look_up(other)));
-        assert!(has_settled(&running, other, |answers| matches!(
+        assert!(running.has_settled(other, |answers| matches!(
             &answers.registration,
             Lookup::Pending(Pending::Queued { .. })
         )));
@@ -554,7 +539,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
+        assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::Status(503)
         )));
@@ -570,7 +555,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(ripe)));
-        assert!(has_settled(&running, ripe, |answers| is_retrying(
+        assert!(running.has_settled(ripe, |answers| is_retrying(
             answers,
             &LookupFailure::Status(429)
         )));
@@ -583,7 +568,7 @@ mod tests {
         let running = run(&broken);
         broken.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
+        assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::BootstrapUnreadable
         )));
@@ -609,39 +594,22 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(first)));
         assert!(running.handle.has_sent(Command::look_up(second)));
-        assert!(is_done_within(
-            &running.changes,
-            Duration::from_secs(1),
-            || {
-                running.handle.read(|lookups| {
-                    let is_first = lookups
-                        .answers(first)
-                        .is_some_and(|answers| answers.registration == Lookup::Nothing);
-                    let is_second = lookups.answers(second).is_some_and(|answers| {
-                        matches!(
-                            &answers.registration,
-                            Lookup::Pending(Pending::Queued {
-                                host: Host::Spaced { .. },
-                            })
-                        )
-                    });
-                    is_first && is_second
-                })
-            }
-        ));
+        assert!(running.has_settled(first, |answers| answers.registration == Lookup::Nothing));
+        assert!(running.has_settled(second, |answers| matches!(
+            &answers.registration,
+            Lookup::Pending(Pending::Queued {
+                host: Host::Spaced { .. },
+            })
+        )));
         clock.advance(LACNIC_SPACING);
         assert!(running.handle.has_flushed());
-        assert!(is_done_within(
-            &running.changes,
-            Duration::from_secs(1),
-            || {
-                running.handle.read(|lookups| {
-                    lookups
-                        .answers(second)
-                        .is_some_and(|answers| answers.registration == Lookup::Nothing)
-                })
-            }
-        ));
+        assert!(until(&running.changes, Duration::from_secs(1), || {
+            running.handle.read(|lookups| {
+                lookups
+                    .answers(second)
+                    .is_some_and(|answers| answers.registration == Lookup::Nothing)
+            })
+        }));
         let asked_at = |name: &str| {
             fake.fetched_at()
                 .into_iter()
@@ -662,7 +630,7 @@ mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
+        assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
@@ -670,7 +638,7 @@ mod tests {
         let running = run(&unreachable);
         unreachable.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
+        assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
@@ -686,14 +654,13 @@ mod tests {
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                has_settled(&running, GOOGLE, |answers| answers.registration
-                    == Lookup::Offline),
+                running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Offline),
                 "{dropped}"
             );
             let before = fake.fetched().len();
             fake.set_reach(Reach::Internet);
             assert!(
-                is_done_within(&running.changes, Duration::from_secs(1), || fake
+                until(&running.changes, Duration::from_secs(1), || fake
                     .fetched()
                     .len()
                     > before),
@@ -718,7 +685,7 @@ mod tests {
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                is_done_within(&running.changes, Duration::from_secs(1), || fake
+                until(&running.changes, Duration::from_secs(1), || fake
                     .fetched()
                     .iter()
                     .filter(|address| *address == dropped)
@@ -731,9 +698,9 @@ mod tests {
 
     #[test]
     fn keeps_answers_so_a_restart_looks_nothing_up_again() {
-        let scratch = Scratch::new("restart");
+        let scratch = Scratch::new();
         let first = Fake {
-            shelf_root: Some(scratch.0.clone()),
+            shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::answering(&[
                 ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
                 ("dns.google", addresses(&[GOOGLE])),
@@ -744,27 +711,23 @@ mod tests {
         let running = run(&first);
         first.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| answers
-            .registration
-            == Lookup::Nothing
-            && answers.hostname
-                == Lookup::Found(ResolvedHostname::Verified(
-                    "dns.google".to_owned()
-                ))));
+        assert!(
+            running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Nothing
+                && answers.hostname
+                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())))
+        );
         let again = Fake {
-            shelf_root: Some(scratch.0.clone()),
+            shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::default()
         };
         let running = run(&again);
         again.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-        assert!(has_settled(&running, GOOGLE, |answers| answers
-            .registration
-            == Lookup::Nothing
-            && answers.hostname
-                == Lookup::Found(ResolvedHostname::Verified(
-                    "dns.google".to_owned()
-                ))));
+        assert!(
+            running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Nothing
+                && answers.hostname
+                    == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())))
+        );
         assert_eq!(again.asked(), Vec::<String>::new());
         assert_eq!(again.fetched(), Vec::<String>::new());
     }

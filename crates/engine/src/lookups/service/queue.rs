@@ -78,20 +78,16 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::Duration;
 
     use super::Queue;
-    use crate::service::Moment;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     const CONSOLE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 2));
 
     #[test]
     fn keeps_waiting_addresses_in_the_order_they_become_due() {
-        let now = Moment {
-            instant: Instant::now(),
-            wall: SystemTime::UNIX_EPOCH,
-        };
+        let now = crate::test_support::moment();
         let mut queue = Queue::default();
         assert!(queue.is_empty());
         assert_eq!(queue.next_time(), None);

@@ -268,7 +268,7 @@ mod tests {
         CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, fixed, frame_of, ipv6_udp,
         middle_piece, udp,
     };
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::datagram::{Datagram, Ports, Unread};
     use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
@@ -663,17 +663,14 @@ mod tests {
         assert_eq!(
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
-                remote: Ipv4Addr::new(162, 159, 207, 0).into(),
-                reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 57_365,
                     remote: 3478
                 },
-                direction: Direction::Sent,
                 bytes: 48,
                 time: SystemTime::UNIX_EPOCH + Duration::from_micros(1_793_999_534_137_643),
+                ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
             }))
         );
     }
@@ -939,17 +936,13 @@ mod tests {
         assert_eq!(
             events,
             [CaptureEvent::Datagram(Datagram {
-                remote: INTERNET_PEER.into(),
-                reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17).into(),
-                hardware: None,
                 ports: Ports {
                     local: 50_000,
                     remote: 3478
                 },
-                direction: Direction::Sent,
                 bytes: 48,
                 time,
+                ..Datagram::sample(INTERNET_PEER.into())
             })]
         );
     }

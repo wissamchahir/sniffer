@@ -741,13 +741,13 @@ mod tests {
     };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
-    use crate::database::tests::Scratch;
     use crate::database::{Database, Value};
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
     use crate::storage::files::{File, read_integer};
     use crate::test_support::FRIEND;
+    use crate::test_support::Scratch;
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
     const BAD_ROWS: &[u8] = include_bytes!("../../tests/fixtures/notebook-bad-rows.sqlite");
@@ -774,7 +774,7 @@ mod tests {
 
     #[test]
     fn keeps_every_kind_of_change_across_a_reopen() {
-        let scratch = Scratch::new("notebook-reopen");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         let changes = [
             Edit::Label {
@@ -840,7 +840,7 @@ mod tests {
 
     #[test]
     fn clearing_a_label_keeps_the_note_and_the_lists() {
-        let scratch = Scratch::new("notebook-clear");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         for change in [
             Edit::Label {
@@ -916,7 +916,7 @@ mod tests {
 
     #[test]
     fn a_rule_that_sqlite_refuses_for_another_reason_is_no_duplicate() {
-        let scratch = Scratch::new("notebook-broken-rules");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .execute("DROP TABLE rules;")
@@ -930,7 +930,7 @@ mod tests {
 
     #[test]
     fn changes_and_deletes_only_rules_that_exist() {
-        let scratch = Scratch::new("notebook-rules");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         let address = key(RuleKind::Address, "203.0.113.7");
         let saved = add_rule(&database, &address).expect("a saved rule");
@@ -1076,7 +1076,7 @@ mod tests {
 
     #[test]
     fn gives_each_saved_rule_a_number_and_keeps_the_old_rows() {
-        let scratch = Scratch::new("notebook-rule-number-layout");
+        let scratch = Scratch::new();
         let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
         database.execute(super::LAYOUT_1).expect("the first layout");
         database
@@ -1143,7 +1143,7 @@ mod tests {
 
     #[test]
     fn drops_the_rule_change_time_from_a_saved_layout_two() {
-        let scratch = Scratch::new("notebook-rule-change-time");
+        let scratch = Scratch::new();
         let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
         database.execute(super::LAYOUT_1).expect("the first layout");
         database
@@ -1196,7 +1196,7 @@ mod tests {
 
     #[test]
     fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
-        let scratch = Scratch::new("notebook-address-text");
+        let scratch = Scratch::new();
         let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
         for layout in [super::LAYOUT_1, super::LAYOUT_2, super::LAYOUT_3] {
             database.execute(layout).expect("an older layout");
@@ -1238,7 +1238,7 @@ mod tests {
 
     #[test]
     fn skips_and_counts_a_bad_row_in_every_table() {
-        let scratch = Scratch::new("notebook-bad-rows");
+        let scratch = Scratch::new();
         fs::write(scratch.path().join("Sniffer.sqlite"), BAD_ROWS).expect("the fixture is written");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         let loaded = Notebook::load(&database).expect("it reads the good rows");
@@ -1264,7 +1264,7 @@ mod tests {
     #[test]
     fn skips_a_saved_rule_sniffer_cannot_read() {
         for (kind, value) in [("colour", "red"), ("type", "robots")] {
-            let scratch = Scratch::new("notebook-unreadable-rule");
+            let scratch = Scratch::new();
             let database = File::Notebook.open(scratch.path()).expect("it opens");
             database
                 .prepare("INSERT INTO rules(kind, value, note, is_on) VALUES (?, ?, NULL, 1)")
@@ -1279,7 +1279,7 @@ mod tests {
 
     #[test]
     fn skips_a_saved_rule_without_a_number() {
-        let scratch = Scratch::new("notebook-rule-number");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .prepare(
@@ -1295,7 +1295,7 @@ mod tests {
 
     #[test]
     fn skips_a_stored_value_that_is_not_an_address() {
-        let scratch = Scratch::new("notebook-address");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .prepare("INSERT INTO peers(address, label) VALUES (?, 'x')")
@@ -1310,7 +1310,7 @@ mod tests {
     #[test]
     fn a_missing_table_still_fails_the_load() {
         for table in ["peers", "rules", "settings"] {
-            let scratch = Scratch::new("notebook-missing-table");
+            let scratch = Scratch::new();
             let database = File::Notebook.open(scratch.path()).expect("it opens");
             database
                 .execute(&format!("DROP TABLE {table};"))
@@ -1326,7 +1326,7 @@ mod tests {
 
     #[test]
     fn an_edit_reports_a_missing_table() {
-        let scratch = Scratch::new("notebook-edit-missing-table");
+        let scratch = Scratch::new();
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .execute("DROP TABLE peers;")

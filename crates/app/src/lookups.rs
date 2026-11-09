@@ -637,6 +637,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &SystemTime::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -776,6 +777,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &SystemTime::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -801,6 +803,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &SystemTime::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -823,6 +826,7 @@ mod tests {
         let host = Host {
             parts: &parts,
             clock: &SystemTime::now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_interrupted,

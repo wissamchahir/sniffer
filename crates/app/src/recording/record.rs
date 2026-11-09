@@ -75,7 +75,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
-    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
+    use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
     use sniffer_engine::test_support::INTERNET_PEER;
 
@@ -85,17 +85,13 @@ mod tests {
 
     fn datagram() -> Datagram {
         Datagram {
-            remote: INTERNET_PEER.into(),
-            reading: AddressReading::Ipv4Header,
-            local: std::net::Ipv4Addr::new(192, 168, 18, 17).into(),
-            hardware: None,
             ports: Ports {
                 local: 50_000,
                 remote: 3478,
             },
-            direction: Direction::Sent,
             bytes: 48,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+            ..Datagram::sample(INTERNET_PEER.into())
         }
     }
 

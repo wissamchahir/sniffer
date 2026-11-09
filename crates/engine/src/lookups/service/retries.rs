@@ -45,10 +45,9 @@ fn not_before(now: Instant, ours: Duration, asked: Option<Duration>) -> Instant 
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::Duration;
 
     use super::{BootstrapRetry, Retries, not_before};
-    use crate::service::Moment;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     const CONSOLE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 2));
@@ -73,7 +72,7 @@ mod tests {
 
     #[test]
     fn waits_for_the_later_of_its_own_backoff_and_the_server() {
-        let now = Instant::now();
+        let now = crate::test_support::moment().instant;
         let minute = Duration::from_mins(1);
         let hour = Duration::from_hours(1);
         assert_eq!(not_before(now, minute, None), now + minute);
@@ -84,10 +83,7 @@ mod tests {
 
     #[test]
     fn waits_before_a_bootstrap_retry_by_the_same_backoff() {
-        let now = Moment {
-            instant: Instant::now(),
-            wall: SystemTime::UNIX_EPOCH,
-        };
+        let now = crate::test_support::moment();
         let mut retry = BootstrapRetry::default();
         retry.missed(now, None);
         assert_eq!(retry.not_before, Some(now.instant + Duration::from_mins(1)));

@@ -66,32 +66,22 @@ mod tests {
     use crate::adapter::{self, choose};
     use crate::capture::STATISTICS_INTERVAL;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
-    use crate::service::tests::has_settled_within;
     use crate::sniffer::{Parts, Sniffer};
     use crate::special::Registry;
+    use crate::test_support::settle_within;
 
     use super::WindowsCapture;
 
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
-    fn has_settled(
-        sniffer: &Sniffer,
-        within: Duration,
-        is_done: impl Fn(&Capturing) -> bool,
-    ) -> bool {
-        has_settled_within(
-            sniffer.changes_handle(),
-            sniffer.capture_handle(),
-            within,
-            is_done,
-        )
-    }
-
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
-        assert!(has_settled(&sniffer, PATIENCE, |capturing| {
-            capturing.is_settled()
-        }));
+        assert!(settle_within(
+            sniffer.changes_handle(),
+            sniffer.capture_handle(),
+            PATIENCE,
+            |capturing| { capturing.is_settled() }
+        ));
         sniffer
     }
 
@@ -159,8 +149,9 @@ mod tests {
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(has_settled(
-            &sniffer,
+        assert!(settle_within(
+            sniffer.changes_handle(),
+            sniffer.capture_handle(),
             STATISTICS_INTERVAL * 2 + PATIENCE,
             |capturing| matches!(
                 capturing.state(),

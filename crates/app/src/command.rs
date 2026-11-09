@@ -13,9 +13,30 @@ use crate::{capture, lists, lookups, recording, storage, wording};
 
 type StaticText<'text> = &'text str;
 
+pub(crate) trait Pacer: Sync {
+    fn now(&self) -> Instant;
+
+    fn wait(&self, sniffer: &Sniffer, duration: Duration);
+}
+
+pub(crate) struct RealPacer;
+
+impl Pacer for RealPacer {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn wait(&self, sniffer: &Sniffer, duration: Duration) {
+        sniffer.wait(duration);
+    }
+}
+
+pub(crate) const REAL_PACER: RealPacer = RealPacer;
+
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
+    pub(crate) pacer: &'host dyn Pacer,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
@@ -294,7 +315,11 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Command
 }
 
 pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailure> {
-    Instant::now().checked_add(duration).ok_or_else(|| {
+    deadline_at(Instant::now(), duration)
+}
+
+pub(crate) fn deadline_at(now: Instant, duration: Duration) -> Result<Instant, CommandFailure> {
+    now.checked_add(duration).ok_or_else(|| {
         CommandFailure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait."))
     })
 }
@@ -333,7 +358,7 @@ pub(crate) mod tests {
     use std::io::{self, Write};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::sniffer::{Parts, Sniffer};
@@ -349,7 +374,7 @@ pub(crate) mod tests {
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, Host, commands, deadline_after, main,
         options, positional, run, unable_to_start,
     };
-    use crate::capture::tests::{Folder, Opening, TestCapture, wi_fi};
+    use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -360,9 +385,7 @@ pub(crate) mod tests {
 
     const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
 
-    pub(crate) fn now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
-    }
+    pub(crate) use sniffer_engine::test_support::clock as now;
 
     pub(crate) fn run_creating(
         arguments: &[&str],
@@ -392,9 +415,11 @@ pub(crate) mod tests {
         let typed = typed.to_owned();
         thread::spawn(move || {
             let (mut output, mut errors) = (Vec::new(), Vec::new());
+            let pacer = &crate::command::REAL_PACER;
             let host = Host {
                 parts: &parts,
                 clock: &now,
+                pacer,
                 typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
                 create: &create,
                 is_interrupted,
@@ -496,6 +521,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &typed,
             create: &recording::create,
             is_interrupted: &is_never_interrupted,
@@ -649,6 +675,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
             is_interrupted: &is_never_interrupted,
@@ -690,7 +717,7 @@ pub(crate) mod tests {
 
     #[test]
     fn an_engine_command_that_succeeded_fails_when_a_service_stopped() {
-        let folder = Folder::unique();
+        let folder = Scratch::new();
         let folders = folder.folders();
         let address = "203.0.113.7";
         let peer = address.parse().expect("an address");
@@ -731,6 +758,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
             is_interrupted: &is_never_interrupted,

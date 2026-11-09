@@ -10,7 +10,7 @@ use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, adapter_choice,
-    deadline_after, options, seconds, unwritable, with_engine, with_session,
+    deadline_at, options, seconds, unwritable, with_engine, with_session,
 };
 use crate::display;
 use crate::frame::Frame;
@@ -261,7 +261,9 @@ pub(crate) fn follow(
 ) -> Result<(), CommandFailure> {
     start(sniffer, choice, host)?;
     let mut frame = sniffer.capture(Frame::of);
-    let deadline = duration.map(deadline_after).transpose()?;
+    let deadline = duration
+        .map(|duration| deadline_at(host.pacer.now(), duration))
+        .transpose()?;
     let mut shown: Option<String> = None;
     loop {
         show(sniffer, &frame, output, host, extra, &mut shown)?;
@@ -271,13 +273,13 @@ pub(crate) fn follow(
         }
         let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
             deadline
-                .saturating_duration_since(Instant::now())
+                .saturating_duration_since(host.pacer.now())
                 .min(STATISTICS_INTERVAL)
         });
         if wait.is_zero() {
             break Ok(());
         }
-        sniffer.wait(wait);
+        host.pacer.wait(sniffer, wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
@@ -305,8 +307,7 @@ pub(crate) mod tests {
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
     use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand, Source};
-    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
-    use sniffer_engine::folders::Folders;
+    use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
     use sniffer_engine::npcap::NpcapProblem;
     use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
@@ -319,7 +320,7 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
 
-    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, THIS_COMPUTER as WI_FI_ADDRESS};
+    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
 
     pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
@@ -334,23 +335,7 @@ pub(crate) mod tests {
         false
     }
 
-    pub(crate) use sniffer_engine::test_support::{Opening, TestCapture};
-
-    pub(crate) struct Folder(PathBuf);
-
-    impl Folder {
-        pub(crate) fn unique() -> Self {
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let number = NEXT.fetch_add(1, Ordering::Relaxed);
-            let folder = env::temp_dir().join(format!("sniffer-app-{}-{number}", process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            Self(folder)
-        }
-
-        pub(crate) fn folders(&self) -> Folders {
-            Folders::under(&self.0.join("Roaming"), &self.0.join("Local"))
-        }
-    }
+    pub(crate) use sniffer_engine::test_support::{Opening, Scratch, TestCapture};
 
     pub(crate) trait IntoParts {
         fn parts(self) -> Parts;
@@ -360,7 +345,7 @@ pub(crate) mod tests {
         fn parts(self) -> Parts {
             Parts {
                 capture: Box::new(self),
-                folders: Ok(Folder::unique().folders()),
+                folders: Ok(Scratch::new().folders()),
                 network: Arc::new(sniffer_engine::network::UnpluggedNetwork),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(crate::lists::tests::Served),
@@ -598,10 +583,6 @@ pub(crate) mod tests {
 
     fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote: remote.into(),
-            reading: AddressReading::Ipv4Header,
-            local: WI_FI_ADDRESS.into(),
-            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
@@ -609,6 +590,7 @@ pub(crate) mod tests {
             direction,
             bytes,
             time: now() - Duration::from_secs(120),
+            ..Datagram::sample(remote.into())
         })
     }
 
@@ -840,6 +822,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &moving_clock,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -884,6 +867,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -903,6 +887,38 @@ pub(crate) mod tests {
             output.contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice"),
             "{output}"
         );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn follow_takes_its_deadline_from_the_clock_it_is_given() {
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let pacer = crate::test_support::TestPacer::default();
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &pacer,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Vec::new();
+        let started = Instant::now();
+        let outcome = follow(
+            &sniffer,
+            None,
+            Some(Duration::from_secs(2)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+        );
+        assert_eq!(outcome, Ok(()));
+        assert!(started.elapsed() < Duration::from_secs(1));
         assert!(sniffer.stop().is_ok());
     }
 
@@ -1254,6 +1270,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_interrupted,

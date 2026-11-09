@@ -1,24 +1,34 @@
 use std::io::{self, Cursor, Read};
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs, process};
 
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use crate::block::AddressBlock;
+#[cfg(test)]
+use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
+use crate::folders::{FolderError, Folders};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
 };
+use crate::lists::ListsSystem;
 use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
+use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
+use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
-use crate::service::{Clock, Sink};
+use crate::service::{Changes, Clock, Moment, Sink, StartError, View};
+use crate::session::{Numbers, Owners};
+use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
 
 const POLL: Duration = Duration::from_millis(5);
@@ -28,7 +38,189 @@ const REDIRECT_STATUS: u16 = 302;
 const NOT_MODIFIED: u16 = 304;
 const NOT_FOUND: u16 = 404;
 
+static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct Scratch(Arc<ScratchFolder>);
+
+struct ScratchFolder(PathBuf);
+
+#[expect(
+    clippy::new_without_default,
+    reason = "a scratch folder is made by a test, not defaulted into being"
+)]
+impl Scratch {
+    #[must_use]
+    pub fn new() -> Self {
+        let number = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+        let folder = env::temp_dir().join(format!("sniffer-test-{}-{number}", process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let _ = fs::create_dir_all(&folder);
+        Self(Arc::new(ScratchFolder(folder)))
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0.0
+    }
+
+    #[must_use]
+    pub fn folders(&self) -> Folders {
+        Folders::under(&self.0.0.join("Roaming"), &self.0.0.join("Local"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shelf(&self, owner: &str) -> Result<Shelf, FolderError> {
+        self.folders().cache(owner)
+    }
+
+    #[must_use]
+    pub fn cache_folder(&self) -> PathBuf {
+        self.0.0.join("Local").join("Sniffer").join("Cache")
+    }
+
+    #[must_use]
+    pub fn shelf_folder(&self, owner: &str) -> PathBuf {
+        self.cache_folder().join(owner)
+    }
+}
+
+impl Drop for ScratchFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct UnpluggedLookups;
+
+impl LookupSystem for UnpluggedLookups {
+    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+        reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
+    }
+}
+
+pub struct TestEngine {
+    capture: Box<dyn CaptureSystem>,
+    folders: Result<Folders, FolderError>,
+    network: Arc<dyn Network>,
+    lookups: Box<dyn LookupSystem>,
+    lists: Arc<dyn ListsSystem>,
+    session: Option<SessionParts>,
+}
+
+impl TestEngine {
+    #[must_use]
+    pub fn new(lists: Arc<dyn ListsSystem>) -> Self {
+        Self {
+            capture: Box::new(TestCapture::opened()),
+            folders: Err(FolderError::Windows(
+                "this test keeps no folders".to_owned(),
+            )),
+            network: Arc::new(UnpluggedNetwork),
+            lookups: Box::new(UnpluggedLookups),
+            lists,
+            session: None,
+        }
+    }
+
+    #[must_use]
+    pub fn capturing(mut self, capture: impl CaptureSystem + 'static) -> Self {
+        self.capture = Box::new(capture);
+        self
+    }
+
+    #[must_use]
+    pub fn with_folders(mut self, folders: Result<Folders, FolderError>) -> Self {
+        self.folders = folders;
+        self
+    }
+
+    #[must_use]
+    pub fn keeping(mut self, scratch: &Scratch) -> Self {
+        self.folders = Ok(scratch.folders());
+        self
+    }
+
+    #[must_use]
+    pub fn watching(mut self, network: impl Network + 'static) -> Self {
+        self.network = Arc::new(network);
+        self
+    }
+
+    #[must_use]
+    pub fn resolving(mut self, lookups: impl LookupSystem + 'static) -> Self {
+        self.lookups = Box::new(lookups);
+        self
+    }
+
+    #[must_use]
+    pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
+        self.session = Some(SessionParts {
+            numbers,
+            owners: Box::new(owners),
+        });
+        self
+    }
+
+    pub fn build(self) -> Result<Sniffer, StartError> {
+        Sniffer::assemble(
+            Parts {
+                capture: self.capture,
+                folders: self.folders,
+                network: self.network,
+                lookups: self.lookups,
+                lists: self.lists,
+            },
+            self.session,
+        )
+    }
+}
+
 pub const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
+
+#[must_use]
+pub fn clock() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
+}
+
+#[must_use]
+pub fn moment() -> Moment {
+    moment_at(clock())
+}
+
+#[must_use]
+pub fn moment_at(wall: SystemTime) -> Moment {
+    Moment {
+        instant: Instant::now(),
+        wall,
+    }
+}
+
+pub fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        changes.wait(deadline.saturating_duration_since(Instant::now()));
+        if is_done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+    }
+}
+
+pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
+    settle_within(changes, view, PATIENCE, is_done)
+}
+
+pub fn settle_within<T>(
+    changes: &Changes,
+    view: &View<T>,
+    within: Duration,
+    is_done: impl Fn(&T) -> bool,
+) -> bool {
+    until(changes, within, || view.read(&is_done))
+}
 
 pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -825,7 +1017,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
     use crate::capturing::CaptureSystem;
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::Datagram;
     use crate::http::{
         Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
     };
@@ -851,19 +1043,7 @@ mod tests {
     }
 
     fn datagram(remote: Ipv4Addr) -> CaptureEvent {
-        CaptureEvent::Datagram(Datagram {
-            ports: Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: remote.into(),
-            reading: AddressReading::Ipv4Header,
-            local: super::THIS_COMPUTER.into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
-            time: std::time::SystemTime::UNIX_EPOCH,
-        })
+        CaptureEvent::Datagram(Datagram::sample(remote.into()))
     }
 
     fn opened(computer: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {

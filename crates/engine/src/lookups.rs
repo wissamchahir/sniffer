@@ -73,16 +73,6 @@ impl From<FetchError> for LookupFailure {
     }
 }
 
-#[cfg(test)]
-pub(crate) struct UnpluggedLookups;
-
-#[cfg(test)]
-impl LookupSystem for UnpluggedLookups {
-    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Host {
     Open,
@@ -453,7 +443,6 @@ mod tests {
     use super::{
         AnswerSet, Answers, DnsReply, Host, HostnameFailure, KeptAnswers, Lookup, LookupFailure,
         LookupSystem, Lookups, Pending, Question, Registration, ResolvedHostname, Settled,
-        UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
@@ -466,7 +455,7 @@ mod tests {
     use crate::network::Network;
     use crate::service::Sink;
     use crate::special::{PublicAddress, Registry};
-    use crate::test_support::GOOGLE;
+    use crate::test_support::{GOOGLE, UnpluggedLookups};
 
     const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
