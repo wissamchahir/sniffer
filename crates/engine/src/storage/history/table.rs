@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use super::Sniff;
+use super::{JoinKind, Sniff};
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
 use crate::storage::columns::milliseconds;
@@ -96,11 +96,11 @@ pub(super) struct WrittenJoin {
 struct JoinRow {
     sniff: i64,
     address: String,
+    kind: JoinKind,
     first: SystemTime,
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
-    is_rejoin: bool,
 }
 
 struct Statements<'database> {
@@ -119,10 +119,9 @@ impl<'database> Statements<'database> {
     }
 }
 
-struct SavedJoin {
-    number: i64,
-    is_new: bool,
-    is_rejoin: bool,
+enum SavedJoin {
+    New { number: i64, kind: JoinKind },
+    Existing { number: i64 },
 }
 
 impl JoinRow {
@@ -179,10 +178,9 @@ fn save_sniff(
     number: Option<i64>,
 ) -> Result<SavedJoin, DatabaseError> {
     match number {
-        None => Ok(SavedJoin {
+        None => Ok(SavedJoin::New {
             number: insert_join(&mut statements.insert, row)?,
-            is_new: true,
-            is_rejoin: row.is_rejoin,
+            kind: row.kind,
         }),
         Some(join_number) => {
             let number = if statements.update.run_named(&row.updating(join_number))? == 0 {
@@ -190,11 +188,7 @@ fn save_sniff(
             } else {
                 join_number
             };
-            Ok(SavedJoin {
-                number,
-                is_new: false,
-                is_rejoin: false,
-            })
+            Ok(SavedJoin::Existing { number })
         }
     }
 }
@@ -206,12 +200,16 @@ fn count_peers(
 ) -> Result<(), DatabaseError> {
     let first = Value::Integer(milliseconds(row.first));
     let last = Value::Integer(milliseconds(row.last));
+    let (is_new, is_first) = match saved {
+        SavedJoin::New { kind, .. } => (true, *kind == JoinKind::First),
+        SavedJoin::Existing { .. } => (false, false),
+    };
     statements.count.run(&[
         Value::Text(&row.address),
         first,
         last,
-        Value::Integer(i64::from(saved.is_new && !saved.is_rejoin)),
-        Value::Integer(i64::from(saved.is_new)),
+        Value::Integer(i64::from(is_first)),
+        Value::Integer(i64::from(is_new)),
     ])?;
     Ok(())
 }
@@ -244,18 +242,20 @@ pub(super) fn write_sniff(
             let row = JoinRow {
                 sniff: sniff_number,
                 address: address.clone(),
+                kind: open.kind,
                 first: open.first,
                 last: open.last,
                 sent: open.sent,
                 received: open.received,
-                is_rejoin: open.is_rejoin,
             };
             let saved = save_sniff(&mut statements, &row, open.state.number())?;
             count_peers(&mut statements, &row, &saved)?;
             written.push(WrittenJoin {
                 peer: *peer,
                 index,
-                number: saved.number,
+                number: match saved {
+                    SavedJoin::New { number, .. } | SavedJoin::Existing { number } => number,
+                },
             });
         }
     }

@@ -6,6 +6,10 @@ use super::{ParseError, text};
 use crate::json::{Scalar, Step, visit};
 use crate::location::AsNumber;
 
+const ASN: &str = "asn";
+const METADATA: &str = "metadata";
+const CATEGORY: &str = "category";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Field {
     Network,
@@ -15,9 +19,9 @@ pub(crate) enum Field {
 
 pub(crate) fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
     match path {
-        [Step::Index(element), Step::Key(key)] if key == "asn" => Some((*element, Field::Network)),
+        [Step::Index(element), Step::Key(key)] if key == ASN => Some((*element, Field::Network)),
         [Step::Index(element), Step::Key(metadata), Step::Key(key)]
-            if metadata == "metadata" && key == "category" =>
+            if metadata == METADATA && key == CATEGORY =>
         {
             Some((*element, Field::Category))
         }
@@ -65,7 +69,7 @@ pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {
         let name = category.word();
         let _ = write!(
             kept,
-            "{separator}{{\"asn\":{},\"metadata\":{{\"category\":\"{name}\"}}}}",
+            "{separator}{{\"{ASN}\":{},\"{METADATA}\":{{\"{CATEGORY}\":\"{name}\"}}}}",
             network.number()
         );
     }

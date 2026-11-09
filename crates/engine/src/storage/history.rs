@@ -60,6 +60,12 @@ impl Health {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum JoinKind {
+    First,
+    Rejoin,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JoinState {
     Unsaved,
     Saved(i64),
@@ -88,28 +94,28 @@ impl JoinState {
 
 struct OpenJoin {
     state: JoinState,
+    kind: JoinKind,
     first: SystemTime,
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
-    is_rejoin: bool,
 }
 
 impl OpenJoin {
     fn starting(datagram: &Datagram) -> Self {
         Self {
             state: JoinState::Unsaved,
+            kind: JoinKind::First,
             first: datagram.time,
             last: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
-            is_rejoin: false,
         }
     }
 
     fn rejoining(datagram: &Datagram) -> Self {
         Self {
-            is_rejoin: true,
+            kind: JoinKind::Rejoin,
             ..Self::starting(datagram)
         }
     }
@@ -163,10 +169,22 @@ impl Sniff {
     }
 }
 
+enum Pending {
+    Open(Sniff),
+    Closed(Sniff),
+}
+
+impl Pending {
+    fn is_dirty(&self) -> bool {
+        match self {
+            Self::Open(sniff) | Self::Closed(sniff) => sniff.is_dirty(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct HistoryRecorder {
-    open: Option<Sniff>,
-    closed: Vec<Sniff>,
+    pending: Vec<Pending>,
     health: Health,
 }
 
@@ -183,11 +201,13 @@ impl HistoryRecorder {
         match feed {
             Feed::Started(_) => {
                 self.end_sniff();
-                self.open = Some(Sniff::new());
+                self.pending.push(Pending::Open(Sniff::new()));
                 let _ = self.save(history, now);
             }
             Feed::Resumed(_) => {
-                self.open.get_or_insert_with(Sniff::new);
+                if !matches!(self.pending.last(), Some(Pending::Open(_))) {
+                    self.pending.push(Pending::Open(Sniff::new()));
+                }
             }
             Feed::Datagram(datagram) => self.heard(*datagram, false, now),
             Feed::Paused(_) => {
@@ -200,8 +220,21 @@ impl HistoryRecorder {
         }
     }
 
+    fn open_mut(&mut self) -> Option<&mut Sniff> {
+        match self.pending.last_mut() {
+            Some(Pending::Open(sniff)) => Some(sniff),
+            Some(Pending::Closed(_)) | None => None,
+        }
+    }
+
     fn end_sniff(&mut self) {
-        self.closed.extend(self.open.take().filter(Sniff::is_dirty));
+        match self.pending.pop() {
+            Some(Pending::Open(sniff)) if sniff.is_dirty() => {
+                self.pending.push(Pending::Closed(sniff));
+            }
+            Some(Pending::Open(_)) | None => {}
+            Some(closed @ Pending::Closed(_)) => self.pending.push(closed),
+        }
     }
 
     pub(crate) fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
@@ -209,7 +242,7 @@ impl HistoryRecorder {
     }
 
     fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, is_join_start: bool, now: Moment) {
-        let Some(sniff) = &mut self.open else {
+        let Some(sniff) = self.open_mut() else {
             return;
         };
         let (joins, is_join_start) = match sniff.joins.entry(remote) {
@@ -232,24 +265,21 @@ impl HistoryRecorder {
     }
 
     pub(crate) fn save(&mut self, history: &Database, now: Moment) -> Result<(), DatabaseError> {
-        let is_open_unsaved = self.open.as_ref().is_some_and(Sniff::is_dirty);
-        if self.closed.is_empty() && !is_open_unsaved {
+        if !self.pending.iter().any(Pending::is_dirty) {
             self.health = Health::Clean;
             return Ok(());
         }
         let mut failure = None;
-        let mut kept = Vec::new();
-        for sniff in self.closed.drain(..) {
-            if let Some(error) = history
-                .transaction(|history| write_sniff(history, &sniff))
-                .err()
-            {
-                failure.get_or_insert(error);
-                kept.push(sniff);
+        let mut kept = Vec::with_capacity(self.pending.len());
+        for mut pending in self.pending.drain(..) {
+            if !pending.is_dirty() {
+                kept.push(pending);
+                continue;
             }
-        }
-        self.closed = kept;
-        if let Some(sniff) = self.open.as_mut().filter(|_| is_open_unsaved) {
+            let is_open = matches!(pending, Pending::Open(_));
+            let sniff = match &mut pending {
+                Pending::Open(sniff) | Pending::Closed(sniff) => sniff,
+            };
             match history.transaction(|history| write_sniff(history, sniff)) {
                 Ok(written) => {
                     sniff.number = Some(written.number);
@@ -262,12 +292,17 @@ impl HistoryRecorder {
                             open.state = JoinState::Saved(saved.number);
                         }
                     }
+                    if is_open {
+                        kept.push(pending);
+                    }
                 }
                 Err(error) => {
                     failure.get_or_insert(error);
+                    kept.push(pending);
                 }
             }
         }
+        self.pending = kept;
         if let Some(error) = failure {
             self.health = Health::Failing {
                 since: now.instant,

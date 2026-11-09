@@ -79,13 +79,13 @@ impl Timeline {
                 Some(last) if last.number == segment.run => {}
                 _ => {
                     if let Some(last) = runs.last_mut() {
-                        last.end = segment.start;
+                        last.end = Some(segment.start);
                     }
                     runs.push(Span {
                         number: segment.run,
                         activity: segment.activity,
                         start: segment.start,
-                        end: u64::MAX,
+                        end: None,
                     });
                 }
             }
@@ -104,5 +104,5 @@ pub(super) struct Span {
     pub(super) number: usize,
     pub(super) activity: Option<Activity>,
     pub(super) start: u64,
-    pub(super) end: u64,
+    pub(super) end: Option<u64>,
 }
