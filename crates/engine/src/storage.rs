@@ -444,8 +444,7 @@ mod tests {
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Parts, Sniffer, StopError};
     use crate::storage::history::tests::{OnePc, datagram_at};
-
-    const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
+    use crate::test_support::FRIEND;
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(

@@ -42,11 +42,10 @@ mod tests {
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::refresh::parse;
     use crate::location::Place;
+    use crate::test_support::fixtures::{
+        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CLOUDFLARE_ONE_NETWORK,
+    };
 
-    const FIXTURE_CITIES: &[u8] = include_bytes!("test-cities.mmdb");
-    const CITY_ONLY: &[u8] = include_bytes!("test-cities-city-only.mmdb");
-    const NAMELESS: &[u8] = include_bytes!("test-cities-nameless.mmdb");
-    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n";
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\nMA-L,B84C87,IEEE Registration Authority,Piscataway\r\nMA-L,E4F14C,Private,\r\nMA-L,02608C,3COM,\r\nMA-L,111111,Private,\r\n";
 
     fn holding(kept: &[(&str, &[u8])]) -> Lists {
@@ -72,8 +71,8 @@ mod tests {
     #[test]
     fn places_an_address_in_its_region_and_city() {
         let lists = holding(&[
-            ("cloudflare", CLOUDFLARE),
-            ("dbip-city-lite", FIXTURE_CITIES),
+            ("cloudflare", CLOUDFLARE_ONE_NETWORK),
+            ("dbip-city-lite", CITIES),
         ]);
         assert_eq!(
             lists.place(Ipv4Addr::new(1, 2, 3, 4)),
@@ -84,14 +83,14 @@ mod tests {
         );
         assert_eq!(lists.place(Ipv4Addr::new(9, 9, 9, 9)), None);
         assert_eq!(
-            holding(&[("dbip-city-lite", CITY_ONLY)]).place(Ipv4Addr::new(1, 2, 3, 4)),
+            holding(&[("dbip-city-lite", CITIES_CITY_ONLY)]).place(Ipv4Addr::new(1, 2, 3, 4)),
             Some(Place {
                 region: None,
                 city: Some("Singapore (Bishan)".to_owned()),
             })
         );
         assert_eq!(
-            holding(&[("dbip-city-lite", NAMELESS)]).place(Ipv4Addr::new(1, 2, 3, 4)),
+            holding(&[("dbip-city-lite", CITIES_NAMELESS)]).place(Ipv4Addr::new(1, 2, 3, 4)),
             None
         );
         assert_eq!(Lists::default().place(Ipv4Addr::new(1, 2, 3, 4)), None);
@@ -99,7 +98,10 @@ mod tests {
 
     #[test]
     fn names_the_maker_of_a_hardware_address() {
-        let lists = holding(&[("cloudflare", CLOUDFLARE), ("ieee-oui", REGISTRY)]);
+        let lists = holding(&[
+            ("cloudflare", CLOUDFLARE_ONE_NETWORK),
+            ("ieee-oui", REGISTRY),
+        ]);
         assert_eq!(
             lists.maker([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]).as_deref(),
             Some("Nokia Shanghai Bell Co., Ltd.")

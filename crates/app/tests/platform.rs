@@ -35,3 +35,21 @@ fn refuses_an_unknown_command_on_windows() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&output.stderr).starts_with("Unknown command sniff.\n"));
 }
+
+#[cfg(windows)]
+#[test]
+fn refuses_a_path_that_is_not_text_on_windows() {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    let output = Command::new(env!("CARGO_BIN_EXE_sniffer"))
+        .arg("record")
+        .arg(OsString::from_wide(&[0xD800]))
+        .output()
+        .expect("the sniffer binary runs");
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "Sniffer couldn't read argument 2, since it isn't text.\n"
+    );
+}

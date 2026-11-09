@@ -103,12 +103,13 @@ mod tests {
         BUILT_IN_REGISTRY, Registry, SpecialBlock, SpecialBlocks, is_public, parse_registry,
     };
     use crate::block::AddressBlock;
+    use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     #[test]
     fn answers_from_a_refreshed_registry_once_it_is_installed() {
         let registry = Registry::built_in();
         let other = Registry::built_in();
-        let google = Ipv4Addr::new(8, 8, 8, 8);
+        let google = GOOGLE;
         assert!(registry.is_public(google));
         let refreshed = SpecialBlocks::parse(
             "Address Block,Globally Reachable\n8.8.8.0/24,False\n10.0.0.0/8,False\n",
@@ -136,8 +137,8 @@ mod tests {
                 Ipv4Addr::new(10, 1, 2, 3),
                 Ipv4Addr::new(192, 168, 137, 1),
                 Ipv4Addr::LOCALHOST,
-                Ipv4Addr::new(74, 125, 250, 129),
-                Ipv4Addr::new(8, 8, 8, 8),
+                INTERNET_PEER,
+                GOOGLE,
                 Ipv4Addr::new(224, 0, 0, 251),
                 Ipv4Addr::BROADCAST,
             ] {
@@ -148,7 +149,7 @@ mod tests {
                     .expect("a registry"),
             );
             assert!(!registry.is_public(Ipv4Addr::new(10, 1, 2, 3)));
-            assert!(registry.is_public(Ipv4Addr::new(8, 8, 8, 8)));
+            assert!(registry.is_public(GOOGLE));
         }
     }
 
@@ -279,7 +280,7 @@ mod tests {
     #[test]
     fn treats_internet_addresses_as_public() {
         for address in [
-            Ipv4Addr::new(74, 125, 250, 129),
+            INTERNET_PEER,
             Ipv4Addr::new(162, 159, 207, 0),
             Ipv4Addr::new(104, 255, 104, 1),
             Ipv4Addr::new(192, 31, 196, 1),

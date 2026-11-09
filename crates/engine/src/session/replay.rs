@@ -39,6 +39,7 @@ mod tests {
     use crate::session::{
         EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
     };
+    use crate::test_support::INTERNET_PEER;
 
     const THIS_PC: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
@@ -54,7 +55,7 @@ mod tests {
             run,
             origin: Origin::ThisPc,
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
-            adapter: AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}"),
+            adapter: AdapterId::of(crate::test_support::WI_FI_ID),
         }
     }
 
@@ -235,14 +236,7 @@ mod tests {
             .collect();
         assert_eq!(
             peers,
-            [(
-                Ipv4Addr::new(74, 125, 250, 129),
-                Kind::Player,
-                State::Active,
-                0,
-                25,
-                1_500
-            )]
+            [(INTERNET_PEER, Kind::Player, State::Active, 0, 25, 1_500)]
         );
         assert_eq!(session.phase(), Phase::Closed);
     }

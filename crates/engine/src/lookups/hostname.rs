@@ -356,7 +356,8 @@ mod tests {
         reply,
     };
 
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    use crate::test_support::GOOGLE;
+
     const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
     const DAY: Duration = Duration::from_secs(72_883);
     const MINUTE: Duration = Duration::from_secs(59);

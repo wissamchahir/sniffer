@@ -366,8 +366,7 @@ pub(crate) mod tests {
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Hostname, Registration, Settled};
-
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    use crate::test_support::GOOGLE;
     const NOW: Duration = Duration::from_mins(29_375_000);
 
     pub(crate) struct Scratch(pub(crate) PathBuf);

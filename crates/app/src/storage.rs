@@ -1,16 +1,15 @@
-use std::collections::HashMap;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
     Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
 };
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, Command, Failure, Host, PEER_FLAG, REMOVE_FLAG, TEXT_FLAG, options,
-    unwritable, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, Command, Failure, Host, Options, PEER_FLAG, REMOVE_FLAG, TEXT_FLAG,
+    options, unwritable, with_storage,
 };
 use crate::wording;
 
@@ -53,7 +52,7 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn address(options: &HashMap<&str, &str>) -> Result<IpAddr, Failure> {
+fn address(options: &Options<'_>) -> Result<IpAddr, Failure> {
     let given = options
         .get(PEER_FLAG)
         .ok_or_else(|| Failure::Usage(format!("{PEER_FLAG} is needed.")))?;
@@ -70,7 +69,7 @@ fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Resu
     })
 }
 
-fn text_of(options: &HashMap<&str, &str>) -> Option<String> {
+fn text_of(options: &Options<'_>) -> Option<String> {
     let text = options.get(TEXT_FLAG)?;
     has_words(text).then(|| (*text).to_owned())
 }
@@ -155,15 +154,10 @@ fn choose(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
         .ok_or_else(|| Failure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
-    let (choice, done) = if given.eq_ignore_ascii_case(Choice::AUTOMATIC_WORD) {
-        (
-            Choice::Automatic,
-            "Sniffer will capture on Automatic's adapter.".to_owned(),
-        )
-    } else {
-        let id = AdapterId::of(given);
-        let done = format!("Sniffer will capture on the adapter {id}.");
-        (Choice::Named(id), done)
+    let choice = Choice::parse(given);
+    let done = match &choice {
+        Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
+        Choice::Named(id) => format!("Sniffer will capture on the adapter {id}."),
     };
     save(host, Edit::Choose(choice), output, &done)
 }

@@ -264,8 +264,7 @@ mod tests {
     use crate::folders::Folders;
     use crate::http::Validators;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
-
-    const NOW: u64 = 1_794_052_800;
+    use crate::test_support::NOW;
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)

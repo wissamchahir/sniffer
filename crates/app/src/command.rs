@@ -1,9 +1,9 @@
-use std::collections::HashMap;
+use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-use sniffer_engine::adapter::{AdapterId, Choice};
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
@@ -32,6 +32,7 @@ pub(crate) const FLAG_PREFIX: &str = "--";
 pub(crate) const ADAPTER_FLAG: &str = "--adapter";
 pub(crate) const FOR_FLAG: &str = "--for";
 pub(crate) const NUMBERS_FLAG: &str = "--numbers";
+pub(crate) const SAVE_FLAG: &str = "--save";
 pub(crate) const TRY_FLAG: &str = "--try";
 pub(crate) const FROM_FLAG: &str = "--from";
 pub(crate) const CONFIRM_FLAG: &str = "--confirm";
@@ -40,10 +41,11 @@ pub(crate) const TEXT_FLAG: &str = "--text";
 pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
 #[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 10] = [
+pub(crate) const ALL_FLAGS: [&str; 11] = [
     ADAPTER_FLAG,
     FOR_FLAG,
     NUMBERS_FLAG,
+    SAVE_FLAG,
     TRY_FLAG,
     FROM_FLAG,
     CONFIRM_FLAG,
@@ -144,6 +146,30 @@ fn finished<T>(outcome: Result<T, Failure>, stopped: Result<(), StopError>) -> R
     }
 }
 
+pub(crate) fn main(
+    arguments: impl IntoIterator<Item = OsString>,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    host: &Host<'_>,
+) -> u8 {
+    let mut texts = Vec::new();
+    for (position, argument) in arguments.into_iter().enumerate() {
+        match argument.into_string() {
+            Ok(text) => texts.push(text),
+            Err(_) => {
+                return write_failure(
+                    &Failure::Unable(format!(
+                        "Sniffer couldn't read argument {}, since it isn't text.",
+                        position + 1
+                    )),
+                    errors,
+                );
+            }
+        }
+    }
+    run(&texts, output, errors, host)
+}
+
 pub(crate) fn run(
     arguments: &[String],
     output: &mut dyn Write,
@@ -152,13 +178,15 @@ pub(crate) fn run(
 ) -> u8 {
     match dispatch(arguments, output, host) {
         Ok(()) => 0,
-        Err(failure) => {
-            if let Failure::Usage(message) | Failure::Unable(message) = &failure {
-                let _ = writeln!(errors, "{message}");
-            }
-            failure.code()
-        }
+        Err(failure) => write_failure(&failure, errors),
     }
+}
+
+fn write_failure(failure: &Failure, errors: &mut dyn Write) -> u8 {
+    if let Failure::Usage(message) | Failure::Unable(message) = failure {
+        let _ = writeln!(errors, "{message}");
+    }
+    failure.code()
 }
 
 fn dispatch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
@@ -189,11 +217,32 @@ fn listing() -> String {
     format!("Commands:\n{}", lines.join("\n"))
 }
 
+pub(crate) fn positional(arguments: &[String]) -> Option<(&str, &[String])> {
+    let (first, rest) = arguments.split_first()?;
+    (!first.starts_with(FLAG_PREFIX)).then_some((first.as_str(), rest))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Options<'given>(Vec<(&'given str, &'given str)>);
+
+impl<'given> Options<'given> {
+    pub(crate) fn get(&self, name: &str) -> Option<&'given str> {
+        self.0
+            .iter()
+            .find(|(given, _)| *given == name)
+            .map(|(_, argument)| *argument)
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (&'given str, &'given str)> + '_ {
+        self.0.iter().copied()
+    }
+}
+
 pub(crate) fn options<'given>(
     arguments: &'given [String],
     names: &[&str],
-) -> Result<HashMap<&'given str, &'given str>, Failure> {
-    let mut given = HashMap::new();
+) -> Result<Options<'given>, Failure> {
+    let mut given = Options(Vec::new());
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(name) = rest.next() {
         if !names.contains(&name) {
@@ -203,14 +252,15 @@ pub(crate) fn options<'given>(
             .next()
             .filter(|argument| !argument.starts_with(FLAG_PREFIX))
             .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))?;
-        if given.insert(name, argument).is_some() {
+        if given.get(name).is_some() {
             return Err(Failure::Usage(format!("{name} is given twice.")));
         }
+        given.0.push((name, argument));
     }
     Ok(given)
 }
 
-pub(crate) fn seconds(options: &HashMap<&str, &str>) -> Result<Option<Duration>, Failure> {
+pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Failure> {
     options
         .get(FOR_FLAG)
         .map(|seconds| {
@@ -235,10 +285,8 @@ pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, Failure> {
         .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait.")))
 }
 
-pub(crate) fn chosen(options: &HashMap<&str, &str>) -> Option<Choice> {
-    options
-        .get(ADAPTER_FLAG)
-        .map(|id| Choice::Named(AdapterId::of(id)))
+pub(crate) fn chosen(options: &Options<'_>) -> Option<Choice> {
+    options.get(ADAPTER_FLAG).map(Choice::parse)
 }
 
 fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
@@ -259,6 +307,7 @@ fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Resu
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::HashSet;
+    use std::ffi::OsString;
     use std::io::{self, Write};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
@@ -272,8 +321,8 @@ pub(crate) mod tests {
     use sniffer_engine::service::StartError;
 
     use super::{
-        ALL_FLAGS, FLAG_PREFIX, Failure, Host, commands, deadline_after, options, run,
-        unable_to_start,
+        ALL_FLAGS, FLAG_PREFIX, Failure, Host, commands, deadline_after, main, options, positional,
+        run, unable_to_start,
     };
     use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
     use crate::recording;
@@ -419,6 +468,56 @@ pub(crate) mod tests {
         assert_eq!(outcome.output, run_without_engine(&["help"]).output);
     }
 
+    #[cfg(unix)]
+    fn unreadable_argument() -> OsString {
+        use std::os::unix::ffi::OsStringExt;
+        OsString::from_vec(vec![0xff])
+    }
+
+    #[cfg(windows)]
+    fn unreadable_argument() -> OsString {
+        use std::os::windows::ffi::OsStringExt;
+        OsString::from_wide(&[0xD800])
+    }
+
+    fn run_main(arguments: &[OsString]) -> Outcome {
+        let parts = || -> Parts { unreachable!("no engine") };
+        let typed = Mutex::new(None);
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &typed,
+            create: &recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let (mut output, mut errors) = (Vec::new(), Vec::new());
+        let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
+        Outcome {
+            code,
+            output: String::from_utf8(output).expect("the output is text"),
+            errors: String::from_utf8(errors).expect("the errors are text"),
+        }
+    }
+
+    #[test]
+    fn runs_the_arguments_it_can_read() {
+        let outcome = run_main(&[OsString::from("help")]);
+        assert_eq!(outcome.code, 0);
+        assert!(outcome.output.starts_with("Commands:\n"));
+        assert_eq!(outcome.errors, "");
+    }
+
+    #[test]
+    fn refuses_an_argument_it_cannot_read() {
+        let outcome = run_main(&[OsString::from("record"), unreadable_argument()]);
+        assert_eq!(outcome.code, 1);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "Sniffer couldn't read argument 2, since it isn't text.\n"
+        );
+    }
+
     #[test]
     fn refuses_an_unknown_command_with_the_list_of_commands() {
         let outcome = run_without_engine(&["sniff"]);
@@ -466,8 +565,29 @@ pub(crate) mod tests {
     fn reads_each_option_with_its_value_in_any_order() {
         let arguments = given(&["--for", "10", "--adapter", "{8EAF1B11}"]);
         let found = options(&arguments, &["--adapter", "--for"]).expect("the options are known");
-        assert_eq!(found.get("--adapter"), Some(&"{8EAF1B11}"));
-        assert_eq!(found.get("--for"), Some(&"10"));
+        assert_eq!(found.get("--adapter"), Some("{8EAF1B11}"));
+        assert_eq!(found.get("--for"), Some("10"));
+    }
+
+    #[test]
+    fn reads_the_first_argument_that_is_not_an_option() {
+        let arguments = given(&["evening.recording", "--for", "10"]);
+        let (first, rest) = positional(&arguments).expect("a first argument");
+        assert_eq!(first, "evening.recording");
+        assert_eq!(rest, given(&["--for", "10"]));
+        assert_eq!(positional(&given(&["--for", "10"])), None);
+        assert_eq!(positional(&[]), None);
+    }
+
+    #[test]
+    fn keeps_the_options_in_the_order_they_are_given() {
+        let arguments = given(&["--hide-block", "8.8.8.0/24", "--hide-type", "hosting"]);
+        let found =
+            options(&arguments, &["--hide-block", "--hide-type"]).expect("the options are known");
+        assert_eq!(
+            found.iter().collect::<Vec<_>>(),
+            [("--hide-block", "8.8.8.0/24"), ("--hide-type", "hosting")]
+        );
     }
 
     #[test]
@@ -476,7 +596,7 @@ pub(crate) mod tests {
             assert!(flag.starts_with(FLAG_PREFIX), "{flag}");
             let arguments = given(&[flag, "value"]);
             let found = options(&arguments, &[flag]).expect("the flag is known");
-            assert_eq!(found.get(flag), Some(&"value"), "{flag}");
+            assert_eq!(found.get(flag), Some("value"), "{flag}");
         }
     }
 

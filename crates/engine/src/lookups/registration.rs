@@ -158,8 +158,7 @@ pub(crate) mod tests {
     use super::Registration;
     use crate::json::Json;
     use crate::json::tests::{object, text};
-
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    use crate::test_support::GOOGLE;
 
     pub(crate) fn entity(roles: &[&str], fields: &[(&str, &str)], nested: Vec<Json>) -> Json {
         let card = fields

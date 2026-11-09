@@ -202,6 +202,7 @@ mod tests {
 
     use super::{Admission, Peer, Roster, Traffic};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -253,7 +254,7 @@ mod tests {
         assert_eq!(
             roster.peers().iter().copied().collect::<Vec<_>>(),
             [Peer {
-                address: Ipv4Addr::new(74, 125, 250, 129),
+                address: INTERNET_PEER,
                 sent: Traffic {
                     packets: 2,
                     bytes: 96
@@ -290,11 +291,11 @@ mod tests {
         assert_eq!(
             roster
                 .peers()
-                .get(Ipv4Addr::new(74, 125, 250, 129))
+                .get(INTERNET_PEER)
                 .map(|peer| peer.sent.packets),
             Some(1)
         );
-        assert_eq!(roster.peers().get(Ipv4Addr::new(8, 8, 8, 8)), None);
+        assert_eq!(roster.peers().get(GOOGLE), None);
     }
 
     #[test]

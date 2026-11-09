@@ -981,7 +981,8 @@ pub(crate) mod tests {
     use crate::service::tests::{settle_within, until};
     use crate::service::{Changes, Handle, Reply, Sink, start};
     use crate::special::Registry;
-    use crate::test_support::Opening;
+    use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
+    use crate::test_support::{Opening, THIS_PC};
 
     #[test]
     fn credits_exactly_the_lists_whose_license_asks_for_it() {
@@ -998,14 +999,9 @@ pub(crate) mod tests {
         assert_eq!(credits.len(), 3);
     }
 
-    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
-    const CLOUDFLARE_V6: &[u8] = b"2400:cb00::/32\n2606:4700::/32\n";
     const PATIENCE: Duration = Duration::from_secs(10);
-    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 
     const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
-    const COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
-    const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
     const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
     const TAG: &str = "\"seven\"";
 

@@ -39,6 +39,24 @@ pub enum Choice {
 
 impl Choice {
     pub const AUTOMATIC_WORD: &str = "automatic";
+
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        if text.eq_ignore_ascii_case(Self::AUTOMATIC_WORD) {
+            Self::Automatic
+        } else {
+            Self::Named(AdapterId::of(text))
+        }
+    }
+}
+
+impl fmt::Display for Choice {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Automatic => formatter.write_str(Self::AUTOMATIC_WORD),
+            Self::Named(id) => id.fmt(formatter),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -587,6 +605,20 @@ mod tests {
             wifi.id()
         );
         assert_eq!(Choice::default(), Choice::Automatic);
+    }
+
+    #[test]
+    fn reads_each_choice_from_the_text_it_writes() {
+        for choice in [
+            Choice::Automatic,
+            Choice::Named(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}")),
+            Choice::Named(AdapterId::of(
+                "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}",
+            )),
+        ] {
+            assert_eq!(Choice::parse(&choice.to_string()), choice, "{choice}");
+        }
+        assert_eq!(Choice::parse("AUTOMATIC"), Choice::Automatic);
     }
 
     #[test]

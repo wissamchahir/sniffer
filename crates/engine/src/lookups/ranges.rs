@@ -54,6 +54,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use super::{Range, Ranges};
+    use crate::test_support::GOOGLE;
 
     fn range(first: [u8; 4], last: [u8; 4]) -> Range {
         Range {
@@ -104,10 +105,7 @@ mod tests {
         ranges.insert(range([8, 8, 8, 0], [8, 8, 8, 255]), "parent");
         ranges.insert(range([8, 8, 8, 0], [8, 8, 8, 63]), "child");
         assert_eq!(
-            ranges
-                .covering(Ipv4Addr::new(8, 8, 8, 8))
-                .copied()
-                .collect::<Vec<_>>(),
+            ranges.covering(GOOGLE).copied().collect::<Vec<_>>(),
             ["child", "parent"]
         );
     }
@@ -119,10 +117,7 @@ mod tests {
         ranges.insert(held, "first");
         ranges.insert(held, "second");
         assert_eq!(
-            ranges
-                .covering(Ipv4Addr::new(8, 8, 8, 8))
-                .copied()
-                .collect::<Vec<_>>(),
+            ranges.covering(GOOGLE).copied().collect::<Vec<_>>(),
             ["second"]
         );
     }

@@ -308,10 +308,11 @@ mod tests {
         WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, WINHTTP_CALLBACK_STATUS_HANDLE_CREATED,
         WINHTTP_OPTION_CONTEXT_VALUE, WINHTTP_OPTION_REDIRECT_POLICY,
         WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REQUEST_STATS,
-        WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_USER_AGENT,
-        WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS, WinHttpQueryOption,
-        WinHttpRequestHeadersSize, WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize,
-        WinHttpResponseBodySize, WinHttpSetOption, WinHttpSetStatusCallback,
+        WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE,
+        WINHTTP_QUERY_USER_AGENT, WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS,
+        WinHttpQueryOption, WinHttpRequestHeadersSize, WinHttpRequestStatLast,
+        WinHttpResponseBodyCompressedSize, WinHttpResponseBodySize, WinHttpSetOption,
+        WinHttpSetStatusCallback,
     };
 
     use super::super::{
@@ -375,7 +376,10 @@ mod tests {
         statistics.rgullStats[usize::try_from(entry.0).expect("a small index")]
     }
 
-    fn request_headers_size(http: &WinHttp, page: &HttpsAddress) -> u64 {
+    fn request_headers_size_and_cookie(
+        http: &WinHttp,
+        page: &HttpsAddress,
+    ) -> (u64, Option<String>) {
         let exchanged = http
             .send(&Outgoing {
                 address: page,
@@ -383,7 +387,10 @@ mod tests {
                 budget: Duration::from_secs(30),
             })
             .expect("GitHub answers");
-        statistic(&exchanged.request, WinHttpRequestHeadersSize)
+        (
+            statistic(&exchanged.request, WinHttpRequestHeadersSize),
+            exchanged.request.header(WINHTTP_QUERY_SET_COOKIE),
+        )
     }
 
     #[test]
@@ -478,12 +485,18 @@ mod tests {
         };
         assert_eq!(bytes, u64::try_from(list.len()).expect("a small list"));
         assert!(list.starts_with(b"{"));
-        assert!(validators.entity_tag.is_some());
+        assert!(
+            validators.entity_tag.is_some(),
+            "IANA stopped sending an ETag, so this test cannot prove Sniffer asks by one"
+        );
         let only_date = Validators {
             entity_tag: None,
             last_modified: validators.last_modified.clone(),
         };
-        assert!(only_date.last_modified.is_some());
+        assert!(
+            only_date.last_modified.is_some(),
+            "IANA stopped sending Last-Modified, so this test cannot prove Sniffer asks by date"
+        );
         for validators in [&validators, &only_date] {
             let mut unchanged = Vec::new();
             assert_eq!(
@@ -494,7 +507,8 @@ mod tests {
                     WHILE_CAPTURING,
                     &mut unchanged
                 ),
-                Ok(Fetched::Unchanged)
+                Ok(Fetched::Unchanged),
+                "IANA answered a change to {validators:?}, so this test cannot prove Sniffer reads an unchanged answer"
             );
             assert_eq!(unchanged, b"");
         }
@@ -565,8 +579,12 @@ mod tests {
         assert!(list.starts_with(b"{"));
         assert_eq!(decoded, u64::try_from(list.len()).expect("a small list"));
         assert!(
-            0 < compressed && compressed < decoded,
-            "{compressed} of {decoded}"
+            compressed > 0,
+            "IANA sent the bootstrap uncompressed, so this test cannot prove WinHTTP decodes it"
+        );
+        assert!(
+            decoded > compressed,
+            "IANA's {compressed} compressed bytes did not grow when decoded, so this test cannot prove WinHTTP expands them"
         );
     }
 
@@ -667,10 +685,19 @@ mod tests {
     #[test]
     fn sends_no_cookie_a_server_set_over_the_internet() {
         let page = address(GITHUB_PAGE);
-        let without_cookies = request_headers_size(&WinHttp::open().expect("WinHTTP opens"), &page);
+        let (without_cookies, _) =
+            request_headers_size_and_cookie(&WinHttp::open().expect("WinHTTP opens"), &page);
         let http = WinHttp::open().expect("WinHTTP opens");
-        request_headers_size(&http, &page);
-        assert_eq!(request_headers_size(&http, &page), without_cookies);
+        let (_, cookie) = request_headers_size_and_cookie(&http, &page);
+        assert!(
+            cookie.is_some(),
+            "GitHub stopped setting a cookie, so this test no longer proves Sniffer sends none back"
+        );
+        assert_eq!(
+            request_headers_size_and_cookie(&http, &page).0,
+            without_cookies,
+            "the request grew after GitHub set a cookie"
+        );
     }
 
     #[test]

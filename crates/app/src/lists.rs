@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
@@ -16,8 +15,8 @@ use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
-    ADAPTER_FLAG, CONFIRM_FLAG, Command, FOR_FLAG, FROM_FLAG, Failure, Host, TRY_FLAG, chosen,
-    deadline_after, options, seconds, unwritable, with_engine,
+    ADAPTER_FLAG, CONFIRM_FLAG, Command, FOR_FLAG, FROM_FLAG, Failure, Host, Options, TRY_FLAG,
+    chosen, deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
@@ -150,7 +149,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let longest = seconds(&options)?
         .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
-    let approvals = approvals(arguments, &options, &confirmed)?;
+    let approvals = approvals(&options, &confirmed)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(
@@ -236,17 +235,10 @@ struct Approval {
     target: Target,
 }
 
-fn approvals(
-    arguments: &[String],
-    options: &HashMap<&str, &str>,
-    confirmed: &[&str],
-) -> Result<Vec<Approval>, Failure> {
-    let approvals: Vec<Approval> = arguments
+fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>, Failure> {
+    let approvals: Vec<Approval> = options
         .iter()
-        .filter_map(|argument| {
-            RuleKind::of_option(argument)
-                .and_then(|kind| options.get(argument.as_str()).map(|given| (kind, *given)))
-        })
+        .filter_map(|(name, given)| RuleKind::of_option(name).map(|kind| (kind, given)))
         .map(|(kind, given)| {
             let refused = || {
                 Failure::Usage(format!(
@@ -275,7 +267,7 @@ fn approvals(
     }
 }
 
-fn confirmed<'options>(options: &'options HashMap<&str, &str>) -> Vec<&'options str> {
+fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
     options
         .get(CONFIRM_FLAG)
         .map(|confirmed| confirmed.split(',').collect())
@@ -487,10 +479,10 @@ pub(crate) mod tests {
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
+    use sniffer_engine::test_support::fixtures::CLOUDFLARE;
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
-    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
     const BOOTSTRAP: &[u8] =

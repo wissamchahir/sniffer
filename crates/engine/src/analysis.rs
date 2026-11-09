@@ -446,12 +446,15 @@ pub(crate) mod tests {
     ) -> String {
         line(
             milliseconds,
-            &format!("{direction} 192.168.137.23:6672 {remote}:6672 {bytes}"),
+            &format!(
+                "{direction} {}:6672 {remote}:6672 {bytes} -",
+                crate::test_support::CONSOLE
+            ),
         )
     }
 
     pub(crate) fn recording(lines: &[String]) -> String {
-        format!("sniffer-recording 1\n{}", lines.concat())
+        format!("{}\n{}", crate::recording::first_line(), lines.concat())
     }
 
     pub(crate) fn facts(text: &str) -> Facts {
@@ -664,7 +667,7 @@ pub(crate) mod tests {
     fn survives_times_at_the_end_of_the_clock() {
         use std::fmt::Write as _;
 
-        let mut text = "sniffer-recording 1\n".to_owned();
+        let mut text = format!("{}\n", crate::recording::first_line());
         for run in 1..=40 {
             let _ = write!(
                 text,

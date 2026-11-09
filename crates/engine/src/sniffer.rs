@@ -354,10 +354,8 @@ mod tests {
     use crate::service::{Changes, StartError, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, ask};
-    use crate::test_support::{Opening, TestCapture};
+    use crate::test_support::{GOOGLE, Opening, THIS_PC, TestCapture};
 
-    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
     fn datagram(remote: Ipv4Addr) -> Datagram {

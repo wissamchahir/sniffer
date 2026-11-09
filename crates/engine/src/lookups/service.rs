@@ -614,8 +614,8 @@ pub(crate) mod tests {
     use crate::service::tests::{settle_within, until};
     use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
     use crate::special::Registry;
+    use crate::test_support::GOOGLE;
 
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 2);
 
     type Shared<T> = Arc<Mutex<T>>;

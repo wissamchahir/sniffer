@@ -19,7 +19,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists and history                                                                      |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                    |
 | `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, and saves each packet to a new file, with notes you type                                  |
-| `sniffer analyse FILE [--numbers NEW]`                                          | Prints a recording's report, and saves its session numbers alone to a new file                                      |
+| `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                      |
 | `sniffer details ADDRESS`                                                       | Looks up one public IPv4 address through RDAP and reverse DNS                                                       |
 | `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                 |
 | `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it |
@@ -35,7 +35,8 @@ With no command, Sniffer prints the help.
 - `--for N` takes whole seconds, `--for 0` stops after the first frame, and a number too long for Sniffer's clock is refused.
 - `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
-- `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix.
+- `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
+- An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
 - Without `--adapter`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
@@ -147,7 +148,7 @@ Only one Sniffer at a time can use your storage, so while `watch` or `record` ru
 Each frame of `watch` gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do.
 Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop, with its closed and ended lines.
 
-`sniffer analyse FILE` prints the report, and `--numbers NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
+`sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).
 
 ## Lookups and IP types

@@ -32,4 +32,4 @@ Like any website, each server sees your PC's public address.
 ## Sharing your files
 
 A recording, a session numbers file and Sniffer's databases hold your peers' public addresses.
-`sniffer analyse --numbers` leaves out every address, and replaces the recording's name with `the recording` when the name holds an address.
+`sniffer analyse FILE --save NEW` leaves out every address, and replaces the recording's name with `the recording` when the name holds an address.

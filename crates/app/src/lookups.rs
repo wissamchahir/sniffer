@@ -221,8 +221,7 @@ mod tests {
     use crate::command::Failure;
     use crate::command::Host;
     use crate::command::tests::{run_creating_with, run_with};
-
-    const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
+    use sniffer_engine::test_support::GOOGLE;
 
     struct NoShelf;
 

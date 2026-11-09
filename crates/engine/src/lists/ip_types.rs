@@ -463,12 +463,11 @@ mod tests {
     use crate::lists::{Lists, Shelved};
     use crate::location::{Cities, Database, Layout, Place};
     use crate::special::SpecialBlocks;
+    use crate::test_support::GOOGLE;
+    use crate::test_support::fixtures::{
+        CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
+    };
 
-    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
-    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
-    const FIXTURE_NETWORKS_V6: &[u8] = include_bytes!("../location/test-networks-v6.mmdb");
-    const FIXTURE_COUNTRIES_V6: &[u8] = include_bytes!("../location/test-countries-v6.mmdb");
-    const FIXTURE_CITIES_V6: &[u8] = include_bytes!("test-cities-v6.mmdb");
     const SOME_HOSTING: u32 = 3_000;
     const HOSTING_UNDER_THE_CAP: u32 = 3_001;
     const HOSTING_AT_THE_CAP: u32 = 3_002;
@@ -938,7 +937,7 @@ mod tests {
     #[test]
     fn finds_the_network_of_an_address_in_the_network_list_it_holds() {
         let database =
-            Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
+            Database::open(NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
         let lists = shelves(
             vec![
                 ("origin-asn", Index::Database(Arc::new(database))),
@@ -959,8 +958,8 @@ mod tests {
 
     #[test]
     fn finds_the_country_of_an_address_in_the_country_list_it_holds() {
-        let database = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
-            .expect("the fixture opens");
+        let database =
+            Database::open(COUNTRIES.to_vec(), Layout::Countries).expect("the fixture opens");
         let lists = shelves(
             vec![("user-country", Index::Database(Arc::new(database)))],
             &[],
@@ -977,12 +976,11 @@ mod tests {
 
     #[test]
     fn shows_the_country_network_city_and_type_of_an_ipv6_address() {
-        let countries = Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+        let countries = Database::open(COUNTRIES_V6.to_vec(), Layout::Countries)
             .expect("the fixture is a country database");
-        let networks = Database::open(FIXTURE_NETWORKS_V6.to_vec(), Layout::Networks)
+        let networks = Database::open(NETWORKS_V6.to_vec(), Layout::Networks)
             .expect("the fixture is an ASN database");
-        let cities =
-            Cities::open(FIXTURE_CITIES_V6.to_vec()).expect("the fixture is a city database");
+        let cities = Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database");
         let lists = shelves(
             vec![
                 ("user-country", Index::Database(Arc::new(countries))),
@@ -1062,15 +1060,11 @@ mod tests {
             &[],
         );
         assert_eq!(
-            first
-                .observe(Ipv4Addr::new(8, 8, 8, 8), &SILENT)
-                .classification,
+            first.observe(GOOGLE, &SILENT).classification,
             known(IpType::Local, Matched::List("IANA"))
         );
         assert_eq!(
-            second
-                .observe(Ipv4Addr::new(8, 8, 8, 8), &SILENT)
-                .classification,
+            second.observe(GOOGLE, &SILENT).classification,
             known(IpType::GameServer, Matched::List("Valve"))
         );
     }

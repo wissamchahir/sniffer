@@ -155,6 +155,7 @@ mod tests {
     use super::{Job, base, pause_after_refusal, rdap, spacing};
     use crate::http::{AddressError, Ceiling, HttpsAddress};
     use crate::service::Moment;
+    use crate::test_support::GOOGLE;
 
     fn address(text: &str) -> HttpsAddress {
         base(text).expect("the test base is HTTPS with no public address")
@@ -193,7 +194,7 @@ mod tests {
 
     #[test]
     fn puts_a_peer_address_on_the_rdap_ip_path() {
-        let peer = Ipv4Addr::new(8, 8, 8, 8);
+        let peer = GOOGLE;
         assert_eq!(
             rdap(&address("https://rdap.arin.net/registry/"), peer)
                 .map(|lookup| lookup.text().to_owned()),
