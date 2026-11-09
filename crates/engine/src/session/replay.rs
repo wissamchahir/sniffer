@@ -1,8 +1,12 @@
-use super::{Numbers, Owners, Session};
+use super::Session;
+#[cfg(test)]
+use super::{Numbers, Owners};
+#[cfg(test)]
 use crate::recording::{Entry, ReadError, Runs};
 
 impl Session {
-    pub fn replay(
+    #[cfg(test)]
+    fn replay(
         numbers: Numbers,
         entries: impl IntoIterator<Item = Entry>,
         owners: &dyn Owners,

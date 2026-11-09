@@ -24,6 +24,8 @@ mod sightings;
 mod storage;
 #[cfg(any(windows, test))]
 mod table;
+#[cfg(test)]
+mod test_support;
 #[cfg(any(windows, test))]
 mod waiting;
 #[cfg(windows)]

@@ -323,7 +323,7 @@ mod tests {
         let folders = folders(&scratch);
         let database = File::Notebook.open(folders.local()).expect("a notebook");
         database
-            .execute("INSERT INTO peers(address, label, label_changed) VALUES ('203.0.113.7', 'Friend', 0); INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT));")
+            .execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend'); INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT));")
             .expect("a saved label and a bad list row");
         drop(database);
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
@@ -371,8 +371,7 @@ mod tests {
         let old = File::Notebook
             .open(folders.roaming())
             .expect("the old notebook");
-        super::notebook::apply(&old, &label("Friend"), crate::service::Moment::now().wall)
-            .expect("a stored label");
+        super::notebook::apply(&old, &label("Friend")).expect("a stored label");
         drop(old);
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         let kept = opened
@@ -389,8 +388,7 @@ mod tests {
         let folders = folders(&scratch);
         for (folder, text) in [(&folders.local(), "Local"), (&folders.roaming(), "Roaming")] {
             let database = File::Notebook.open(folder).expect("a notebook");
-            super::notebook::apply(&database, &label(text), crate::service::Moment::now().wall)
-                .expect("a stored label");
+            super::notebook::apply(&database, &label(text)).expect("a stored label");
         }
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         let kept = opened
@@ -455,7 +453,7 @@ mod tests {
         let opened = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
             opened.storage.read(|stored| stored.unavailable.clone()),
-            Some(Problem::Newer { found: 9, known: 4 })
+            Some(Problem::Newer { found: 9, known: 5 })
         );
         assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
     }

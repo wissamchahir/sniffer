@@ -69,11 +69,7 @@ mod tests {
         let address =
             HttpsAddress::parse("https://example.com/").expect("the example address is HTTPS");
         let failed = exchange
-            .exchange(&Outgoing {
-                address: &address,
-                headers: Vec::new(),
-                budget: Duration::from_secs(1),
-            })
+            .exchange(&Outgoing::new(&address, Vec::new(), Duration::from_secs(1)))
             .err();
         assert_eq!(
             failed,

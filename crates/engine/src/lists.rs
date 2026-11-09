@@ -400,7 +400,7 @@ impl ListsService {
         )
     }
 
-    pub(crate) fn with(
+    fn with(
         lists: Publisher<Lists>,
         sources: Sources,
         mailbox: Mailbox<Self>,
@@ -1222,14 +1222,14 @@ pub(crate) mod tests {
 
     impl Exchange for Server {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address.text().to_owned();
+            let address = outgoing.address().text().to_owned();
             self.0
                 .asked
                 .lock()
                 .expect("the log is writable")
-                .push((address.clone(), outgoing.headers.clone()));
+                .push((address.clone(), outgoing.headers().to_vec()));
             let is_asking = outgoing
-                .headers
+                .headers()
                 .contains(&Header::IfNoneMatch(TAG.to_owned()));
             assert!(
                 !self
@@ -1280,13 +1280,13 @@ pub(crate) mod tests {
                 };
                 (status, body, Headers::default())
             };
-            Ok(Incoming {
+            Ok(Incoming::new(
                 status,
-                final_address: address,
-                received: SystemTime::now(),
+                address,
+                SystemTime::now(),
                 headers,
                 body,
-            })
+            ))
         }
     }
 

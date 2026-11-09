@@ -223,8 +223,7 @@ fn commands() -> impl Iterator<Item = &'static Subcommand> {
 fn listing() -> String {
     let width = commands()
         .map(|command| command.usage.len())
-        .max()
-        .unwrap_or_default();
+        .fold(0, usize::max);
     let lines: Vec<String> = commands()
         .map(|command| format!("  {:width$}  {}", command.usage, command.summary))
         .collect();
@@ -715,7 +714,7 @@ pub(crate) mod tests {
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }),
             folders: Ok(folders.clone()),
-            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
         };

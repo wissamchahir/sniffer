@@ -100,7 +100,7 @@ impl Ratio {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RecordingFacts {
+pub(crate) struct RecordingFacts {
     pub name: String,
     pub length: Duration,
     pub packets: u64,
@@ -426,7 +426,8 @@ impl Numbers {
     }
 
     #[must_use]
-    pub fn recording(&self) -> &RecordingFacts {
+    #[cfg(test)]
+    pub(crate) fn recording(&self) -> &RecordingFacts {
         &self.recording
     }
 

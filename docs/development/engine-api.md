@@ -209,11 +209,10 @@ A published `lists::Lists` answers from the `Locations` built from the lists it 
 | Type                    | Fields                                                            |
 | ----------------------- | ----------------------------------------------------------------- |
 | `location::Location`    | `country: Option<Country>`, `network: Option<NetworkName>`        |
-| `location::Country`     | `code`, ISO 3166 alpha-2; `continent: Option<Continent>`          |
+| `location::Country`     | `code`, ISO 3166 alpha-2                                          |
 | `location::NetworkName` | `number: AsNumber`, the AS number; `name`                         |
 | `location::AsNumber`    | the AS number, written `AS64512`                                  |
 | `location::Place`       | `region: Option<String>`, `city: Option<String>`                  |
-| `location::Continent`   | `Africa`, `Americas`, `Asia`, `Europe`, `Oceania`, with `Display` |
 
 ```rust
 let location = sniffer.lists.read(|lists| lists.locations().locate(peer.address));
@@ -262,7 +261,7 @@ sniffer.storage.read(|stored| {
 | Type                 | Fields                                                                                                                                                                                                                                                                           |
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                     |
-| `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                    |
+| `storage::Stamped`   | `text`                                                                                                                                                                                                                                                                           |
 | `storage::HideRule`  | `key: RuleKey`, `is_on`                                                                                                                                                                                                                                                          |
 | `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                            |
 | `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |

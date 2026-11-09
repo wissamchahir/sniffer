@@ -258,9 +258,35 @@ pub trait Exchange: Send {
 }
 
 pub struct Outgoing<'request> {
-    pub address: &'request HttpsAddress,
-    pub headers: Vec<Header>,
-    pub budget: Duration,
+    address: &'request HttpsAddress,
+    headers: Vec<Header>,
+    budget: Duration,
+}
+
+impl<'request> Outgoing<'request> {
+    #[must_use]
+    pub fn new(address: &'request HttpsAddress, headers: Vec<Header>, budget: Duration) -> Self {
+        Self {
+            address,
+            headers,
+            budget,
+        }
+    }
+
+    #[must_use]
+    pub fn address(&self) -> &HttpsAddress {
+        self.address
+    }
+
+    #[must_use]
+    pub fn headers(&self) -> &[Header] {
+        &self.headers
+    }
+
+    #[must_use]
+    pub fn budget(&self) -> Duration {
+        self.budget
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,11 +330,30 @@ impl Headers {
 }
 
 pub struct Incoming<'response> {
-    pub status: u16,
-    pub final_address: String,
-    pub received: SystemTime,
-    pub headers: Headers,
-    pub body: Box<dyn Read + 'response>,
+    status: u16,
+    final_address: String,
+    received: SystemTime,
+    headers: Headers,
+    body: Box<dyn Read + 'response>,
+}
+
+impl<'response> Incoming<'response> {
+    #[must_use]
+    pub fn new(
+        status: u16,
+        final_address: String,
+        received: SystemTime,
+        headers: Headers,
+        body: Box<dyn Read + 'response>,
+    ) -> Self {
+        Self {
+            status,
+            final_address,
+            received,
+            headers,
+            body,
+        }
+    }
 }
 
 pub struct Http {
@@ -524,6 +569,13 @@ mod tests {
     const RECEIVED_SECONDS: u64 = 1_794_009_600;
 
     type Heard = (String, Vec<Header>);
+
+    #[test]
+    fn carries_the_request_budget() {
+        let address = HttpsAddress::parse(LIST).expect("an HTTPS address");
+        let outgoing = Outgoing::new(&address, vec![], Duration::from_secs(30));
+        assert_eq!(outgoing.budget(), Duration::from_secs(30));
+    }
 
     #[derive(Clone, Copy)]
     enum Shape {

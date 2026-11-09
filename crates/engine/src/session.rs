@@ -13,9 +13,7 @@ use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
 use clock::{Clock, TICK};
 
-pub use numbers::{
-    Contradiction, Measured, Number, Numbers, Ratio, RecordingFacts, Refusal, Voice,
-};
+pub use numbers::{Contradiction, Measured, Number, Numbers, Ratio, Refusal, Voice};
 pub use service::{EveryAddressUnlisted, SessionService};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,7 +335,7 @@ pub struct Session {
 
 impl Session {
     #[must_use]
-    pub fn new(numbers: Numbers) -> Self {
+    pub(crate) fn new(numbers: Numbers) -> Self {
         Self {
             numbers,
             clock: Clock::default(),
@@ -350,17 +348,19 @@ impl Session {
         }
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn numbers(&self) -> &Numbers {
+    fn numbers(&self) -> &Numbers {
         &self.numbers
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn phase(&self) -> Phase {
+    fn phase(&self) -> Phase {
         self.phase
     }
 
-    pub fn apply(&mut self, lifecycle: RunLifecycle) {
+    fn apply(&mut self, lifecycle: RunLifecycle) {
         match lifecycle {
             RunLifecycle::Started => self.start(),
             RunLifecycle::Resumed => self.resume(),
@@ -397,13 +397,13 @@ impl Session {
         }
     }
 
-    pub fn advance(&mut self, at: SystemTime) {
+    fn advance(&mut self, at: SystemTime) {
         if self.phase == Phase::Live {
             self.settle(self.clock.reading(at));
         }
     }
 
-    pub fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
+    fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
         if self.phase != Phase::Live {
             return false;
         }
@@ -455,7 +455,7 @@ impl Session {
     }
 
     #[must_use]
-    pub fn next_change(&self) -> Option<SystemTime> {
+    fn next_change(&self) -> Option<SystemTime> {
         if self.phase != Phase::Live {
             return None;
         }
@@ -463,14 +463,15 @@ impl Session {
         self.clock.moment(next.max(self.seen.saturating_add(TICK)))
     }
 
-    pub fn peers(&self) -> impl Iterator<Item = PeerSession<'_>> {
+    #[cfg(test)]
+    fn peers(&self) -> impl Iterator<Item = PeerSession<'_>> {
         self.arrival_order
             .iter()
             .filter_map(|address| self.peer(*address))
     }
 
     #[must_use]
-    pub fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
+    pub(crate) fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
         let track = self.tracks.get(&address)?;
         let state = match (track.presence, self.phase) {
             (Presence::Left { .. }, _) => State::Left,

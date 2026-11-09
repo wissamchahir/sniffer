@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::net::IpAddr;
-use std::time::SystemTime;
 
 use crate::StaticText;
 use crate::adapter::Choice;
@@ -11,7 +10,7 @@ use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::AsNumber;
-use crate::storage::columns::{address, milliseconds, time};
+use crate::storage::columns::address;
 
 const ADAPTER: &str = "adapter";
 
@@ -69,6 +68,11 @@ const LAYOUT_2: &str = "
 
 const LAYOUT_3: &str = "ALTER TABLE rules DROP COLUMN changed;";
 
+const LAYOUT_5: &str = "
+    ALTER TABLE peers DROP COLUMN label_changed;
+    ALTER TABLE peers DROP COLUMN note_changed;
+";
+
 const LAYOUT_4: &str = "
     CREATE TABLE peers_by_text(
         address TEXT PRIMARY KEY,
@@ -92,12 +96,11 @@ const LAYOUT_4: &str = "
     ALTER TABLE members_by_text RENAME TO members;
 ";
 
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamped {
     pub text: String,
-    pub changed: SystemTime,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -371,11 +374,13 @@ impl Notebook {
         self.peers.get(&peer)
     }
 
-    pub fn peers(&self) -> impl Iterator<Item = (IpAddr, &PeerNotes)> {
+    #[cfg(test)]
+    fn peers(&self) -> impl Iterator<Item = (IpAddr, &PeerNotes)> {
         self.peers.iter().map(|(address, notes)| (*address, notes))
     }
 
-    pub fn lists(&self) -> impl Iterator<Item = &str> {
+    #[cfg(test)]
+    fn lists(&self) -> impl Iterator<Item = &str> {
         self.lists.iter().map(String::as_str)
     }
 
@@ -394,13 +399,13 @@ impl Notebook {
         let mut skipped = 0;
         let peers = read(
             database,
-            "SELECT address, label, label_changed, note, note_changed FROM peers WHERE label IS NOT NULL OR note IS NOT NULL",
+            "SELECT address, label, note FROM peers WHERE label IS NOT NULL OR note IS NOT NULL",
             &[],
             |row| {
                 Ok((
                     address(&row.required_text(0)?)?,
-                    stamped(row.text(1)?, row.integer(2)?)?,
-                    stamped(row.text(3)?, row.integer(4)?)?,
+                    stamped(row.text(1)?),
+                    stamped(row.text(2)?),
                 ))
             },
         )?;
@@ -547,15 +552,10 @@ fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
     })
 }
 
-pub(crate) fn apply(
-    database: &Database,
-    edit: &Edit,
-    now: SystemTime,
-) -> Result<Change, EditError> {
-    let changed = Value::Integer(milliseconds(now));
+pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
     database.transaction(|database| match edit {
-        Edit::Label { peer, text } => label(database, *peer, text.as_deref(), now, changed),
-        Edit::Note { peer, text } => note(database, *peer, text.as_deref(), now, changed),
+        Edit::Label { peer, text } => label(database, *peer, text.as_deref()),
+        Edit::Note { peer, text } => note(database, *peer, text.as_deref()),
         Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
         Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
         Edit::AddRule(rule) => add_rule(database, rule),
@@ -565,27 +565,15 @@ pub(crate) fn apply(
     })
 }
 
-fn label(
-    database: &Database,
-    peer: IpAddr,
-    text: Option<&str>,
-    now: SystemTime,
-    changed: Value<'_>,
-) -> Result<Change, EditError> {
-    let text = written(text, now);
-    save_text(database, "label", peer, text.as_ref(), changed)?;
+fn label(database: &Database, peer: IpAddr, text: Option<&str>) -> Result<Change, EditError> {
+    let text = written(text);
+    save_text(database, "label", peer, text.as_ref())?;
     Ok(Change::Label { peer, text })
 }
 
-fn note(
-    database: &Database,
-    peer: IpAddr,
-    text: Option<&str>,
-    now: SystemTime,
-    changed: Value<'_>,
-) -> Result<Change, EditError> {
-    let text = written(text, now);
-    save_text(database, "note", peer, text.as_ref(), changed)?;
+fn note(database: &Database, peer: IpAddr, text: Option<&str>) -> Result<Change, EditError> {
+    let text = written(text);
+    save_text(database, "note", peer, text.as_ref())?;
     Ok(Change::Note { peer, text })
 }
 
@@ -594,19 +582,16 @@ fn save_text(
     column: &str,
     peer: IpAddr,
     text: Option<&Stamped>,
-    changed: Value<'_>,
 ) -> Result<(), EditError> {
     let sql = format!(
-        "INSERT INTO peers(address, {column}, {column}_changed) VALUES (?, ?, ?) \
-         ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}, \
-         {column}_changed = excluded.{column}_changed"
+        "INSERT INTO peers(address, {column}) VALUES (?, ?) \
+         ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}"
     );
     set(
         database,
         &sql,
         peer,
         text.map(|stamped| stamped.text.as_str()),
-        changed,
     )?;
     Ok(())
 }
@@ -698,10 +683,9 @@ fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
     Ok(Change::Chose(choice.clone()))
 }
 
-fn written(text: Option<&str>, changed: SystemTime) -> Option<Stamped> {
+fn written(text: Option<&str>) -> Option<Stamped> {
     text.filter(|text| has_words(text)).map(|text| Stamped {
         text: text.to_owned(),
-        changed,
     })
 }
 
@@ -710,12 +694,10 @@ fn set(
     sql: &str,
     peer: IpAddr,
     text: Option<&str>,
-    changed: Value<'_>,
 ) -> Result<(), DatabaseError> {
     database.prepare(sql)?.run(&[
         Value::Text(&peer.to_string()),
         text.map_or(Value::Null, Value::Text),
-        changed,
     ])?;
     Ok(())
 }
@@ -728,24 +710,14 @@ fn rule_values(rule: &HideRule) -> [Value<'_>; 3] {
     ]
 }
 
-fn stamped(text: Option<String>, changed: Option<i64>) -> Result<Option<Stamped>, DatabaseError> {
-    let Some(text) = text else {
-        return Ok(None);
-    };
-    let changed = changed.ok_or_else(|| {
-        DatabaseError::refused("the storage holds a label or note without the time it changed")
-    })?;
-    Ok(Some(Stamped {
-        text,
-        changed: time(changed)?,
-    }))
+fn stamped(text: Option<String>) -> Option<Stamped> {
+    text.map(|text| Stamped { text })
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, SystemTime};
 
     use super::{
         Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, apply,
@@ -762,12 +734,8 @@ mod tests {
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
 
-    fn at(seconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
-    }
-
-    fn edit(database: &Database, change: &Edit, seconds: u64) -> Result<(), EditError> {
-        apply(database, change, at(seconds)).map(|_| ())
+    fn edit(database: &Database, change: &Edit, _seconds: u64) -> Result<(), EditError> {
+        apply(database, change).map(|_| ())
     }
 
     fn loaded(database: &Database) -> Notebook {
@@ -832,12 +800,10 @@ mod tests {
             notebook.peer(FRIEND.into()),
             Some(&PeerNotes {
                 label: Some(Stamped {
-                    text: "Friend from GTA".to_owned(),
-                    changed: at(1)
+                    text: "Friend from GTA".to_owned()
                 }),
                 note: Some(Stamped {
-                    text: "Plays most evenings".to_owned(),
-                    changed: at(2)
+                    text: "Plays most evenings".to_owned()
                 }),
                 lists: BTreeSet::from(["Friends".to_owned()]),
             })
@@ -949,7 +915,6 @@ mod tests {
         let added = apply(
             &database,
             &Edit::AddRule(on_rule(RuleKind::Type, "Hosting")),
-            at(1),
         );
         assert_eq!(
             added.err(),
@@ -1132,7 +1097,7 @@ mod tests {
             .expect("old rules");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
             number(&database, "PRAGMA application_id"),
             Ok(File::Notebook.application())
@@ -1198,7 +1163,7 @@ mod tests {
             .expect("a layout two rule");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
             number(
                 &database,
@@ -1251,14 +1216,24 @@ mod tests {
             .expect("a layout three notebook");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        for column in ["label_changed", "note_changed"] {
+            assert_eq!(
+                number(
+                    &database,
+                    &format!(
+                        "SELECT count(*) FROM pragma_table_info('peers') WHERE name = '{column}'"
+                    )
+                ),
+                Ok(0)
+            );
+        }
         let loaded = Notebook::load(&database).expect("it reads back");
         assert_eq!(
             loaded.notebook.peer(FRIEND.into()),
             Some(&PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
-                    changed: SystemTime::UNIX_EPOCH + Duration::from_millis(5),
                 }),
                 note: None,
                 lists: BTreeSet::from(["Friends".to_owned()]),
@@ -1272,8 +1247,8 @@ mod tests {
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .execute(&format!(
-                "INSERT INTO peers(address, label, label_changed) VALUES ('{}', 'Friend', 0); \
-                 INSERT INTO peers(address, label, label_changed) VALUES ('{}', 'Bad', 0); \
+                "INSERT INTO peers(address, label) VALUES ('{}', 'Friend'); \
+                 INSERT INTO peers(address, label) VALUES ('{}', 'Bad'); \
                  INSERT INTO lists(name) VALUES ('Friends'); \
                  INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
                  INSERT INTO members(list, address) VALUES ('Friends', '{}'); \
@@ -1293,7 +1268,6 @@ mod tests {
             Some(&PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
-                    changed: SystemTime::UNIX_EPOCH,
                 }),
                 note: None,
                 lists: BTreeSet::from(["Friends".to_owned()]),
@@ -1340,25 +1314,11 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_saved_label_without_the_time_it_changed() {
-        let scratch = Scratch::new("notebook-changed-time");
-        let database = File::Notebook.open(scratch.path()).expect("it opens");
-        database
-            .prepare("INSERT INTO peers(address, label, label_changed) VALUES (?, 'x', NULL)")
-            .expect("an insert")
-            .run(&[Value::Text(&FRIEND.to_string())])
-            .expect("SQLite stores a label without a time");
-        let loaded = Notebook::load(&database).expect("it skips the row");
-        assert_eq!(loaded.skipped, 1);
-        assert_eq!(loaded.notebook.peers().count(), 0);
-    }
-
-    #[test]
     fn skips_a_stored_value_that_is_not_an_address() {
         let scratch = Scratch::new("notebook-address");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
-            .prepare("INSERT INTO peers(address, label, label_changed) VALUES (?, 'x', 0)")
+            .prepare("INSERT INTO peers(address, label) VALUES (?, 'x')")
             .expect("an insert")
             .run(&[Value::Text("203.0.113.7.8")])
             .expect("SQLite stores any text");
@@ -1402,7 +1362,7 @@ mod tests {
             },
         ] {
             assert_eq!(
-                apply(&database, &edit, at(1)).err(),
+                apply(&database, &edit).err(),
                 Some(EditError::Failed("no such table: peers".to_owned()))
             );
         }
@@ -1413,7 +1373,7 @@ mod tests {
             .expect("a rule")
             .0;
         assert_eq!(
-            apply(&database, &Edit::DeleteRule { key }, at(1)).err(),
+            apply(&database, &Edit::DeleteRule { key }).err(),
             Some(EditError::Failed("no such table: rules".to_owned()))
         );
     }
@@ -1429,7 +1389,7 @@ mod tests {
             .expect("a rule")
             .0;
         assert_eq!(
-            apply(&database, &Edit::DeleteRule { key }, at(1)).err(),
+            apply(&database, &Edit::DeleteRule { key }).err(),
             Some(EditError::Failed(
                 "the storage holds a hide rule without a number".to_owned()
             ))

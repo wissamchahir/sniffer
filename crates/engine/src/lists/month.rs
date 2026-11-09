@@ -11,10 +11,7 @@ pub(crate) struct Month {
 impl Month {
     pub(crate) fn of(time: SystemTime) -> Self {
         let (year, month, _) = civil(time);
-        Self {
-            year,
-            month: u8::try_from(month).unwrap_or(1),
-        }
+        Self { year, month }
     }
 
     pub(crate) fn previous(self) -> Self {
@@ -60,7 +57,7 @@ pub(crate) fn date_name(time: SystemTime) -> String {
     format!("{year:04}{month:02}{day:02}")
 }
 
-fn civil(time: SystemTime) -> (i64, i64, i64) {
+fn civil(time: SystemTime) -> (i64, u8, u8) {
     let days = time
         .duration_since(UNIX_EPOCH)
         .ok()

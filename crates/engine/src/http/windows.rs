@@ -221,7 +221,7 @@ impl WinHttp {
     }
 
     fn send(&self, outgoing: &Outgoing<'_>) -> Result<Exchanged, String> {
-        self.session.set_timeouts(milliseconds(outgoing.budget))?;
+        self.session.set_timeouts(milliseconds(outgoing.budget()))?;
         let connection = self.session.connect(outgoing.address)?;
         let request = connection.get(outgoing.address)?;
         request.send(&outgoing.headers)?;

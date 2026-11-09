@@ -1,7 +1,7 @@
 use std::fmt;
 use std::io::{BufRead, Read};
 use std::net::SocketAddr;
-use std::str::{self, FromStr};
+use std::str;
 use std::time::SystemTime;
 
 use crate::adapter::{AdapterId, Origin};
@@ -437,19 +437,6 @@ fn written(entry: &Entry, layout: Layout) -> String {
     WrittenReport { entry, layout }.to_string()
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UnreadableLine;
-
-impl FromStr for Entry {
-    type Err = UnreadableLine;
-
-    fn from_str(line: &str) -> Result<Self, Self::Err> {
-        parse(line, Layout::NEWEST)
-            .filter(|entry| written(entry, Layout::NEWEST) == line)
-            .ok_or(UnreadableLine)
-    }
-}
-
 fn parse(line: &str, layout: Layout) -> Option<Entry> {
     let (time, rest) = line.split_once(' ')?;
     let time = moment(time)?;
@@ -765,7 +752,7 @@ mod tests {
 
     use super::{
         Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
-        RunStatistics, Runs, UnreadableLine, entries, first_line,
+        RunStatistics, Runs, entries, first_line,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -819,7 +806,7 @@ mod tests {
             line,
             "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -"
         );
-        assert_eq!(line.parse::<Entry>(), Ok(entry));
+        assert_eq!(read(&format!("{}\n{line}\n", first_line())), [Ok(entry)]);
     }
 
     #[test]
@@ -906,7 +893,11 @@ mod tests {
             let line = entry.to_string();
             assert!(!line.contains(['\n', '\r']), "{line}");
             assert_eq!(line.split(' ').nth(1), Some(word), "{line}");
-            assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
+            assert_eq!(
+                read(&format!("{}\n{line}\n", first_line())),
+                [Ok(entry)],
+                "{line}"
+            );
         }
     }
 
@@ -1130,9 +1121,11 @@ mod tests {
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03"
         );
         assert_eq!(
-            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03"
-                .parse::<Entry>(),
-            Ok(Entry::Datagram(sent))
+            read(&format!(
+                "{}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03\n",
+                first_line()
+            )),
+            [Ok(Entry::Datagram(sent))]
         );
     }
 
@@ -1200,7 +1193,11 @@ mod tests {
                 opening: opening(RunNumber::of(1), origin),
             };
             let line = entry.to_string();
-            assert_eq!(line.parse::<Entry>(), Ok(entry), "{line}");
+            assert_eq!(
+                read(&format!("{}\n{line}\n", first_line())),
+                [Ok(entry)],
+                "{line}"
+            );
             assert!(
                 line.contains(&format!(" started 1 {word} ")),
                 "{line} should say {word}"
@@ -1305,7 +1302,11 @@ mod tests {
             "1793999534.137643 started 1 this-pc 192.168.137.5/24 {3C5D6B5A}",
             "1793999534.137643 started 1 this-pc 192.168.137.0/24 {3c5d6b5a}",
         ] {
-            assert_eq!(line.parse::<Entry>(), Err(UnreadableLine), "{line}");
+            let read = read(&format!("{}\n{line}\n", first_line()));
+            assert!(
+                matches!(read.as_slice(), [Err(ReadError::Unreadable { .. })]),
+                "{line}: {read:?}"
+            );
         }
     }
 

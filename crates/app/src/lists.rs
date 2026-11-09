@@ -637,7 +637,7 @@ pub(crate) mod tests {
 
     impl Exchange for Server {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address.text().to_owned();
+            let address = outgoing.address().text().to_owned();
             let (status, body): (u16, Box<dyn Read>) = if address.contains("ips-v4") {
                 (200, Box::new(CLOUDFLARE))
             } else if address.contains("dbip-city-lite") {
@@ -655,13 +655,13 @@ pub(crate) mod tests {
             } else {
                 (404, Box::new(io::empty()))
             };
-            Ok(Incoming {
+            Ok(Incoming::new(
                 status,
-                final_address: address,
-                received: SystemTime::now(),
-                headers: Headers::default(),
+                address,
+                SystemTime::now(),
+                Headers::default(),
                 body,
-            })
+            ))
         }
     }
 
@@ -686,7 +686,7 @@ pub(crate) mod tests {
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
         kept_with(root, adapters, events, || {
-            Box::new(sniffer_engine::lookups::UnpluggedLookups)
+            Box::new(crate::test_support::UnpluggedLookups)
         })
     }
 
@@ -768,7 +768,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
@@ -844,7 +844,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
@@ -896,7 +896,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
             lists: lists.clone(),
         };
@@ -1845,7 +1845,7 @@ pub(crate) mod tests {
             Parts {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(LoadedThenDied),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
                 lists: Arc::new(LoadedThenDied),
             },
@@ -1964,7 +1964,7 @@ pub(crate) mod tests {
                     "this test keeps no history".to_owned(),
                 )),
                 network: Arc::new(Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Unplugged),
             },

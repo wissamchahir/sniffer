@@ -315,12 +315,12 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
+    use crate::test_support::UnpluggedLookups;
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
     use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::lookups::UnpluggedLookups;
     use sniffer_engine::npcap::NpcapProblem;
     use sniffer_engine::sniffer::{Parts, Sniffer};
 

@@ -97,12 +97,6 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 `sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 The City Lite file answers for IPv4 and IPv6 addresses.
 
-### Continent
-
-| Owner          | Source                                                       | Refreshed |
-| -------------- | ------------------------------------------------------------ | --------- |
-| United Nations | [M49 table](https://unstats.un.org/unsd/methodology/m49/)    | Built in  |
-
 ### Device maker
 
 | Owner | Source                                                      | Refreshed     |
@@ -130,11 +124,11 @@ The City Lite file answers for IPv4 and IPv6 addresses.
 | Data                                                                                      | How it arrives                                                             |
 | ----------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | IANA special ranges                                                                       | Built into the .exe for IPv4 and IPv6                                      |
-| ip-location-db's country and AS files, UN M49, Cloudflare WARP range                      | Built into the .exe for IPv4                                               |
+| ip-location-db's country and AS files, Cloudflare WARP range                              | Built into the .exe for IPv4                                               |
 | DB-IP City Lite                                                                           | Downloaded on first run when no capture runs, about 60 MB, 127 MB unpacked |
 | Every other list                                                                          | Downloaded on first run, then refreshed                                    |
 
-So country, AS number and continent work on a first run offline for IPv4, and Local works for either family.
+So country, AS number and Local work on a first run offline for IPv4.
 The daily country and AS downloads add IPv6 answers.
 
 ### Refreshing

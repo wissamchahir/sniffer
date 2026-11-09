@@ -710,7 +710,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             suffix: ".mmdb.gz",
             packed: Expected {
                 measured: 60_125_343,
-                conditional: IfChanged,
+                conditional: Unconditional,
             },
             unpacked: 126_873_350,
         },

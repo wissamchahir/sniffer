@@ -5,7 +5,6 @@ use std::sync::{Arc, OnceLock};
 use ipnetwork::IpNetwork;
 use maxminddb::{Reader, WithinOptions, geoip2};
 
-use super::regions::CONTINENTS;
 use crate::location::{AsNumber, Country, NetworkName, Place};
 
 const BUILT_IN_COUNTRIES: &[u8] =
@@ -76,7 +75,6 @@ impl MaxMindDatabase {
         let code = record.country.iso_code?;
         Some(Country {
             code: code.to_owned(),
-            continent: CONTINENTS.get(code).copied(),
         })
     }
 
