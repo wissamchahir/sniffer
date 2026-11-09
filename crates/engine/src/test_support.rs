@@ -10,6 +10,8 @@ use crate::block::AddressBlock;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
+use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
+use crate::location::Locations;
 use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use crate::service::Sink;
 use crate::special::Registry;
@@ -50,6 +52,14 @@ pub const fn standard() -> Npcap {
     Npcap {
         version: NpcapVersion::MINIMUM,
         access: CaptureAccess::StandardUser,
+    }
+}
+
+#[must_use]
+pub fn approved(target: Target) -> Approved {
+    match RuleBook::propose(target, &Locations::built_in()) {
+        Proposal::Clear(approved) => approved,
+        Proposal::Warn(warned) => warned.confirm(),
     }
 }
 

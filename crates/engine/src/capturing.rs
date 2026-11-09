@@ -2376,14 +2376,7 @@ mod tests {
     #[test]
     fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         assert!(bench.has_captured(0, datagram(Direction::Sent)));
@@ -2413,14 +2406,7 @@ mod tests {
     #[test]
     fn feeds_no_datagram_from_an_address_the_console_never_answered() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         assert!(bench.has_captured(0, datagram(Direction::Received)));
@@ -2477,14 +2463,7 @@ mod tests {
     #[test]
     fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
@@ -2858,14 +2837,7 @@ mod tests {
     #[test]
     fn a_dead_feed_sink_stops_hearing_the_feed() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (live_feed, live) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    live_feed.send(item).is_ok()
-                })))
-        );
+        let live = subscribed(&bench);
         let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&visits);
         assert!(

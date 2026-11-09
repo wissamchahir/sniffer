@@ -29,7 +29,6 @@ impl Session {
 mod tests {
     use std::io::Cursor;
     use std::net::Ipv4Addr;
-    use std::time::{Duration, SystemTime};
 
     use crate::adapter::{AdapterId, Origin};
     use crate::analysis::{self, numbers};
@@ -40,6 +39,7 @@ mod tests {
     use crate::location;
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
+    use crate::session::tests::at;
     use crate::session::{
         EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
     };
@@ -47,12 +47,6 @@ mod tests {
 
     const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
-
-    fn at(milliseconds: u64) -> SystemTime {
-        SystemTime::UNIX_EPOCH
-            + Duration::from_secs(1_793_999_534)
-            + Duration::from_millis(milliseconds)
-    }
 
     fn opening(run: RunNumber) -> Opening {
         Opening {

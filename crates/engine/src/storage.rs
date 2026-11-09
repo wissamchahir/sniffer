@@ -68,7 +68,7 @@ mod tests {
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
-    use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleError, RuleId, Target};
+    use crate::lists::hiding::{Observed, RuleBook, RuleError, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
     use crate::service::tests::{has_settled_within, is_done_within};
@@ -77,8 +77,7 @@ mod tests {
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
-    use crate::test_support::FRIEND;
-    use crate::test_support::TestCapture;
+    use crate::test_support::{FRIEND, TestCapture, approved};
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(
@@ -105,13 +104,6 @@ mod tests {
         has_settled_within(&sniffer.changes, &sniffer.storage, within, is_done)
     }
 
-    fn approve(target: Target) -> crate::lists::hiding::Approved {
-        match RuleBook::propose(target, &crate::location::Locations::built_in()) {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) => warned.confirm(),
-        }
-    }
-
     fn label(text: &str) -> Edit {
         Edit::Label {
             peer: FRIEND.into(),
@@ -136,9 +128,9 @@ mod tests {
         ];
         let ids = targets
             .clone()
-            .map(|target| book.add(approve(target)).expect("a saved rule"));
+            .map(|target| book.add(approved(target)).expect("a saved rule"));
         assert_eq!(
-            book.add(approve(Target::Network(AsNumber(13_335)))),
+            book.add(approved(Target::Network(AsNumber(13_335)))),
             Err(RuleError::DuplicateRule)
         );
         assert_eq!(
@@ -172,14 +164,14 @@ mod tests {
             ]
         );
         let added = book
-            .add(approve(Target::Address(
+            .add(approved(Target::Address(
                 Ipv4Addr::new(203, 0, 113, 8).into(),
             )))
             .expect("a saved rule");
         assert_eq!(added, RuleId(6));
         book.remove(added).expect("a removed rule");
         let reused = book
-            .add(approve(Target::Address(
+            .add(approved(Target::Address(
                 Ipv4Addr::new(203, 0, 113, 9).into(),
             )))
             .expect("a saved rule");
@@ -227,7 +219,7 @@ mod tests {
         .expect("a book");
         assert!(first.stop().is_ok());
         assert_eq!(
-            book.add(approve(Target::Address(FRIEND.into()))),
+            book.add(approved(Target::Address(FRIEND.into()))),
             Err(RuleError::Stopped)
         );
     }
@@ -291,7 +283,7 @@ mod tests {
         .expect("a book");
         let block = AddressBlock::try_from("2001:4860::/32").expect("an IPv6 block");
         let id = book
-            .add(approve(Target::Block(block)))
+            .add(approved(Target::Block(block)))
             .expect("a saved rule");
         assert_eq!(id, RuleId(1));
         assert!(first.stop().is_ok());

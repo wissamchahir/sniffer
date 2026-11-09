@@ -630,7 +630,7 @@ mod tests {
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
     const RELAY: [u8; 4] = [185, 56, 65, 10];
 
-    fn at(milliseconds: u64) -> SystemTime {
+    pub(crate) fn at(milliseconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH
             + Duration::from_secs(1_793_999_534)
             + Duration::from_millis(milliseconds)

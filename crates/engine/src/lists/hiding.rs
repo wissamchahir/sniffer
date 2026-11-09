@@ -283,8 +283,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Approved, MemoryRules, Observed, Proposal, Rule, RuleBook, RuleError, RuleId, RuleStore,
-        Target,
+        MemoryRules, Observed, Proposal, Rule, RuleBook, RuleError, RuleId, RuleStore, Target,
+        Warned,
     };
     use crate::block::AddressBlock;
     use crate::lists::Lists;
@@ -294,6 +294,7 @@ mod tests {
     };
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
+    use crate::test_support::approved;
     use crate::test_support::fixtures::NETWORKS;
 
     struct Registry(Answer<Registered>);
@@ -353,10 +354,10 @@ mod tests {
         }
     }
 
-    fn approved(target: Target) -> Approved {
+    fn warning(target: Target) -> Option<Warned> {
         match RuleBook::propose(target, &Locations::built_in()) {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) => warned.confirm(),
+            Proposal::Warn(warned) => Some(warned),
+            Proposal::Clear(_) => None,
         }
     }
 
@@ -528,11 +529,6 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_network() {
-        let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, &locations) {
-            Proposal::Warn(warned) => Some(warned),
-            Proposal::Clear(_) => None,
-        };
         assert_eq!(warning(Target::Network(AsNumber(16_509))), None);
         let warned = warning(Target::Network(AsNumber(46_555))).expect("a game network warns");
         assert_eq!(
@@ -561,14 +557,9 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
-        let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, &locations) {
-            Proposal::Warn(warned) => Some(warned.networks),
-            Proposal::Clear(_) => None,
-        };
         let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
         assert_eq!(
-            warning(Target::Block(relay)),
+            warning(Target::Block(relay)).map(|warned| warned.networks),
             Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
@@ -594,13 +585,9 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_address() {
-        let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, &locations) {
-            Proposal::Warn(warned) => Some(warned.networks),
-            Proposal::Clear(_) => None,
-        };
         assert_eq!(
-            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
+            warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into()))
+                .map(|warned| warned.networks),
             Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         assert_eq!(warning(Target::Address(GOOGLE.into())), None);
@@ -608,13 +595,8 @@ mod tests {
 
     #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
-        let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, &locations) {
-            Proposal::Warn(warned) => Some(warned.networks),
-            Proposal::Clear(_) => None,
-        };
         assert_eq!(
-            warning(Target::Organization("Rockstar".to_owned())),
+            warning(Target::Organization("Rockstar".to_owned())).map(|warned| warned.networks),
             Some(vec![
                 company_network("Rockstar", AsNumber(46_555)),
                 company_network("Rockstar", AsNumber(202_021)),
@@ -623,7 +605,8 @@ mod tests {
         assert_eq!(
             warning(Target::Organization(
                 "Sony Interactive Entertainment LLC".to_owned()
-            )),
+            ))
+            .map(|warned| warned.networks),
             Some(vec![
                 company_network("Sony", AsNumber(33_353)),
                 company_network("Sony", AsNumber(25_562)),

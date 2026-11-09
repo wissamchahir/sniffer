@@ -884,19 +884,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn names(names: &[&str]) -> DnsReply {
-        DnsReply::Names {
-            names: names.iter().map(|name| (*name).to_owned()).collect(),
-            lifetime: Duration::from_secs(72_883),
-        }
-    }
-
-    pub(crate) fn addresses(addresses: &[IpAddr]) -> DnsReply {
-        DnsReply::Addresses {
-            addresses: addresses.to_vec(),
-            lifetime: Duration::from_secs(59),
-        }
-    }
+    pub(crate) use crate::lookups::hostname::tests::{addresses, names};
 
     pub(crate) struct LookupRun {
         pub(crate) changes: Changes,

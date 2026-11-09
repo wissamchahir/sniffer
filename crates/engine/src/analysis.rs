@@ -334,7 +334,7 @@ pub(crate) mod tests {
         gather(text.as_bytes(), "test.recording", &locate).expect("a recording")
     }
 
-    const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
+    pub(crate) const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
 
     #[test]
     fn numbers_each_stretch_once_and_closes_it_once() {

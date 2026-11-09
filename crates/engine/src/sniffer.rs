@@ -371,10 +371,10 @@ mod tests {
     use crate::folders::{FolderError, Folders};
     use crate::http::Exchange;
     use crate::lists::Lists;
-    use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
+    use crate::lists::hiding::{MemoryRules, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
-    use crate::location::{AsNumber, Locations};
+    use crate::location::AsNumber;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::service::tests::{Fake, addresses, names};
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, UnpluggedLookups};
@@ -632,13 +632,6 @@ mod tests {
         );
     }
 
-    fn confirm(proposal: Proposal) -> Approved {
-        match proposal {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) => warned.confirm(),
-        }
-    }
-
     #[test]
     fn one_sightings_read_joins_the_peer_with_its_capture_and_its_hiding_rule() {
         let computer = Computer::offline("sightings");
@@ -685,15 +678,9 @@ mod tests {
             Some(crate::storage::Problem::NoFolders(_))
         ));
         let mut book = book;
-        let warned = confirm(RuleBook::propose(
-            Target::Network(AsNumber(46_555)),
-            &Locations::built_in(),
-        ));
+        let warned = crate::test_support::approved(Target::Network(AsNumber(46_555)));
         book.add(warned).expect("the warned rule is added");
-        let approved = confirm(RuleBook::propose(
-            Target::Address(GOOGLE.into()),
-            &Locations::built_in(),
-        ));
+        let approved = crate::test_support::approved(Target::Address(GOOGLE.into()));
         book.add(approved).expect("the rule is added");
         let sightings = sniffer.sightings(&book);
         assert_eq!(
@@ -755,10 +742,7 @@ mod tests {
         assert!(row.label.is_none());
         assert!(row.session.is_none());
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
-        let approved = confirm(RuleBook::propose(
-            Target::Address(player),
-            &Locations::built_in(),
-        ));
+        let approved = crate::test_support::approved(Target::Address(player));
         book.add(approved).expect("the rule is added");
         let sightings = sniffer.sightings(&book);
         assert!(
