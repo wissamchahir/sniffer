@@ -342,9 +342,12 @@ pub(crate) mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::service::{StartError, StartFailure};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{
-        ALL_FLAGS, CommandFailure, FLAG_PREFIX, Host, commands, deadline_after, main, options,
-        positional, run, unable_to_start,
+        ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, Host, commands, deadline_after, main,
+        options, positional, run, unable_to_start,
     };
     use crate::capture::tests::{Folder, Opening, TestCapture, wi_fi};
     use crate::recording;
@@ -764,5 +767,47 @@ pub(crate) mod tests {
                 "Sniffer couldn't start its capturing thread: Resource temporarily unavailable (os error 35)".to_owned()
             )
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_option_it_is_given(
+            flag in prop::sample::select(ALL_FLAGS.to_vec()),
+            value in "[a-z0-9._][a-z0-9._-]{0,11}",
+        ) {
+            let arguments = given(&[flag, &value]);
+            let found = options(&arguments, &[flag]).expect("a known option");
+            prop_assert_eq!(found.get(flag), Some(value.as_str()));
+            let fields: Vec<(&str, &str)> = found.iter().collect();
+            prop_assert_eq!(fields, [(flag, value.as_str())]);
+        }
+
+        #[test]
+        fn reads_every_whole_number_of_seconds(seconds in 0_u64..=1_000_000_000) {
+            let arguments = given(&[FOR_FLAG, &seconds.to_string()]);
+            let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+            prop_assert_eq!(super::seconds(&found), Ok(Some(Duration::from_secs(seconds))));
+        }
+
+        #[test]
+        fn refuses_text_that_is_no_whole_second_count(text in any::<String>()) {
+            prop_assume!(!text.starts_with("--"));
+            let arguments = given(&[FOR_FLAG, &text]);
+            let found = options(&arguments, &[FOR_FLAG]).expect("a known option");
+            if text.parse::<u64>().is_err() {
+                prop_assert!(super::seconds(&found).is_err(), "{}", text);
+            }
+        }
     }
 }

@@ -750,9 +750,12 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{
-        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
-        RunStatistics, Runs, entries, first_line,
+        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Layout, Note, Opening, ReadError, RunLifecycle,
+        RunStatistics, Runs, entries, first_line, parse, written,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -1507,5 +1510,21 @@ mod tests {
             read,
             [Err(ReadError::Failed("the disk is gone".to_owned()))]
         );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_back_every_line_it_accepts(line in any::<String>()) {
+            if let Some(entry) = parse(&line, Layout::NEWEST) {
+                prop_assert_eq!(written(&entry, Layout::NEWEST), line);
+            }
+        }
     }
 }

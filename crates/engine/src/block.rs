@@ -248,7 +248,67 @@ impl TryFrom<&str> for IpRange {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{AddressBlock, IpRange, NotABlock};
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn an_address_and_its_longest_prefix() -> impl Strategy<Value = (IpAddr, u8)> {
+        prop_oneof![
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| (
+                IpAddr::V4(Ipv4Addr::from_bits(bits)),
+                prefix_length
+            )),
+            (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| (
+                IpAddr::V6(Ipv6Addr::from_bits(bits)),
+                prefix_length
+            )),
+        ]
+    }
+
+    fn is_in_prefix(block: AddressBlock, address: IpAddr) -> bool {
+        match (block, address) {
+            (
+                AddressBlock::Ipv4 {
+                    first,
+                    prefix_length,
+                },
+                IpAddr::V4(address),
+            ) => {
+                let mask = if prefix_length == 0 {
+                    0
+                } else {
+                    u32::MAX << (32 - prefix_length)
+                };
+                first.to_bits() & mask == address.to_bits() & mask
+            }
+            (
+                AddressBlock::Ipv6 {
+                    first,
+                    prefix_length,
+                },
+                IpAddr::V6(address),
+            ) => {
+                let mask = if prefix_length == 0 {
+                    0
+                } else {
+                    u128::MAX << (128 - prefix_length)
+                };
+                first.to_bits() & mask == address.to_bits() & mask
+            }
+            (AddressBlock::Ipv4 { .. }, IpAddr::V6(_))
+            | (AddressBlock::Ipv6 { .. }, IpAddr::V4(_)) => false,
+        }
+    }
 
     fn block(text: &str) -> AddressBlock {
         AddressBlock::try_from(text).expect("a valid block")
@@ -415,5 +475,37 @@ mod tests {
             block("fc00::/7").first_address(),
             IpAddr::V6(Ipv6Addr::from(0xfc00_u128 << 112))
         );
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn prints_every_block_in_a_form_it_reads_back(
+            (address, prefix_length) in an_address_and_its_longest_prefix(),
+            probes in prop::collection::vec(an_address_and_its_longest_prefix(), 0..8),
+        ) {
+            let block = AddressBlock::new(address, prefix_length).expect("a prefix in range");
+            let printed = block.to_string();
+            prop_assert_eq!(AddressBlock::try_from(printed.as_str()), Ok(block));
+            prop_assert_eq!(block.prefix_length(), prefix_length);
+            let range = IpRange::of(block);
+            prop_assert_eq!(IpRange::try_from(printed.as_str()), Ok(range));
+            for (probe, _) in probes {
+                prop_assert_eq!(block.has_address(probe), is_in_prefix(block, probe));
+                prop_assert_eq!(block.has_address(probe), range.has_address(probe));
+            }
+        }
+
+        #[test]
+        fn reads_any_text_as_a_prefix_or_refuses_it(text in any::<String>()) {
+            if let Ok(block) = AddressBlock::try_from(text.as_str()) {
+                prop_assert_eq!(AddressBlock::try_from(block.to_string().as_str()), Ok(block));
+            }
+            if let Ok(range) = IpRange::try_from(text.as_str()) {
+                prop_assert!(range.first() <= range.last());
+                prop_assert_eq!(range.first().is_ipv4(), range.last().is_ipv4());
+            }
+        }
     }
 }

@@ -540,24 +540,32 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant, SystemTime};
     use std::{env, fs, thread};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use sniffer_engine::block::AddressBlock;
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
     use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::lists::hiding::Target;
+    use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
+    use sniffer_engine::location::AsNumber;
     use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::storage::RuleKey;
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::time::SECONDS_PER_DAY;
 
-    use super::{ListRow, ListWaited, trial_within, wait, wait_loaded};
+    use super::{ListRow, ListWaited, confirmed, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
-    use crate::command::Host;
     use crate::command::tests::{now, run_creating, run_without_engine};
+    use crate::command::{CONFIRM_FLAG, Host};
     use sniffer_engine::test_support::fixtures::CLOUDFLARE;
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -2043,5 +2051,61 @@ pub(crate) mod tests {
             .cells()[2],
             "Downloaded, age unknown"
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_rule_key() -> impl Strategy<Value = RuleKey> {
+        prop_oneof![
+            any::<u32>()
+                .prop_map(|bits| RuleKey::of(&Target::Address(Ipv4Addr::from_bits(bits).into()))),
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| RuleKey::of(
+                &Target::Block(
+                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+                )
+            )),
+            any::<u32>().prop_map(|number| RuleKey::of(&Target::Network(AsNumber(number)))),
+            "[a-z][a-z ]{0,10}[a-z]".prop_map(|name| RuleKey::of(&Target::Organization(name))),
+            prop::sample::select(IpType::ALL.to_vec())
+                .prop_map(|ip_type| RuleKey::of(&Target::Type(ip_type))),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_confirmation_it_writes(
+            keys in prop::collection::vec(a_rule_key(), 1..4),
+        ) {
+            let entries: Vec<String> = keys.iter().map(RuleKey::entry).collect();
+            for (key, entry) in keys.iter().zip(&entries) {
+                prop_assert_eq!(RuleKey::from_entry(entry), Some(key.clone()), "{}", entry);
+            }
+            let given = entries.join(",");
+            let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
+            let options =
+                crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            let expected: Vec<&str> = entries.iter().map(String::as_str).collect();
+            prop_assert_eq!(confirmed(&options), expected, "{}", given);
+        }
+
+        #[test]
+        fn splits_every_confirmation_at_its_commas(given in any::<String>()) {
+            prop_assume!(!given.starts_with("--"));
+            let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
+            let options =
+                crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            let expected: Vec<&str> = given.split(',').collect();
+            prop_assert_eq!(confirmed(&options), expected, "{}", given);
+            let _ = RuleKey::from_entry(&given);
+        }
     }
 }

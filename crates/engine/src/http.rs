@@ -643,10 +643,15 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use crate::time::Date;
+
     use super::{
         Accept, AddressError, Ceiling, Conditional, EntityTag, Exchange, FetchError, Fetched,
         Header, Headers, Http, HttpsAddress, Incoming, LastModified, Outgoing, Request, RetryAfter,
-        Validators,
+        Validators, date::http_date, wait_asked_for,
     };
 
     const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -1651,5 +1656,70 @@ mod tests {
             Header::IfModifiedSince(LastModified::of(RFC_9110_DATE.to_owned())).line(),
             format!("If-Modified-Since: {RFC_9110_DATE}\r\n")
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn days_in_month(year: i64, month: u8) -> u8 {
+        let days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][usize::from(month) - 1];
+        let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+        days + u8::from(month == 2 && is_leap)
+    }
+
+    fn a_date() -> impl Strategy<Value = (Date, i64)> {
+        (1900_i64..=9999, 1_u8..=12, 1_u8..=31, 0_i64..86_401).prop_filter_map(
+            "a real date and clock",
+            |(year, month, day, clock)| {
+                (day <= days_in_month(year, month)).then_some((Date { year, month, day }, clock))
+            },
+        )
+    }
+
+    fn written_date(date: Date, clock: i64) -> String {
+        const MONTHS: [&str; 12] = [
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+        ];
+        const WEEK: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+        let days = crate::time::days_of_date(date);
+        let weekday = usize::try_from(days.rem_euclid(7)).expect("a weekday");
+        let (hour, minute, second) = (clock / 3600, clock % 3600 / 60, clock % 60);
+        format!(
+            "{}, {:02} {} {:04} {hour:02}:{minute:02}:{second:02} GMT",
+            WEEK[weekday],
+            date.day,
+            MONTHS[usize::from(date.month) - 1],
+            date.year
+        )
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_every_valid_date_it_writes(
+            (date, clock) in a_date(),
+            received in -2_208_988_800_i64..=253_402_300_799,
+        ) {
+            let written = written_date(date, clock);
+            let at = time(
+                crate::time::days_of_date(date) * crate::time::SECONDS_PER_DAY + clock,
+            );
+            prop_assert_eq!(http_date(&written, time(received)), Some(at), "{}", written);
+            let expected = at.duration_since(time(received)).unwrap_or(Duration::ZERO);
+            prop_assert_eq!(wait_asked_for(&written, time(received)), Some(expected), "{}", written);
+        }
+
+        #[test]
+        fn reads_no_time_and_never_panics_on_arbitrary_text(text in any::<String>()) {
+            let _ = http_date(&text, time(0));
+            let _ = wait_asked_for(&text, time(0));
+        }
     }
 }

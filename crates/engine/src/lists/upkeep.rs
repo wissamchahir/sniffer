@@ -309,6 +309,9 @@ fn later(now: SystemTime, delay: Duration) -> SystemTime {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{
         DownloadState, Memory, Retry, Stamp, file_name, is_day, next_to_start, next_wake, retry,
     };
@@ -333,6 +336,24 @@ mod tests {
 
     fn month(name: &str) -> Month {
         Month::parse(name).expect("a month")
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_stamp() -> impl Strategy<Value = Stamp> {
+        prop_oneof![
+            (0_u32..100_000_000).prop_map(|day| Stamp::Day(format!("{day:08}"))),
+            (0_i64..=9999, 1_u8..=12).prop_map(|(year, month)| {
+                Stamp::Month(Month::parse(&format!("{year:04}-{month:02}")).expect("a month"))
+            }),
+        ]
     }
 
     fn entry(key: &str) -> &'static CatalogueEntry<'static> {
@@ -660,5 +681,22 @@ mod tests {
             Some(at(NOW + 120))
         );
         assert_eq!(next_wake(lists(), DownloadState::Unavailable, now), None);
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_stamp_it_names(stamp in a_stamp()) {
+            prop_assert_eq!(Stamp::parse(&stamp.name()), Some(stamp.clone()));
+            prop_assert_eq!(stamp.as_month().is_some(), matches!(stamp, Stamp::Month(_)));
+        }
+
+        #[test]
+        fn reads_any_text_as_a_stamp_or_refuses_it(text in any::<String>()) {
+            if let Some(stamp) = Stamp::parse(&text) {
+                prop_assert_eq!(stamp.name(), text);
+            }
+        }
     }
 }

@@ -95,9 +95,21 @@ impl NpcapInstall {
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 
     const NPCAP_1_88: &str = "Npcap version 1.88, based on libpcap version 1.10.6 (64-bit time_t)";
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
 
     fn service(library_version: Option<&str>) -> NpcapInstall {
         NpcapInstall {
@@ -206,5 +218,36 @@ mod tests {
             service(Some("Npcap version 1, based on libpcap")).check(),
             Err(NpcapProblem::Broken)
         );
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_every_version_it_prints(
+            major in any::<u16>(),
+            minor in any::<u16>(),
+            rest in any::<String>(),
+        ) {
+            let reported = format!("Npcap version {major}.{minor}, based on libpcap{rest}");
+            let version = NpcapVersion { major, minor };
+            prop_assert_eq!(
+                NpcapVersion::from_library_version(&reported),
+                Some(version),
+                "{}",
+                reported
+            );
+            prop_assert_eq!(version.to_string(), format!("{major}.{minor:02}"));
+        }
+
+        #[test]
+        fn reads_any_text_as_a_version_or_refuses_it(text in any::<String>()) {
+            if let Some(version) = NpcapVersion::from_library_version(&text) {
+                prop_assert_eq!(
+                    NpcapVersion::from_library_version(&format!("Npcap version {version}")),
+                    Some(version)
+                );
+            }
+        }
     }
 }

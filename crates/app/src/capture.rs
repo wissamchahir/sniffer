@@ -334,6 +334,10 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::unsettled;
     use crate::test_support::UnpluggedLookups;
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
@@ -1526,5 +1530,20 @@ pub(crate) mod tests {
         assert!(waiter.join().is_ok());
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(outcome.errors, "");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn names_every_patience_in_seconds(seconds in any::<u64>()) {
+            let text = unsettled(Duration::from_secs(seconds));
+            prop_assert!(text.contains(&format!("{seconds} seconds.")), "{}", text);
+        }
     }
 }

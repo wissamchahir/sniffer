@@ -430,9 +430,12 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{
         Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, LookupProgress, Question,
-        Resolution, ResolvedHostname, Section, Status, reply,
+        Resolution, ResolvedHostname, Section, Status, hostname_text, is_label, reply, seconds,
     };
 
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -976,5 +979,96 @@ pub(crate) mod tests {
                 lifetime: Duration::ZERO
             }
         );
+    }
+
+    fn an_address() -> impl Strategy<Value = IpAddr> {
+        prop_oneof![
+            any::<u32>().prop_map(|bits| IpAddr::V4(Ipv4Addr::from_bits(bits))),
+            any::<u128>().prop_map(|bits| IpAddr::V6(Ipv6Addr::from_bits(bits))),
+        ]
+    }
+
+    fn a_record() -> impl Strategy<Value = DnsRecord> {
+        (
+            prop::sample::select(vec![Section::Answer, Section::Authority, Section::Other]),
+            prop_oneof![
+                any::<String>().prop_map(Data::Name),
+                an_address().prop_map(Data::Address),
+                any::<u32>().prop_map(|minimum| Data::Authority { minimum }),
+                Just(Data::Other),
+            ],
+            any::<u32>(),
+        )
+            .prop_map(|(section, data, seconds)| DnsRecord::new(section, data, seconds))
+    }
+
+    fn a_question() -> impl Strategy<Value = Question> {
+        prop_oneof![
+            an_address().prop_map(Question::Pointer),
+            (
+                any::<String>(),
+                prop::sample::select(vec![Family::Ipv4, Family::Ipv6]),
+            )
+                .prop_map(|(name, family)| Question::Address { name, family }),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_any_records_without_panicking(
+            records in prop::collection::vec(a_record(), 0..8),
+            question in a_question(),
+            status in prop_oneof![
+                Just(Status::Answered),
+                Just(Status::Missing),
+                any::<i32>().prop_map(Status::Failed),
+            ],
+        ) {
+            let answers: Vec<&DnsRecord> = records
+                .iter()
+                .filter(|record| record.section == Section::Answer)
+                .collect();
+            let lifetime = seconds(answers.iter().map(|record| record.seconds).min());
+            match (status, &question, reply(status, &records, &question)) {
+                (Status::Answered, Question::Pointer(_), DnsReply::Names { names, lifetime: found }) => {
+                    let expected: Vec<String> = answers
+                        .iter()
+                        .filter_map(|record| record.data.name().map(str::to_owned))
+                        .collect();
+                    prop_assert_eq!(names, expected);
+                    prop_assert_eq!(found, lifetime);
+                }
+                (Status::Answered, Question::Address { .. }, DnsReply::Addresses { addresses, lifetime: found }) => {
+                    let expected: Vec<IpAddr> = answers
+                        .iter()
+                        .filter_map(|record| record.data.address())
+                        .collect();
+                    prop_assert_eq!(addresses, expected);
+                    prop_assert_eq!(found, lifetime);
+                }
+                (Status::Missing, _, DnsReply::Missing { lifetime: found }) => {
+                    prop_assert!(found <= HOSTNAME_LIFETIME);
+                }
+                (Status::Failed(_), _, DnsReply::Failed(_)) => {}
+                (_, _, reply) => prop_assert!(false, "{:?}", reply),
+            }
+        }
+
+        #[test]
+        fn reads_only_a_hostname_name(text in any::<String>()) {
+            if let Some(name) = hostname_text(&text) {
+                let expected = text.trim_end_matches('.').to_ascii_lowercase();
+                prop_assert_eq!(name.as_str(), expected.as_str());
+                prop_assert_eq!(hostname_text(&name), Some(name.clone()));
+                prop_assert!(name.split('.').all(is_label), "{}", name);
+            }
+        }
     }
 }

@@ -73,8 +73,20 @@ fn civil(time: SystemTime) -> Date {
 mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{Month, date_name};
     use crate::test_support::NOW;
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
@@ -114,5 +126,35 @@ mod tests {
         assert_eq!(date_name(at(NOW)), "20261107");
         assert_eq!(date_name(UNIX_EPOCH), "19700101");
         assert_eq!(date_name(UNIX_EPOCH - Duration::from_secs(1)), "19700101");
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_month_it_names(year in 0_i64..=9999, month in 1_u8..=12) {
+            let named = Month { year, month };
+            prop_assert_eq!(Month::parse(&named.name()), Some(named), "{}", named.name());
+            prop_assert_eq!(named.previous().count() + 1, named.count());
+        }
+
+        #[test]
+        fn names_the_month_and_day_of_every_moment_in_range(
+            seconds in 0_u64..=253_402_300_799,
+        ) {
+            let moment = UNIX_EPOCH + Duration::from_secs(seconds);
+            let named = Month::of(moment).name();
+            let day = date_name(moment);
+            prop_assert_eq!(Month::parse(&named), Some(Month::of(moment)), "{}", named);
+            prop_assert_eq!(day.len(), 8);
+            prop_assert!(day.bytes().all(|byte| byte.is_ascii_digit()), "{}", day);
+            let month_digits = named.replace('-', "");
+            prop_assert_eq!(day.get(..6), Some(month_digits.as_str()), "{}", day);
+        }
+
+        #[test]
+        fn reads_any_text_without_panicking(text in any::<String>()) {
+            let _ = Month::parse(&text);
+        }
     }
 }

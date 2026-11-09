@@ -416,7 +416,12 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use std::{env, fs, process};
 
-    use super::{Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL};
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use super::{
+        Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL, found_lines, lines, read_registration,
+    };
     use crate::cache::{Durability, FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Registration, ResolvedHostname, Settled};
@@ -479,6 +484,73 @@ pub(crate) mod tests {
             abuse: Some("network-abuse@google.com".to_owned()),
             remarks: vec!["first remark".to_owned(), "second remark".to_owned()],
         }
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            any::<char>().prop_filter("one line", |character| !matches!(character, '\r' | '\n')),
+            0..12,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    fn a_registration() -> impl Strategy<Value = Registration> {
+        (any::<bool>(), any::<u128>(), any::<u128>())
+            .prop_flat_map(|(is_ipv6, first, last)| {
+                let (first, last) = if is_ipv6 {
+                    (
+                        IpAddr::V6(Ipv6Addr::from_bits(first)),
+                        IpAddr::V6(Ipv6Addr::from_bits(last)),
+                    )
+                } else {
+                    (
+                        ipv4(
+                            u32::try_from(first & u128::from(u32::MAX))
+                                .expect("an address")
+                                .to_be_bytes(),
+                        ),
+                        ipv4(
+                            u32::try_from(last & u128::from(u32::MAX))
+                                .expect("an address")
+                                .to_be_bytes(),
+                        ),
+                    )
+                };
+                let (first, last) = if first <= last {
+                    (first, last)
+                } else {
+                    (last, first)
+                };
+                (
+                    Just(first),
+                    Just(last),
+                    prop::option::of(a_text()),
+                    prop::option::of(a_text()),
+                    prop::option::of(a_text()),
+                    prop::option::of(a_text()),
+                    prop::collection::vec(a_text(), 0..4),
+                )
+            })
+            .prop_map(
+                |(first, last, name, organization, country, abuse, remarks)| Registration {
+                    first_address: first,
+                    last_address: last,
+                    name,
+                    organization,
+                    country,
+                    abuse,
+                    remarks,
+                },
+            )
     }
 
     #[test]
@@ -911,5 +983,51 @@ pub(crate) mod tests {
         );
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
             .expect("the folder is writable again");
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_registration_it_writes(registration in a_registration()) {
+            let text = found_lines(&registration).join("\n");
+            prop_assert_eq!(
+                read_registration(&text, registration.first_address),
+                Some(Settled::Found(registration)),
+                "{}",
+                text
+            );
+        }
+
+        #[test]
+        fn reads_any_registration_text_without_panicking(text in any::<String>(), address in any::<u32>()) {
+            let _ = read_registration(&text, ipv4(address.to_be_bytes()));
+            let _ = lines(&text);
+        }
+    }
+
+    proptest! {
+        #![proptest_config(fixed(64))]
+
+        #[test]
+        fn keeps_every_hostname_it_is_given(name in a_text(), is_verified in any::<bool>()) {
+            let scratch = Scratch::new("hostname-property");
+            let mut kept = Kept::new(scratch.shelf(), at(NOW));
+            let answer = if is_verified {
+                ResolvedHostname::Verified(name.clone())
+            } else {
+                ResolvedHostname::Unverified(name.clone())
+            };
+            kept.keep_hostname(
+                GOOGLE,
+                &Settled::Found(answer.clone()),
+                Duration::from_hours(1),
+                at(NOW),
+            );
+            prop_assert_eq!(
+                kept.hostname(GOOGLE, at(NOW + Duration::from_mins(1))),
+                Some(Settled::Found(answer))
+            );
+        }
     }
 }

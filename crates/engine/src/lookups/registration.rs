@@ -175,11 +175,14 @@ fn clean(text: &str) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use super::{ABUSE_ROLE, REGISTRANT_ROLE, Registration, TECHNICAL_ROLE};
-    use crate::json::Json;
     use crate::json::tests::{object, text};
+    use crate::json::{Json, parse};
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -482,5 +485,56 @@ pub(crate) mod tests {
             covering.map(|found| found.has_address(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)))),
             Some(true)
         );
+    }
+
+    #[test]
+    fn reads_arins_saved_answer() {
+        let answer = parse(include_bytes!("../../samples/rdap-arin-8.8.8.8.json"))
+            .expect("ARIN's saved answer parses");
+        let registration = Registration::read(&answer, GOOGLE).expect("the answer covers 8.8.8.8");
+        assert_eq!(
+            registration.first_address,
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0))
+        );
+        assert_eq!(
+            registration.last_address,
+            IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255))
+        );
+        assert_eq!(registration.name.as_deref(), Some("GOGL"));
+        assert_eq!(registration.organization.as_deref(), Some("Google LLC"));
+        assert_eq!(
+            registration.abuse.as_deref(),
+            Some("network-abuse@google.com")
+        );
+        assert_eq!(registration.country, None);
+        assert_eq!(registration.remarks, [] as [String; 0]);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_any_json_document_without_panicking(
+            document in any::<String>(),
+            ipv4 in any::<u32>(),
+            ipv6 in any::<u128>(),
+        ) {
+            if let Some(answer) = parse(document.as_bytes()) {
+                for address in [
+                    IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
+                    IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
+                ] {
+                    if let Some(registration) = Registration::read(&answer, address) {
+                        prop_assert!(registration.has_address(address));
+                        prop_assert!(registration.first_address <= registration.last_address);
+                    }
+                }
+            }
+        }
     }
 }

@@ -285,11 +285,15 @@ fn history(
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::path::PathBuf;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, SystemTime};
     use std::{env, fs, process};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
@@ -302,7 +306,8 @@ mod tests {
 
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{Outcome, run_creating};
-    use crate::command::{CommandFailure, Host, with_engine};
+    use crate::command::{CommandFailure, Host, PEER_FLAG, options, with_engine};
+    use crate::storage::address;
 
     struct Scratch(PathBuf);
 
@@ -957,5 +962,40 @@ mod tests {
                 ""
             )
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_peer_it_is_given(ipv4 in any::<u32>(), ipv6 in any::<u128>()) {
+            for peer in [
+                IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
+                IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
+            ] {
+                let arguments = vec![PEER_FLAG.to_owned(), peer.to_string()];
+                let found = options(&arguments, &[PEER_FLAG]).expect("a known option");
+                prop_assert_eq!(address(&found), Ok(peer));
+            }
+        }
+
+        #[test]
+        fn reads_any_text_as_a_peer_or_refuses_it(text in any::<String>()) {
+            prop_assume!(!text.starts_with("--"));
+            let arguments = vec![PEER_FLAG.to_owned(), text.clone()];
+            let found = options(&arguments, &[PEER_FLAG]).expect("a known option");
+            if text.parse::<IpAddr>().is_err() {
+                prop_assert!(address(&found).is_err(), "{}", text);
+            }
+        }
     }
 }
