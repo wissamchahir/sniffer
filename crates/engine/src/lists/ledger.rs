@@ -111,15 +111,15 @@ pub(crate) fn encode<'memory>(
                 memory
                     .validators()
                     .entity_tag
-                    .as_deref()
-                    .unwrap_or_default()
+                    .as_ref()
+                    .map_or("", |tag| tag.text())
             ),
             escape(
                 memory
                     .validators()
                     .last_modified
-                    .as_deref()
-                    .unwrap_or_default()
+                    .as_ref()
+                    .map_or("", |date| date.text())
             ),
             error.unwrap_or_default(),
             escape(stamp.as_deref().unwrap_or_default()),
@@ -180,10 +180,7 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
         key.to_owned(),
         Memory::new(
             confirmed,
-            Validators {
-                entity_tag,
-                last_modified,
-            },
+            Validators::parse(entity_tag, last_modified),
             retry(streak, not_before),
             error,
             stamp,
@@ -265,7 +262,7 @@ mod tests {
     use std::process;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    use super::{Ledger, decode, encode};
+    use super::{Ledger, decode, encode, escape};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::Validators;
@@ -280,10 +277,10 @@ mod tests {
     fn remembered() -> Memory {
         Memory::new(
             Some(at(NOW)),
-            Validators {
-                entity_tag: Some("\"6aedb464-9668\"".to_owned()),
-                last_modified: Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
-            },
+            Validators::parse(
+                Some("\"6aedb464-9668\"".to_owned()),
+                Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
+            ),
             Some(Retry::new(at(NOW + 60), 1)),
             Some(Failure::Stored("Mullvad answered 503".to_owned())),
             Some(Stamp::Day("20261107".to_owned())),
@@ -322,7 +319,14 @@ mod tests {
                 .expect("one list");
         assert_eq!(key, "mullvad");
         assert_eq!(memory.confirmed(), Some(at(NOW)));
-        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(
+            memory
+                .validators()
+                .entity_tag
+                .as_ref()
+                .map(crate::http::Validator::text),
+            Some("\"seven\"")
+        );
         assert_eq!(
             memory.stamp().cloned(),
             Some(Stamp::Day("20261107".to_owned()))
@@ -336,7 +340,14 @@ mod tests {
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
         assert_eq!(memory.confirmed(), Some(at(NOW)));
-        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"tag\""));
+        assert_eq!(
+            memory
+                .validators()
+                .entity_tag
+                .as_ref()
+                .map(crate::http::Validator::text),
+            Some("\"tag\"")
+        );
         assert_eq!(
             memory.stamp().cloned(),
             Some(Stamp::Day("20261107".to_owned()))
@@ -351,7 +362,14 @@ mod tests {
         assert_eq!(key, "aws");
         assert_eq!(memory.confirmed(), None);
         assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2)));
-        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"tag\""));
+        assert_eq!(
+            memory
+                .validators()
+                .entity_tag
+                .as_ref()
+                .map(crate::http::Validator::text),
+            Some("\"tag\"")
+        );
         assert_eq!(
             memory.error(),
             Some(&Failure::Stored("an error".to_owned()))
@@ -370,13 +388,13 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_line_whole_when_a_field_holds_a_tab_or_a_line_break() {
+    fn keeps_a_line_whole_when_a_field_holds_a_tab_or_a_backslash() {
         let memory = Memory::new(
             Some(at(NOW)),
-            Validators {
-                entity_tag: Some("\"a\tb\\c\rd\"".to_owned()),
-                last_modified: Some("Fri, 06 Nov\n2026".to_owned()),
-            },
+            Validators::parse(
+                Some("\"a\tb\\c\"".to_owned()),
+                Some("Fri, 06 Nov 2026".to_owned()),
+            ),
             Some(Retry::new(at(NOW + 60), 1)),
             Some(Failure::Stored("line one\r\nline\ttwo".to_owned())),
             Some(Stamp::Day("20261107".to_owned())),
@@ -400,11 +418,33 @@ mod tests {
         let [(key, memory)] =
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
-        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\\q\\"));
+        assert_eq!(
+            memory
+                .validators()
+                .entity_tag
+                .as_ref()
+                .map(crate::http::Validator::text),
+            Some("\\q\\")
+        );
         assert_eq!(
             memory.stamp().cloned(),
             Some(Stamp::Day("20261107".to_owned()))
         );
+    }
+
+    #[test]
+    fn escapes_every_character_that_could_break_a_line() {
+        assert_eq!(escape("\t\r\n\\"), "\\t\\r\\n\\\\");
+    }
+
+    #[test]
+    fn drops_a_saved_validator_that_could_start_a_header() {
+        let ledger = b"ledger 1\naws\t\t\"tag\"\\r\\nCookie: x\t\t\t\t\t20261107\n";
+        let [(key, memory)] =
+            <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
+        assert_eq!(key, "aws");
+        assert_eq!(memory.validators().entity_tag, None);
+        assert_eq!(memory.validators().last_modified, None);
     }
 
     #[test]

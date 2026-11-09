@@ -20,6 +20,27 @@ pub fn is_public(address: impl Into<IpAddr>) -> bool {
     SpecialBlocks::built_in().is_public(address)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PublicAddress(IpAddr);
+
+impl PublicAddress {
+    #[must_use]
+    pub fn parse(registry: &Registry, address: impl Into<IpAddr>) -> Option<Self> {
+        let address = address.into();
+        registry.is_public(address).then_some(Self(address))
+    }
+
+    pub(crate) fn parse_in(blocks: &SpecialBlocks, address: impl Into<IpAddr>) -> Option<Self> {
+        let address = address.into();
+        blocks.is_public(address).then_some(Self(address))
+    }
+
+    #[must_use]
+    pub fn address(self) -> IpAddr {
+        self.0
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SpecialBlocks {
     ipv4: Arc<Vec<SpecialBlock>>,
@@ -137,14 +158,26 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, Registry, SpecialBlock, SpecialBlocks, is_public,
-        parse_registry,
+        BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, PublicAddress, Registry, SpecialBlock,
+        SpecialBlocks, is_public, parse_registry,
     };
     use crate::block::AddressBlock;
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     fn ipv6(text: &str) -> IpAddr {
         IpAddr::V6(text.parse::<Ipv6Addr>().expect("an IPv6 address"))
+    }
+
+    #[test]
+    fn keeps_a_public_address_in_a_type_that_says_so() {
+        let registry = Registry::built_in();
+        let google = Ipv4Addr::new(9, 9, 9, 9);
+        let public = PublicAddress::parse(&registry, google).expect("a public address");
+        assert_eq!(public.address(), IpAddr::V4(google));
+        assert_eq!(
+            PublicAddress::parse(&registry, Ipv4Addr::new(10, 0, 0, 1)),
+            None
+        );
     }
 
     #[test]

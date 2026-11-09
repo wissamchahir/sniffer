@@ -11,6 +11,7 @@ use super::refresh::Index;
 use super::{Lists, Shelved};
 use crate::StaticText;
 use crate::location::AsNumber;
+use crate::special::PublicAddress;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
@@ -235,20 +236,24 @@ impl Lists {
         lookups: &dyn LookupAnswers,
     ) -> Classification<'static> {
         let address = address.into();
+        let public = self.locations().public(address);
         let mut heard: Option<Names> = None;
-        self.settled(address, network, lookups, &mut heard)
+        self.settled(address, public, network, lookups, &mut heard)
             .unwrap_or_else(|| self.decide(address, lookups, &mut heard))
     }
 
     fn settled(
         &self,
         address: IpAddr,
+        public: Option<PublicAddress>,
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
         heard: &mut Option<Names>,
     ) -> Option<Classification<'static>> {
         PRECEDENCE.iter().find_map(|row| match row.check {
-            Check::Local => self.local(address).map(Classification::Known),
+            Check::Local => public
+                .is_none()
+                .then(|| Classification::Known(self.local())),
             Check::Listed(role) => self
                 .listed(address, role, row.ip_type)
                 .map(Classification::Known),
@@ -333,19 +338,17 @@ impl Lists {
             .find(|(entry, _)| is_wanted(&entry.kind))
     }
 
-    fn local(&self, address: IpAddr) -> Option<Typing<'static>> {
-        (!self.locations().is_public(address)).then(|| {
-            let held = self.held(|kind| matches!(kind, ListKind::Special));
-            let owner = CATALOGUE
-                .iter()
-                .find(|entry| matches!(entry.kind, ListKind::Special))
-                .map_or("", |entry| entry.owner);
-            Typing {
-                ip_type: IpType::Local,
-                matched: Matched::List(owner),
-                is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
-            }
-        })
+    fn local(&self) -> Typing<'static> {
+        let held = self.held(|kind| matches!(kind, ListKind::Special));
+        let owner = CATALOGUE
+            .iter()
+            .find(|entry| matches!(entry.kind, ListKind::Special))
+            .map_or("", |entry| entry.owner);
+        Typing {
+            ip_type: IpType::Local,
+            matched: Matched::List(owner),
+            is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
+        }
     }
 
     fn listed(&self, address: IpAddr, wanted: Role, ip_type: IpType) -> Option<Typing<'static>> {

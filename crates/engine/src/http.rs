@@ -187,23 +187,44 @@ fn is_field_value(text: &str) -> bool {
             .all(|byte| byte.is_ascii_graphic() || byte == b' ' || byte == b'\t')
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Validator(String);
+
+impl Validator {
+    fn parse(text: impl Into<String>) -> Option<Self> {
+        let text = text.into();
+        is_field_value(&text).then_some(Self(text))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Validators {
-    pub entity_tag: Option<String>,
-    pub last_modified: Option<String>,
+    pub entity_tag: Option<Validator>,
+    pub last_modified: Option<Validator>,
 }
 
 impl Validators {
+    #[must_use]
+    pub fn parse(entity_tag: Option<String>, last_modified: Option<String>) -> Self {
+        Self {
+            entity_tag: entity_tag.and_then(Validator::parse),
+            last_modified: last_modified.and_then(Validator::parse),
+        }
+    }
+
     fn condition(&self) -> Option<Header> {
         self.entity_tag
-            .clone()
-            .filter(|tag| is_field_value(tag))
-            .map(Header::IfNoneMatch)
+            .as_ref()
+            .map(|tag| Header::IfNoneMatch(tag.text().to_owned()))
             .or_else(|| {
                 self.last_modified
-                    .clone()
-                    .filter(|date| is_field_value(date))
-                    .map(Header::IfModifiedSince)
+                    .as_ref()
+                    .map(|date| Header::IfModifiedSince(date.text().to_owned()))
             })
     }
 }
@@ -419,10 +440,7 @@ impl Http {
                     request.stop,
                 )?;
                 Ok(Fetched::Changed {
-                    validators: Validators {
-                        entity_tag: headers.entity_tag,
-                        last_modified: headers.last_modified,
-                    },
+                    validators: Validators::parse(headers.entity_tag, headers.last_modified),
                 })
             }
             status if is_unhandled_redirect(status) => Err(FetchError::RefusedRedirect),
@@ -772,10 +790,7 @@ mod tests {
     }
 
     fn both_validators() -> Validators {
-        Validators {
-            entity_tag: Some("\"tag\"".to_owned()),
-            last_modified: Some(RFC_9110_DATE.to_owned()),
-        }
+        Validators::parse(Some("\"tag\"".to_owned()), Some(RFC_9110_DATE.to_owned()))
     }
 
     #[test]
@@ -1002,10 +1017,7 @@ mod tests {
     #[test]
     fn asks_whether_a_list_changed_with_its_entity_tag_first() {
         let server = Server::answering(200, b"list");
-        let only_date = Validators {
-            entity_tag: None,
-            last_modified: Some(RFC_9110_DATE.to_owned()),
-        };
+        let only_date = Validators::parse(None, Some(RFC_9110_DATE.to_owned()));
         for validators in [&both_validators(), &only_date, &Validators::default()] {
             fetch(
                 &server,
@@ -1044,10 +1056,8 @@ mod tests {
     fn skips_a_validator_that_cannot_be_a_header() {
         let server = Server::answering(200, b"list");
         for entity_tag in ["", "\"tag\"\r\nCookie: session=1"] {
-            let validators = Validators {
-                entity_tag: Some(entity_tag.to_owned()),
-                last_modified: Some(RFC_9110_DATE.to_owned()),
-            };
+            let validators =
+                Validators::parse(Some(entity_tag.to_owned()), Some(RFC_9110_DATE.to_owned()));
             fetch(
                 &server,
                 &validators,
@@ -1129,13 +1139,26 @@ mod tests {
         assert_eq!(
             fetched,
             Ok(Fetched::Changed {
-                validators: Validators {
-                    entity_tag: Some("\"new\"".to_owned()),
-                    last_modified: Some(RFC_9110_DATE.to_owned()),
-                },
+                validators: Validators::parse(
+                    Some("\"new\"".to_owned()),
+                    Some(RFC_9110_DATE.to_owned()),
+                ),
             })
         );
         assert_eq!(disk.saved, b"new list");
+    }
+
+    #[test]
+    fn drops_a_received_validator_that_could_start_a_header() {
+        let mut server = Server::answering(200, b"list");
+        server.headers.entity_tag = Some("\"tag\"\r\nCookie: session=1".to_owned());
+        server.headers.last_modified = Some(RFC_9110_DATE.to_owned());
+        assert_eq!(
+            fetch_with(&server, Duration::from_secs(1), None),
+            Ok(Fetched::Changed {
+                validators: Validators::parse(None, Some(RFC_9110_DATE.to_owned())),
+            })
+        );
     }
 
     #[test]

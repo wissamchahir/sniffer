@@ -11,6 +11,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{MeasuredValue, Outcome, measure, section};
+    use crate::analysis::RecordingName;
     use crate::analysis::tests::{PLAYER, RELAY, STARTED, VOICE, facts, line, packet, recording};
     use crate::session::Number;
     use crate::session::Numbers;
@@ -304,10 +305,16 @@ mod tests {
             ("   ", "the recording"),
             ("ps5-evening-1.recording", "ps5-evening-1.recording"),
         ] {
-            name.clone_into(&mut named.name);
+            named.name = RecordingName::parse(name);
             assert!(
                 section(&named)
                     .starts_with(&format!("## Session numbers\n\n- Recording: {shown}, ")),
+                "{name}"
+            );
+            assert!(
+                named
+                    .render()
+                    .starts_with(&format!("# Recording {shown}\n\n## Recording\n")),
                 "{name}"
             );
         }

@@ -21,7 +21,6 @@ pub const AS_PREFIX_LOWERCASE: &str = "as";
 pub use windows::WindowsLists;
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -227,11 +226,6 @@ impl Lists {
             }
         }
         locations
-    }
-
-    #[must_use]
-    pub fn is_public(&self, address: impl Into<IpAddr>) -> bool {
-        self.locations().is_public(address)
     }
 
     fn found<'lists, T>(
@@ -1888,10 +1882,7 @@ pub(crate) mod tests {
                 "mullvad",
                 &Memory::new(
                     Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
-                    Validators {
-                        entity_tag: Some(TAG.to_owned()),
-                        last_modified: None,
-                    },
+                    Validators::parse(Some(TAG.to_owned()), None),
                     None,
                     None,
                     None,

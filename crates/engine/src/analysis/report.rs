@@ -10,7 +10,7 @@ impl Facts {
         let start = self.first.unwrap_or_default();
         let since = |time: u64| Microseconds::of(time.saturating_sub(start));
         let mut text = String::new();
-        let _ = writeln!(text, "# Recording {}\n\n## Recording\n", self.name);
+        let _ = writeln!(text, "# Recording {}\n\n## Recording\n", self.name.text());
         let _ = writeln!(
             text,
             "- Observed for {} s, in {} runs, {} packets, {}",
