@@ -58,8 +58,8 @@ mod tests {
         outside: [u8; 4],
     ) -> usize {
         let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
-        assert!(blocks.contains(Ipv4Addr::from(inside)), "{inside:?}");
-        assert!(!blocks.contains(Ipv4Addr::from(outside)), "{outside:?}");
+        assert!(blocks.has_address(Ipv4Addr::from(inside)), "{inside:?}");
+        assert!(!blocks.has_address(Ipv4Addr::from(outside)), "{outside:?}");
         blocks.records()
     }
 
@@ -72,8 +72,8 @@ mod tests {
         let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
         let inside: Ipv6Addr = inside.parse().expect("an IPv6 address");
         let outside: Ipv6Addr = outside.parse().expect("an IPv6 address");
-        assert!(blocks.contains(inside), "{inside}");
-        assert!(!blocks.contains(outside), "{outside}");
+        assert!(blocks.has_address(inside), "{inside}");
+        assert!(!blocks.has_address(outside), "{outside}");
         blocks.records()
     }
 

@@ -7,7 +7,7 @@ pub(crate) struct Range {
 }
 
 impl Range {
-    pub(crate) fn contains(self, address: IpAddr) -> bool {
+    pub(crate) fn has_address(self, address: IpAddr) -> bool {
         self.first.is_ipv4() == self.last.is_ipv4()
             && self.first.is_ipv4() == address.is_ipv4()
             && (self.first..=self.last).contains(&address)
@@ -53,7 +53,7 @@ impl<T> Ranges<T> {
         let mut covering: Vec<&(Range, T)> = self
             .entries
             .iter()
-            .filter(|(range, _)| range.contains(address))
+            .filter(|(range, _)| range.has_address(address))
             .collect();
         covering.sort_by_key(|(range, _)| range.span());
         covering.into_iter().map(|(_, held)| held)
@@ -176,7 +176,7 @@ mod tests {
             first: IpAddr::V4(Ipv4Addr::LOCALHOST),
             last: IpAddr::V6(Ipv6Addr::LOCALHOST),
         };
-        assert!(!mixed.contains(ipv4([1, 2, 3, 4])));
+        assert!(!mixed.has_address(ipv4([1, 2, 3, 4])));
         assert_eq!(mixed.span(), u128::MAX);
         assert_eq!(
             range6(

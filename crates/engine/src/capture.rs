@@ -257,20 +257,22 @@ mod tests {
         filtered, guarded, run,
     };
     use crate::block::AddressBlock;
-    use crate::datagram::tests::{CONSOLE_V6, PLAYER_V6, fixed, frame_of, ipv6_udp, spec};
+    use crate::datagram::tests::{
+        CONSOLE_V6, PLAYER_V6, datagram_specification, fixed, frame_of, ipv6_udp,
+    };
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
     use crate::test_support::INTERNET_PEER;
 
-    const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
+    const THIS_COMPUTER: &str = include_str!("../tests/recordings/this-pc.txt");
     static RECORDINGS_WRITTEN: AtomicUsize = AtomicUsize::new(0);
 
     struct Recording(PathBuf);
 
     impl Recording {
         fn write(cut_bytes: usize) -> Self {
-            let frames: Vec<(u32, u32, Vec<u8>)> = THIS_PC
+            let frames: Vec<(u32, u32, Vec<u8>)> = THIS_COMPUTER
                 .lines()
                 .map(|line| {
                     let (time, frame) = line.split_once(' ').expect("a time and a frame");
@@ -333,7 +335,7 @@ mod tests {
         }
     }
 
-    fn this_pc() -> AddressBlock {
+    fn this_computer() -> AddressBlock {
         AddressBlock::try_from("192.168.1.0/24").expect("a block")
     }
 
@@ -345,7 +347,7 @@ mod tests {
         let mut events = Vec::new();
         let end = run(
             capture,
-            this_pc(),
+            this_computer(),
             &special(),
             Duration::MAX,
             &mut |event| {
@@ -409,7 +411,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_every_public_address_of_the_recorded_pc_with_traffic_each_way() {
+    fn lists_every_public_address_of_the_recorded_computer_with_traffic_each_way() {
         let recording = Recording::write(0);
         let (events, end) = replay(&mut recording.open());
         assert_eq!(end, CaptureEnd::Finished);
@@ -419,7 +421,7 @@ mod tests {
     #[test]
     fn the_kernel_filter_keeps_the_same_traffic_as_the_reader() {
         let recording = Recording::write(0);
-        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(summary(&peers(&events)), expected_peers());
     }
@@ -465,7 +467,7 @@ mod tests {
         )];
         let recording = Recording::of(&frames, 0);
         assert_eq!(summary(&peers(&replay(&mut recording.open()).0)), expected);
-        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
         let kept = std::iter::from_fn(|| match capture.next_frame() {
             Next::Frame { bytes, .. } => Some(bytes.len()),
             Next::Idle | Next::Finished | Next::Failed(_) => None,
@@ -571,7 +573,7 @@ mod tests {
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(counted(&events), (2, 1));
         assert_eq!(summary(&peers(&events)), expected);
-        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(counted(&events), (2, 1));
         assert_eq!(summary(&peers(&events)), expected);
@@ -629,7 +631,7 @@ mod tests {
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(counted(&events), (0, 1));
         assert_eq!(summary(&peers(&events)), expected);
-        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(counted(&events), (0, 1));
         assert_eq!(summary(&peers(&events)), expected);
@@ -640,13 +642,13 @@ mod tests {
 
         #[test]
         fn the_kernel_filter_keeps_every_frame_the_reader_keeps(
-            specs in proptest::collection::vec(spec(Ipv4Addr::new(192, 168, 18, 17)), 1..24),
+            datagram_specifications in proptest::collection::vec(datagram_specification(Ipv4Addr::new(192, 168, 18, 17)), 1..24),
             seconds in 0_u32..=2_147_483_647,
             microseconds in 0_u32..1_000_000,
         ) {
-            let frames: Vec<(u32, u32, Vec<u8>)> = specs
+            let frames: Vec<(u32, u32, Vec<u8>)> = datagram_specifications
                 .iter()
-                .map(|spec| (seconds, microseconds, frame_of(spec)))
+                .map(|datagram_specification| (seconds, microseconds, frame_of(datagram_specification)))
                 .collect();
             let recording = Recording::of(&frames, 0);
             let datagrams = |events: Vec<CaptureEvent>| {
@@ -656,7 +658,7 @@ mod tests {
                     .collect::<Vec<_>>()
             };
             let read = datagrams(replay(&mut recording.open()).0);
-            let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+            let mut capture = filtered(recording.open(), this_computer()).expect("the filter compiles");
             proptest::prop_assert_eq!(datagrams(replay(&mut capture).0), read);
         }
     }
@@ -728,7 +730,7 @@ mod tests {
         let mut events = Vec::new();
         let end = run(
             &mut script,
-            this_pc(),
+            this_computer(),
             &special(),
             Duration::ZERO,
             &mut |event| {
@@ -758,7 +760,7 @@ mod tests {
         let mut sends = 0;
         let end = run(
             &mut script,
-            this_pc(),
+            this_computer(),
             &special(),
             Duration::ZERO,
             &mut |_| {
@@ -782,7 +784,7 @@ mod tests {
         assert_eq!(
             run(
                 &mut script,
-                this_pc(),
+                this_computer(),
                 &special(),
                 Duration::ZERO,
                 &mut |_| false
@@ -793,7 +795,7 @@ mod tests {
         assert_eq!(
             run(
                 &mut recording.open(),
-                this_pc(),
+                this_computer(),
                 &special(),
                 Duration::MAX,
                 &mut |_| false,
@@ -840,7 +842,7 @@ mod tests {
         let mut events = Vec::new();
         run(
             &mut recording.open(),
-            this_pc(),
+            this_computer(),
             &special(),
             Duration::ZERO,
             &mut |event| {
@@ -987,7 +989,7 @@ mod tests {
         assert_eq!(
             run(
                 &mut script,
-                this_pc(),
+                this_computer(),
                 &special(),
                 Duration::ZERO,
                 &mut |_| true

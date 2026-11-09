@@ -183,7 +183,7 @@ impl Stream {
         }
     }
 
-    fn hear(&mut self, now: Duration, direction: Direction, lasts: Duration) -> bool {
+    fn has_steadied(&mut self, now: Duration, direction: Direction, lasts: Duration) -> bool {
         match self {
             Self::Steady { last, .. } => {
                 *last = (*last).max(now);
@@ -261,13 +261,16 @@ impl Track {
         }
     }
 
-    fn heard(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) -> bool {
+    fn has_heard(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) -> bool {
         let stream_gap = numbers.stream_gap().amount();
         let stream_lasts = numbers.stream_lasts().amount();
         if now.saturating_sub(self.stream.last()) > stream_gap {
             self.stream = Stream::starting(now);
         }
-        if self.stream.hear(now, datagram.direction, stream_lasts) {
+        if self
+            .stream
+            .has_steadied(now, datagram.direction, stream_lasts)
+        {
             self.has_streamed = true;
         }
         match datagram.direction {
@@ -400,7 +403,7 @@ impl Session {
         }
     }
 
-    pub fn record(&mut self, datagram: Datagram, owner: Owner) -> bool {
+    pub fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
         if self.phase != Phase::Live {
             return false;
         }
@@ -417,7 +420,7 @@ impl Session {
             Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        let is_join_start = track.heard(&datagram, now, &self.numbers);
+        let is_join_start = track.has_heard(&datagram, now, &self.numbers);
         let after = track.deadline(&self.numbers);
         let recognised = if track.kind(&self.numbers) == Kind::Relay {
             track.stream.recognise()
@@ -518,9 +521,9 @@ impl Session {
         let numbers = &self.numbers;
         let mut turned_quiet = Vec::new();
         for (address, track) in &mut self.tracks {
-            let was_active = matches!(track.presence, Presence::Active { .. });
+            let is_active_before = matches!(track.presence, Presence::Active { .. });
             track.presence.settle_to(now, numbers);
-            if was_active && !matches!(track.presence, Presence::Active { .. }) {
+            if is_active_before && !matches!(track.presence, Presence::Active { .. }) {
                 turned_quiet.push(*address);
             }
         }
@@ -635,7 +638,7 @@ mod tests {
         milliseconds: u64,
         owner: Owner,
     ) {
-        session.record(
+        session.has_rejoined(
             Datagram {
                 remote: Ipv4Addr::from(remote).into(),
                 reading: AddressReading::Ipv4Header,
@@ -654,7 +657,7 @@ mod tests {
     }
 
     fn ipv6_packet(session: &mut Session, address: &str, milliseconds: u64) {
-        session.record(
+        session.has_rejoined(
             Datagram {
                 remote: address.parse::<Ipv6Addr>().expect("an address").into(),
                 reading: AddressReading::Ipv6Header,

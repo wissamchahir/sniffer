@@ -11,7 +11,7 @@ use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::AsNumber;
-use crate::storage::columns::{address, millis, time};
+use crate::storage::columns::{address, milliseconds, time};
 
 const ADAPTER: &str = "adapter";
 
@@ -552,7 +552,7 @@ pub(crate) fn apply(
     edit: &Edit,
     now: SystemTime,
 ) -> Result<Change, EditError> {
-    let changed = Value::Integer(millis(now));
+    let changed = Value::Integer(milliseconds(now));
     database.transaction(|database| match edit {
         Edit::Label { peer, text } => label(database, *peer, text.as_deref(), now, changed),
         Edit::Note { peer, text } => note(database, *peer, text.as_deref(), now, changed),

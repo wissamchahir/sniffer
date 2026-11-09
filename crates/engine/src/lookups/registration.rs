@@ -104,8 +104,8 @@ impl Registration {
     }
 
     #[must_use]
-    pub fn contains(&self, address: IpAddr) -> bool {
-        self.range().contains(address)
+    pub fn has_address(&self, address: IpAddr) -> bool {
+        self.range().has_address(address)
     }
 
     #[must_use]
@@ -464,7 +464,7 @@ pub(crate) mod tests {
         let registration = Registration::read(&google, peer).expect("a registration");
         assert_eq!(registration.organization.as_deref(), Some("Google LLC"));
         assert!(
-            !registration.contains(IpAddr::V6("2001:4861::1".parse().expect("another address")))
+            !registration.has_address(IpAddr::V6("2001:4861::1".parse().expect("another address")))
         );
         let mixed = answer("8.8.8.0", "2001:4860:ffff::", vec![]);
         assert_eq!(Registration::read(&mixed, peer), None);
@@ -479,7 +479,7 @@ pub(crate) mod tests {
         assert_eq!(Registration::read(&Json::Null, GOOGLE), None);
         let covering = Registration::read(&answer("8.8.0.0", "8.8.255.255", vec![]), GOOGLE);
         assert_eq!(
-            covering.map(|found| found.contains(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)))),
+            covering.map(|found| found.has_address(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)))),
             Some(true)
         );
     }

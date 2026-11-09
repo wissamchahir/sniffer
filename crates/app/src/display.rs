@@ -10,7 +10,7 @@ use crate::table;
 use crate::wording;
 
 const DOWNLOAD: &str = "https://npcap.com/#download";
-const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
+const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. \
                        Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.";
 const NOT_FOLLOWING: &str = "Windows doesn't report address changes, \
                              so Sniffer won't see the adapter go away or come back.";
@@ -43,8 +43,8 @@ impl Frame {
                     adapter.origin,
                     adapter.network
                 ));
-                if adapter.origin == Origin::ThisPc && self.snapshot.offer.is_none() {
-                    lines.push(THIS_PC.to_owned());
+                if adapter.origin == Origin::ThisComputer && self.snapshot.offer.is_none() {
+                    lines.push(THIS_COMPUTER.to_owned());
                 }
             }
             Err(reason) => lines.push(reason),

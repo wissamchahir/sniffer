@@ -12,13 +12,13 @@ How the services run is in [architecture.md](architecture.md).
  Sniffer::assemble(Parts::windows(), None) ─► one thread per service
  sniffer.changes.wait(..)   ◄─ rings ── any service changed its state
  sniffer.capture.read(..)   ◄─ snapshot of the published state
- sniffer.capture.send(..)   ─► command, handled in order
- sniffer.capture.subscribe(..) ◄─ every Feed item, in order
+ sniffer.capture.has_sent(..)   ─► command, handled in order
+ sniffer.capture.has_subscribed(..) ◄─ every Feed item, in order
 ```
 
 - Each service publishes one state value; a window reads a snapshot and never blocks a service.
 - All services ring one doorbell, `Changes`, so a window has one thing to wait on.
-- Commands are queued and handled in order; `send` returns `false` once the service has been asked to stop.
+- Commands are queued and handled in order; `has_sent` returns `false` once the service has been asked to stop.
 - Rings in a burst merge into one, so a window wakes once for many changes.
 
 ## Starting and stopping
@@ -117,7 +117,7 @@ Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(
 | `adapter::Adapter`          | `name`, `description`, `addresses: Vec<InterfaceAddress>`; `id()` gives its `AdapterId`                                                                   |
 | `adapter::InterfaceAddress` | `address: Ipv4Addr`, `network: AddressBlock`                                                                                                              |
 | `adapter::CaptureAdapter`   | `name`, `description`, `network`, `origin`; `id()`                                                                                                        |
-| `adapter::Origin`           | `Console(Sharing)`, `ThisPc`, `Chosen`, with `Display` giving "Mobile Hotspot", "Internet Connection Sharing", "This PC" and "Your choice"                |
+| `adapter::Origin`           | `Console(Sharing)`, `ThisComputer`, `Chosen`, with `Display` giving "Mobile Hotspot", "Internet Connection Sharing", "This PC" and "Your choice"          |
 | `adapter::Sharing`          | `MobileHotspot`, `InternetConnectionSharing`                                                                                                              |
 | `adapter::AdapterId`        | the adapter's Windows ID, the GUID in its Npcap name, shown with `Display`; `AdapterId::of(name)` puts it in capitals and drops the `\Device\NPF_` prefix |
 | `adapter::Choice`           | `Automatic` (the default), `Named(AdapterId)`                                                                                                             |
@@ -126,14 +126,14 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 ### Commands
 
-| Command                                   | What it does                                                                                                                                                        |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Command::Start(Reply<StartAnswer>)`      | Starts capturing on the chosen adapter, with an empty peer list, answers `Started(Run)` or `Refused(StartRefusal)`, and starts nothing unless `can_start()` is true |
-| `Command::Stop`                           | Stops; the peers stay until the next start                                                                                                                          |
-| `Command::Settle(Sink<()>)`               | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
-| `Command::Choose(Choice)`                 | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
-| `Command::CheckNpcap`                     | Checks Npcap again, as after the user installs it                                                                                                                   |
-| `Command::Subscribe(Subscription)`        | Joins one of the three streams below; `Handle::subscribe` and `Commands::subscribe` send it and return `false` once the service has stopped                         |
+| Command                              | What it does                                                                                                                                                        |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Command::Start(Reply<StartAnswer>)` | Starts capturing on the chosen adapter, with an empty peer list, answers `Started(Run)` or `Refused(StartRefusal)`, and starts nothing unless `can_start()` is true |
+| `Command::Stop`                      | Stops; the peers stay until the next start                                                                                                                          |
+| `Command::Settle(Sink<()>)`          | Delivers `()` after every command before it has run, so a recorder knows the close its `Stop` caused has reached its sink                                           |
+| `Command::Choose(Choice)`            | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                      |
+| `Command::CheckNpcap`                | Checks Npcap again, as after the user installs it                                                                                                                   |
+| `Command::Subscribe(Subscription)`   | Joins one of the three streams below; `Handle::has_subscribed` and `Commands::has_subscribed` send it and return `false` once the service has stopped               |
 
 `Subscription::Feed(Sink<Feed>)` delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live.
 `Subscription::History(Sink<Feed>)` sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live.
@@ -148,8 +148,8 @@ use sniffer_engine::capturing::{Command, StartAnswer, StartRefusal};
 use sniffer_engine::service::Reply;
 
 let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-sniffer.capture.send(Command::Choose(Choice::Named(AdapterId::of(&adapter.name))));
-sniffer.capture.send(Command::Start(reply));
+sniffer.capture.has_sent(Command::Choose(Choice::Named(AdapterId::of(&adapter.name))));
+sniffer.capture.has_sent(Command::Start(reply));
 let run = match answer.recv_timeout(std::time::Duration::from_secs(30)) {
     Ok(StartAnswer::Started(run)) => Some(run),
     Ok(StartAnswer::Refused(_)) | Err(_) => None,
@@ -168,7 +168,7 @@ use sniffer_engine::capturing::{Feed, Subscription};
 use sniffer_engine::service::Sink;
 
 let (sender, receiver) = mpsc::channel();
-assert!(sniffer.capture.subscribe(Subscription::Feed(Sink::new(move |item: Feed| sender.send(item).is_ok()))));
+assert!(sniffer.capture.has_subscribed(Subscription::Feed(Sink::new(move |item: Feed| sender.send(item).is_ok()))));
 for item in receiver {
     if let Feed::Datagram(datagram) = item { /* ... */ }
 }

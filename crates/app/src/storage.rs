@@ -312,7 +312,7 @@ mod tests {
     use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
     use sniffer_engine::test_support::WI_FI_ID;
 
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, with_engine};
 
@@ -338,7 +338,10 @@ mod tests {
                     lists: Arc::new(crate::lists::tests::Unplugged),
                     network: Arc::new(crate::lists::tests::Unplugged),
                     lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                    capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
+                    capture: Box::new(TestCapture::with(
+                        vec![wi_fi()],
+                        Opening::Delivers(events.clone()),
+                    )),
                     folders: Ok(Folders::under(
                         &folder.join("Roaming"),
                         &folder.join("Local"),
@@ -373,9 +376,9 @@ mod tests {
         let touched = Arc::new(AtomicBool::new(false));
         let is_touched = Arc::clone(&touched);
         let parts = move || {
-            let mut pc = Pc::with(vec![wi_fi()], Opening::Panics);
-            pc.touched = Arc::clone(&is_touched);
-            pc.parts()
+            let mut computer = TestCapture::with(vec![wi_fi()], Opening::Panics);
+            computer.touched = Arc::clone(&is_touched);
+            computer.parts()
         };
         for arguments in [
             &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
@@ -729,7 +732,10 @@ mod tests {
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            )),
             folders: Ok(Folders::under(
                 &folder.join("Roaming"),
                 &folder.join("Local"),
@@ -755,7 +761,7 @@ mod tests {
             ));
             sniffer
                 .storage
-                .send(super::StorageCommand::History(super::Query::Everyone, busy));
+                .has_sent(super::StorageCommand::History(super::Query::Everyone, busy));
             is_started
                 .recv_timeout(Duration::from_secs(5))
                 .expect("the storage thread takes the query");
@@ -782,7 +788,10 @@ mod tests {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                )),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
                     &folder.join("Local"),
@@ -831,7 +840,10 @@ mod tests {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                )),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
                     &folder.join("Local"),
@@ -863,7 +875,7 @@ mod tests {
 
     #[test]
     fn watch_ends_saying_why_when_its_output_closes() {
-        let parts = || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
+        let parts = || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
         let host = Host {
             parts: &parts,
             clock: &crate::command::tests::now,

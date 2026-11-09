@@ -25,7 +25,7 @@ impl StoredRules {
 
     fn save(&self, edit: Edit) -> Result<(), String> {
         let (reply, answer) = StorageReply::channel();
-        self.commands.send(Command::Edit(edit, reply));
+        self.commands.has_sent(Command::Edit(edit, reply));
         answer
             .recv()
             .unwrap_or(Err(Problem::Stopped))

@@ -72,7 +72,7 @@ impl Bootstrap {
     pub fn base(&self, address: IpAddr) -> Option<&HttpsAddress> {
         self.prefixes
             .iter()
-            .filter(|(block, _)| block.contains(address))
+            .filter(|(block, _)| block.has_address(address))
             .max_by_key(|(block, _)| block.prefix_length())
             .map(|(_, base)| base)
     }
@@ -81,7 +81,7 @@ impl Bootstrap {
     pub fn refusal(&self, address: IpAddr) -> Option<AddressError> {
         self.refusals
             .iter()
-            .filter(|(block, _)| block.contains(address))
+            .filter(|(block, _)| block.has_address(address))
             .max_by_key(|(block, _)| block.prefix_length())
             .map(|(_, refusal)| *refusal)
     }

@@ -912,7 +912,7 @@ mod tests {
                 .unwrap_or_else(|| panic!("{} has an excerpt", entry.key));
             let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
             let inside: IpAddr = inside.parse().expect("an address");
-            assert!(blocks.contains(inside), "{}", entry.key);
+            assert!(blocks.has_address(inside), "{}", entry.key);
         }
     }
 
@@ -929,7 +929,7 @@ mod tests {
             };
             let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
             let inside: IpAddr = inside.parse().expect("an address");
-            assert!(blocks.contains(inside), "{}", entry.key);
+            assert!(blocks.has_address(inside), "{}", entry.key);
         }
     }
 

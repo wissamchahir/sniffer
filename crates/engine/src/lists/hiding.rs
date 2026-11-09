@@ -31,7 +31,11 @@ impl Target {
         }
     }
 
-    fn concerns(&self, company_network: &CompanyNetwork, within: &[AsNumber]) -> bool {
+    fn is_hiding_company_network(
+        &self,
+        company_network: &CompanyNetwork,
+        within: &[AsNumber],
+    ) -> bool {
         match self {
             Self::Network(network) => network == &company_network.network,
             Self::Block(_) | Self::Address(_) => within.contains(&company_network.network),
@@ -42,10 +46,10 @@ impl Target {
         }
     }
 
-    fn hides(&self, peer: &Observed) -> bool {
+    fn is_hiding(&self, peer: &Observed) -> bool {
         match self {
             Self::Address(address) => *address == peer.address,
-            Self::Block(block) => block.contains(peer.address),
+            Self::Block(block) => block.has_address(peer.address),
             Self::Network(network) => peer.network == Some(*network),
             Self::Organization(organization) => peer
                 .organization

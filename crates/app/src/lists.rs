@@ -102,7 +102,7 @@ fn trial_within(
     deadline: Option<Instant>,
 ) -> Result<Option<Trial>, CommandFailure> {
     let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-    sniffer.lists.send(ListsCommand::Try {
+    sniffer.lists.has_sent(ListsCommand::Try {
         key: key.to_owned(),
         from: from.clone(),
         reply,
@@ -531,7 +531,7 @@ pub(crate) mod tests {
     use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{ListWaited, row, trial_within, wait, wait_loaded};
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_creating, run_without_engine};
     use sniffer_engine::test_support::fixtures::CLOUDFLARE;
@@ -700,7 +700,7 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: Arc::new(Served),
             lookups: lookups(),
-            capture: Box::new(Pc::with(
+            capture: Box::new(TestCapture::with(
                 adapters.clone(),
                 Opening::Delivers(events.clone()),
             )),
@@ -712,7 +712,7 @@ pub(crate) mod tests {
 
     impl LookupSystem for Mobile {
         fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-            reply.deliver(match question {
+            reply.has_delivered(match question {
                 Question::Pointer(_) => DnsReply::Names {
                     names: vec![MOBILE_NAME.to_owned()],
                     lifetime: Duration::from_mins(1),
@@ -769,9 +769,9 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
             lists: lists.clone(),
         };
@@ -845,9 +845,9 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
             lists: lists.clone(),
         };
@@ -897,7 +897,7 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc::with(vec![], Opening::Panics)),
+            capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
             lists: lists.clone(),
         };
         let runner = thread::spawn(move || {
@@ -1096,7 +1096,7 @@ pub(crate) mod tests {
     fn says_when_the_capture_service_stops_like_watch() {
         let outcome = run_creating(
             &["types", "--for", "1"],
-            || Pc::with(vec![wi_fi()], Opening::Panics).parts(),
+            || TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
             "",
             crate::recording::create,
         );
@@ -1115,10 +1115,10 @@ pub(crate) mod tests {
         let gate = Arc::new(Mutex::new(gate));
         let (opened_sender, opened) = mpsc::channel();
         let parts = move || {
-            Pc {
+            TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 opening_gate: Some(Arc::clone(&gate)),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }
             .parts()
         };
@@ -1655,7 +1655,7 @@ pub(crate) mod tests {
                 )),
                 network: Arc::new(TrialDying),
                 lists: Arc::new(TrialDying),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             "",
             crate::recording::create,
@@ -1673,7 +1673,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Unplugged),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
@@ -1698,7 +1698,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Unplugged),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
@@ -1732,14 +1732,14 @@ pub(crate) mod tests {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(Served),
                 lists: Arc::new(Served),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
         .expect("the Sniffer starts");
         let (reply, answer) =
             sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
-        assert!(sniffer.lists.send(sniffer_engine::lists::Command::Try {
+        assert!(sniffer.lists.has_sent(sniffer_engine::lists::Command::Try {
             key: "cloudflare".to_owned(),
             from:
                 HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
@@ -1799,8 +1799,11 @@ pub(crate) mod tests {
 
     #[test]
     fn an_interrupt_ends_the_wait_with_no_reason() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
-            .expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
         let parts = || -> Parts { unreachable!("no engine") };
         let host = Host {
             parts: &parts,
@@ -1843,7 +1846,7 @@ pub(crate) mod tests {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(LoadedThenDied),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Panics)),
+                capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
                 lists: Arc::new(LoadedThenDied),
             },
             None,
@@ -1905,7 +1908,7 @@ pub(crate) mod tests {
                 || Parts {
                     network: Arc::new(Died),
                     lists: Arc::new(Died),
-                    ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
+                    ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
                 },
                 "",
                 crate::recording::create,
@@ -1926,9 +1929,9 @@ pub(crate) mod tests {
         let outcome = run_creating(
             &["types", "--for", "3"],
             || {
-                Pc {
+                TestCapture {
                     panics_on_list: Some(2),
-                    ..Pc::with(
+                    ..TestCapture::with(
                         vec![wi_fi()],
                         Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),
                     )
@@ -1962,7 +1965,7 @@ pub(crate) mod tests {
                 )),
                 network: Arc::new(Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(Vec::new(), Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Unplugged),
             },
             "",

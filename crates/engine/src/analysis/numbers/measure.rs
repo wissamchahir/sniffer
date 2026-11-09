@@ -115,7 +115,8 @@ pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
         segments: segments(&facts.notes),
     };
     let quiet = silences(facts, |first, second| {
-        timeline.run(first) == timeline.run(second) && timeline.is(first, Activity::Playing)
+        timeline.run(first) == timeline.run(second)
+            && timeline.is_activity(first, Activity::Playing)
     });
     let left = silences(facts, |first, second| {
         let (from, to) = (timeline.segment(first), timeline.segment(second));
@@ -162,7 +163,8 @@ fn packets_to_show(facts: &Facts, timeline: &Timeline) -> Outcome {
                     .packets
                     .iter()
                     .filter(|packet| {
-                        packet.direction == direction && timeline.is(packet.time, Activity::Home)
+                        packet.direction == direction
+                            && timeline.is_activity(packet.time, Activity::Home)
                     })
                     .count() as u64
             };

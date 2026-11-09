@@ -119,7 +119,7 @@ pub struct UnpluggedLookups;
 
 impl LookupSystem for UnpluggedLookups {
     fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        reply.deliver(DnsReply::Failed(UNPLUGGED.to_owned()));
+        reply.has_delivered(DnsReply::Failed(UNPLUGGED.to_owned()));
     }
 }
 
@@ -333,7 +333,7 @@ impl Lookups {
             for (peer, answers) in &mut self.found {
                 if *peer != address
                     && matches!(answers.registration, StoredAnswer::Pending(_))
-                    && registration.contains(*peer)
+                    && registration.has_address(*peer)
                 {
                     answers.registration =
                         StoredAnswer::Settled(Settled::Found(registration.clone()));

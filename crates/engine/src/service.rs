@@ -149,7 +149,7 @@ impl Lifecycle {
         }
     }
 
-    fn accepts_letters(&self) -> bool {
+    fn is_accepting_letters(&self) -> bool {
         self.phase() == ServicePhase::Running
     }
 
@@ -177,9 +177,9 @@ pub struct Commands<S: Service> {
 }
 
 impl<S: Service> Commands<S> {
-    pub fn send(&self, command: S::Command) -> bool {
+    pub fn has_sent(&self, command: S::Command) -> bool {
         self.pending.fetch_add(1, Ordering::Relaxed);
-        let is_sent = self.lifecycle.accepts_letters()
+        let is_sent = self.lifecycle.is_accepting_letters()
             && self.outbox.send(command).is_ok()
             && !matches!(
                 self.letters.try_send(Letter::Ring),
@@ -426,13 +426,13 @@ impl<S: Service> Deref for Handle<S> {
 }
 
 impl<S: Service> Handle<S> {
-    pub fn send(&self, command: S::Command) -> bool {
-        self.commands.send(command)
+    pub fn has_sent(&self, command: S::Command) -> bool {
+        self.commands.has_sent(command)
     }
 
     #[cfg(test)]
     #[must_use]
-    pub fn flush(&self) -> bool {
+    pub fn has_flushed(&self) -> bool {
         let (answered, reply) = mpsc::channel();
         self.commands
             .letters
@@ -519,7 +519,7 @@ impl<S: Service> Mailbox<S> {
         let backlog = Arc::clone(&self.backlog);
         let left_behind = Arc::clone(&self.left_behind);
         Sink::new(move |item| {
-            if !lifecycle.accepts_letters() {
+            if !lifecycle.is_accepting_letters() {
                 return false;
             }
             backlog.fetch_add(1, Ordering::Relaxed);
@@ -552,7 +552,7 @@ impl<T: 'static> Sink<T> {
         Self(Arc::new(deliver))
     }
 
-    pub fn deliver(&self, item: T) -> bool {
+    pub fn has_delivered(&self, item: T) -> bool {
         (self.0)(item)
     }
 
@@ -560,8 +560,9 @@ impl<T: 'static> Sink<T> {
     pub fn cancellable(self) -> (Self, Cancel) {
         let is_cancelled = Arc::new(AtomicBool::new(false));
         let cancel = Cancel(Arc::clone(&is_cancelled));
-        let sink =
-            Self::new(move |item| !is_cancelled.load(Ordering::Acquire) && self.deliver(item));
+        let sink = Self::new(move |item| {
+            !is_cancelled.load(Ordering::Acquire) && self.has_delivered(item)
+        });
         (sink, cancel)
     }
 }
@@ -597,7 +598,7 @@ impl<T: Send + 'static> Reply<T> {
 
     pub fn send(mut self, answer: T) {
         if let Some((sink, _)) = self.answer.take() {
-            sink.deliver(answer);
+            sink.has_delivered(answer);
         }
     }
 }
@@ -605,7 +606,7 @@ impl<T: Send + 'static> Reply<T> {
 impl<T: Send + 'static> Drop for Reply<T> {
     fn drop(&mut self) {
         if let Some((sink, lost)) = self.answer.take() {
-            sink.deliver(lost);
+            sink.has_delivered(lost);
         }
     }
 }
@@ -637,10 +638,10 @@ impl Changes {
     }
 
     pub fn wait(&self, longest: Duration) {
-        let _ = self.wait_for_wake(longest);
+        let _ = self.has_woken_within(longest);
     }
 
-    pub(crate) fn wait_for_wake(&self, longest: Duration) -> bool {
+    pub(crate) fn has_woken_within(&self, longest: Duration) -> bool {
         self.wakes.recv_timeout(longest).is_ok()
     }
 }
@@ -796,7 +797,7 @@ pub(crate) mod tests {
                 }
                 Order::Relay(word) => {
                     let sink = self.mailbox.sink(|word| word);
-                    thread::spawn(move || sink.deliver(word));
+                    thread::spawn(move || sink.has_delivered(word));
                 }
                 Order::WakeIn(delay) => self.alarm = Some(now.instant + delay),
                 Order::Fail => panic!("the counter gives up"),
@@ -828,7 +829,11 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
+    pub(crate) fn is_done_within(
+        changes: &Changes,
+        within: Duration,
+        is_done: impl Fn() -> bool,
+    ) -> bool {
         let deadline = Instant::now() + within;
         iter::repeat_with(|| {
             changes.wait(deadline.saturating_duration_since(Instant::now()));
@@ -838,25 +843,25 @@ pub(crate) mod tests {
             == Some(true)
     }
 
-    pub(crate) fn settle<T>(
+    pub(crate) fn has_settled<T>(
         changes: &Changes,
         view: &View<T>,
         is_done: impl Fn(&T) -> bool,
     ) -> bool {
-        settle_within(changes, view, PATIENCE, is_done)
+        has_settled_within(changes, view, PATIENCE, is_done)
     }
 
-    pub(crate) fn settle_within<T>(
+    pub(crate) fn has_settled_within<T>(
         changes: &Changes,
         view: &View<T>,
         within: Duration,
         is_done: impl Fn(&T) -> bool,
     ) -> bool {
-        until(changes, within, || view.read(&is_done))
+        is_done_within(changes, within, || view.read(&is_done))
     }
 
-    fn ends<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
-        until(changes, within, || !view.is_running())
+    fn has_ended<T>(changes: &Changes, view: &View<T>, within: Duration) -> bool {
+        is_done_within(changes, within, || !view.is_running())
     }
 
     struct Plain {
@@ -875,7 +880,7 @@ pub(crate) mod tests {
             let _ = self
                 .mailbox
                 .sink(|word: String| word + " again")
-                .deliver(word);
+                .has_delivered(word);
         }
 
         fn event(&mut self, word: String, _now: Moment) {
@@ -900,7 +905,7 @@ pub(crate) mod tests {
             let _ = self
                 .mailbox
                 .sink(|word: String| word + " again")
-                .deliver(word);
+                .has_delivered(word);
         }
 
         fn event(&mut self, word: String, _now: Moment) {
@@ -944,9 +949,9 @@ pub(crate) mod tests {
     fn runs_each_command_on_its_own_thread_and_publishes_the_result() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::Add(2)));
-        assert!(handle.commands().send(Order::Add(3)));
-        assert!(settle(&changes, &handle.view(), |tally| tally.added == 5));
+        assert!(handle.has_sent(Order::Add(2)));
+        assert!(handle.commands().has_sent(Order::Add(3)));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 5));
         assert_eq!(handle.read(|tally| tally.added), 5);
         assert!(handle.is_running());
     }
@@ -955,18 +960,18 @@ pub(crate) mod tests {
     fn hears_what_another_thread_delivers_to_its_sink() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::Relay("ping".to_owned())));
-        assert!(settle(&changes, &handle.view(), |tally| tally.heard == ["ping"]));
+        assert!(handle.has_sent(Order::Relay("ping".to_owned())));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.heard == ["ping"]));
     }
 
     #[test]
     fn wakes_when_its_own_time_comes() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::WakeIn(Duration::from_millis(20))));
-        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 1));
-        assert!(handle.send(Order::WakeIn(Duration::ZERO)));
-        assert!(settle(&changes, &handle.view(), |tally| tally.wakes == 2));
+        assert!(handle.has_sent(Order::WakeIn(Duration::from_millis(20))));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.wakes == 1));
+        assert!(handle.has_sent(Order::WakeIn(Duration::ZERO)));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.wakes == 2));
     }
 
     struct Alarmed {
@@ -1015,7 +1020,7 @@ pub(crate) mod tests {
             move |log, mailbox: Mailbox<Alarmed>| {
                 let sink = mailbox.sink(|word: String| word);
                 for _ in 0..events {
-                    let _ = sink.deliver("event".to_owned());
+                    let _ = sink.has_delivered("event".to_owned());
                 }
                 Alarmed {
                     log,
@@ -1031,7 +1036,7 @@ pub(crate) mod tests {
     #[test]
     fn a_batch_of_waiting_events_is_heard_before_its_timer_rings_again() {
         let (changes, handle) = alarmed(3, 0);
-        assert!(settle(&changes, &handle.view(), |log| log.len() >= 5));
+        assert!(has_settled(&changes, &handle.view(), |log| log.len() >= 5));
         assert_eq!(
             handle.read(Clone::clone),
             ["wake", "event", "event", "event", "wake"]
@@ -1075,17 +1080,17 @@ pub(crate) mod tests {
             move |log, mailbox: Mailbox<Counting>| {
                 let sink = mailbox.sink(|word: String| word);
                 for _ in 0..3 {
-                    assert!(sink.deliver("event".to_owned()));
+                    assert!(sink.has_delivered("event".to_owned()));
                 }
                 Counting { log, dues: counted }
             },
         )
         .expect("it starts");
-        assert!(settle(&changes, &handle.view(), |log| log.len() == 3));
+        assert!(has_settled(&changes, &handle.view(), |log| log.len() == 3));
         thread::sleep(Duration::from_millis(50));
         assert_eq!(dues.load(Ordering::Relaxed), 2);
-        assert!(handle.send("command".to_owned()));
-        assert!(settle(&changes, &handle.view(), |log| {
+        assert!(handle.has_sent("command".to_owned()));
+        assert!(has_settled(&changes, &handle.view(), |log| {
             log.iter().any(|word| word == "command")
         }));
     }
@@ -1093,10 +1098,10 @@ pub(crate) mod tests {
     #[test]
     fn a_command_is_heard_while_due_work_remains() {
         let (changes, handle) = alarmed(0, 200);
-        assert!(settle(&changes, &handle.view(), |log| !log.is_empty()));
+        assert!(has_settled(&changes, &handle.view(), |log| !log.is_empty()));
         let sent = Instant::now();
-        assert!(handle.send("label".to_owned()));
-        assert!(settle(&changes, &handle.view(), |log| {
+        assert!(handle.has_sent("label".to_owned()));
+        assert!(has_settled(&changes, &handle.view(), |log| {
             log.iter().any(|word| word == "label")
         }));
         let waited = sent.elapsed();
@@ -1115,9 +1120,9 @@ pub(crate) mod tests {
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
         for number in 1..=2_000 {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
-        assert!(handle.send(()));
+        assert!(handle.has_sent(()));
         let position = (0..50)
             .map_while(|_| numbers.recv_timeout(PATIENCE).ok())
             .position(|number| number == 0);
@@ -1130,7 +1135,7 @@ pub(crate) mod tests {
     #[test]
     fn hears_each_waiting_event_while_due_work_remains() {
         let (changes, handle) = alarmed(3, 200);
-        assert!(settle(&changes, &handle.view(), |log| {
+        assert!(has_settled(&changes, &handle.view(), |log| {
             log.iter().filter(|word| *word == "event").count() == 3
         }));
     }
@@ -1187,11 +1192,11 @@ pub(crate) mod tests {
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
         for number in 1..=3 {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
-        assert!(handle.send(100));
-        assert!(handle.send(101));
+        assert!(handle.has_sent(100));
+        assert!(handle.has_sent(101));
         for _ in 1..=5 {
             assert!(opener.send(()).is_ok());
         }
@@ -1215,12 +1220,12 @@ pub(crate) mod tests {
             })
             .expect("it starts"),
         );
-        assert!(handle.send(1));
+        assert!(handle.has_sent(1));
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
         let flushing = Arc::clone(&handle);
         let (flushed, flush) = mpsc::channel();
         thread::spawn(move || {
-            let _ = flushed.send(flushing.flush());
+            let _ = flushed.send(flushing.has_flushed());
         });
         assert_eq!(
             flush.recv_timeout(Duration::from_millis(100)),
@@ -1244,15 +1249,15 @@ pub(crate) mod tests {
         })
         .expect("it starts");
         let commands = handle.commands();
-        assert!(commands.send(1));
+        assert!(commands.has_sent(1));
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
         for number in 2..=50 {
-            assert!(commands.send(number));
+            assert!(commands.has_sent(number));
         }
         let (stopped, stopping) = mpsc::channel();
         thread::spawn(move || stopped.send(handle.stop().is_ok()));
         let deadline = Instant::now() + PATIENCE;
-        while commands.send(0) && Instant::now() < deadline {}
+        while commands.has_sent(0) && Instant::now() < deadline {}
         assert!(opener.send(()).is_ok());
         drop(opener);
         assert_eq!(stopping.recv_timeout(PATIENCE), Ok(true));
@@ -1277,8 +1282,8 @@ pub(crate) mod tests {
     fn stop_says_when_the_service_had_panicked() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::Fail));
-        assert!(ends(&changes, &handle.view(), PATIENCE));
+        assert!(handle.has_sent(Order::Fail));
+        assert!(has_ended(&changes, &handle.view(), PATIENCE));
         let stopped = handle.stop().expect_err("the counter panicked");
         assert_eq!(stopped.thread, "counter");
         assert_eq!(stopped.cause, "the counter gives up");
@@ -1293,8 +1298,8 @@ pub(crate) mod tests {
             is_due: Cell::new(true),
         })
         .expect("it starts");
-        assert!(handle.send("hello".to_owned()));
-        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
+        assert!(handle.has_sent("hello".to_owned()));
+        assert!(has_settled(&changes, &handle.view(), |log| *log == ["hello again"]));
     }
 
     #[test]
@@ -1306,8 +1311,8 @@ pub(crate) mod tests {
         })
         .expect("it starts");
         let commands = handle.commands().clone();
-        assert!(commands.send("hello".to_owned()));
-        assert!(settle(&changes, &handle.view(), |log| *log == ["hello again"]));
+        assert!(commands.has_sent("hello".to_owned()));
+        assert!(has_settled(&changes, &handle.view(), |log| *log == ["hello again"]));
     }
 
     #[test]
@@ -1317,8 +1322,8 @@ pub(crate) mod tests {
         let view = handle.view();
         let commands = handle.commands();
         drop(handle);
-        assert!(!commands.send(Order::Add(1)));
-        assert!(ends(&changes, &view, PATIENCE));
+        assert!(!commands.has_sent(Order::Add(1)));
+        assert!(has_ended(&changes, &view, PATIENCE));
     }
 
     struct Keeping {
@@ -1404,10 +1409,10 @@ pub(crate) mod tests {
         let sink = sink.recv().expect("a sink");
         let commands = handle.commands();
         for number in 1..=3 {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
-        assert!(commands.send(10));
-        assert!(commands.send(11));
+        assert!(commands.has_sent(10));
+        assert!(commands.has_sent(11));
         assert_eq!(handle.finish(), Ok(()));
         let mut heard = Vec::new();
         while let Ok(number) = numbers.recv_timeout(PATIENCE) {
@@ -1427,7 +1432,7 @@ pub(crate) mod tests {
         let (heard, numbers) = mpsc::channel();
         let handle =
             start((), &changes.doorbell(), move |_, _| Dying { heard }).expect("it starts");
-        assert!(handle.send(()));
+        assert!(handle.has_sent(()));
         let stopped = handle.finish().expect_err("the service panicked");
         assert_eq!(stopped.thread, "dying");
         assert_eq!(stopped.cause, "the service gives up");
@@ -1448,8 +1453,8 @@ pub(crate) mod tests {
         )
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
-        assert!(sink.deliver(()));
-        assert!(handle.send(()));
+        assert!(sink.has_delivered(()));
+        assert!(handle.has_sent(()));
         let stopped = handle.finish().expect_err("the end panicked");
         assert_eq!(stopped.thread, "dying-end");
         assert_eq!(stopped.cause, "the end gives up");
@@ -1467,13 +1472,13 @@ pub(crate) mod tests {
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
         for number in 1..=2_000 {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
         assert!(numbers.recv_timeout(PATIENCE).is_ok());
         let view = handle.view();
         drop(handle);
-        assert!(ends(&changes, &view, Duration::from_secs(1)));
-        assert!(!sink.deliver(0));
+        assert!(has_ended(&changes, &view, Duration::from_secs(1)));
+        assert!(!sink.has_delivered(0));
     }
 
     #[test]
@@ -1485,22 +1490,22 @@ pub(crate) mod tests {
             Slow { handled }
         })
         .expect("it starts");
-        assert!(handle.send(()));
+        assert!(handle.has_sent(()));
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(0));
         assert!(handle.is_running());
         let view = handle.view();
         drop(handle);
-        assert!(ends(&changes, &view, PATIENCE));
+        assert!(has_ended(&changes, &view, PATIENCE));
     }
 
     #[test]
     fn a_service_that_panics_is_no_longer_live_and_refuses_letters() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::Fail));
-        assert!(ends(&changes, &handle.view(), PATIENCE));
+        assert!(handle.has_sent(Order::Fail));
+        assert!(has_ended(&changes, &handle.view(), PATIENCE));
         assert!(!handle.is_running());
-        assert!(!handle.send(Order::Add(1)));
+        assert!(!handle.has_sent(Order::Add(1)));
     }
 
     #[test]
@@ -1517,8 +1522,8 @@ pub(crate) mod tests {
             })
         });
         assert_eq!(reading.recv_timeout(PATIENCE), Ok(()));
-        assert!(handle.send(Order::Add(1)));
-        assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
+        assert!(handle.has_sent(Order::Add(1)));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 1));
         assert!(!reader.is_finished());
         assert_eq!(reader.join().ok(), Some(0));
     }
@@ -1544,9 +1549,9 @@ pub(crate) mod tests {
         let (sender, receiver) = mpsc::channel();
         let (sink, cancel) =
             Sink::new(move |word: &str| sender.send(word.to_owned()).is_ok()).cancellable();
-        assert!(sink.deliver("before"));
+        assert!(sink.has_delivered("before"));
         drop(cancel);
-        assert!(!sink.deliver("after"));
+        assert!(!sink.has_delivered("after"));
         assert_eq!(receiver.try_iter().collect::<Vec<_>>(), ["before"]);
     }
 
@@ -1584,7 +1589,7 @@ pub(crate) mod tests {
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
         for number in 1..=3 {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(1));
         assert_eq!(handle.backlog(), 2);
@@ -1602,8 +1607,8 @@ pub(crate) mod tests {
     fn a_command_does_not_count_as_a_waiting_event() {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
-        assert!(handle.send(Order::Add(2)));
-        assert!(settle(&changes, &handle.view(), |tally| tally.added == 2));
+        assert!(handle.has_sent(Order::Add(2)));
+        assert!(has_settled(&changes, &handle.view(), |tally| tally.added == 2));
         assert_eq!(handle.backlog(), 0);
     }
 
@@ -1624,7 +1629,11 @@ pub(crate) mod tests {
             backlog: Arc::clone(&backlog),
             left_behind: Arc::clone(&left_behind),
         };
-        assert!(!mailbox.sink(|word: String| word).deliver("lost".to_owned()));
+        assert!(
+            !mailbox
+                .sink(|word: String| word)
+                .has_delivered("lost".to_owned())
+        );
         assert_eq!(backlog.load(Ordering::Relaxed), 0);
         assert_eq!(left_behind.load(Ordering::Relaxed), 0);
     }
@@ -1650,13 +1659,13 @@ pub(crate) mod tests {
         )
         .expect("it starts");
         let sink = sink.recv().expect("a sink");
-        assert!(sink.deliver(0));
+        assert!(sink.has_delivered(0));
         assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
         let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
         for number in 1..=ceiling {
-            assert!(sink.deliver(number));
+            assert!(sink.has_delivered(number));
         }
-        assert!(sink.deliver(u32::MAX));
+        assert!(sink.has_delivered(u32::MAX));
         assert_eq!(handle.backlog(), u64::from(ceiling));
         assert_eq!(handle.left_behind(), 1);
         for _ in 0..=ceiling {
@@ -1687,8 +1696,8 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let handle = start(Tally::default(), &changes.doorbell(), counter).expect("it starts");
         let view = handle.view();
-        assert!(handle.send(Order::Fail));
-        assert!(ends(&changes, &view, PATIENCE));
+        assert!(handle.has_sent(Order::Fail));
+        assert!(has_ended(&changes, &view, PATIENCE));
         assert_eq!(view.died(), Some("the counter gives up".to_owned()));
     }
 
@@ -1705,10 +1714,10 @@ pub(crate) mod tests {
             heard: second_heard,
         })
         .expect("it starts");
-        assert!(second.send(()));
-        assert!(ends(&changes, &second.view(), PATIENCE));
-        assert!(first.send(()));
-        assert!(ends(&changes, &first.view(), PATIENCE));
+        assert!(second.has_sent(()));
+        assert!(has_ended(&changes, &second.view(), PATIENCE));
+        assert!(first.has_sent(()));
+        assert!(has_ended(&changes, &first.view(), PATIENCE));
         let (first_order, first_stopped) = first.death().expect("the first died");
         let (second_order, second_stopped) = second.death().expect("the second died");
         assert_eq!(first_stopped.cause, "the service gives up");
@@ -1731,12 +1740,12 @@ pub(crate) mod tests {
             publisher.update_if(|value| *value == 0, |value| *value = 1),
             Some(())
         );
-        assert!(changes.wait_for_wake(Duration::ZERO));
+        assert!(changes.has_woken_within(Duration::ZERO));
         assert_eq!(
             publisher.update_if(|value| *value != 1, |value| *value = 1),
             None
         );
-        assert!(!changes.wait_for_wake(Duration::ZERO));
+        assert!(!changes.has_woken_within(Duration::ZERO));
         assert_eq!(publisher.read(|value| *value), 1);
     }
 
@@ -1744,10 +1753,10 @@ pub(crate) mod tests {
     fn the_doorbell_wakes_a_waiting_front_end_once_for_many_rings() {
         let changes = Changes::default();
         let doorbell = changes.doorbell();
-        assert!(!changes.wait_for_wake(Duration::ZERO));
+        assert!(!changes.has_woken_within(Duration::ZERO));
         doorbell.ring();
         doorbell.ring();
-        assert!(changes.wait_for_wake(Duration::ZERO));
-        assert!(!changes.wait_for_wake(Duration::ZERO));
+        assert!(changes.has_woken_within(Duration::ZERO));
+        assert!(!changes.has_woken_within(Duration::ZERO));
     }
 }

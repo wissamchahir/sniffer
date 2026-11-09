@@ -37,7 +37,7 @@ mod tests {
         }
     }
 
-    fn recorded_pc(hotspot_address: [u8; 4], ethernet_address: [u8; 4]) -> Vec<Adapter> {
+    fn recorded_computer(hotspot_address: [u8; 4], ethernet_address: [u8; 4]) -> Vec<Adapter> {
         vec![
             adapter(
                 "\\Device\\NPF_{64573AB2-8F09-4D1C-9149-54BCD87CF97D}",
@@ -229,18 +229,18 @@ mod tests {
 
     #[test]
     fn a_capture_adapter_is_listed_only_while_it_keeps_its_network() {
-        let shared = recorded_pc([192, 168, 137, 1], SHARING_OFF.1);
+        let shared = recorded_computer([192, 168, 137, 1], SHARING_OFF.1);
         let hotspot = choose(&shared, None).expect("the hotspot");
         assert!(hotspot.is_listed(&shared));
-        assert!(!hotspot.is_listed(&recorded_pc(SHARING_OFF.0, SHARING_OFF.1)));
-        assert!(!hotspot.is_listed(&recorded_pc(SHARING_OFF.0, [192, 168, 137, 1])));
+        assert!(!hotspot.is_listed(&recorded_computer(SHARING_OFF.0, SHARING_OFF.1)));
+        assert!(!hotspot.is_listed(&recorded_computer(SHARING_OFF.0, [192, 168, 137, 1])));
         assert!(!hotspot.is_listed(&[]));
     }
 
     #[test]
     fn finds_only_the_way_of_capturing_it_is_asked_for() {
-        let hotspot_on = recorded_pc([192, 168, 137, 1], SHARING_OFF.1);
-        let cable_on = recorded_pc(SHARING_OFF.0, [192, 168, 137, 1]);
+        let hotspot_on = recorded_computer([192, 168, 137, 1], SHARING_OFF.1);
+        let cable_on = recorded_computer(SHARING_OFF.0, [192, 168, 137, 1]);
         let hotspot = Origin::Console(Sharing::MobileHotspot);
         let cable = Origin::Console(Sharing::InternetConnectionSharing);
         assert_eq!(
@@ -262,18 +262,21 @@ mod tests {
         assert_eq!(
             find(
                 &hotspot_on,
-                &following(Origin::ThisPc),
+                &following(Origin::ThisComputer),
                 Some(wifi_address())
             )
             .map(|found| found.origin),
-            Some(Origin::ThisPc)
+            Some(Origin::ThisComputer)
         );
-        assert_eq!(find(&hotspot_on, &following(Origin::ThisPc), None), None);
+        assert_eq!(
+            find(&hotspot_on, &following(Origin::ThisComputer), None),
+            None
+        );
     }
 
     #[test]
     fn names_an_adapter_by_its_windows_id_however_it_is_written() {
-        let adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+        let adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
         let wifi = adapters.get(1).expect("the Wi-Fi adapter");
         assert_eq!(
             wifi.id().to_string(),
@@ -310,7 +313,7 @@ mod tests {
 
     #[test]
     fn captures_on_a_named_adapter_whatever_its_address_or_kind() {
-        let adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+        let adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
         let idle_hotspot = AdapterId::of("{773F8938-E387-4C49-8973-E7E249562D55}");
         let named = chosen(&adapters, &idle_hotspot).expect("the named adapter");
         assert_eq!(named.origin, Origin::Chosen);
@@ -340,7 +343,7 @@ mod tests {
 
     #[test]
     fn finds_a_hotspot_that_comes_back_on_another_adapter() {
-        let mut adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+        let mut adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
         let first = adapters
             .iter_mut()
             .find(|adapter| adapter.description == "Microsoft Wi-Fi Direct Virtual Adapter")
@@ -361,22 +364,22 @@ mod tests {
     }
 
     #[test]
-    fn captures_this_pc_when_sharing_is_off() {
-        let adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+    fn captures_this_computer_when_sharing_is_off() {
+        let adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
         assert_eq!(
             choose(&adapters, Some(wifi_address())),
             Some(CaptureAdapter {
                 name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
                 description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
                 network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
-                origin: Origin::ThisPc,
+                origin: Origin::ThisComputer,
             })
         );
     }
 
     #[test]
     fn finds_nothing_without_a_console_or_a_route_to_the_internet() {
-        let adapters = recorded_pc(SHARING_OFF.0, SHARING_OFF.1);
+        let adapters = recorded_computer(SHARING_OFF.0, SHARING_OFF.1);
         assert_eq!(choose(&adapters, None), None);
         assert_eq!(
             choose(&adapters, Some(IpAddr::V4(Ipv4Addr::new(10, 9, 9, 9)))),
@@ -386,7 +389,7 @@ mod tests {
 
     #[test]
     fn prefers_the_hotspot_once_it_has_an_address() {
-        let adapters = recorded_pc([192, 168, 137, 1], SHARING_OFF.1);
+        let adapters = recorded_computer([192, 168, 137, 1], SHARING_OFF.1);
         let chosen = choose(&adapters, Some(wifi_address())).expect("an adapter");
         assert_eq!(chosen.origin, Origin::Console(Sharing::MobileHotspot));
         assert_eq!(
@@ -401,7 +404,7 @@ mod tests {
 
     #[test]
     fn finds_the_hotspot_on_a_changed_sharing_range() {
-        let adapters = recorded_pc([192, 168, 50, 1], SHARING_OFF.1);
+        let adapters = recorded_computer([192, 168, 50, 1], SHARING_OFF.1);
         assert_eq!(
             choose(&adapters, None).map(|chosen| chosen.origin),
             Some(Origin::Console(Sharing::MobileHotspot))
@@ -410,7 +413,7 @@ mod tests {
 
     #[test]
     fn prefers_the_ethernet_adapter_that_shares_the_connection() {
-        let adapters = recorded_pc(SHARING_OFF.0, [192, 168, 137, 1]);
+        let adapters = recorded_computer(SHARING_OFF.0, [192, 168, 137, 1]);
         let chosen = choose(&adapters, Some(wifi_address())).expect("an adapter");
         assert_eq!(
             chosen.origin,
@@ -432,7 +435,7 @@ mod tests {
             Origin::Console(Sharing::InternetConnectionSharing).to_string(),
             "Internet Connection Sharing"
         );
-        assert_eq!(Origin::ThisPc.to_string(), "This PC");
+        assert_eq!(Origin::ThisComputer.to_string(), "This PC");
     }
 
     #[cfg(windows)]

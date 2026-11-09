@@ -46,7 +46,7 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
     );
     let question = question.clone();
     query(&question.name(), question_type, options, move |outcome| {
-        sink.deliver(answer(&outcome, &question));
+        sink.has_delivered(answer(&outcome, &question));
     });
 }
 

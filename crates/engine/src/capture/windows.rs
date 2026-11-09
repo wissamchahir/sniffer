@@ -330,7 +330,7 @@ pub(super) mod tests {
                 if matches!(event, CaptureEvent::Datagram(_)) {
                     delivered.fetch_add(1, Ordering::Relaxed);
                 }
-                events.deliver(event)
+                events.has_delivered(event)
             };
             let shape = self.shape;
             match self.load {
@@ -412,14 +412,14 @@ pub(super) mod tests {
     }
 
     fn ready(sniffer: &Sniffer) {
-        assert!(crate::service::tests::until(
+        assert!(crate::service::tests::is_done_within(
             &sniffer.changes,
             PATIENCE,
             || sniffer
                 .capture
                 .read(|capturing| capturing.npcap().is_some())
         ));
-        assert!(sniffer.capture.send(crate::capturing::Command::start()));
+        assert!(sniffer.capture.has_sent(crate::capturing::Command::start()));
     }
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
@@ -432,7 +432,7 @@ pub(super) mod tests {
                     "the ceiling measurement keeps no history".to_owned(),
                 )),
                 lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("flood")),
             },
             None,
         )
@@ -453,7 +453,7 @@ pub(super) mod tests {
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Ok(scratch.folders()),
                 lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("flood")),
             },
             Some(SessionParts {
                 numbers: Numbers::read(REPORT).expect("the report reads"),
@@ -590,7 +590,7 @@ pub(super) mod tests {
             UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
         let target = receiver.local_addr().expect("its address");
         let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
-        assert!(crate::service::tests::until(
+        assert!(crate::service::tests::is_done_within(
             &sniffer.changes,
             PATIENCE,
             || sniffer.capture.read(|capturing| matches!(
@@ -660,7 +660,7 @@ pub(super) mod tests {
         }
         let read = delivered.load(Ordering::Relaxed);
         assert!(read > 0, "{shape:?} read no datagram");
-        assert!(crate::service::tests::until(
+        assert!(crate::service::tests::is_done_within(
             &sniffer.changes,
             PATIENCE,
             || sniffer.capture.read(handled) == read

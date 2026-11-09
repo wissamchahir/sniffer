@@ -115,7 +115,10 @@ impl Unread {
                     return None;
                 }
                 let (source, destination) = (header.source_addr(), header.destination_addr());
-                let direction = match (network.contains(source), network.contains(destination)) {
+                let direction = match (
+                    network.has_address(source),
+                    network.has_address(destination),
+                ) {
                     (true, false) => Direction::Sent,
                     (false, true) => Direction::Received,
                     (true, true) | (false, false) => return None,
@@ -176,8 +179,8 @@ impl<'frame> Parsed<'frame> {
 
     fn sides(&self, network: AddressBlock) -> Option<(Ipv4Addr, Direction)> {
         match (
-            network.contains(self.source),
-            network.contains(self.destination),
+            network.has_address(self.source),
+            network.has_address(self.destination),
         ) {
             (true, false) => Some((self.source, Direction::Sent)),
             (false, true) => Some((self.destination, Direction::Received)),
@@ -360,7 +363,7 @@ pub(crate) mod tests {
     }
 
     #[derive(Clone, Debug)]
-    pub(crate) struct Spec {
+    pub(crate) struct DatagramSpecification {
         pub(crate) source: Ipv4Addr,
         pub(crate) destination: Ipv4Addr,
         pub(crate) ports: (u16, u16),
@@ -389,7 +392,9 @@ pub(crate) mod tests {
         ]
     }
 
-    pub(crate) fn spec(local: Ipv4Addr) -> impl Strategy<Value = Spec> {
+    pub(crate) fn datagram_specification(
+        local: Ipv4Addr,
+    ) -> impl Strategy<Value = DatagramSpecification> {
         (
             (address(local), address(local)),
             prop_oneof![1 => Just(53_u16), 1 => Just(123), 6 => any::<u16>()],
@@ -405,7 +410,7 @@ pub(crate) mod tests {
         )
             .prop_map(
                 |((source, destination), port, other_port, payload, trailing, has_tag, piece)| {
-                    Spec {
+                    DatagramSpecification {
                         source,
                         destination,
                         ports: if payload % 2 == 0 {
@@ -422,28 +427,44 @@ pub(crate) mod tests {
             )
     }
 
-    pub(crate) fn frame_of(spec: &Spec) -> Vec<u8> {
+    pub(crate) fn frame_of(datagram_specification: &DatagramSpecification) -> Vec<u8> {
         let ethernet = PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2]);
         let mut frame = Vec::new();
-        let payload = vec![0; spec.payload];
-        let written = if spec.has_tag {
+        let payload = vec![0; datagram_specification.payload];
+        let written = if datagram_specification.has_tag {
             ethernet
                 .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
-                .ipv4(spec.source.octets(), spec.destination.octets(), 64)
-                .udp(spec.ports.0, spec.ports.1)
+                .ipv4(
+                    datagram_specification.source.octets(),
+                    datagram_specification.destination.octets(),
+                    64,
+                )
+                .udp(
+                    datagram_specification.ports.0,
+                    datagram_specification.ports.1,
+                )
                 .write(&mut frame, &payload)
         } else {
             ethernet
-                .ipv4(spec.source.octets(), spec.destination.octets(), 64)
-                .udp(spec.ports.0, spec.ports.1)
+                .ipv4(
+                    datagram_specification.source.octets(),
+                    datagram_specification.destination.octets(),
+                    64,
+                )
+                .udp(
+                    datagram_specification.ports.0,
+                    datagram_specification.ports.1,
+                )
                 .write(&mut frame, &payload)
         };
         written.expect("the frame is built");
-        match (spec.piece, spec.has_tag) {
+        match (datagram_specification.piece, datagram_specification.has_tag) {
             (_, true) => frame,
-            (Piece::Whole, false) => with_trailing_bytes(frame, spec.trailing),
-            (Piece::First, false) => first_piece(&frame, 8 + spec.payload / 2),
-            (Piece::Later, false) => last_piece(&frame, 1, spec.payload / 2),
+            (Piece::Whole, false) => with_trailing_bytes(frame, datagram_specification.trailing),
+            (Piece::First, false) => {
+                fragment(&frame, 0, true, 8 + datagram_specification.payload / 2)
+            }
+            (Piece::Later, false) => fragment(&frame, 1, false, datagram_specification.payload / 2),
         }
     }
 
@@ -460,24 +481,32 @@ pub(crate) mod tests {
         frame
     }
 
-    pub(crate) fn expected(spec: &Spec, network: AddressBlock) -> Option<(IpAddr, Direction, u16)> {
-        let bytes = match (spec.piece, spec.has_tag) {
+    pub(crate) fn expected(
+        datagram_specification: &DatagramSpecification,
+        network: AddressBlock,
+    ) -> Option<(IpAddr, Direction, u16)> {
+        let bytes = match (datagram_specification.piece, datagram_specification.has_tag) {
             (_, true) | (Piece::Later, false) => return None,
-            (Piece::Whole, false) => 28 + spec.payload + spec.trailing,
-            (Piece::First, false) => 28 + spec.payload / 2,
+            (Piece::Whole, false) => {
+                28 + datagram_specification.payload + datagram_specification.trailing
+            }
+            (Piece::First, false) => 28 + datagram_specification.payload / 2,
         };
-        if [spec.ports.0, spec.ports.1]
-            .iter()
-            .any(|port| [53, 123, 3544].contains(port))
+        if [
+            datagram_specification.ports.0,
+            datagram_specification.ports.1,
+        ]
+        .iter()
+        .any(|port| [53, 123, 3544].contains(port))
         {
             return None;
         }
         let (remote, direction) = match (
-            network.contains(spec.source),
-            network.contains(spec.destination),
+            network.has_address(datagram_specification.source),
+            network.has_address(datagram_specification.destination),
         ) {
-            (true, false) => (spec.destination, Direction::Sent),
-            (false, true) => (spec.source, Direction::Received),
+            (true, false) => (datagram_specification.destination, Direction::Sent),
+            (false, true) => (datagram_specification.source, Direction::Received),
             (true, true) | (false, false) => return None,
         };
         special::is_public(remote).then(|| {
@@ -526,23 +555,23 @@ pub(crate) mod tests {
         #![proptest_config(fixed(256))]
 
         #[test]
-        fn reads_every_generated_frame_as_the_model_says(spec in spec(Ipv4Addr::from(CONSOLE))) {
+        fn reads_every_generated_frame_as_the_model_says(datagram_specification in datagram_specification(Ipv4Addr::from(CONSOLE))) {
             let special = Registry::built_in();
-            let read = Datagram::read(&frame_of(&spec), LinkLayer::Ethernet, network(), time(), &special)
+            let read = Datagram::read(&frame_of(&datagram_specification), LinkLayer::Ethernet, network(), time(), &special)
                 .map(|datagram| (datagram.remote, datagram.direction, datagram.bytes));
-            prop_assert_eq!(read, expected(&spec, network()));
+            prop_assert_eq!(read, expected(&datagram_specification, network()));
         }
 
         #[test]
         fn reads_any_change_to_a_frame_without_panicking(
-            spec in spec(Ipv4Addr::from(CONSOLE)),
+            datagram_specification in datagram_specification(Ipv4Addr::from(CONSOLE)),
             changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..4),
             kept in proptest::option::of(any::<prop::sample::Index>()),
             is_ethernet in any::<bool>(),
             first in any::<u32>(),
             prefix_length in 0_u8..=32,
         ) {
-            let mut frame = frame_of(&spec);
+            let mut frame = frame_of(&datagram_specification);
             for (place, byte) in changes {
                 let place = place.index(frame.len());
                 frame[place] = byte;
@@ -556,7 +585,7 @@ pub(crate) mod tests {
             let read = Datagram::read(&frame, link, network, time(), &special);
             prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
             let raw = Datagram::read(frame.get(14..).unwrap_or_default(), LinkLayer::Ip, network, time(), &special);
-            prop_assert!(raw.is_none_or(|datagram| network.contains(datagram.local)));
+            prop_assert!(raw.is_none_or(|datagram| network.has_address(datagram.local)));
         }
     }
 

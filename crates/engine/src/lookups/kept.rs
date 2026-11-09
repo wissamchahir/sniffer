@@ -290,7 +290,7 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
         abuse,
         remarks,
     };
-    found.contains(address).then_some(Settled::Found(found))
+    found.has_address(address).then_some(Settled::Found(found))
 }
 
 fn found_lines(found: &Registration) -> Vec<String> {

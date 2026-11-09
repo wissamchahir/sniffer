@@ -84,7 +84,9 @@ fn request_within(
     deadline: Option<Instant>,
 ) -> Result<LookupRequest, CommandFailure> {
     let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-    sniffer.lookups.send(LookupCommand::LookUp(address, reply));
+    sniffer
+        .lookups
+        .has_sent(LookupCommand::LookUp(address, reply));
     match waiting::answer(&answer, deadline, host.is_interrupted) {
         waiting::Waited::Ready(
             LookUpAnswer::Queued | LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown),
@@ -231,7 +233,7 @@ mod tests {
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use super::{render, request_within};
-    use crate::capture::tests::{IntoParts, Opening, Pc};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture};
     use crate::command::CommandFailure;
     use crate::command::Host;
     use crate::command::tests::{run_creating, run_creating_with};
@@ -255,7 +257,7 @@ mod tests {
                     lifetime: Duration::from_secs(59),
                 },
             };
-            reply.deliver(answer);
+            reply.has_delivered(answer);
         }
     }
 
@@ -267,7 +269,7 @@ mod tests {
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.deliver(Reach::Internet);
+            changes.has_delivered(Reach::Internet);
             Some(Box::new(()))
         }
     }
@@ -324,7 +326,7 @@ mod tests {
 
     impl LookupSystem for NoShelf {
         fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-            reply.deliver(DnsReply::Failed("the fake asks nothing".to_owned()));
+            reply.has_delivered(DnsReply::Failed("the fake asks nothing".to_owned()));
         }
     }
 
@@ -334,7 +336,7 @@ mod tests {
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.deliver(Reach::Internet);
+            changes.has_delivered(Reach::Internet);
             Some(Box::new(()))
         }
     }
@@ -363,7 +365,7 @@ mod tests {
                 }
                 assert!(!self.is_dying_early, "the lookups service gives up");
             }
-            changes.deliver(Reach::Internet);
+            changes.has_delivered(Reach::Internet);
             Some(Box::new(()))
         }
     }
@@ -433,7 +435,7 @@ mod tests {
         let outcome = run_creating(
             &["details", "2001:4860:4860::8888"],
             || {
-                let mut parts = Pc::with(vec![], Opening::Panics).parts();
+                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
                 parts.lookups = Box::new(Names);
                 parts.network = Arc::new(Served);
                 parts
@@ -553,7 +555,7 @@ mod tests {
     fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
         let offline = run_creating(
             &["details", "8.8.8.8"],
-            || Pc::with(vec![], Opening::Panics).parts(),
+            || TestCapture::with(vec![], Opening::Panics).parts(),
             "",
             crate::recording::create,
         );
@@ -582,7 +584,7 @@ mod tests {
         ] {
             let refused = run_creating(
                 arguments,
-                || Pc::with(vec![], Opening::Panics).parts(),
+                || TestCapture::with(vec![], Opening::Panics).parts(),
                 "",
                 crate::recording::create,
             );
@@ -602,7 +604,7 @@ mod tests {
             move || Parts {
                 lookups: Box::new(dying.clone()),
                 network: Arc::new(dying.clone()),
-                ..Pc::with(vec![], Opening::Panics).parts()
+                ..TestCapture::with(vec![], Opening::Panics).parts()
             },
             "",
             crate::recording::create,
@@ -626,7 +628,7 @@ mod tests {
             move || Parts {
                 lookups: Box::new(dying.clone()),
                 network: Arc::new(dying.clone()),
-                ..Pc::with(vec![], Opening::Panics).parts()
+                ..TestCapture::with(vec![], Opening::Panics).parts()
             },
             "",
             crate::recording::create,
@@ -654,7 +656,7 @@ mod tests {
             Parts {
                 lookups: Box::new(dying.clone()),
                 network: Arc::new(dying.clone()),
-                ..Pc::with(vec![], Opening::Panics).parts()
+                ..TestCapture::with(vec![], Opening::Panics).parts()
             },
             None,
         )
@@ -685,7 +687,7 @@ mod tests {
     fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
         let outcome = run_creating_with(
             &["details", "8.8.8.8"],
-            || Pc::with(vec![], Opening::Panics).parts(),
+            || TestCapture::with(vec![], Opening::Panics).parts(),
             "",
             crate::recording::create,
             &is_always_interrupted,
@@ -700,7 +702,7 @@ mod tests {
         let outcome = run_creating(
             &["details", "8.8.8.8"],
             || {
-                let mut parts = Pc::with(vec![], Opening::Panics).parts();
+                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
                 parts.lookups = Box::new(NoShelf);
                 parts.network = Arc::new(NoShelf);
                 parts.folders = Err(FolderError("Windows named no folder".to_owned()));

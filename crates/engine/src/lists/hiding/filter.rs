@@ -11,7 +11,7 @@ impl RuleBook {
             match self
                 .rules
                 .iter()
-                .find(|rule| rule.is_on && rule.target.hides(&peer))
+                .find(|rule| rule.is_on && rule.target.is_hiding(&peer))
             {
                 Some(rule) => sorted.hidden.push((peer, rule)),
                 None => sorted.shown.push(peer),

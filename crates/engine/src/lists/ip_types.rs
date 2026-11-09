@@ -4,8 +4,8 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::Category;
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, names_a_fixed_line,
-    names_a_mobile_line, registers_a_mobile_network,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, has_a_mobile_network,
+    is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
@@ -307,14 +307,14 @@ impl Lists {
                 host_name.is_verified && says(host_name.name)
             })
         };
-        let fixed = named(names_a_fixed_line);
-        let named_mobile = named(names_a_mobile_line);
+        let fixed = named(is_a_fixed_line_name);
+        let named_mobile = named(is_a_mobile_line_name);
         let registered_mobile = reading(lookups.registered(address), |registered| {
             registered
                 .name
                 .iter()
                 .chain(&registered.remarks)
-                .any(|text| registers_a_mobile_network(text))
+                .any(|text| has_a_mobile_network(text))
         });
         Names {
             fixed,
@@ -360,7 +360,7 @@ impl Lists {
                     return None;
                 }
                 let blocks = shelved.index().and_then(Index::blocks)?;
-                blocks.contains(address).then(|| Typing {
+                blocks.has_address(address).then(|| Typing {
                     ip_type,
                     matched: Matched::List(entry.owner),
                     is_stale: shelved.is_stale(),
@@ -557,7 +557,7 @@ mod tests {
 
     use super::{
         Answer, Classification, Evidence, HostName, IpType, LookupAnswers, Matched, PRECEDENCE,
-        Registered, Typing, names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
+        Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
     };
     use crate::block::IpRange;
     use crate::lists::catalogue::CATALOGUE;
@@ -1226,7 +1226,7 @@ mod tests {
             "a-mbb-b.example.net",
             "myvzw.com",
         ] {
-            assert!(names_a_mobile_line(name), "{name}");
+            assert!(is_a_mobile_line_name(name), "{name}");
         }
         for name in [
             "95-209-113-12.bredband.example.se",
@@ -1235,7 +1235,7 @@ mod tests {
             "notmyvzw.com",
             "myvzw.com.example.net",
         ] {
-            assert!(!names_a_mobile_line(name), "{name}");
+            assert!(!is_a_mobile_line_name(name), "{name}");
         }
     }
 
@@ -1248,9 +1248,9 @@ mod tests {
             "abts-north-dynamic-246.32.79.171.airtelbroadband.in",
             "c-1-2-3-4.hsd1.cable.example.net",
         ] {
-            assert!(names_a_fixed_line(name), "{name}");
+            assert!(is_a_fixed_line_name(name), "{name}");
         }
-        assert!(!names_a_fixed_line("109.56.0.1.mobile.3.dk"));
+        assert!(!is_a_fixed_line_name("109.56.0.1.mobile.3.dk"));
     }
 
     #[test]
@@ -1262,7 +1262,7 @@ mod tests {
             "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
             "pool 5g",
         ] {
-            assert!(registers_a_mobile_network(text), "{text}");
+            assert!(has_a_mobile_network(text), "{text}");
         }
         for text in [
             "UK-TM-20091118",
@@ -1271,7 +1271,7 @@ mod tests {
             "AS34G4",
             "4GB storage",
         ] {
-            assert!(!registers_a_mobile_network(text), "{text}");
+            assert!(!has_a_mobile_network(text), "{text}");
         }
     }
 }

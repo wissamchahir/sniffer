@@ -79,11 +79,13 @@ impl Service for SessionService {
         match feed {
             Feed::Started(run) => {
                 self.anchor = None;
-                self.history.deliver(StorageEvent::Feed(Feed::Started(run)));
+                self.history
+                    .has_delivered(StorageEvent::Feed(Feed::Started(run)));
             }
             Feed::Resumed(run) => {
                 self.anchor = None;
-                self.history.deliver(StorageEvent::Feed(Feed::Resumed(run)));
+                self.history
+                    .has_delivered(StorageEvent::Feed(Feed::Resumed(run)));
             }
             Feed::Datagram(datagram) => {
                 if self.anchor.is_none_or(|anchor| datagram.time > anchor.time) {
@@ -95,17 +97,19 @@ impl Service for SessionService {
                 let owner = self.owners.owner(datagram.remote);
                 let is_join_start = self
                     .session
-                    .update(|session| session.record(datagram, owner));
-                self.history.deliver(StorageEvent::Datagram {
+                    .update(|session| session.has_rejoined(datagram, owner));
+                self.history.has_delivered(StorageEvent::Datagram {
                     datagram,
                     is_join_start,
                 });
             }
             Feed::Paused(run) => {
-                self.history.deliver(StorageEvent::Feed(Feed::Paused(run)));
+                self.history
+                    .has_delivered(StorageEvent::Feed(Feed::Paused(run)));
             }
             Feed::Closed(run) => {
-                self.history.deliver(StorageEvent::Feed(Feed::Closed(run)));
+                self.history
+                    .has_delivered(StorageEvent::Feed(Feed::Closed(run)));
             }
         }
     }
@@ -141,21 +145,21 @@ mod tests {
     use crate::folders::Folders;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
-    use crate::service::tests::until;
+    use crate::service::tests::is_done_within;
     use crate::service::{Changes, MAILBOX_CEILING, start};
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::{Parts, SessionParts, Sniffer};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
-    use crate::test_support::THIS_PC;
+    use crate::test_support::THIS_COMPUTER;
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     #[derive(Clone, Default)]
-    struct Pc {
+    struct Computer {
         is_present: Arc<AtomicBool>,
         changes: Arc<Mutex<Option<Sink<()>>>>,
         opened: Arc<AtomicUsize>,
@@ -167,7 +171,7 @@ mod tests {
         first_ahead: Duration,
     }
 
-    impl Pc {
+    impl Computer {
         fn plug(&self) {
             self.set_presence(true);
         }
@@ -184,12 +188,12 @@ mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
             {
-                changes.deliver(());
+                changes.has_delivered(());
             }
         }
     }
 
-    impl CaptureSystem for Pc {
+    impl CaptureSystem for Computer {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
             Ok(Npcap {
                 version: NpcapVersion::MINIMUM,
@@ -208,7 +212,7 @@ mod tests {
         }
 
         fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
+            Some(IpAddr::V4(THIS_COMPUTER))
         }
 
         fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
@@ -234,7 +238,7 @@ mod tests {
                     CaptureEvent::Datagram(Datagram {
                         remote: IpAddr::V4(remote),
                         reading: AddressReading::Ipv4Header,
-                        local: THIS_PC.into(),
+                        local: THIS_COMPUTER.into(),
                         hardware: None,
                         ports: Ports {
                             local: 6672,
@@ -247,20 +251,20 @@ mod tests {
                 })
             };
             for packet in packets(PLAYER, time) {
-                events.deliver(packet);
+                events.has_delivered(packet);
             }
             if is_first {
                 let other = packets(OTHER, time + self.later - self.reorder);
                 if self.held.is_zero() {
                     for packet in other {
-                        events.deliver(packet);
+                        events.has_delivered(packet);
                     }
                 } else {
                     let held = self.held;
                     thread::spawn(move || {
                         thread::sleep(held);
                         for packet in other {
-                            events.deliver(packet);
+                            events.has_delivered(packet);
                         }
                     });
                 }
@@ -282,12 +286,12 @@ mod tests {
                 .is_some()
         }
 
-        fn deliver(&self, event: CaptureEvent) -> bool {
+        fn has_delivered(&self, event: CaptureEvent) -> bool {
             self.events
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .as_ref()
-                .is_some_and(|events| events.deliver(event))
+                .is_some_and(|events| events.has_delivered(event))
         }
     }
 
@@ -304,7 +308,7 @@ mod tests {
         }
 
         fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
+            Some(IpAddr::V4(THIS_COMPUTER))
         }
 
         fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
@@ -330,7 +334,7 @@ mod tests {
         Datagram {
             remote: IpAddr::V4(remote),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC.into(),
+            local: THIS_COMPUTER.into(),
             ports: Ports {
                 local: 3072,
                 remote: 3072,
@@ -411,9 +415,9 @@ mod tests {
         slow
     }
 
-    fn seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
+    fn has_seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
         let session = sniffer.session().expect("a session service");
-        until(&sniffer.changes, PATIENCE, || session.read(&is_done))
+        is_done_within(&sniffer.changes, PATIENCE, || session.read(&is_done))
     }
 
     fn peer(session: &Session) -> Option<(Kind, State)> {
@@ -422,17 +426,17 @@ mod tests {
             .map(|peer| (peer.kind, peer.state))
     }
 
-    fn assembled(pc: &Pc, numbers: Numbers) -> Sniffer {
-        pc.is_present.store(true, Ordering::Release);
+    fn assembled(computer: &Computer, numbers: Numbers) -> Sniffer {
+        computer.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
-                lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("session-one")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
-                capture: Box::new(pc.clone()),
+                capture: Box::new(computer.clone()),
             },
             Some(SessionParts {
                 numbers,
@@ -440,23 +444,23 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::start()));
+        assert!(sniffer.capture.has_sent(Command::start()));
         sniffer
     }
 
     #[test]
     fn starts_with_the_capture_and_sees_its_first_run() {
-        let pc = Pc::default();
-        pc.is_present.store(true, Ordering::Release);
+        let computer = Computer::default();
+        computer.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
-                lists: Arc::new(crate::lists::tests::Pc::offline("session-start")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("session-start")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
-                capture: Box::new(pc),
+                capture: Box::new(computer),
             },
             Some(SessionParts {
                 numbers: quick(),
@@ -468,9 +472,9 @@ mod tests {
             .session()
             .expect("the session starts with the others");
         assert_eq!(session.read(Session::phase), Phase::Idle);
-        assert!(sniffer.capture.send(Command::start()));
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Live));
-        assert!(seen(&sniffer, |session| session
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live));
+        assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some()));
     }
@@ -481,40 +485,41 @@ mod tests {
 
     #[test]
     fn follows_the_capture_feed_and_wakes_for_each_timer() {
-        let pc = Pc::default();
-        let sniffer = assembled(&pc, quick());
-        assert!(seen(&sniffer, |session| peer(session)
+        let computer = Computer::default();
+        let sniffer = assembled(&computer, quick());
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Quiet))));
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
-        pc.unplug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Paused
+        computer.unplug();
+        assert!(has_seen(&sniffer, |session| session.phase()
+            == Phase::Paused
             && state_of(session, OTHER) == Some(State::Left)));
-        pc.plug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Live
+        computer.plug();
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
             && state_of(session, PLAYER) == Some(State::Active)));
-        assert!(seen(&sniffer, |session| state_of(session, OTHER)
+        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Left)));
-        assert!(sniffer.capture.send(Command::Stop));
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Closed));
+        assert!(sniffer.capture.has_sent(Command::Stop));
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Closed));
     }
 
     #[test]
     fn never_mixes_the_packet_clock_with_the_wall_clock() {
-        let ahead = Pc {
+        let ahead = Computer {
             ahead: Duration::from_secs(60),
-            ..Pc::default()
+            ..Computer::default()
         };
         let report = crate::session::numbers::tests::REPORT;
         let sniffer = assembled(&ahead, Numbers::read(report).expect("the report reads"));
-        assert!(seen(&sniffer, |session| state_of(session, OTHER)
+        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Active)));
         ahead.unplug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Paused));
         ahead.plug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Live
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
             && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest
                 .received
@@ -524,39 +529,39 @@ mod tests {
             .session()
             .map(|session| session.read(|session| state_of(session, OTHER)));
         assert_eq!(other, Some(Some(State::Active)));
-        let behind = Pc {
+        let behind = Computer {
             behind: Duration::from_secs(2),
-            ..Pc::default()
+            ..Computer::default()
         };
         let sniffer = assembled(&behind, quick());
         let started = Instant::now();
-        assert!(seen(&sniffer, |session| state_of(session, OTHER)
+        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Left)));
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
-    fn left_within(pc: &Pc) -> Duration {
-        let sniffer = assembled(pc, slow());
+    fn left_within(computer: &Computer) -> Duration {
+        let sniffer = assembled(computer, slow());
         let started = Instant::now();
-        assert!(seen(&sniffer, |session| state_of(session, PLAYER)
+        assert!(has_seen(&sniffer, |session| state_of(session, PLAYER)
             == Some(State::Left)));
         started.elapsed()
     }
 
     #[test]
     fn starts_each_run_on_its_own_packet_clock() {
-        let resynced = Pc {
+        let resynced = Computer {
             first_ahead: Duration::from_secs(60),
-            ..Pc::default()
+            ..Computer::default()
         };
         let report = crate::session::numbers::tests::REPORT;
         let sniffer = assembled(&resynced, Numbers::read(report).expect("the report reads"));
-        assert!(seen(&sniffer, |session| state_of(session, OTHER)
+        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Active)));
         resynced.unplug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Paused));
         resynced.plug();
-        assert!(seen(&sniffer, |session| session.phase() == Phase::Live
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
             && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest
                 .received
@@ -564,53 +569,57 @@ mod tests {
                 == 2)));
         let session = sniffer.session().expect("a session service");
         let is_left = || session.read(|session| state_of(session, OTHER) == Some(State::Left));
-        assert!(!until(&sniffer.changes, Duration::from_secs(1), is_left));
+        assert!(!is_done_within(
+            &sniffer.changes,
+            Duration::from_secs(1),
+            is_left
+        ));
     }
 
     #[test]
     fn keeps_time_by_the_newest_packet_of_the_run() {
-        let ahead = Pc {
+        let ahead = Computer {
             later: Duration::from_secs(2),
-            ..Pc::default()
+            ..Computer::default()
         };
         assert!(left_within(&ahead) < Duration::from_secs(2));
     }
 
     #[test]
     fn keeps_time_by_when_a_packet_time_first_arrived() {
-        let late = Pc {
+        let late = Computer {
             held: Duration::from_secs(2),
-            ..Pc::default()
+            ..Computer::default()
         };
         assert!(left_within(&late) < Duration::from_secs(4));
     }
 
     #[test]
     fn wakes_on_time_after_a_packet_stamped_out_of_order() {
-        let reordered = Pc {
+        let reordered = Computer {
             reorder: Duration::from_secs(2),
-            ..Pc::default()
+            ..Computer::default()
         };
         let sniffer = assembled(&reordered, quick());
         let started = Instant::now();
-        assert!(seen(&sniffer, |session| state_of(session, PLAYER)
+        assert!(has_seen(&sniffer, |session| state_of(session, PLAYER)
             == Some(State::Left)));
         assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     #[test]
     fn takes_each_address_owner_from_the_lists() {
-        let pc = Pc::default();
-        pc.is_present.store(true, Ordering::Release);
+        let computer = Computer::default();
+        computer.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
-                lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("session-two")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
-                capture: Box::new(pc),
+                capture: Box::new(computer),
             },
             Some(SessionParts {
                 numbers: quick(),
@@ -618,25 +627,25 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::start()));
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(has_seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
     }
 
     #[test]
     fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         let scratch = Scratch::new("session-rejoin");
-        let pc = OnDemand::default();
+        let computer = OnDemand::default();
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
-                lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
+                lists: Arc::new(crate::lists::tests::Computer::offline("session-rejoin")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Ok(Folders::under(
                     &scratch.path().join("Roaming"),
                     &scratch.path().join("Local"),
                 )),
-                capture: Box::new(pc.clone()),
+                capture: Box::new(computer.clone()),
             },
             Some(SessionParts {
                 numbers: quick(),
@@ -644,20 +653,20 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::start()));
-        assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
-        assert!(pc.deliver(packet(PLAYER, Direction::Sent, 60)));
-        assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || computer.is_open()));
+        assert!(computer.has_delivered(packet(PLAYER, Direction::Sent, 60)));
+        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
-        assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
-        assert!(seen(&sniffer, |session| session
+        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(&sniffer.changes, PATIENCE, || {
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
@@ -713,18 +722,20 @@ mod tests {
     #[test]
     fn a_rejoin_reaches_history_before_the_packets_after_it() {
         let scratch = Scratch::new("session-rejoin-order");
-        let pc = OnDemand::default();
+        let computer = OnDemand::default();
         let (owners, release) = Gate::new(3);
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
-                lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
+                lists: Arc::new(crate::lists::tests::Computer::offline(
+                    "session-rejoin-order",
+                )),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Ok(Folders::under(
                     &scratch.path().join("Roaming"),
                     &scratch.path().join("Local"),
                 )),
-                capture: Box::new(pc.clone()),
+                capture: Box::new(computer.clone()),
             },
             Some(SessionParts {
                 numbers: quick(),
@@ -732,31 +743,31 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.send(Command::start()));
-        assert!(until(&sniffer.changes, PATIENCE, || pc.is_open()));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || computer.is_open()));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),
             heard(PLAYER, Direction::Received, 60),
         ];
         for datagram in opening {
-            assert!(pc.deliver(CaptureEvent::Datagram(datagram)));
+            assert!(computer.has_delivered(CaptureEvent::Datagram(datagram)));
         }
-        assert!(seen(&sniffer, |session| peer(session)
+        assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
         let returning = heard(PLAYER, Direction::Received, 60);
         let later = heard(PLAYER, Direction::Received, 60);
-        assert!(pc.deliver(CaptureEvent::Datagram(returning)));
-        assert!(pc.deliver(CaptureEvent::Datagram(later)));
-        assert!(pc.deliver(CaptureEvent::Unread(Unread::Ipv6)));
-        assert!(until(&sniffer.changes, PATIENCE, || sniffer
+        assert!(computer.has_delivered(CaptureEvent::Datagram(returning)));
+        assert!(computer.has_delivered(CaptureEvent::Datagram(later)));
+        assert!(computer.has_delivered(CaptureEvent::Unread(Unread::Ipv6)));
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || sniffer
             .capture
             .read(|capturing| capturing.unread_ipv6() == 1)));
         assert!(release.send(()).is_ok());
-        assert!(seen(&sniffer, |session| session
+        assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(&sniffer.changes, PATIENCE, || {
+        assert!(is_done_within(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
@@ -814,11 +825,11 @@ mod tests {
         let mut initial = Session::new(Numbers::read(numbers).expect("the report reads"));
         initial.start();
         for host in 0..PEERS {
-            initial.record(
+            initial.has_rejoined(
                 Datagram {
                     remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(host)).into(),
                     reading: AddressReading::Ipv4Header,
-                    local: THIS_PC.into(),
+                    local: THIS_COMPUTER.into(),
                     hardware: None,
                     ports: Ports {
                         local: 6672,
@@ -849,7 +860,7 @@ mod tests {
             let datagram = Datagram {
                 remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)).into(),
                 reading: AddressReading::Ipv4Header,
-                local: THIS_PC.into(),
+                local: THIS_COMPUTER.into(),
                 hardware: None,
                 ports: Ports {
                     local: 6672,
@@ -861,16 +872,14 @@ mod tests {
                     + Duration::from_secs(1)
                     + Duration::from_millis(u64::from(count / 1_000)),
             };
-            assert!(sink.deliver(datagram));
+            assert!(sink.has_delivered(datagram));
         }
         assert!(
-            until(&changes, PATIENCE, || handle.backlog() == 0
+            is_done_within(&changes, PATIENCE, || handle.backlog() == 0
                 && handle.left_behind() == 0
-                && handle.read(|session| session
-                    .peer(last.into())
-                    .is_some_and(
-                        |peer| peer.latest.received.packets == u64::from(expected)
-                    ))),
+                && handle.read(|session| session.peer(last.into()).is_some_and(
+                    |peer| peer.latest.received.packets == u64::from(expected)
+                ))),
             "the session did not drain its burst"
         );
         assert!(handle.stop().is_ok());

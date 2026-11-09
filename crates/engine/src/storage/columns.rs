@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime};
 
 use crate::database::DatabaseError;
 
-pub(crate) fn millis(time: SystemTime) -> i64 {
+pub(crate) fn milliseconds(time: SystemTime) -> i64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| {
             i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
@@ -27,14 +27,17 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{address, millis, time};
+    use super::{address, milliseconds, time};
 
     #[test]
     fn keeps_times_to_the_millisecond_and_refuses_a_time_sniffer_never_saved() {
         let moment = SystemTime::UNIX_EPOCH + Duration::from_millis(1_762_524_985_123);
-        assert_eq!(millis(moment), 1_762_524_985_123);
-        assert_eq!(time(millis(moment)), Ok(moment));
-        assert_eq!(millis(SystemTime::UNIX_EPOCH - Duration::from_secs(1)), 0);
+        assert_eq!(milliseconds(moment), 1_762_524_985_123);
+        assert_eq!(time(milliseconds(moment)), Ok(moment));
+        assert_eq!(
+            milliseconds(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+            0
+        );
         assert!(time(-5).is_err());
     }
 

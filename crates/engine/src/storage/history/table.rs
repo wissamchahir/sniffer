@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use super::Sniff;
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
-use crate::storage::columns::millis;
+use crate::storage::columns::milliseconds;
 
 pub(crate) const LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
@@ -130,8 +130,8 @@ impl JoinRow {
         [
             (":sniff", Value::Integer(self.sniff)),
             (":address", Value::Text(&self.address)),
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
+            (":first", Value::Integer(milliseconds(self.first))),
+            (":last", Value::Integer(milliseconds(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
@@ -147,8 +147,8 @@ impl JoinRow {
 
     fn updating(&self, number: i64) -> [(&str, Value<'_>); 7] {
         [
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
+            (":first", Value::Integer(milliseconds(self.first))),
+            (":last", Value::Integer(milliseconds(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
@@ -204,8 +204,8 @@ fn count_peers(
     row: &JoinRow,
     saved: &SavedJoin,
 ) -> Result<(), DatabaseError> {
-    let first = Value::Integer(millis(row.first));
-    let last = Value::Integer(millis(row.last));
+    let first = Value::Integer(milliseconds(row.first));
+    let last = Value::Integer(milliseconds(row.last));
     statements.count.run(&[
         Value::Text(&row.address),
         first,

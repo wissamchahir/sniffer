@@ -345,7 +345,7 @@ pub(crate) mod tests {
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, Host, commands, deadline_after, main, options,
         positional, run, unable_to_start,
     };
-    use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
+    use crate::capture::tests::{Folder, Opening, TestCapture, wi_fi};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -706,13 +706,13 @@ pub(crate) mod tests {
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
         let parts = move || Parts {
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 npcap: None,
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(
                     gate.lock().expect("the gate").take().expect("one Sniffer"),
                 ))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }),
             folders: Ok(folders.clone()),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),

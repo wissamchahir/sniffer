@@ -99,10 +99,12 @@ fn await_started_within(
     patience: Duration,
 ) -> Result<Frame, CommandFailure> {
     if let Some(choice) = choice {
-        sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+        sniffer
+            .capture
+            .has_sent(CaptureCommand::Choose(choice.clone()));
     }
     let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-    sniffer.capture.send(CaptureCommand::Start(reply));
+    sniffer.capture.has_sent(CaptureCommand::Start(reply));
     let Some(deadline) = Instant::now().checked_add(patience) else {
         return Err(CommandFailure::Unable(unsettled(patience)));
     };
@@ -176,7 +178,9 @@ fn status(
     with_engine(host, |sniffer| {
         let asked = chosen(&options);
         if let Some(choice) = &asked {
-            sniffer.capture.send(CaptureCommand::Choose(choice.clone()));
+            sniffer
+                .capture
+                .has_sent(CaptureCommand::Choose(choice.clone()));
         }
         let choice = asked.unwrap_or_else(|| stored(sniffer));
         let frame = settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
@@ -326,10 +330,10 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
 
-    use sniffer_engine::test_support::{INTERNET_PEER, THIS_PC as WI_FI_ADDRESS};
+    use sniffer_engine::test_support::{INTERNET_PEER, THIS_COMPUTER as WI_FI_ADDRESS};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
 
-    pub(crate) const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
+    pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
 
     static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -341,7 +345,7 @@ pub(crate) mod tests {
         false
     }
 
-    pub(crate) use sniffer_engine::test_support::{Opening, TestCapture as Pc};
+    pub(crate) use sniffer_engine::test_support::{Opening, TestCapture};
 
     pub(crate) struct Folder(PathBuf);
 
@@ -363,7 +367,7 @@ pub(crate) mod tests {
         fn parts(self) -> Parts;
     }
 
-    impl IntoParts for Pc {
+    impl IntoParts for TestCapture {
         fn parts(self) -> Parts {
             Parts {
                 capture: Box::new(self),
@@ -375,10 +379,10 @@ pub(crate) mod tests {
         }
     }
 
-    fn adapters(pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+    fn adapters(computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
         run_creating(
             &["adapters"],
-            move || pc().parts(),
+            move || computer().parts(),
             "",
             crate::recording::create,
         )
@@ -394,8 +398,9 @@ pub(crate) mod tests {
             description: "Adapter for loopback traffic capture".to_owned(),
             addresses: Vec::new(),
         };
-        let outcome =
-            adapters(move || Pc::with(vec![wi_fi(), hotspot(), loopback.clone()], Opening::Panics));
+        let outcome = adapters(move || {
+            TestCapture::with(vec![wi_fi(), hotspot(), loopback.clone()], Opening::Panics)
+        });
         assert_eq!(outcome.code, 0);
         assert_eq!(
             outcome.output,
@@ -409,9 +414,9 @@ pub(crate) mod tests {
 
     #[test]
     fn says_when_automatic_picks_no_adapter() {
-        let outcome = adapters(|| Pc {
+        let outcome = adapters(|| TestCapture {
             internet_address: None,
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
+            ..TestCapture::with(vec![wi_fi()], Opening::Panics)
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -425,7 +430,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_when_npcap_lists_no_adapter() {
-        let outcome = adapters(|| Pc::with(Vec::new(), Opening::Panics));
+        let outcome = adapters(|| TestCapture::with(Vec::new(), Opening::Panics));
         assert_eq!(outcome.code, 0);
         assert_eq!(
             outcome.output,
@@ -435,16 +440,17 @@ pub(crate) mod tests {
 
     #[test]
     fn fails_to_list_adapters_without_npcap() {
-        let outcome =
-            adapters(|| Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing));
+        let outcome = adapters(|| {
+            TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+        });
         assert_eq!(outcome.code, 1);
         assert!(outcome.output.starts_with("Npcap is missing."));
     }
 
-    fn with_adapter_problem(problem: &str) -> Pc {
-        let pc = Pc::with(Vec::new(), Opening::Panics);
-        *pc.shared.adapters.lock().expect("the adapters") = Err(problem.to_owned());
-        pc
+    fn with_adapter_problem(problem: &str) -> TestCapture {
+        let computer = TestCapture::with(Vec::new(), Opening::Panics);
+        *computer.shared.adapters.lock().expect("the adapters") = Err(problem.to_owned());
+        computer
     }
 
     #[test]
@@ -459,11 +465,11 @@ pub(crate) mod tests {
         );
     }
 
-    fn status(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+    fn status(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
         let arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
         run_creating(
             &arguments,
-            move || pc().parts(),
+            move || computer().parts(),
             "",
             crate::recording::create,
         )
@@ -471,7 +477,9 @@ pub(crate) mod tests {
 
     #[test]
     fn names_the_adapter_it_would_capture_on_and_why() {
-        let outcome = status(&[], || Pc::with(vec![wi_fi(), hotspot()], Opening::Panics));
+        let outcome = status(&[], || {
+            TestCapture::with(vec![wi_fi(), hotspot()], Opening::Panics)
+        });
         assert_eq!(outcome.code, 0);
         assert_eq!(
             outcome.output,
@@ -486,7 +494,7 @@ pub(crate) mod tests {
     fn names_the_adapter_given_by_its_windows_id() {
         let named = format!("\\device\\npf_{}", WI_FI_ID.to_lowercase());
         let outcome = status(&["--adapter", &named], || {
-            Pc::with(vec![hotspot(), wi_fi()], Opening::Panics)
+            TestCapture::with(vec![hotspot(), wi_fi()], Opening::Panics)
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -501,7 +509,7 @@ pub(crate) mod tests {
     fn fails_when_the_named_adapter_is_not_there() {
         let outcome = status(
             &["--adapter", "{00000000-0000-0000-0000-000000000000}"],
-            || Pc::with(vec![wi_fi()], Opening::Panics),
+            || TestCapture::with(vec![wi_fi()], Opening::Panics),
         );
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -521,7 +529,7 @@ pub(crate) mod tests {
         };
         let outcome = status(
             &["--adapter", "{1f2e3d4c-5b6a-4798-8a9b-0c1d2e3f4a5b}"],
-            move || Pc::with(vec![wi_fi(), bluetooth.clone()], Opening::Panics),
+            move || TestCapture::with(vec![wi_fi(), bluetooth.clone()], Opening::Panics),
         );
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -535,7 +543,7 @@ pub(crate) mod tests {
     #[test]
     fn fails_with_what_to_do_when_npcap_is_broken() {
         let outcome = status(&[], || {
-            Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Broken)
+            TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Broken)
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -546,7 +554,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_an_option_status_does_not_take() {
-        let never = || Pc::with(Vec::new(), Opening::Panics);
+        let never = || TestCapture::with(Vec::new(), Opening::Panics);
         let outcome = status(&["--for", "10"], never);
         assert_eq!(outcome.code, 2);
         assert_eq!(
@@ -555,11 +563,11 @@ pub(crate) mod tests {
         );
     }
 
-    fn watch(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
+    fn watch(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
         let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
         run_creating(
             &arguments,
-            move || pc().parts(),
+            move || computer().parts(),
             "",
             crate::recording::create,
         )
@@ -573,9 +581,9 @@ pub(crate) mod tests {
     const WI_FI_LINE: &str = "Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24\n";
 
     #[test]
-    fn watches_this_pcs_own_traffic_when_no_console_adapter_exists() {
+    fn watches_this_computers_own_traffic_when_no_console_adapter_exists() {
         let outcome = watch(&["--for", "1"], || {
-            Pc::with(
+            TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
                     datagram(INTERNET_PEER, Direction::Sent, 384),
@@ -590,7 +598,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1, kernel drops 3\n1 peer\n\
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
                  Country  City     Address         Network               Sent             Received        Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 B, 0 packets  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n"
             )
@@ -619,7 +627,7 @@ pub(crate) mod tests {
         let google = INTERNET_PEER;
         let documentation = Ipv4Addr::new(198, 51, 100, 7);
         let outcome = watch(&["--for", "1"], move || {
-            Pc::with(
+            TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
                     datagram(Ipv4Addr::new(81, 2, 69, 160), Direction::Received, 64),
@@ -635,7 +643,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
                  Country  City     Address         Network               Sent             Received          Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  1.2 kB, 1 packet  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n\
                  Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 B, 0 packets    2 minutes ago  Local, IANA            Unknown              Unmeasured\n"
@@ -646,7 +654,7 @@ pub(crate) mod tests {
     #[test]
     fn says_how_many_ipv6_and_teredo_packets_it_cannot_read() {
         let outcome = watch(&["--for", "1"], || {
-            Pc::with(
+            TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
                     CaptureEvent::Unread(Unread::Ipv6),
@@ -693,7 +701,7 @@ pub(crate) mod tests {
         let outcome = watch(
             &["--for", "1", "--numbers", &path.to_string_lossy()],
             move || {
-                Pc::with(
+                TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(vec![
                         datagram(google, Direction::Sent, 100),
@@ -710,7 +718,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n2 peers\n\
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
                  Country  City     Address         Network               Sent              Received          Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  200 B, 2 packets  2 minutes ago  Unknown (provisional)  Unknown              Player, active\n\
                  Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 B, 0 packets    2 minutes ago  Local, IANA            Unknown              Unconfirmed, active\n"
@@ -789,12 +797,12 @@ pub(crate) mod tests {
     #[test]
     fn prints_a_frame_only_when_it_changes() {
         let outcome = watch(&["--for", "2"], || {
-            Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
             outcome.output,
-            format!("{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Capturing, run 1\n0 peers\n")
+            format!("{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n0 peers\n")
         );
     }
 
@@ -827,7 +835,7 @@ pub(crate) mod tests {
     fn prints_a_peer_frame_again_only_when_a_packet_arrives() {
         let (release, released) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc::with(
+            TestCapture::with(
                 vec![wi_fi()],
                 Opening::DeliversWhen(
                     Arc::new(Mutex::new(released)),
@@ -871,14 +879,14 @@ pub(crate) mod tests {
     #[test]
     fn follows_the_choice_the_engine_already_has() {
         let sniffer = Sniffer::assemble(
-            Pc::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            TestCapture::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())).parts(),
             None,
         )
         .expect("the Sniffer starts");
         assert!(
             sniffer
                 .capture
-                .send(CaptureCommand::Choose(Choice::Named(AdapterId::of(
+                .has_sent(CaptureCommand::Choose(Choice::Named(AdapterId::of(
                     WI_FI_ID
                 ))))
         );
@@ -912,7 +920,7 @@ pub(crate) mod tests {
     fn captures_on_the_adapter_named_by_its_windows_id_in_any_case() {
         let outcome = watch(
             &["--adapter", &WI_FI_ID.to_lowercase(), "--for", "0"],
-            || Pc::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())),
+            || TestCapture::with(vec![hotspot(), wi_fi()], Opening::Delivers(Vec::new())),
         );
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -930,7 +938,7 @@ pub(crate) mod tests {
                 "--adapter",
                 "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}",
             ],
-            || Pc::with(vec![wi_fi()], Opening::Panics),
+            || TestCapture::with(vec![wi_fi()], Opening::Panics),
         );
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -945,7 +953,7 @@ pub(crate) mod tests {
     #[test]
     fn says_how_to_get_npcap_when_it_is_missing() {
         let outcome = watch(&[], || {
-            Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
+            TestCapture::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -956,9 +964,9 @@ pub(crate) mod tests {
 
     #[test]
     fn says_why_it_cannot_capture_without_a_console_or_internet() {
-        let outcome = watch(&[], || Pc {
+        let outcome = watch(&[], || TestCapture {
             internet_address: None,
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
+            ..TestCapture::with(vec![wi_fi()], Opening::Panics)
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -984,13 +992,13 @@ pub(crate) mod tests {
     #[test]
     fn pauses_when_the_adapter_goes_away() {
         let outcome = watch(&["--for", "1"], || {
-            Pc::with(vec![wi_fi()], Opening::Lists(Vec::new()))
+            TestCapture::with(vec![wi_fi()], Opening::Lists(Vec::new()))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
             )
         );
     }
@@ -998,7 +1006,7 @@ pub(crate) mod tests {
     #[test]
     fn pauses_without_falling_back_when_the_named_adapter_goes_away() {
         let outcome = watch(&["--adapter", WI_FI_ID, "--for", "1"], || {
-            Pc::with(vec![wi_fi(), hotspot()], Opening::Lists(vec![hotspot()]))
+            TestCapture::with(vec![wi_fi(), hotspot()], Opening::Lists(vec![hotspot()]))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1011,9 +1019,9 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn offers_a_console_adapter_that_appears_while_capturing_this_pc() {
+    fn offers_a_console_adapter_that_appears_while_capturing_this_computer() {
         let outcome = watch(&["--for", "1"], || {
-            Pc::with(vec![wi_fi()], Opening::Lists(vec![wi_fi(), hotspot()]))
+            TestCapture::with(vec![wi_fi()], Opening::Lists(vec![wi_fi(), hotspot()]))
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1027,7 +1035,7 @@ pub(crate) mod tests {
     #[test]
     fn ends_saying_why_when_the_capture_fails() {
         let outcome = watch(&[], || {
-            Pc::with(
+            TestCapture::with(
                 vec![wi_fi()],
                 Opening::Fails(CaptureFailure::Npcap(
                     "The adapter refused Npcap".to_owned(),
@@ -1038,28 +1046,28 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
             )
         );
     }
 
     #[test]
     fn says_when_windows_does_not_report_address_changes() {
-        let outcome = watch(&["--for", "0"], || Pc {
+        let outcome = watch(&["--for", "0"], || TestCapture {
             is_watching: false,
-            ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+            ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
         });
         assert_eq!(
             outcome.output,
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_PC}Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.\nCapturing, run 1\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.\nCapturing, run 1\n0 peers\n"
             )
         );
     }
 
     #[test]
     fn stops_when_the_capture_service_dies_while_capturing() {
-        let outcome = watch(&[], || Pc::with(vec![wi_fi()], Opening::Panics));
+        let outcome = watch(&[], || TestCapture::with(vec![wi_fi()], Opening::Panics));
         assert_eq!(outcome.code, 1);
         assert_eq!(
             outcome.errors,
@@ -1071,10 +1079,10 @@ pub(crate) mod tests {
     fn stops_when_the_capture_service_dies_while_checking_npcap() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc {
+            TestCapture {
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).unchecked()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).unchecked()
             }
             .parts(),
             None,
@@ -1093,10 +1101,10 @@ pub(crate) mod tests {
     fn reports_the_service_that_died_with_its_cause() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc {
+            TestCapture {
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).unchecked()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).unchecked()
             }
             .parts(),
             None,
@@ -1126,9 +1134,9 @@ pub(crate) mod tests {
     fn stops_waiting_when_the_capture_service_never_settles() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc {
+            TestCapture {
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
             None,
@@ -1148,9 +1156,9 @@ pub(crate) mod tests {
     fn waits_for_the_capture_it_asked_for_before_it_answers() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc {
+            TestCapture {
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }
             .parts(),
             None,
@@ -1160,9 +1168,9 @@ pub(crate) mod tests {
         assert!(
             sniffer
                 .capture
-                .send(CaptureCommand::Choose(missing.clone()))
+                .has_sent(CaptureCommand::Choose(missing.clone()))
         );
-        assert!(sniffer.capture.send(CaptureCommand::CheckNpcap));
+        assert!(sniffer.capture.has_sent(CaptureCommand::CheckNpcap));
         release.send(()).expect("the first Npcap check continues");
         assert_eq!(
             crate::waiting::until(
@@ -1195,8 +1203,11 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_waiting_when_it_cannot_count_the_startup_patience() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
-            .expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
         assert_eq!(
             settle_within(&sniffer, &is_never_interrupted, Duration::MAX, |_| true).err(),
             Some(CommandFailure::Unable(format!(
@@ -1215,9 +1226,9 @@ pub(crate) mod tests {
     fn stops_waiting_for_a_start_answer_at_its_patience() {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
-            Pc {
+            TestCapture {
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }
             .parts(),
             None,
@@ -1241,8 +1252,11 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_when_it_cannot_count_the_start_answer_patience() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
-            .expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
         assert_eq!(
             await_started_within(
                 &sniffer,
@@ -1261,8 +1275,11 @@ pub(crate) mod tests {
 
     #[test]
     fn an_interrupt_ends_the_wait_for_a_start_answer() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
-            .expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
         assert_eq!(
             await_started_within(
                 &sniffer,
@@ -1278,7 +1295,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_duration_that_is_not_whole_seconds() {
-        let never = || Pc::with(Vec::new(), Opening::Panics);
+        let never = || TestCapture::with(Vec::new(), Opening::Panics);
         let outcome = watch(&["--for", "1.5"], never);
         assert_eq!(outcome.code, 2);
         assert_eq!(
@@ -1289,7 +1306,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_duration_no_deadline_can_hold() {
-        let never = || -> Pc { unreachable!("no engine") };
+        let never = || -> TestCapture { unreachable!("no engine") };
         let outcome = watch(&["--for", "18446744073709551615"], never);
         assert_eq!(outcome.code, 2);
         assert_eq!(outcome.output, "");
@@ -1311,7 +1328,7 @@ pub(crate) mod tests {
         });
         let outcome = crate::command::tests::run_creating_with(
             &["watch", "--for", "10"],
-            || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
             "",
             crate::recording::create,
             &is_interrupted,

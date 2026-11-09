@@ -75,7 +75,7 @@ mod tests {
     use sniffer_engine::test_support::INTERNET_PEER;
 
     use super::super::Recording;
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{run_creating, run_without_engine};
 
     fn datagram() -> Datagram {
@@ -100,7 +100,7 @@ mod tests {
         let outcome = run_creating(
             &["record", recording.path(), "--for", "1"],
             || {
-                Pc::with(
+                TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
                 )
@@ -142,7 +142,7 @@ mod tests {
         fs::write(&recording.0, "an evening's recording").expect("the file is written");
         let outcome = run_creating(
             &["record", recording.path()],
-            || Pc::with(vec![wi_fi()], Opening::Panics).parts(),
+            || TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
             "",
             crate::recording::create,
         );
@@ -177,7 +177,7 @@ mod tests {
         let outcome = run_creating(
             &["record", recording.path(), "--for", "5"],
             || {
-                Pc::with(
+                TestCapture::with(
                     vec![wi_fi()],
                     Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
                 )
@@ -207,7 +207,7 @@ mod tests {
         let recording = Recording::new();
         let outcome = run_creating(
             &["record", recording.path(), "--for", "1"],
-            || Pc::with(vec![wi_fi()], Opening::Lists(Vec::new())).parts(),
+            || TestCapture::with(vec![wi_fi()], Opening::Lists(Vec::new())).parts(),
             "",
             crate::recording::create,
         );
@@ -225,7 +225,7 @@ mod tests {
         let outcome = run_creating(
             &["record", recording.path(), "--for", "1"],
             || {
-                Pc::with(
+                TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
                 )
@@ -262,7 +262,7 @@ mod tests {
             let outcome = run_creating(
                 &["record", "full.recording", "--for", seconds],
                 || {
-                    Pc::with(
+                    TestCapture::with(
                         vec![wi_fi()],
                         Opening::Delivers(vec![CaptureEvent::Datagram(datagram())]),
                     )
