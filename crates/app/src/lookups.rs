@@ -231,7 +231,7 @@ mod tests {
 
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::http::Exchange;
     use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
@@ -249,7 +249,7 @@ mod tests {
     use crate::command::Host;
     use crate::command::tests::{run_creating, run_creating_with};
     use crate::waiting::{Waited, until};
-    use sniffer_engine::test_support::GOOGLE as GOOGLE_IPV4;
+    use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
@@ -277,7 +277,7 @@ mod tests {
 
     impl Network for Served {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Ok(Box::new(Pages))
+            Ok(Box::new(pages()))
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -286,44 +286,24 @@ mod tests {
         }
     }
 
-    struct Pages;
-
-    impl Exchange for Pages {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address().text();
-            let body: Vec<u8> = match address {
-                "https://data.iana.org/rdap/ipv6.json" => br#"{"services":[[["2001:4860::/32"],["https:\/\/rdap.arin.net\/registry\/"]]]}"#.to_vec(),
-                "https://rdap.arin.net/registry/ip/2001:4860:4860::8888" => br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]}]}"#.to_vec(),
-                _ => return Err("no such page in the fake".to_owned()),
-            };
-            Ok(Incoming::new(
-                200,
-                address.to_owned(),
-                SystemTime::now(),
-                Headers::default(),
-                Box::new(std::io::Cursor::new(body)),
-            ))
-        }
-    }
-
-    #[test]
-    fn serves_the_two_pages_the_ipv6_details_test_names_and_no_other() {
-        let mut pages = Pages;
-        for text in [
+    fn pages() -> ServedPages {
+        let pages = ServedPages::default();
+        pages.failing_missing("no such page in the fake");
+        pages.serve(
             "https://data.iana.org/rdap/ipv6.json",
-            "https://rdap.arin.net/registry/ip/2001:4860:4860::8888",
-        ] {
-            let address = HttpsAddress::parse(text).expect("an HTTPS address");
-            let outgoing = Outgoing::new(&address, Vec::new(), Duration::from_secs(30));
-            assert!(pages.exchange(&outgoing).is_ok(), "{text}");
-        }
-        let unknown = HttpsAddress::parse("https://rdap.example.net/registry/ip/2001:db8::1")
-            .expect("an HTTPS address");
-        let outgoing = Outgoing::new(&unknown, Vec::new(), Duration::from_secs(30));
-        assert_eq!(
-            pages.exchange(&outgoing).err(),
-            Some("no such page in the fake".to_owned())
+            Page::answering(
+                200,
+                br#"{"services":[[["2001:4860::/32"],["https:\/\/rdap.arin.net\/registry\/"]]]}"#,
+            ),
         );
+        pages.serve(
+            "https://rdap.arin.net/registry/ip/2001:4860:4860::8888",
+            Page::answering(
+                200,
+                br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]}]}"#,
+            ),
+        );
+        pages
     }
 
     struct NoShelf;

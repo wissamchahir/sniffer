@@ -10,8 +10,8 @@ use super::windows::{remove_entry, replace};
 use crate::folders::Folders;
 
 const CACHE: &str = "Cache";
-pub const LISTS_SHELF: &str = "lists";
-pub const LOOKUPS_SHELF: &str = "lookups";
+pub(crate) const LISTS_SHELF: &str = "lists";
+pub(crate) const LOOKUPS_SHELF: &str = "lookups";
 static STAGES: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(not(windows))]
@@ -25,21 +25,21 @@ fn replace(source: &Path, target: &Path) -> io::Result<()> {
 }
 
 #[derive(Clone)]
-pub struct Shelf {
+pub(crate) struct Shelf {
     sniffer: PathBuf,
     cache: PathBuf,
     folder: PathBuf,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Durability {
+pub(crate) enum Durability {
     Synced,
     Unsynced,
 }
 
 impl Shelf {
     #[must_use]
-    pub fn open(folders: &Folders, owner: &FileName) -> Self {
+    pub(crate) fn open(folders: &Folders, owner: &FileName) -> Self {
         let sniffer = folders.local().to_path_buf();
         let cache = sniffer.join(CACHE);
         let folder = cache.join(owner.text());
@@ -50,7 +50,7 @@ impl Shelf {
         }
     }
 
-    pub fn sweep(&self) {
+    pub(crate) fn sweep(&self) {
         if !self.is_built() {
             return;
         }
@@ -85,7 +85,7 @@ impl Shelf {
         Ok(())
     }
 
-    pub fn read(&self, name: &FileName) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read(&self, name: &FileName) -> io::Result<Option<Vec<u8>>> {
         if !self.is_built() {
             return Ok(None);
         }
@@ -96,7 +96,7 @@ impl Shelf {
         }
     }
 
-    pub fn names(&self) -> io::Result<Vec<FileName>> {
+    pub(crate) fn names(&self) -> io::Result<Vec<FileName>> {
         if !self.is_built() {
             return Ok(Vec::new());
         }
@@ -113,7 +113,7 @@ impl Shelf {
         Ok(names)
     }
 
-    pub fn remove(&self, name: &FileName) -> io::Result<()> {
+    pub(crate) fn remove(&self, name: &FileName) -> io::Result<()> {
         if !self.is_built() {
             return Ok(());
         }
@@ -123,7 +123,12 @@ impl Shelf {
         }
     }
 
-    pub fn put(&self, name: &FileName, bytes: &[u8], durability: Durability) -> io::Result<()> {
+    pub(crate) fn put(
+        &self,
+        name: &FileName,
+        bytes: &[u8],
+        durability: Durability,
+    ) -> io::Result<()> {
         let mut staged = self.stage(name)?;
         staged.write_all(bytes)?;
         match durability {
@@ -132,7 +137,7 @@ impl Shelf {
         }
     }
 
-    pub fn stage(&self, name: &FileName) -> io::Result<Staged> {
+    pub(crate) fn stage(&self, name: &FileName) -> io::Result<Staged> {
         self.build()?;
         let stage = STAGES.fetch_add(1, Ordering::Relaxed);
         let path = self
@@ -152,7 +157,7 @@ impl Shelf {
         Ok(Staged(partial))
     }
 
-    pub fn hold(&self, name: &FileName) -> io::Result<Held> {
+    pub(crate) fn hold(&self, name: &FileName) -> io::Result<Held> {
         self.build()?;
         let file = File::options()
             .read(true)
@@ -165,7 +170,7 @@ impl Shelf {
     }
 }
 
-pub struct Held {
+pub(crate) struct Held {
     file: File,
 }
 
@@ -199,7 +204,7 @@ impl Drop for Partial {
     }
 }
 
-pub struct Staged(Partial);
+pub(crate) struct Staged(Partial);
 
 impl Write for Staged {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
@@ -219,24 +224,24 @@ impl Staged {
         Ok(Written(partial))
     }
 
-    pub fn written(self) -> io::Result<Written> {
+    pub(crate) fn written(self) -> io::Result<Written> {
         let Self(partial) = self;
         partial.file.sync_all()?;
         Self(partial).finish()
     }
 }
 
-pub struct Written(Partial);
+pub(crate) struct Written(Partial);
 
 impl Written {
-    pub fn read(&mut self) -> io::Result<Vec<u8>> {
+    pub(crate) fn read(&mut self) -> io::Result<Vec<u8>> {
         self.0.file.rewind()?;
         let mut bytes = Vec::new();
         self.0.file.read_to_end(&mut bytes)?;
         Ok(bytes)
     }
 
-    pub fn commit(mut self) -> io::Result<()> {
+    pub(crate) fn commit(mut self) -> io::Result<()> {
         replace(&self.0.path, &self.0.target)?;
         self.0.is_committed = true;
         Ok(())

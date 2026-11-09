@@ -7,11 +7,11 @@ const DEVICE_NAMES: [&str; 22] = [
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileName(String);
+pub(crate) struct FileName(String);
 
 impl FileName {
     #[must_use]
-    pub fn new(name: &str) -> Option<Self> {
+    pub(crate) fn new(name: &str) -> Option<Self> {
         let name = name.to_ascii_lowercase();
         let is_plain = name
             .bytes()
@@ -38,7 +38,7 @@ impl FileName {
     }
 
     #[must_use]
-    pub fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
         &self.0
     }
 

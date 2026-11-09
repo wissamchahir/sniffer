@@ -197,7 +197,7 @@ fn attach_on(
     let handle = service::start_on(
         thread,
         Progress::default(),
-        &changes.doorbell(),
+        changes,
         move |progress, mailbox| Recorder::new(progress, &mailbox, output, capture, view, &joined),
     )?;
     if is_joined.load(Ordering::Acquire) {

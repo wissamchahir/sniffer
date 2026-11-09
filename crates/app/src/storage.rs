@@ -328,7 +328,7 @@ mod tests {
             run_creating(
                 arguments,
                 move || Parts {
-                    lists: Arc::new(crate::lists::tests::Unplugged),
+                    lists: Arc::new(crate::lists::tests::Served),
                     network: Arc::new(crate::lists::tests::Unplugged),
                     lookups: Box::new(crate::test_support::UnpluggedLookups),
                     capture: Box::new(TestCapture::with(
@@ -722,7 +722,7 @@ mod tests {
         let scratch = Scratch::new("failing");
         let folder = scratch.0.clone();
         let parts = || Parts {
-            lists: Arc::new(crate::lists::tests::Unplugged),
+            lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(
@@ -776,7 +776,7 @@ mod tests {
         let folder = scratch.0.clone();
         let sniffer = Sniffer::assemble(
             Parts {
-                lists: Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(
@@ -828,7 +828,7 @@ mod tests {
         let folder = scratch.0.clone();
         let holder = Sniffer::assemble(
             Parts {
-                lists: Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(

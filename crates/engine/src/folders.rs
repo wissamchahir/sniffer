@@ -61,7 +61,7 @@ impl Folders {
         &self.local
     }
 
-    pub fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
+    pub(crate) fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
         let owner = FileName::new(owner).ok_or(FolderError::Unnamed)?;
         Ok(Shelf::open(self, &owner))
     }

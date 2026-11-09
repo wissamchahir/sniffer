@@ -6,7 +6,7 @@ pub(crate) use reader::{Part, Scalar, Step, texts_at, visit};
 const DEEPEST_NESTING: usize = 512;
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Number(f64),
@@ -17,7 +17,7 @@ pub enum Json {
 
 impl Json {
     #[must_use]
-    pub fn member(&self, name: &str) -> Option<&Self> {
+    pub(crate) fn member(&self, name: &str) -> Option<&Self> {
         match self {
             Self::Object(members) => members
                 .iter()
@@ -28,7 +28,7 @@ impl Json {
     }
 
     #[must_use]
-    pub fn text(&self) -> Option<&str> {
+    pub(crate) fn text(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
             Self::Null | Self::Bool(_) | Self::Number(_) | Self::List(_) | Self::Object(_) => None,
@@ -36,7 +36,7 @@ impl Json {
     }
 
     #[must_use]
-    pub fn items(&self) -> &[Self] {
+    pub(crate) fn items(&self) -> &[Self] {
         match self {
             Self::List(items) => items,
             Self::Null | Self::Bool(_) | Self::Number(_) | Self::Text(_) | Self::Object(_) => &[],
@@ -45,7 +45,7 @@ impl Json {
 }
 
 #[must_use]
-pub fn parse(bytes: &[u8]) -> Option<Json> {
+pub(crate) fn parse(bytes: &[u8]) -> Option<Json> {
     let text = str::from_utf8(bytes).ok()?;
     let mut tree = Tree::default();
     walk(text, DEEPEST_NESTING, &mut |path, event| {

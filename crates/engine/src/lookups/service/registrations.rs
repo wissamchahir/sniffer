@@ -271,16 +271,16 @@ impl LookupService {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::PoisonError;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use super::super::tests::{
-        ARIN, Fake, GOOGLE, IANA, IANA_V6, addresses, bootstrap, has_settled, ipv4, ipv6, names,
-        organization, run,
+        ARIN, Fake, GOOGLE, IANA, IANA_V6, ManualClock, addresses, bootstrap, has_settled, ipv4,
+        ipv6, names, organization, run,
     };
     use crate::connectivity::Reach;
     use crate::http::AddressError;
     use crate::lookups::kept::tests::Scratch;
+    use crate::lookups::registry::LACNIC_SPACING;
     use crate::lookups::{
         Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
     };
@@ -526,12 +526,17 @@ mod tests {
         let refused = ipv4([8, 8, 8, 8]);
         let other = ipv4([8, 8, 4, 4]);
         fake.serve_with_wait(ARIN, 503, b"", Some("90"));
+        let before = Instant::now();
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(refused)));
-        assert!(has_settled(&running, refused, |answers| is_retrying(
-            answers,
-            &LookupFailure::Status(503)
+        assert!(has_settled(&running, refused, |answers| matches!(
+            &answers.registration,
+            Lookup::Pending(Pending::Retrying {
+                reason: LookupFailure::Status(503),
+                host: Host::Refused { count: 1, until },
+            }) if *until >= before + Duration::from_secs(80)
+                && *until <= before + Duration::from_secs(100)
         )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
         assert!(running.handle.has_sent(Command::look_up(other)));
@@ -586,7 +591,11 @@ mod tests {
 
     #[test]
     fn spaces_two_lacnic_lookups_six_seconds_apart() {
-        let fake = Fake::default();
+        let clock = ManualClock::default();
+        let fake = Fake {
+            clock: clock.clock(),
+            ..Fake::default()
+        };
         fake.serve(
             IANA,
             200,
@@ -600,17 +609,31 @@ mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(first)));
         assert!(running.handle.has_sent(Command::look_up(second)));
-        assert!(has_settled(&running, first, |answers| answers.registration
-            == Lookup::Nothing));
-        assert!(has_settled(&running, second, |answers| matches!(
-            &answers.registration,
-            Lookup::Pending(Pending::Queued {
-                host: Host::Spaced { .. },
-            })
-        )));
         assert!(is_done_within(
             &running.changes,
-            Duration::from_secs(10),
+            Duration::from_secs(1),
+            || {
+                running.handle.read(|lookups| {
+                    let is_first = lookups
+                        .answers(first)
+                        .is_some_and(|answers| answers.registration == Lookup::Nothing);
+                    let is_second = lookups.answers(second).is_some_and(|answers| {
+                        matches!(
+                            &answers.registration,
+                            Lookup::Pending(Pending::Queued {
+                                host: Host::Spaced { .. },
+                            })
+                        )
+                    });
+                    is_first && is_second
+                })
+            }
+        ));
+        clock.advance(LACNIC_SPACING);
+        assert!(running.handle.has_flushed());
+        assert!(is_done_within(
+            &running.changes,
+            Duration::from_secs(1),
             || {
                 running.handle.read(|lookups| {
                     lookups
@@ -620,21 +643,16 @@ mod tests {
             }
         ));
         let asked_at = |name: &str| {
-            fake.fetched_at
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .iter()
+            fake.fetched_at()
+                .into_iter()
                 .find(|(address, _)| address.ends_with(name))
-                .map(|(_, at)| *at)
+                .map(|(_, at)| at)
                 .expect("the registry was asked")
         };
         let gap = asked_at("ip/200.160.2.3")
             .checked_duration_since(asked_at("ip/200.3.14.10"))
             .expect("the second lookup came after the first");
-        let spacing = crate::lookups::registry::spacing(
-            &crate::http::HostName::parse("rdap.lacnic.net").expect("a host"),
-        );
-        assert!(gap >= spacing, "{gap:?}");
+        assert_eq!(gap, LACNIC_SPACING);
     }
 
     #[test]

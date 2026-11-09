@@ -19,7 +19,7 @@ const BOOTSTRAP_IPV4_CEILING: Ceiling = Ceiling(22_516);
 const BOOTSTRAP_IPV6_CEILING: Ceiling = Ceiling(5_904);
 const ANSWER_CEILING: Ceiling = Ceiling(73_904);
 const LACNIC: &str = "rdap.lacnic.net";
-const LACNIC_SPACING: Duration = Duration::from_secs(6);
+pub(crate) const LACNIC_SPACING: Duration = Duration::from_secs(6);
 const RIPE: &str = "rdap.db.ripe.net";
 const BUDGET: Duration = Duration::from_secs(30);
 

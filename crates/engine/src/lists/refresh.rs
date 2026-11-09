@@ -733,11 +733,11 @@ impl<W: Write> Write for Unpacking<W> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Read};
+    use std::io;
     use std::path::PathBuf;
+    use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
-    use std::sync::{Arc, Mutex};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, UNIX_EPOCH};
     use std::{env, fs};
 
     use std::net::Ipv4Addr;
@@ -752,10 +752,7 @@ mod tests {
     use crate::block::IpRange;
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::http::{
-        Conditional, EntityTag, Exchange, FetchError, Header, Headers, Http, HttpsAddress,
-        Incoming, Outgoing, Validators,
-    };
+    use crate::http::{Conditional, EntityTag, FetchError, Header, Http, HttpsAddress, Validators};
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Expected, ListKind, ListSource};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
@@ -765,70 +762,8 @@ mod tests {
     use crate::lists::upkeep::Stamp;
     use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
     use crate::message::Message;
-    use crate::test_support::NOW;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
-
-    #[derive(Clone)]
-    struct Answer {
-        status: u16,
-        entity_tag: Option<EntityTag>,
-        body: Vec<u8>,
-    }
-
-    struct Feed {
-        answers: Vec<(String, Answer)>,
-        heard: Arc<Mutex<Vec<Vec<Header>>>>,
-    }
-
-    impl Exchange for Feed {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            self.heard
-                .lock()
-                .expect("the log is writable")
-                .push(outgoing.headers().to_vec());
-            let answer = self
-                .answers
-                .iter()
-                .find(|(fragment, _)| outgoing.address().text().contains(fragment.as_str()))
-                .map(|(_, answer)| answer.clone())
-                .ok_or("no answer for that address")?;
-            let body: Box<dyn Read> = Box::new(io::Cursor::new(answer.body));
-            Ok(Incoming::new(
-                answer.status,
-                outgoing.address().text().to_owned(),
-                SystemTime::now(),
-                Headers {
-                    entity_tag: answer.entity_tag,
-                    ..Headers::default()
-                },
-                body,
-            ))
-        }
-    }
-
-    struct Stopping(Arc<AtomicBool>);
-
-    impl Read for Stopping {
-        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-            self.0.store(true, std::sync::atomic::Ordering::Release);
-            let mut list = CLOUDFLARE;
-            list.read(bytes)
-        }
-    }
-
-    struct Midway(Arc<AtomicBool>);
-
-    impl Exchange for Midway {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            Ok(Incoming::new(
-                200,
-                outgoing.address().text().to_owned(),
-                SystemTime::now(),
-                Headers::default(),
-                Box::new(Stopping(Arc::clone(&self.0))),
-            ))
-        }
-    }
+    use crate::test_support::{NOW, Page, ServedPages};
 
     struct Scratch(PathBuf);
 
@@ -880,28 +815,29 @@ mod tests {
         Stamp::Month(Month::parse(text).expect("a month"))
     }
 
-    fn answer(status: u16, body: &[u8]) -> Answer {
-        Answer {
-            status,
-            entity_tag: Some(EntityTag::of("\"seven\"".to_owned())),
-            body: body.to_vec(),
+    fn answer(status: u16, body: &[u8]) -> Page {
+        Page::answering(status, body).with_entity_tag("\"seven\"")
+    }
+
+    fn serving(answers: Vec<(&str, Page)>) -> (Http, ServedPages) {
+        let pages = ServedPages::default();
+        pages.failing_missing("no answer for that address");
+        for (fragment, answer) in answers {
+            pages.serve_containing(fragment, answer);
         }
+        (Http::new(Box::new(pages.clone())), pages)
     }
 
-    fn serving(answers: Vec<(&str, Answer)>) -> (Http, Arc<Mutex<Vec<Vec<Header>>>>) {
-        let heard = Arc::default();
-        let feed = Feed {
-            answers: answers
-                .into_iter()
-                .map(|(fragment, answer)| (fragment.to_owned(), answer))
-                .collect(),
-            heard: Arc::clone(&heard),
-        };
-        (Http::new(Box::new(feed)), heard)
-    }
-
-    fn answering(status: u16, body: &[u8]) -> (Http, Arc<Mutex<Vec<Vec<Header>>>>) {
+    fn answering(status: u16, body: &[u8]) -> (Http, ServedPages) {
         serving(vec![("", answer(status, body))])
+    }
+
+    fn asked_headers(pages: &ServedPages) -> Vec<Vec<Header>> {
+        pages
+            .asked()
+            .into_iter()
+            .map(|(_, headers)| headers)
+            .collect()
     }
 
     fn refusing_digest(_bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
@@ -1105,7 +1041,7 @@ mod tests {
         );
         assert!(matches!(&refreshed, Ok(Refreshed::Unchanged)));
         assert_eq!(
-            heard.lock().expect("the log is readable").as_slice(),
+            asked_headers(&heard),
             [vec![Header::IfNoneMatch(EntityTag::of(
                 "\"seven\"".to_owned()
             ))]]
@@ -1195,7 +1131,7 @@ mod tests {
             .err(),
             Some(Failure::Stopped)
         );
-        assert!(heard.lock().expect("the log is readable").is_empty());
+        assert_eq!(asked_headers(&heard), Vec::<Vec<Header>>::new());
         let mut staged = shelf
             .stage(&FileName::new("cloudflare").expect("a file name"))
             .expect("the shelf stages");
@@ -1214,7 +1150,12 @@ mod tests {
         );
         assert_eq!(shelf.names().expect("the shelf lists"), []);
         let midway = Arc::new(AtomicBool::new(false));
-        let mut http = Http::new(Box::new(Midway(Arc::clone(&midway))));
+        let pages = ServedPages::default();
+        pages.serve_containing(
+            "",
+            Page::answering(200, CLOUDFLARE).stopping(Arc::clone(&midway)),
+        );
+        let mut http = Http::new(Box::new(pages));
         assert_eq!(
             refresh(
                 &order(entry("cloudflare"), 0, &midway, &validators),

@@ -754,16 +754,12 @@ mod tests {
         drop(database);
         let changes = Changes::default();
         let (sender, receiver) = mpsc::channel::<Sink<Event>>();
-        let watching = start(
-            Stored::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| {
-                sender
-                    .send(mailbox.sink(|event| event))
-                    .expect("the test takes the sink");
-                StorageService::new(publisher, Ok(folders))
-            },
-        )
+        let watching = start(Stored::default(), &changes, move |publisher, mailbox| {
+            sender
+                .send(mailbox.sink(|event| event))
+                .expect("the test takes the sink");
+            StorageService::new(publisher, Ok(folders))
+        })
         .expect("the storage service starts");
         let events = receiver.recv().expect("a sink");
         let run = crate::storage::history::tests::real_run();
@@ -804,16 +800,12 @@ mod tests {
         drop(database);
         let changes = Changes::default();
         let (sender, receiver) = mpsc::channel::<Sink<Event>>();
-        let watching = start(
-            Stored::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| {
-                sender
-                    .send(mailbox.sink(|event| event))
-                    .expect("the test takes the sink");
-                StorageService::new(publisher, Ok(folders))
-            },
-        )
+        let watching = start(Stored::default(), &changes, move |publisher, mailbox| {
+            sender
+                .send(mailbox.sink(|event| event))
+                .expect("the test takes the sink");
+            StorageService::new(publisher, Ok(folders))
+        })
         .expect("the storage service starts");
         let events = receiver.recv().expect("a sink");
         let run = crate::storage::history::tests::real_run();

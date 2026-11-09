@@ -554,11 +554,10 @@ fn tried(trial: &Trial) -> String {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::{self, Read};
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, Instant};
     use std::{env, fs, thread};
 
     use proptest::prelude::*;
@@ -567,7 +566,7 @@ pub(crate) mod tests {
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::http::{Exchange, HttpsAddress};
     use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
@@ -589,21 +588,18 @@ pub(crate) mod tests {
     use crate::command::tests::{now, run_creating, run_without_engine};
     use crate::command::{CONFIRM_FLAG, Host};
     use sniffer_engine::test_support::fixtures::CLOUDFLARE;
+    use sniffer_engine::test_support::{Page, ServedPages};
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+    const ORIGIN_ASN_CHECKSUM: &[u8] =
+        b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
     const BOOTSTRAP: &[u8] =
         b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
     pub(crate) struct Unplugged;
-
-    impl ListsSystem for Unplugged {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            None
-        }
-    }
 
     impl Network for Unplugged {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
@@ -670,7 +666,7 @@ pub(crate) mod tests {
         }
     }
 
-    struct Served;
+    pub(crate) struct Served;
 
     impl ListsSystem for Served {
         fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
@@ -680,7 +676,7 @@ pub(crate) mod tests {
 
     impl Network for Served {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Ok(Box::new(Server))
+            Ok(Box::new(pages()))
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
@@ -689,45 +685,24 @@ pub(crate) mod tests {
         }
     }
 
-    struct Server;
-
-    impl Exchange for Server {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address().text().to_owned();
-            let (status, body): (u16, Box<dyn Read>) = if address.contains("ips-v4") {
-                (200, Box::new(CLOUDFLARE))
-            } else if address.contains("dbip-city-lite") {
-                (200, Box::new(CITIES))
-            } else if address.contains("oui.csv") {
-                (200, Box::new(REGISTRY))
-            } else if address.contains("rdap/ipv4.json") {
-                (200, Box::new(BOOTSTRAP))
-            } else if address.contains("example.com/slow") {
-                (200, Box::new(Slow))
-            } else if address.contains("example.com/panic") {
-                panic!("the fetch gave up")
-            } else if address.contains("example.com") {
-                (200, Box::new(b"<html>".as_slice()))
-            } else {
-                (404, Box::new(io::empty()))
-            };
-            Ok(Incoming::new(
-                status,
-                address,
-                SystemTime::now(),
-                Headers::default(),
-                body,
-            ))
-        }
-    }
-
-    struct Slow;
-
-    impl Read for Slow {
-        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-            thread::sleep(Duration::from_hours(1));
-            Ok(0)
-        }
+    fn pages() -> ServedPages {
+        let pages = ServedPages::default();
+        pages.panics_on("example.com/panic");
+        pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
+        pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
+        pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
+        pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
+            Page::answering(200, ORIGIN_ASN_CHECKSUM),
+        );
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
+            Page::answering(200, b"not a database"),
+        );
+        pages.serve_containing("example.com/slow", Page::answering(200, b"").slowing());
+        pages.serve_containing("example.com", Page::answering(200, b"<html>"));
+        pages
     }
 
     fn fresh(test: &str) -> PathBuf {
@@ -1760,7 +1735,7 @@ pub(crate) mod tests {
     fn a_lists_wait_that_runs_late_says_it_timed_out() {
         let sniffer = Sniffer::assemble(
             Parts {
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1785,7 +1760,7 @@ pub(crate) mod tests {
     fn an_interrupt_ends_the_wait_for_a_trial_answer() {
         let sniffer = Sniffer::assemble(
             Parts {
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -2058,7 +2033,7 @@ pub(crate) mod tests {
                 network: Arc::new(Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
             },
             "",
             crate::recording::create,
@@ -2074,10 +2049,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn hashes_nothing_on_a_test_pc() {
-        assert!(Unplugged.exchange().is_err());
-        assert_eq!(Unplugged.sha256(b"abc"), None);
-        assert_eq!(Served.sha256(b"abc"), None);
+    fn says_when_it_cannot_hash_a_list_download() {
+        let outcome = run_creating(&["lists"], served("unhashed"), "", crate::recording::create);
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            outcome
+                .output
+                .lines()
+                .any(|line| line.starts_with("origin-asn ")
+                    && line.contains("Sniffer couldn't hash the download to check it")),
+            "{}",
+            outcome.output
+        );
     }
 
     #[test]

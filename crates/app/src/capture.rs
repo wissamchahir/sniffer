@@ -402,7 +402,7 @@ pub(crate) mod tests {
                 folders: Ok(Folder::unique().folders()),
                 network: Arc::new(sniffer_engine::network::UnpluggedNetwork),
                 lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(crate::lists::tests::Unplugged),
+                lists: Arc::new(crate::lists::tests::Served),
             }
         }
     }

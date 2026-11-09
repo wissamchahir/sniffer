@@ -720,7 +720,7 @@ pub(crate) mod tests {
             }),
             folders: Ok(folders.clone()),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
-            lists: Arc::new(crate::lists::tests::Unplugged),
+            lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
         };
         let host = Host {

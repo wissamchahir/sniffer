@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::Cursor;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
-use crate::http::{Exchange, Headers, Incoming, Outgoing, RetryAfter};
+use crate::http::Exchange;
 use crate::lookups::kept::tests::Scratch;
 use crate::lookups::{
     Answers, DnsReply, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem,
@@ -18,9 +17,9 @@ use crate::lookups::{
 use crate::message::Message;
 use crate::network::Network;
 use crate::service::tests::{has_settled_within, is_done_within};
-use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
+use crate::service::{Changes, Clock, Handle, Moment, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
-use crate::test_support::GOOGLE as GOOGLE_IPV4;
+use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
 pub(crate) const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 pub(crate) const GOOGLE_V6: IpAddr =
@@ -38,8 +37,6 @@ pub(crate) fn ipv6(text: &str) -> IpAddr {
 }
 
 type Shared<T> = Arc<Mutex<T>>;
-type Page = (u16, Vec<u8>, Option<RetryAfter>);
-type Pages = Shared<HashMap<String, Page>>;
 
 #[derive(Clone)]
 pub(crate) struct Fake {
@@ -50,66 +47,53 @@ pub(crate) struct Fake {
     pub(crate) goes_offline_on: Option<String>,
     pub(crate) has_early_reconnect: bool,
     pub(crate) panics_on: Option<String>,
-    pub(crate) pages: Pages,
-    pub(crate) fetched: Arc<Mutex<Vec<String>>>,
-    pub(crate) fetched_at: Arc<Mutex<Vec<(String, Instant)>>>,
+    pub(crate) pages: ServedPages,
     pub(crate) has_broken_http: bool,
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
+    pub(crate) clock: Clock,
 }
 
-struct Exchanging {
-    pages: Pages,
-    fetched: Arc<Mutex<Vec<String>>>,
-    fake: Fake,
+#[derive(Clone)]
+pub(crate) struct ManualClock {
+    base: Moment,
+    elapsed: Arc<Mutex<Duration>>,
 }
 
-impl Exchange for Exchanging {
-    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-        let address = outgoing.address().text().to_owned();
-        let is_first_fetch = !self
-            .fake
-            .fetched
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .any(|seen| seen == &address);
-        if self.fake.goes_offline_on.as_ref() == Some(&address) {
-            self.fake.set_reach(Reach::Offline);
-            if self.fake.has_early_reconnect && is_first_fetch {
-                self.fake.set_reach(Reach::Internet);
-            }
+impl Default for ManualClock {
+    fn default() -> Self {
+        Self {
+            base: Clock::system().now(),
+            elapsed: Arc::new(Mutex::new(Duration::ZERO)),
         }
-        assert!(
-            self.fake.panics_on.as_ref() != Some(&address),
-            "the fetch gave up"
-        );
-        self.fetched
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(address.clone());
-        self.fake
-            .fetched_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push((address.clone(), Instant::now()));
-        let (status, body, retry_after) = self
-            .pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&address)
-            .cloned()
-            .ok_or_else(|| "no such page in the fake".to_owned())?;
-        Ok(Incoming::new(
-            status,
-            address,
-            SystemTime::now(),
-            Headers {
-                retry_after,
-                ..Headers::default()
-            },
-            Box::new(Cursor::new(body)),
-        ))
+    }
+}
+
+impl ManualClock {
+    pub(crate) fn advance(&self, by: Duration) {
+        let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
+    }
+
+    pub(crate) fn clock(&self) -> Clock {
+        let followed = self.clone();
+        Clock::from(move || followed.now())
+    }
+
+    fn now(&self) -> Moment {
+        let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        Moment {
+            instant: self
+                .base
+                .instant
+                .checked_add(elapsed)
+                .unwrap_or(self.base.instant),
+            wall: self
+                .base
+                .wall
+                .checked_add(elapsed)
+                .unwrap_or(self.base.wall),
+        }
     }
 }
 
@@ -123,12 +107,11 @@ impl Default for Fake {
             goes_offline_on: None,
             has_early_reconnect: false,
             panics_on: None,
-            pages: Arc::default(),
-            fetched: Arc::default(),
-            fetched_at: Arc::default(),
+            pages: ServedPages::default(),
             has_broken_http: false,
             shelf_root: None,
             shelf_problem: None,
+            clock: Clock::default(),
         }
     }
 }
@@ -173,24 +156,24 @@ impl Fake {
         body: &[u8],
         wait: Option<&str>,
     ) {
-        self.pages
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(
-                address.to_owned(),
-                (
-                    status,
-                    body.to_vec(),
-                    wait.map(|text| RetryAfter::of(text.to_owned())),
-                ),
-            );
+        let page = Page::answering(status, body);
+        let page = match wait {
+            Some(wait) => page.with_retry_after(wait),
+            None => page,
+        };
+        self.pages.serve(address, page);
     }
 
     pub(crate) fn fetched(&self) -> Vec<String> {
-        self.fetched
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.pages
+            .asked()
+            .into_iter()
+            .map(|(address, _)| address)
+            .collect()
+    }
+
+    pub(crate) fn fetched_at(&self) -> Vec<(String, Instant)> {
+        self.pages.asked_at()
     }
 
     pub(crate) fn asked(&self) -> Vec<String> {
@@ -239,11 +222,28 @@ impl Network for Fake {
         if self.has_broken_http {
             return Err("WinHTTP is missing".to_owned());
         }
-        Ok(Box::new(Exchanging {
-            pages: Arc::clone(&self.pages),
-            fetched: Arc::clone(&self.fetched),
-            fake: self.clone(),
-        }))
+        self.pages.failing_missing("no such page in the fake");
+        if let Some(fragment) = self.panics_on.as_deref() {
+            self.pages.panics_on(fragment);
+        }
+        let fake = self.clone();
+        let offline = self.goes_offline_on.clone();
+        Ok(Box::new(
+            self.pages
+                .clone()
+                .with_clock(self.clock.clone())
+                .on_request(move |address, _headers| {
+                    if offline.as_deref() != Some(address) {
+                        return;
+                    }
+                    fake.set_reach(Reach::Offline);
+                    let is_first_fetch =
+                        !fake.pages.asked().iter().any(|(seen, _)| seen == address);
+                    if fake.has_early_reconnect && is_first_fetch {
+                        fake.set_reach(Reach::Internet);
+                    }
+                }),
+        ))
     }
 }
 
@@ -272,6 +272,7 @@ pub(crate) fn run(fake: &Fake) -> LookupRun {
         Box::new(fake.clone()),
         Arc::new(fake.clone()),
         fake.folders(),
+        &fake.clock,
     )
 }
 
@@ -279,25 +280,22 @@ pub(crate) fn run_with(
     system: Box<dyn LookupSystem>,
     network: Arc<dyn Network>,
     folders: Result<Folders, FolderError>,
+    clock: &Clock,
 ) -> LookupRun {
-    let changes = Changes::default();
+    let changes = Changes::with_clock(clock.clone());
     let peers = Arc::new(Mutex::new(None));
     let kept = Arc::clone(&peers);
-    let handle = start(
-        Lookups::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(mailbox.sink(Event::Peer));
-            LookupService::new(
-                publisher,
-                system,
-                network,
-                folders,
-                mailbox,
-                Arc::new(Registry::built_in()),
-            )
-        },
-    )
+    let handle = start(Lookups::default(), &changes, move |publisher, mailbox| {
+        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(mailbox.sink(Event::Peer));
+        LookupService::new(
+            publisher,
+            system,
+            network,
+            folders,
+            mailbox,
+            Arc::new(Registry::built_in()),
+        )
+    })
     .expect("the lookups service starts");
     let peers = peers
         .lock()
@@ -464,6 +462,7 @@ fn says_why_when_windows_http_stack_cannot_open() {
         Box::new(UnpluggedLookups),
         Arc::new(crate::network::UnpluggedNetwork),
         Err(FolderError::Windows("the tests keep no cache".to_owned())),
+        &Clock::system(),
     );
     assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
     assert!(has_settled(&unplugged, GOOGLE, |answers| answers

@@ -83,19 +83,15 @@ fn start_session(
     wiring: Arc<Wiring>,
 ) -> Result<Handle<SessionService>, StartError> {
     let SessionParts { numbers, owners } = parts;
-    start(
-        Session::new(numbers),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            let fallback = Sink::new(|_: Event| false);
-            let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
-            wiring.join(
-                capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
-                Step::SessionFeed,
-            );
-            SessionService::new(publisher, owners, history)
-        },
-    )
+    start(Session::new(numbers), changes, move |publisher, mailbox| {
+        let fallback = Sink::new(|_: Event| false);
+        let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
+        wiring.join(
+            capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
+            Step::SessionFeed,
+        );
+        SessionService::new(publisher, owners, history)
+    })
 }
 
 fn start_lookups(
@@ -109,17 +105,13 @@ fn start_lookups(
 ) -> Result<Handle<LookupService>, StartError> {
     let feeds = capture.commands();
     let wire = Arc::clone(wiring);
-    start(
-        Lookups::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            wire.join(
-                feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
-                Step::LookupPeers,
-            );
-            LookupService::new(publisher, system, network, folders, mailbox, special)
-        },
-    )
+    start(Lookups::default(), changes, move |publisher, mailbox| {
+        wire.join(
+            feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
+            Step::LookupPeers,
+        );
+        LookupService::new(publisher, system, network, folders, mailbox, special)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -133,11 +125,9 @@ fn start_capture(
     system: Box<dyn CaptureSystem>,
     special: Arc<Registry>,
 ) -> Result<Handle<CaptureService>, StartError> {
-    start(
-        Capturing::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| CaptureService::new(publisher, system, mailbox, special),
-    )
+    start(Capturing::default(), changes, move |publisher, mailbox| {
+        CaptureService::new(publisher, system, mailbox, special)
+    })
 }
 
 fn start_storage(
@@ -150,19 +140,15 @@ fn start_storage(
     let wire = Arc::clone(wiring);
     let mut events = None;
     let slot = &mut events;
-    let storage = start(
-        Stored::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            let service = StorageService::new(publisher, folders);
-            wire.join(
-                feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
-                Step::HistoryFeed,
-            );
-            *slot = Some(mailbox);
-            service
-        },
-    );
+    let storage = start(Stored::default(), changes, move |publisher, mailbox| {
+        let service = StorageService::new(publisher, folders);
+        wire.join(
+            feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
+            Step::HistoryFeed,
+        );
+        *slot = Some(mailbox);
+        service
+    });
     let storage = storage?;
     wiring.join(
         capture.has_sent(Command::Choose(
@@ -185,28 +171,24 @@ fn start_lists(
 ) -> Result<Handle<ListsService>, StartError> {
     let commands = capture.commands();
     let wire = Arc::clone(wiring);
-    let lists = start(
-        Lists::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            ListsService::new(
-                publisher,
-                Sources {
-                    system,
-                    network,
-                    folders,
-                },
-                mailbox,
-                Box::new(move |feed| {
-                    wire.join(
-                        commands.has_subscribed(Subscription::Feed(feed)),
-                        Step::ListFeed,
-                    );
-                }),
-                special,
-            )
-        },
-    );
+    let lists = start(Lists::default(), changes, move |publisher, mailbox| {
+        ListsService::new(
+            publisher,
+            Sources {
+                system,
+                network,
+                folders,
+            },
+            mailbox,
+            Box::new(move |feed| {
+                wire.join(
+                    commands.has_subscribed(Subscription::Feed(feed)),
+                    Step::ListFeed,
+                );
+            }),
+            special,
+        )
+    });
     let lists = lists?;
     wiring.check()?;
     Ok(lists)
@@ -331,11 +313,9 @@ pub struct StorageOnly {
 impl StorageOnly {
     pub fn open(folders: Result<Folders, FolderError>) -> Result<Self, StartError> {
         let changes = Changes::default();
-        let storage = start(
-            Stored::default(),
-            &changes.doorbell(),
-            move |publisher, _mailbox| StorageService::new(publisher, folders),
-        );
+        let storage = start(Stored::default(), &changes, move |publisher, _mailbox| {
+            StorageService::new(publisher, folders)
+        });
         let storage = storage?;
         Ok(Self { changes, storage })
     }
@@ -761,18 +741,14 @@ mod tests {
     #[test]
     fn a_wiring_send_that_a_stopped_capture_refuses_names_it() {
         let changes = Changes::default();
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            |publisher, mailbox| {
-                CaptureService::new(
-                    publisher,
-                    Box::new(one_pc()),
-                    mailbox,
-                    Arc::new(Registry::built_in()),
-                )
-            },
-        )
+        let capture = start(Capturing::default(), &changes, |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(one_pc()),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
         .expect("the capture service starts");
         let commands = capture.commands();
         let wiring = Wiring::default();

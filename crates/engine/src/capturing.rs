@@ -2289,18 +2289,14 @@ mod tests {
                 machine: Arc::clone(&machine),
                 doorbell: changes.doorbell(),
             };
-            let handle = start(
-                Capturing::default(),
-                &changes.doorbell(),
-                move |publisher, mailbox| {
-                    CaptureService::new(
-                        publisher,
-                        Box::new(system),
-                        mailbox,
-                        Arc::new(Registry::built_in()),
-                    )
-                },
-            )
+            let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(system),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            })
             .expect("the capture service starts");
             Self {
                 machine,
@@ -2955,7 +2951,7 @@ mod tests {
         fn publishing(initial: Capturing) -> (Publisher<Capturing>, View<Capturing>) {
             let changes = Changes::default();
             let (sender, receiver) = mpsc::channel();
-            let handle = start(initial, &changes.doorbell(), move |publisher, _mailbox| {
+            let handle = start(initial, &changes, move |publisher, _mailbox| {
                 let _ = sender.send(publisher);
                 Quiet(PhantomData)
             })

@@ -355,18 +355,14 @@ pub(crate) mod tests {
 
     pub(crate) fn real_run() -> Run {
         let changes = Changes::default();
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            |publisher, mailbox| {
-                CaptureService::new(
-                    publisher,
-                    Box::new(TestCapture::opened()),
-                    mailbox,
-                    Arc::new(Registry::built_in()),
-                )
-            },
-        )
+        let capture = start(Capturing::default(), &changes, |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(TestCapture::opened()),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
         .expect("the capture starts");
         assert!(is_done_within(&changes, Duration::from_secs(1), || capture
             .read(|capturing| capturing.npcap().is_some())));

@@ -567,7 +567,7 @@ mod tests {
         let initial = Session::new(quick());
         let changes = Changes::default();
         let (sinks, sink) = mpsc::channel();
-        let handle = start(initial, &changes.doorbell(), move |publisher, mailbox| {
+        let handle = start(initial, &changes, move |publisher, mailbox| {
             let _ = sinks.send(mailbox.sink(|feed| feed));
             super::SessionService::new(
                 publisher,
@@ -871,7 +871,7 @@ mod tests {
         }
         let changes = Changes::default();
         let (sinks, sink) = mpsc::channel();
-        let handle = start(initial, &changes.doorbell(), move |publisher, mailbox| {
+        let handle = start(initial, &changes, move |publisher, mailbox| {
             let _ = sinks.send(mailbox.sink(Feed::Datagram));
             super::SessionService::new(
                 publisher,

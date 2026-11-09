@@ -1051,11 +1051,9 @@ fn install_special(special: &Registry, index: &Index) {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::fmt::Write;
-    use std::io::{self, Read};
     use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
-    use std::thread;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use std::{env, fs};
 
@@ -1070,10 +1068,7 @@ pub(crate) mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
-    use crate::http::{
-        EntityTag, Exchange, FetchError, Header, Headers, HttpsAddress, Incoming, Outgoing,
-        RetryAfter, Validators,
-    };
+    use crate::http::{EntityTag, Exchange, FetchError, Header, HttpsAddress, Validators};
     use crate::lists::index::Blocks;
     use crate::lists::refresh::{Index, Refreshed};
     use crate::lists::upkeep::{Memory, Stamp};
@@ -1082,7 +1077,7 @@ pub(crate) mod tests {
     use crate::service::{Changes, Handle, Reply, Sink, start};
     use crate::special::Registry;
     use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
-    use crate::test_support::{Opening, THIS_COMPUTER};
+    use crate::test_support::{Opening, Page, ServedPages, THIS_COMPUTER};
 
     #[test]
     fn names_each_row_by_the_catalogue_entry_it_holds() {
@@ -1172,8 +1167,6 @@ pub(crate) mod tests {
         }
     }
 
-    type Asked = Arc<Mutex<Vec<(String, Vec<Header>)>>>;
-
     #[derive(Clone, Copy)]
     enum Hashing {
         Hashes,
@@ -1194,7 +1187,7 @@ pub(crate) mod tests {
         root: PathBuf,
         trickles: String,
         panics_on: Option<String>,
-        asked: Asked,
+        pages: ServedPages,
         reach: Arc<Mutex<Option<Sink<Reach>>>>,
         reports: Option<Reach>,
         has_no_watch: bool,
@@ -1223,7 +1216,7 @@ pub(crate) mod tests {
                 root,
                 trickles: "nothing trickles".to_owned(),
                 panics_on: None,
-                asked: Arc::default(),
+                pages: ServedPages::default(),
                 reach: Arc::default(),
                 reports: Some(Reach::Internet),
                 has_no_watch: false,
@@ -1236,7 +1229,43 @@ pub(crate) mod tests {
         }
 
         fn asked(&self) -> Vec<(String, Vec<Header>)> {
-            self.asked.lock().expect("the log is readable").clone()
+            self.pages.asked()
+        }
+
+        fn served_pages(&self) -> ServedPages {
+            let pages = self.pages.clone();
+            if let Some((key, wait)) = &self.retry_after {
+                pages.serve_containing(key, Page::empty(429).with_retry_after(wait));
+            }
+            if let Some(fragment) = &self.panics_on {
+                pages.panics_on(fragment);
+            }
+            pages.panics_on("example.com/panic");
+            pages.serve_containing(&self.trickles, Page::empty(200).trickling());
+            pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
+            pages.serve_containing("ips-v6", Page::answering(200, CLOUDFLARE_V6));
+            pages.serve_containing("example.com/one", Page::answering(200, b"10.0.0.0/8\n"));
+            pages.serve_containing(
+                "example.com/hostile",
+                Page::answering(200, br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#),
+            );
+            pages.serve_containing("example.com/none", Page::answering(200, b"# nothing\n"));
+            pages.serve_containing("iana-ipv4-special", Page::answering(200, IANA));
+            pages.serve_containing(
+                "mullvad",
+                Page::answering(200, MULLVAD).with_entity_tag(TAG),
+            );
+            pages.serve_containing(
+                "checksum/user-country.mmdb.sha256",
+                Page::answering(200, published(COUNTRIES)),
+            );
+            pages.serve_containing("latest/user-country", Page::answering(200, COUNTRIES));
+            pages.serve_containing(
+                "checksum/origin-asn.mmdb.sha256",
+                Page::answering(200, published(NETWORKS)),
+            );
+            pages.serve_containing("latest/origin-asn", Page::answering(200, NETWORKS));
+            pages
         }
 
         fn has_rung(&self, reach: Reach) -> bool {
@@ -1305,7 +1334,7 @@ pub(crate) mod tests {
     impl Network for Computer {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             if self.can_exchange {
-                Ok(Box::new(Server(self.clone())))
+                Ok(Box::new(self.served_pages()))
             } else {
                 Err("WinHTTP didn't open".to_owned())
             }
@@ -1320,90 +1349,6 @@ pub(crate) mod tests {
                 changes.has_delivered(reach);
             }
             Some(Box::new(()))
-        }
-    }
-
-    struct Server(Computer);
-
-    struct Trickle;
-
-    impl Read for Trickle {
-        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-            thread::sleep(Duration::from_millis(1));
-            Ok(bytes.get_mut(..1).map_or(0, |first| {
-                first.fill(b'[');
-                1
-            }))
-        }
-    }
-
-    impl Exchange for Server {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address().text().to_owned();
-            self.0
-                .asked
-                .lock()
-                .expect("the log is writable")
-                .push((address.clone(), outgoing.headers().to_vec()));
-            let is_asking = outgoing
-                .headers()
-                .contains(&Header::IfNoneMatch(EntityTag::of(TAG.to_owned())));
-            assert!(
-                !self
-                    .0
-                    .panics_on
-                    .as_ref()
-                    .is_some_and(|panics| address.contains(panics)),
-                "the fetch gave up"
-            );
-            let (status, body, headers): (u16, Box<dyn Read>, Headers) = if let Some((key, wait)) =
-                &self.0.retry_after
-                && address.contains(key)
-            {
-                let headers = Headers {
-                    retry_after: Some(RetryAfter::of(wait.clone())),
-                    ..Headers::default()
-                };
-                (429, Box::new(io::empty()), headers)
-            } else {
-                let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
-                    trickling if trickling.contains(self.0.trickles.as_str()) => {
-                        (200, Box::new(Trickle))
-                    }
-                    _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
-                    _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
-                    _ if address.contains("example.com/one") => {
-                        (200, Box::new(b"10.0.0.0/8\n".as_slice()))
-                    }
-                    _ if address.contains("example.com/hostile") => (
-                        200,
-                        Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
-                    ),
-                    _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
-                    _ if address.contains("example.com/none") => {
-                        (200, Box::new(b"# nothing\n".as_slice()))
-                    }
-                    _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
-                    _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
-                    _ if address.contains("checksum/user-country.mmdb.sha256") => {
-                        (200, Box::new(io::Cursor::new(published(COUNTRIES))))
-                    }
-                    _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
-                    _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
-                        (200, Box::new(io::Cursor::new(published(NETWORKS))))
-                    }
-                    _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
-                    _ => (404, Box::new(io::empty())),
-                };
-                (status, body, Headers::default())
-            };
-            Ok(Incoming::new(
-                status,
-                address,
-                SystemTime::now(),
-                headers,
-                body,
-            ))
         }
     }
 
@@ -1432,27 +1377,23 @@ pub(crate) mod tests {
             let system: Arc<dyn ListsSystem> = Arc::new(computer.clone());
             let network: Arc<dyn Network> = Arc::new(computer.clone());
             let folders = computer.folders();
-            let handle = start(
-                Lists::default(),
-                &changes.doorbell(),
-                move |publisher, mailbox| {
-                    ListsService::with(
-                        publisher,
-                        Sources {
-                            system,
-                            network,
-                            folders,
-                        },
-                        mailbox,
-                        subscribe,
-                        Settings {
-                            special,
-                            check_every,
-                            stack,
-                        },
-                    )
-                },
-            )
+            let handle = start(Lists::default(), &changes, move |publisher, mailbox| {
+                ListsService::with(
+                    publisher,
+                    Sources {
+                        system,
+                        network,
+                        folders,
+                    },
+                    mailbox,
+                    subscribe,
+                    Settings {
+                        special,
+                        check_every,
+                        stack,
+                    },
+                )
+            })
             .expect("the refresher starts");
             Self { changes, handle }
         }
@@ -1972,18 +1913,14 @@ pub(crate) mod tests {
                 time: SystemTime::now(),
             })]),
         );
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| {
-                CaptureService::new(
-                    publisher,
-                    Box::new(computer),
-                    mailbox,
-                    Arc::new(Registry::built_in()),
-                )
-            },
-        )
+        let capture = start(Capturing::default(), &changes, move |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(computer),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
         .expect("the capture starts");
         assert!(capture.has_sent(Command::start()));
         assert!(is_done_within(&changes, PATIENCE, || capture.read(

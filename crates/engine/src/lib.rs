@@ -8,7 +8,7 @@ pub(crate) type StaticText<'text> = &'text str;
 pub mod adapter;
 pub mod analysis;
 pub mod block;
-pub mod cache;
+mod cache;
 pub mod capture;
 pub mod capturing;
 mod company;
@@ -18,7 +18,7 @@ pub mod datagram;
 pub mod devices;
 pub mod folders;
 pub mod http;
-pub mod json;
+mod json;
 pub mod lists;
 pub mod location;
 pub mod lookups;
@@ -43,3 +43,15 @@ mod teredo;
 pub mod test_support;
 pub mod text;
 pub mod time;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn keeps_the_cache_and_json_modules_private() {
+        let declarations: Vec<&str> = include_str!("lib.rs").lines().map(str::trim).collect();
+        assert!(declarations.contains(&"mod cache;"));
+        assert!(declarations.contains(&"mod json;"));
+        assert!(!declarations.contains(&"pub mod cache;"));
+        assert!(!declarations.contains(&"pub mod json;"));
+    }
+}
