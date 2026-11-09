@@ -63,7 +63,7 @@ impl Default for Registration {
 
 impl Registration {
     #[must_use]
-    pub fn read(answer: &Json, address: IpAddr) -> Option<Self> {
+    pub(crate) fn read(answer: &Json, address: IpAddr) -> Option<Self> {
         let first: IpAddr = answer.member("startAddress")?.text()?.parse().ok()?;
         let last: IpAddr = answer.member("endAddress")?.text()?.parse().ok()?;
         if first.is_ipv4() != last.is_ipv4() || !(first..=last).contains(&address) {

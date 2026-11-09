@@ -364,10 +364,10 @@ impl Lists {
         &self,
         is_wanted: impl Fn(&ListKind<'_>) -> bool,
     ) -> Option<(&CatalogueEntry<'static>, &Shelved)> {
-        CATALOGUE
+        self.shelved
             .iter()
-            .zip(&self.shelved)
-            .find(|(entry, _)| is_wanted(&entry.kind))
+            .find(|shelved| is_wanted(&shelved.entry().kind))
+            .map(|shelved| (shelved.entry(), shelved))
     }
 
     fn local(&self) -> Typing<'static> {
@@ -384,23 +384,21 @@ impl Lists {
     }
 
     fn listed(&self, address: IpAddr, wanted: Role, ip_type: IpType) -> Option<Typing<'static>> {
-        CATALOGUE
-            .iter()
-            .zip(&self.shelved)
-            .find_map(|(entry, shelved)| {
-                let ListKind::Addresses { role, .. } = &entry.kind else {
-                    return None;
-                };
-                if *role != wanted {
-                    return None;
-                }
-                let blocks = shelved.index().and_then(Index::blocks)?;
-                blocks.has_address(address).then(|| Typing {
-                    ip_type,
-                    matched: Matched::List(entry.owner),
-                    is_stale: shelved.is_stale(),
-                })
+        self.shelved.iter().find_map(|shelved| {
+            let entry = shelved.entry();
+            let ListKind::Addresses { role, .. } = &entry.kind else {
+                return None;
+            };
+            if *role != wanted {
+                return None;
+            }
+            let blocks = shelved.index().and_then(Index::blocks)?;
+            blocks.has_address(address).then(|| Typing {
+                ip_type,
+                matched: Matched::List(entry.owner),
+                is_stale: shelved.is_stale(),
             })
+        })
     }
 
     fn company<'list>(
@@ -667,7 +665,7 @@ mod tests {
                         .iter()
                         .position(|(key, _)| *key == entry.key)
                         .map(|position| held.swap_remove(position).1);
-                    Shelved::holding(index, stale.contains(&entry.key))
+                    Shelved::holding(entry, index, stale.contains(&entry.key))
                 })
                 .collect(),
         )
@@ -1098,7 +1096,7 @@ mod tests {
             .expect("the fixture opens");
         let lists = shelves(
             vec![
-                ("origin-asn", Index::Registry(Arc::new(database))),
+                ("origin-asn", Index::Database(Arc::new(database))),
                 (
                     "ipverse",
                     Index::Categories(Categories::keeping_the_ranked(
@@ -1122,7 +1120,7 @@ mod tests {
         let database = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture opens");
         let lists = shelves(
-            vec![("user-country", Index::Countries(Arc::new(database)))],
+            vec![("user-country", Index::Database(Arc::new(database)))],
             &[],
         );
         assert_eq!(
@@ -1144,8 +1142,8 @@ mod tests {
         let cities = Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database");
         let lists = shelves(
             vec![
-                ("user-country", Index::Countries(Arc::new(countries))),
-                ("origin-asn", Index::Registry(Arc::new(networks))),
+                ("user-country", Index::Database(Arc::new(countries))),
+                ("origin-asn", Index::Database(Arc::new(networks))),
                 ("dbip-city-lite", Index::Cities(Arc::new(cities))),
                 ("cloudflare", blocks(&["2606:4700::/32"])),
                 (

@@ -22,7 +22,7 @@ pub(crate) enum SightingsLayout {
 
 pub(crate) fn render(
     frame: &Frame,
-    sightings: &Sightings<'_>,
+    sightings: &Sightings,
     now: SystemTime,
     locations: &Locations,
     layout: SightingsLayout,
@@ -35,7 +35,7 @@ pub(crate) fn render(
         Some(maker) => format!("Device {}, {maker}", device.device.address),
         None => format!("Device {}", device.device.address),
     }));
-    let shown: Vec<&Sighting<'_>> = sightings
+    let shown: Vec<&Sighting> = sightings
         .rows
         .iter()
         .filter(|sighting| sighting.hidden_by.is_none())
@@ -63,15 +63,11 @@ pub(crate) fn render(
     format!("{}\n", lines.join("\n"))
 }
 
-pub(crate) fn classification_rows(sightings: &Sightings<'_>) -> String {
+pub(crate) fn classification_rows(sightings: &Sightings) -> String {
     if sightings.rows.is_empty() {
         return String::new();
     }
-    let rows: Vec<String> = sightings
-        .rows
-        .iter()
-        .map(|sighting| classification_row(sighting))
-        .collect();
+    let rows: Vec<String> = sightings.rows.iter().map(classification_row).collect();
     format!("{}\n", rows.join("\n"))
 }
 
@@ -89,7 +85,7 @@ fn header(layout: SightingsLayout) -> Vec<String> {
 }
 
 fn row(
-    sighting: &Sighting<'_>,
+    sighting: &Sighting,
     now: SystemTime,
     locations: &Locations,
     layout: SightingsLayout,
@@ -132,11 +128,11 @@ fn row(
     cells
 }
 
-fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
-    let hidden: Vec<(&Sighting<'_>, &Rule)> = sightings
+fn hidden_lines(sightings: &Sightings) -> Vec<String> {
+    let hidden: Vec<(&Sighting, &Rule)> = sightings
         .rows
         .iter()
-        .filter_map(|sighting| sighting.hidden_by.map(|rule| (sighting, rule)))
+        .filter_map(|sighting| sighting.hidden_by.as_ref().map(|rule| (sighting, rule)))
         .collect();
     if hidden.is_empty() {
         return Vec::new();
@@ -153,7 +149,7 @@ fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
     lines
 }
 
-fn problems(sightings: &Sightings<'_>) -> Vec<String> {
+fn problems(sightings: &Sightings) -> Vec<String> {
     sightings
         .problems
         .iter()
@@ -161,7 +157,7 @@ fn problems(sightings: &Sightings<'_>) -> Vec<String> {
         .collect()
 }
 
-fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
+fn lookups(sightings: &Sightings) -> Vec<String> {
     let found: Vec<String> = sightings
         .rows
         .iter()
@@ -189,7 +185,7 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
     lines
 }
 
-fn classification_row(sighting: &Sighting<'_>) -> String {
+fn classification_row(sighting: &Sighting) -> String {
     format!(
         "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
@@ -197,7 +193,7 @@ fn classification_row(sighting: &Sighting<'_>) -> String {
     )
 }
 
-fn session_column(sighting: &Sighting<'_>, is_measured: bool) -> String {
+fn session_column(sighting: &Sighting, is_measured: bool) -> String {
     if !is_measured {
         return "Unmeasured".to_owned();
     }
@@ -232,7 +228,7 @@ fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
     use sniffer_engine::devices::Device;
@@ -251,9 +247,7 @@ mod tests {
     use super::{SightingsLayout, classification_rows, render, session_text, since, traffic};
     use crate::frame::Frame;
 
-    fn now() -> SystemTime {
-        SystemTime::UNIX_EPOCH + Duration::from_secs(1_000)
-    }
+    use sniffer_engine::test_support::clock as now;
 
     fn place(region: Option<&str>, city: Option<&str>) -> Place {
         Place {
@@ -262,7 +256,7 @@ mod tests {
         }
     }
 
-    fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting<'static> {
+    fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
         Sighting {
             address: IpAddr::V4(Ipv4Addr::from(address)),
             traffic: Some(TrafficSighting {
@@ -359,7 +353,7 @@ mod tests {
             is_on: true,
         };
         let mut hidden = sighting([198, 51, 100, 7], None);
-        hidden.hidden_by = Some(&rule);
+        hidden.hidden_by = Some(rule);
         let sightings = Sightings {
             rows: vec![shown, hidden],
             devices: vec![DeviceSighting {
@@ -494,7 +488,7 @@ mod tests {
             is_on: true,
         };
         let mut hidden = sighting([1, 1, 1, 1], None);
-        hidden.hidden_by = Some(&rule);
+        hidden.hidden_by = Some(rule);
         let sightings = Sightings {
             rows: vec![row, hidden],
             ..Sightings::default()

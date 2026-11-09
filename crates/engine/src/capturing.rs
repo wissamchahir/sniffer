@@ -1038,7 +1038,7 @@ impl Service for CaptureService {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
 
     use super::{
         CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
@@ -1049,13 +1049,13 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::datagram::{Datagram, Direction, Ports, Unread};
     use crate::message::Message;
     use crate::npcap::{Npcap, NpcapProblem};
     use crate::peers::{Admission, PEER_LIMIT};
-    use crate::service::tests::{has_settled, is_done_within};
     use crate::service::{Changes, Doorbell, Sink, View, start};
     use crate::special::Registry;
+    use crate::test_support::{settle, until};
 
     const WIFI: &str = "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
     const HOTSPOT: &str = "\\Device\\NPF_{773F8938-E387-4C49-8973-E7E249562D55}";
@@ -1116,36 +1116,32 @@ mod tests {
 
     fn ipv6_datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote: "2606:4700:4700::1111"
-                .parse::<std::net::Ipv6Addr>()
-                .expect("an address")
-                .into(),
-            reading: AddressReading::Ipv6Header,
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
-            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
             },
             direction,
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH,
+            ..Datagram::sample(
+                "2606:4700:4700::1111"
+                    .parse::<std::net::Ipv6Addr>()
+                    .expect("an address")
+                    .into(),
+            )
         })
     }
 
     fn datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote: Ipv4Addr::from(PLAYER).into(),
-            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
-            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
             },
             direction,
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH,
+            ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
         })
     }
 
@@ -1444,17 +1440,10 @@ mod tests {
 
     fn from(remote: Ipv4Addr, direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            ports: Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: IpAddr::V4(remote),
-            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
-            hardware: None,
             direction,
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH,
+            ..Datagram::sample(remote.into())
         })
     }
 
@@ -1630,17 +1619,11 @@ mod tests {
 
     fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            ports: Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: Ipv4Addr::from(PLAYER).into(),
-            reading: AddressReading::Ipv4Header,
             local: IpAddr::V4(local),
             hardware: Some(hardware),
             direction,
             bytes: 48,
-            time: SystemTime::UNIX_EPOCH,
+            ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
         })
     }
 
@@ -2289,18 +2272,14 @@ mod tests {
                 machine: Arc::clone(&machine),
                 doorbell: changes.doorbell(),
             };
-            let handle = start(
-                Capturing::default(),
-                &changes.doorbell(),
-                move |publisher, mailbox| {
-                    CaptureService::new(
-                        publisher,
-                        Box::new(system),
-                        mailbox,
-                        Arc::new(Registry::built_in()),
-                    )
-                },
-            )
+            let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
+                CaptureService::new(
+                    publisher,
+                    Box::new(system),
+                    mailbox,
+                    Arc::new(Registry::built_in()),
+                )
+            })
             .expect("the capture service starts");
             Self {
                 machine,
@@ -2314,17 +2293,17 @@ mod tests {
         }
 
         fn has_settled(&self, is_done: impl Fn(&Capturing) -> bool) -> bool {
-            has_settled(&self.changes, &self.handle, is_done)
+            settle(&self.changes, &self.handle, is_done)
         }
 
-        fn is_done_within(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
-            is_done_within(&self.changes, PATIENCE, || {
+        fn until(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
+            until(&self.changes, PATIENCE, || {
                 self.with(|machine| is_done(machine))
             })
         }
 
         fn has_opened(&self, count: usize) -> bool {
-            self.is_done_within(|machine| machine.captures.len() >= count)
+            self.until(|machine| machine.captures.len() >= count)
         }
 
         fn has_captured(&self, index: usize, event: CaptureEvent) -> bool {
@@ -2363,7 +2342,7 @@ mod tests {
         assert!(bench.handle.read(Capturing::is_following_adapters));
         assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
         assert!(bench.handle.has_sent(Command::CheckNpcap));
-        assert!(bench.is_done_within(|machine| machine.listings >= 2));
+        assert!(bench.until(|machine| machine.listings >= 2));
         assert_eq!(
             bench.with(|machine| (machine.listings, machine.watches.len())),
             (2, 1)
@@ -2904,7 +2883,7 @@ mod tests {
         );
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
-        assert!(is_done_within(&bench.changes, PATIENCE, || visits
+        assert!(until(&bench.changes, PATIENCE, || visits
             .load(std::sync::atomic::Ordering::Acquire)
             > 0));
         assert!(matches!(
@@ -2955,7 +2934,7 @@ mod tests {
         fn publishing(initial: Capturing) -> (Publisher<Capturing>, View<Capturing>) {
             let changes = Changes::default();
             let (sender, receiver) = mpsc::channel();
-            let handle = start(initial, &changes.doorbell(), move |publisher, _mailbox| {
+            let handle = start(initial, &changes, move |publisher, _mailbox| {
                 let _ = sender.send(publisher);
                 Quiet(PhantomData)
             })

@@ -1,4 +1,5 @@
 mod hostnames;
+mod hosts;
 mod queue;
 mod registrations;
 mod retries;
@@ -14,14 +15,17 @@ use std::time::Instant;
 use super::hostname::{DnsReply, Family, Resolution};
 use super::kept::Kept;
 use super::registry::{Fetch, Job, start_courier};
-use super::{Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupSystem, Lookups};
+use super::{
+    Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupProblem, LookupSystem, Lookups,
+};
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::Host;
+use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
 use crate::special::{PublicAddress, Registry};
+use hosts::Hosts;
 use queue::Queue;
 use retries::BootstrapRetry;
 
@@ -75,10 +79,9 @@ pub struct LookupService {
     bootstrap_retries: HashMap<Family, BootstrapRetry>,
     registrations: Queue,
     is_fetching: bool,
-    paused: HashMap<Host, Instant>,
-    refusals: HashMap<Host, u32>,
+    hosts: Hosts,
     kept: Option<Kept>,
-    shelf_problem: Option<String>,
+    shelf_problem: Option<LookupProblem>,
 }
 
 impl LookupService {
@@ -109,8 +112,7 @@ impl LookupService {
             bootstrap_retries: HashMap::new(),
             registrations: Queue::default(),
             is_fetching: false,
-            paused: HashMap::new(),
-            refusals: HashMap::new(),
+            hosts: Hosts::default(),
             kept: None,
             shelf_problem: None,
         }
@@ -171,25 +173,31 @@ impl LookupService {
             self.hostnames.add(address.address(), now.instant);
         }
         if !has_registration {
-            match self.courier.as_ref().err().cloned() {
-                Some(reason) => {
-                    self.fail_registration(
-                        address.address(),
-                        LookupFailure::HttpUnavailable(reason),
-                    );
+            if let Some(reason) = self.courier.as_ref().err().cloned() {
+                self.fail_registration(
+                    address.address(),
+                    LookupFailure::HttpUnavailable(Message::new(reason)),
+                );
+            } else {
+                self.registrations.add(address.address(), now.instant);
+                let base = self
+                    .bootstrap
+                    .base(address.address())
+                    .map(|base| base.host().clone());
+                if let Some(base) = base {
+                    self.show_host(&base);
                 }
-                None => self.registrations.add(address.address(), now.instant),
             }
         }
         self.resolve_next(now);
         self.fetch_next(now);
     }
 
-    fn kept_problem(&self) -> Option<String> {
+    fn kept_problem(&self) -> Option<LookupProblem> {
         self.kept
             .as_ref()
             .and_then(Kept::problem)
-            .map(str::to_owned)
+            .cloned()
             .or_else(|| self.shelf_problem.clone())
     }
 
@@ -221,17 +229,14 @@ impl Service for LookupService {
             .and_then(|folders| folders.cache(LOOKUPS_SHELF));
         let (kept, shelf_problem) = match kept_folder {
             Ok(held) => (Some(Kept::new(held, now.wall)), None),
-            Err(error) => (
-                None,
-                Some(format!("Sniffer couldn't keep lookup answers: {error}")),
-            ),
+            Err(error) => (None, Some(LookupProblem::KeptFolder(error))),
         };
         self.kept = kept;
         self.shelf_problem = shelf_problem;
         let problem = self.kept_problem();
         let is_changed = self
             .lookups
-            .read(|lookups| lookups.problem() != problem.as_deref());
+            .read(|lookups| lookups.problem() != problem.as_ref());
         if is_changed {
             self.lookups.update(|lookups| lookups.set_problem(problem));
         }
@@ -293,7 +298,7 @@ impl Service for LookupService {
                             .bootstrap_missing
                             .contains(&Family::of(waiting.address))
                     })
-                    .map(|waiting| waiting.due(&self.bootstrap, &self.paused))
+                    .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
                     .min();
                 bootstraps.into_iter().chain(registrations).min()
             })

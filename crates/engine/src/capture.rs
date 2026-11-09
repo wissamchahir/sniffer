@@ -16,6 +16,8 @@ use crate::datagram::LinkLayer;
 use crate::datagram::{Datagram, Unread};
 use crate::message::Message;
 #[cfg(any(windows, test))]
+use crate::service::Cause;
+#[cfg(any(windows, test))]
 use crate::special::Registry;
 
 #[cfg(windows)]
@@ -44,6 +46,7 @@ pub enum CaptureFailure {
     UnreadableLink(i32),
     Unopened(Unopened),
     Panicked(Message),
+    PanickedUnsaid,
     Vanished,
     EndedOnItsOwn,
 }
@@ -166,9 +169,13 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
 pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
     match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(end) => end,
-        Err(cause) => CaptureEnd::Failed(CaptureFailure::Panicked(Message::new(
-            crate::service::cause_of(cause.as_ref()),
-        ))),
+        Err(cause) => {
+            let failure = match crate::service::cause_of(cause.as_ref()) {
+                Cause::Said(message) => CaptureFailure::Panicked(message),
+                Cause::Unsaid => CaptureFailure::PanickedUnsaid,
+            };
+            CaptureEnd::Failed(failure)
+        }
     }
 }
 
@@ -261,7 +268,7 @@ mod tests {
         CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, fixed, frame_of, ipv6_udp,
         middle_piece, udp,
     };
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::datagram::{Datagram, Ports, Unread};
     use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
@@ -656,17 +663,14 @@ mod tests {
         assert_eq!(
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
-                remote: Ipv4Addr::new(162, 159, 207, 0).into(),
-                reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 57_365,
                     remote: 3478
                 },
-                direction: Direction::Sent,
                 bytes: 48,
                 time: SystemTime::UNIX_EPOCH + Duration::from_micros(1_793_999_534_137_643),
+                ..Datagram::sample(Ipv4Addr::new(162, 159, 207, 0).into())
             }))
         );
     }
@@ -932,17 +936,13 @@ mod tests {
         assert_eq!(
             events,
             [CaptureEvent::Datagram(Datagram {
-                remote: INTERNET_PEER.into(),
-                reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17).into(),
-                hardware: None,
                 ports: Ports {
                     local: 50_000,
                     remote: 3478
                 },
-                direction: Direction::Sent,
                 bytes: 48,
                 time,
+                ..Datagram::sample(INTERNET_PEER.into())
             })]
         );
     }
@@ -976,6 +976,14 @@ mod tests {
             )))
         );
         assert_eq!(guarded(|| CaptureEnd::Finished), CaptureEnd::Finished);
+    }
+
+    #[test]
+    fn says_a_capture_thread_panicked_without_a_reason() {
+        assert_eq!(
+            guarded(|| std::panic::panic_any(7_u8)),
+            CaptureEnd::Failed(CaptureFailure::PanickedUnsaid)
+        );
     }
 
     #[test]

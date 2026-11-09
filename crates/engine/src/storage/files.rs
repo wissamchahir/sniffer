@@ -14,9 +14,7 @@ pub(crate) enum File {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unopened {
-    Held,
     Newer { found: i64, known: i64 },
-    Corrupt,
     Database(DatabaseError),
     File(FileFailure),
     Foreign(String),
@@ -52,13 +50,7 @@ impl fmt::Display for FileFailure {
 
 impl From<DatabaseError> for Unopened {
     fn from(error: DatabaseError) -> Self {
-        if error.is_busy() {
-            Self::Held
-        } else if error.is_corrupt() {
-            Self::Corrupt
-        } else {
-            Self::Database(error)
-        }
+        Self::Database(error)
     }
 }
 
@@ -231,7 +223,8 @@ pub(crate) fn read_integer(database: &Database, sql: &str) -> Result<i64, Databa
 mod tests {
     use super::{File, FileFailure, Unopened, migrate, read_integer};
     use crate::database::Database;
-    use crate::database::tests::Scratch;
+    use crate::storage::{Problem, ProblemFailure};
+    use crate::test_support::Scratch;
 
     fn text(database: &Database, sql: &str) -> Option<String> {
         let mut found = None;
@@ -248,7 +241,7 @@ mod tests {
 
     #[test]
     fn opens_each_file_in_wal_with_its_own_sync_mode() {
-        let scratch = Scratch::new("files-modes");
+        let scratch = Scratch::new();
         let folder = scratch.path().join("Sniffer");
         let notebook = File::Notebook.open(&folder).expect("Sniffer.sqlite opens");
         assert!(folder.join("Sniffer.sqlite").is_file());
@@ -272,7 +265,7 @@ mod tests {
 
     #[test]
     fn marks_each_file_as_its_own_and_refuses_another_program() {
-        let scratch = Scratch::new("files-application");
+        let scratch = Scratch::new();
         let notebook = File::Notebook
             .open(scratch.path())
             .expect("the notebook opens");
@@ -317,13 +310,13 @@ mod tests {
 
     #[test]
     fn only_one_opener_holds_a_file_at_a_time() {
-        let scratch = Scratch::new("files-held");
+        let scratch = Scratch::new();
         let first = File::Notebook
             .open(scratch.path())
             .expect("the first opener");
         assert_eq!(
-            File::Notebook.open(scratch.path()).err(),
-            Some(Unopened::Held)
+            File::Notebook.open(scratch.path()).err().map(Problem::from),
+            Some(Problem::Held)
         );
         drop(first);
         let again = File::Notebook
@@ -333,8 +326,38 @@ mod tests {
     }
 
     #[test]
+    fn keeps_each_database_failure_reason_in_one_variant() {
+        let scratch = Scratch::new();
+        let held = File::Notebook
+            .open(scratch.path())
+            .expect("the first opener");
+        let busy = File::Notebook.open(scratch.path()).err();
+        drop(held);
+        assert!(matches!(
+            busy.as_ref(),
+            Some(Unopened::Database(error)) if error.is_busy()
+        ));
+        assert_eq!(busy.map(Problem::from), Some(Problem::Held));
+
+        let corrupt = scratch.path().join("corrupt");
+        std::fs::create_dir_all(&corrupt).expect("a folder");
+        std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
+        let broken = File::Notebook.open(&corrupt).err();
+        assert!(matches!(
+            broken.as_ref(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
+        assert_eq!(
+            broken.map(Problem::from),
+            Some(Problem::Failed(ProblemFailure::Database(
+                "a storage file is unreadable".to_owned()
+            )))
+        );
+    }
+
+    #[test]
     fn moves_an_older_notebook_with_its_write_ahead_log_and_shared_memory() {
-        let scratch = Scratch::new("files-move");
+        let scratch = Scratch::new();
         let old = scratch.path().join("Roaming");
         let new = scratch.path().join("Local");
         std::fs::create_dir_all(&old).expect("the old folder");
@@ -359,7 +382,7 @@ mod tests {
     fn moves_a_notebook_from_a_folder_it_cannot_write_to() {
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("files-move-unwritable");
+        let scratch = Scratch::new();
         let old = scratch.path().join("Roaming");
         let new = scratch.path().join("Local");
         std::fs::create_dir_all(&old).expect("the old folder");
@@ -381,7 +404,7 @@ mod tests {
     fn says_why_it_cannot_move_a_notebook_into_a_folder_it_cannot_write_to() {
         use std::os::unix::fs::PermissionsExt;
 
-        let scratch = Scratch::new("files-move-blocked");
+        let scratch = Scratch::new();
         let old = scratch.path().join("Roaming");
         let new = scratch.path().join("Local");
         std::fs::create_dir_all(&old).expect("the old folder");
@@ -400,7 +423,7 @@ mod tests {
 
     #[test]
     fn migrates_one_layout_at_a_time_and_keeps_the_last_good_one_when_the_next_fails() {
-        let scratch = Scratch::new("files-migrate");
+        let scratch = Scratch::new();
         let first = "CREATE TABLE words(number INTEGER PRIMARY KEY, word TEXT) STRICT;";
         let second = "INSERT INTO words(number, word) VALUES (1, 'one'); \
              ALTER TABLE words ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;";
@@ -430,7 +453,7 @@ mod tests {
 
     #[test]
     fn refuses_a_layout_newer_than_it_knows() {
-        let scratch = Scratch::new("files-newer");
+        let scratch = Scratch::new();
         let future = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
         future
             .execute("PRAGMA user_version = 9; CREATE TABLE later(number INTEGER);")
@@ -450,7 +473,7 @@ mod tests {
 
     #[test]
     fn says_why_a_folder_cannot_be_made() {
-        let scratch = Scratch::new("files-folder");
+        let scratch = Scratch::new();
         let blocker = scratch.path().join("Sniffer");
         std::fs::write(&blocker, "a file where the folder goes").expect("a file");
         assert!(matches!(
@@ -460,18 +483,24 @@ mod tests {
         let corrupt = scratch.path().join("corrupt");
         std::fs::create_dir_all(&corrupt).expect("a folder");
         std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
-        assert_eq!(File::Notebook.open(&corrupt).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&corrupt).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
     }
 
     #[test]
     fn sets_a_corrupt_file_aside_with_its_logs_and_a_plain_name() {
-        let scratch = Scratch::new("files-corrupt");
+        let scratch = Scratch::new();
         let folder = scratch.path().join("Sniffer");
         std::fs::create_dir_all(&folder).expect("a folder");
         for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
             std::fs::write(folder.join(name), "not a database").expect("a broken file");
         }
-        assert_eq!(File::Notebook.open(&folder).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
         for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
             std::fs::remove_file(folder.join(name)).ok();
             std::fs::write(folder.join(name), "not a database").expect("a broken file");
@@ -493,7 +522,10 @@ mod tests {
         assert!(!folder.join("Sniffer.sqlite").exists());
         std::fs::write(folder.join("Sniffer.sqlite"), "not a database either")
             .expect("a broken file");
-        assert_eq!(File::Notebook.open(&folder).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
         assert_eq!(
             File::Notebook.set_aside(&folder),
             Ok("Sniffer.sqlite.corrupt2".to_owned())

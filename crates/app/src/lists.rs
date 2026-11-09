@@ -7,11 +7,11 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
-use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
+use sniffer_engine::lists::{Age, ListStatus, Lists, Trial, TrialAnswer};
 use sniffer_engine::location::Locations;
-use sniffer_engine::service::{Reply, Stopped};
+use sniffer_engine::service::{Stopped, Waited};
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
+use sniffer_engine::storage::{RuleKey, RuleKind};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
@@ -82,7 +82,7 @@ fn lists(
             Some((key, from)) => trial_within(sniffer, host, key, from, deadline)?,
             None => None,
         };
-        Ok(sniffer.lists.read(|lists| {
+        Ok(sniffer.lists(|lists| {
             let trial = if asked.is_some() {
                 trial.as_ref()
             } else {
@@ -101,27 +101,15 @@ fn trial_within(
     from: &HttpsAddress,
     deadline: Option<Instant>,
 ) -> Result<Option<Trial>, CommandFailure> {
-    let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-    sniffer.lists.has_sent(ListsCommand::Try {
-        key: key.to_owned(),
-        from: from.clone(),
-        reply,
-    });
-    match waiting::answer(&answer, deadline, host.is_interrupted) {
-        waiting::Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
-        waiting::Waited::Ready(TrialAnswer::Stopped) | waiting::Waited::Stopped(_) => {
-            waiting::until(
-                &sniffer.changes,
-                &sniffer.lists,
-                deadline,
-                host.is_interrupted,
-                |_| None::<()>,
-            )
-            .ready(LISTS_STOPPED)
-            .map(|()| None)
-        }
-        waiting::Waited::Late => Ok(None),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+    match sniffer.try_list(key, from, deadline, host.is_interrupted) {
+        Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
+        Waited::Ready(TrialAnswer::Stopped) | Waited::Stopped(_) => waiting::ready(
+            sniffer.wait_lists(deadline, host.is_interrupted, |_| None::<()>),
+            LISTS_STOPPED,
+        )
+        .map(|()| None),
+        Waited::Late => Ok(None),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
@@ -161,27 +149,22 @@ fn collect(
     let started = await_started(sniffer, host.is_interrupted, Some(choice))?;
     if !started.snapshot.state.is_over() {
         let deadline = Some(deadline_after(longest)?);
-        let _ = waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
-            deadline,
-            host.is_interrupted,
-            |capturing| capturing.state().failure().is_some().then_some(()),
-        );
+        let _ = sniffer.wait_capture(deadline, host.is_interrupted, |capturing| {
+            capturing.state().failure().is_some().then_some(())
+        });
     }
     stopped(sniffer)?;
-    Ok(sniffer.capture.read(Frame::of))
+    Ok(sniffer.capture(Frame::of))
 }
 
 fn report(
     sniffer: &Sniffer,
-    book: &RuleBook,
     frame: &Frame,
     locations: &Locations,
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let sightings = sniffer.sightings(book);
+    let sightings = sniffer.sightings();
     let text = sightings::render(
         frame,
         &sightings,
@@ -206,16 +189,12 @@ fn capture_types(
     let approvals = approvals(&options, &confirmed)?;
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
-        let mut book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage)
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-        ))
-        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+        crate::storage::rules(sniffer)?;
         wait_loaded(sniffer, host)?;
-        let locations = sniffer.lists.read(Lists::locations);
-        approve(&mut book, approvals, confirmed, &locations)?;
+        let locations = sniffer.lists(Lists::locations);
+        approve(sniffer, approvals, confirmed, &locations)?;
         let frame = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &book, &frame, &locations, output, host)?;
+        report(sniffer, &frame, &locations, output, host)?;
         if frame.snapshot.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
@@ -247,25 +226,14 @@ fn unhide(
         ))
     })?;
     with_engine(host, |sniffer| {
-        if let Some(problem) = sniffer
-            .storage
-            .read(|stored| stored.notebook_problem.clone())
-        {
-            return Err(CommandFailure::Unable(problem.to_string()));
-        }
-        let mut book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage)
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-        ))
-        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
-        let id = book
-            .rules()
+        let id = crate::storage::rules(sniffer)?
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
             .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
-        book.remove(id)
-            .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+        sniffer
+            .remove_rule(id)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
         writeln!(output, "The rule for {key} hides no peer from now on.")
             .map_err(|error| unwritable(&error))
     })
@@ -330,7 +298,7 @@ fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
 }
 
 fn approve(
-    book: &mut RuleBook,
+    sniffer: &Sniffer,
     approvals: Vec<Approval>,
     confirmed: Vec<&str>,
     locations: &Locations,
@@ -369,20 +337,20 @@ fn approve(
                 )));
             }
         };
-        match book
-            .rules()
+        match crate::storage::rules(sniffer)?
             .iter()
             .find(|kept| kept.target == approval.target)
         {
             Some(kept) if kept.is_on => {}
             Some(kept) => {
-                let id = kept.id;
-                book.turn_on(id)
-                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+                sniffer
+                    .turn_rule_on(kept.id)
+                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
             }
             None => {
-                book.add(approved)
-                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+                sniffer
+                    .add_rule(approved)
+                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
             }
         }
     }
@@ -404,7 +372,9 @@ enum ListWaited {
 impl ListWaited {
     fn ready(self, stopped: &str) -> Result<(), CommandFailure> {
         match self {
-            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(stopped.to_string())),
+            Self::Stopped(Some(stopped)) => {
+                Err(CommandFailure::Unable(wording::stopped_text(&stopped)))
+            }
             Self::Stopped(None) => Err(CommandFailure::Unable(stopped.to_owned())),
             Self::Done | Self::TimedOut => Ok(()),
         }
@@ -417,25 +387,18 @@ fn wait(
     deadline: Option<Instant>,
     is_done: impl Fn(&Lists) -> bool,
 ) -> Result<ListWaited, CommandFailure> {
-    if !sniffer.lists.is_running() {
-        return Ok(ListWaited::Stopped(sniffer.lists.died()));
-    }
-    match waiting::until(
-        &sniffer.changes,
-        &sniffer.lists,
-        deadline,
-        host.is_interrupted,
-        |lists| is_done(lists).then_some(()),
-    ) {
-        waiting::Waited::Ready(()) => Ok(ListWaited::Done),
-        waiting::Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
-        waiting::Waited::Late => Ok(ListWaited::TimedOut),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+    match sniffer.wait_lists(deadline, host.is_interrupted, |lists| {
+        is_done(lists).then_some(())
+    }) {
+        Waited::Ready(()) => Ok(ListWaited::Done),
+        Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
+        Waited::Late => Ok(ListWaited::TimedOut),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
 pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), CommandFailure> {
-    if !sniffer.lists.read(Lists::is_loaded) || !sniffer.lists.is_running() {
+    if !sniffer.lists(Lists::is_loaded) || !sniffer.is_lists_running() {
         wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
     }
     Ok(())
@@ -461,7 +424,7 @@ fn layout(lists: &Lists, now: SystemTime) -> String {
 fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAddress)>) -> String {
     let mut text = String::new();
     if let Some(problem) = lists.problem() {
-        let _ = write!(text, "\n{problem}\n");
+        let _ = write!(text, "\n{}\n", wording::lists_problem(problem));
     }
     match (trial, asked) {
         (Some(trial), _) => {
@@ -520,7 +483,11 @@ impl ListRow {
             records: status
                 .records
                 .map_or_else(String::new, |records| records.to_string()),
-            error: status.error.clone().unwrap_or_default(),
+            error: status
+                .error
+                .as_ref()
+                .map(wording::list_failure)
+                .unwrap_or_default(),
         }
     }
 
@@ -538,71 +505,68 @@ fn tried(trial: &Trial) -> String {
             wording::counted(*records, "record", "records")
         ),
         Err(reason) => format!(
-            "Tried {} once from {}: refused, {reason}; the list in use is unchanged.",
-            trial.key, trial.from
+            "Tried {} once from {}: refused, {}; the list in use is unchanged.",
+            trial.key,
+            trial.from,
+            wording::list_failure(reason)
         ),
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::io::{self, Read};
     use std::net::{IpAddr, Ipv4Addr};
-    use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
-    use std::time::{Duration, Instant, SystemTime};
-    use std::{env, fs, thread};
+    use std::thread;
+    use std::time::{Duration, Instant};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::connectivity::Reach;
-    use sniffer_engine::folders::Folders;
-    use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::http::{Exchange, HttpsAddress};
     use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::AsNumber;
     use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
+    use sniffer_engine::message::Message;
     use sniffer_engine::network::Network;
-    use sniffer_engine::service::Sink;
+    use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{RuleKey, RuleKind};
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
-    use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::datagram::Datagram;
     use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{ListRow, ListWaited, confirmed, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{now, run_creating, run_without_engine};
     use crate::command::{CONFIRM_FLAG, Host};
-    use sniffer_engine::test_support::fixtures::CLOUDFLARE;
+    use sniffer_engine::test_support::{Page, Scratch, ServedPages, fixtures::CLOUDFLARE};
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+    const ORIGIN_ASN_CHECKSUM: &[u8] =
+        b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
     const BOOTSTRAP: &[u8] =
         b"{\"services\":[[[\"8.0.0.0/8\",\"173.245.48.0/20\"],[\"https://rdap.arin.net/registry/\"]]]}";
 
     pub(crate) struct Unplugged;
-
-    impl ListsSystem for Unplugged {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            None
-        }
-    }
 
     impl Network for Unplugged {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
             Err("the tests reach no server".to_owned())
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            None
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.has_delivered(Reach::Offline);
+            Some(Box::new(()))
         }
     }
 
@@ -660,7 +624,7 @@ pub(crate) mod tests {
         }
     }
 
-    struct Served;
+    pub(crate) struct Served;
 
     impl ListsSystem for Served {
         fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
@@ -670,63 +634,41 @@ pub(crate) mod tests {
 
     impl Network for Served {
         fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
-            Ok(Box::new(Server))
+            Ok(Box::new(pages()))
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            None
-        }
-    }
-
-    struct Server;
-
-    impl Exchange for Server {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address().text().to_owned();
-            let (status, body): (u16, Box<dyn Read>) = if address.contains("ips-v4") {
-                (200, Box::new(CLOUDFLARE))
-            } else if address.contains("dbip-city-lite") {
-                (200, Box::new(CITIES))
-            } else if address.contains("oui.csv") {
-                (200, Box::new(REGISTRY))
-            } else if address.contains("rdap/ipv4.json") {
-                (200, Box::new(BOOTSTRAP))
-            } else if address.contains("example.com/slow") {
-                (200, Box::new(Slow))
-            } else if address.contains("example.com/panic") {
-                panic!("the fetch gave up")
-            } else if address.contains("example.com") {
-                (200, Box::new(b"<html>".as_slice()))
-            } else {
-                (404, Box::new(io::empty()))
-            };
-            Ok(Incoming::new(
-                status,
-                address,
-                SystemTime::now(),
-                Headers::default(),
-                body,
-            ))
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.has_delivered(Reach::Internet);
+            Some(Box::new(()))
         }
     }
 
-    struct Slow;
-
-    impl Read for Slow {
-        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-            thread::sleep(Duration::from_hours(1));
-            Ok(0)
-        }
+    fn pages() -> ServedPages {
+        let pages = ServedPages::default();
+        pages.panics_on("example.com/panic");
+        pages.serve_containing("ips-v4", Page::answering(200, CLOUDFLARE));
+        pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
+        pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
+        pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
+            Page::answering(200, ORIGIN_ASN_CHECKSUM),
+        );
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
+            Page::answering(200, b"not a database"),
+        );
+        pages.serve_containing("example.com/slow", Page::answering(200, b"").slowing());
+        pages.serve_containing("example.com", Page::answering(200, b"<html>"));
+        pages
     }
 
-    fn fresh(test: &str) -> PathBuf {
-        let root = env::temp_dir().join(format!("sniffer-app-lists-{test}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        root
+    fn fresh() -> Scratch {
+        Scratch::new()
     }
 
     fn kept(
-        root: PathBuf,
+        root: Scratch,
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
@@ -736,13 +678,13 @@ pub(crate) mod tests {
     }
 
     fn kept_with(
-        root: PathBuf,
+        root: Scratch,
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
         lookups: impl Fn() -> Box<dyn LookupSystem> + Send + 'static,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || Parts {
-            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            folders: Ok(root.folders()),
             network: Arc::new(Served),
             lookups: lookups(),
             capture: Box::new(TestCapture::with(
@@ -770,8 +712,8 @@ pub(crate) mod tests {
         }
     }
 
-    fn served(test: &str) -> impl Fn() -> Parts + Send + 'static {
-        kept(fresh(test), Vec::new(), Vec::new())
+    fn served() -> impl Fn() -> Parts + Send + 'static {
+        kept(fresh(), Vec::new(), Vec::new())
     }
 
     struct Held {
@@ -790,18 +732,19 @@ pub(crate) mod tests {
             Err("the tests reach no server".to_owned())
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
             if thread::current().name() == Some("lists") {
                 let _ = self.entered.lock().expect("the entry reporter").send(());
                 let _ = self.release.lock().expect("the release").recv();
             }
-            None
+            changes.has_delivered(Reach::Internet);
+            Some(Box::new(()))
         }
     }
 
     #[test]
     fn types_waits_for_the_lists_before_it_starts_capturing() {
-        let root = fresh("lists-before-capture");
+        let root = fresh();
         let (entered_sender, entered) = mpsc::channel();
         let (release, release_receiver) = mpsc::channel();
         let (opened_sender, opened) = mpsc::channel();
@@ -811,7 +754,7 @@ pub(crate) mod tests {
         });
         let lists = Arc::clone(&held);
         let parts = move || Parts {
-            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            folders: Ok(root.folders()),
             network: lists.clone(),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture {
@@ -850,13 +793,10 @@ pub(crate) mod tests {
                 local: 6672,
                 remote: 6672,
             },
-            remote: Ipv4Addr::new(1, 2, 3, 4).into(),
-            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
             hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
-            direction: Direction::Sent,
-            bytes: 100,
             time: now(),
+            ..Datagram::sample(Ipv4Addr::new(1, 2, 3, 4).into())
         })
     }
 
@@ -872,7 +812,7 @@ pub(crate) mod tests {
 
     #[test]
     fn watch_reads_the_cached_lists_before_its_first_frame() {
-        let root = fresh("watch-lists-loaded");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -887,7 +827,7 @@ pub(crate) mod tests {
         let (opened_sender, opened) = mpsc::channel();
         let lists = Arc::clone(&held);
         let parts = move || Parts {
-            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            folders: Ok(root.folders()),
             network: lists.clone(),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture {
@@ -924,8 +864,25 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_no_watch_problem_when_the_served_network_watches_reach() {
+        let root = fresh();
+        let outcome = run_creating(
+            &["lists"],
+            kept(root, Vec::new(), Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            !outcome.output.contains("couldn't watch"),
+            "{}",
+            outcome.output
+        );
+    }
+
+    #[test]
     fn details_reads_the_cached_lists_before_it_names_a_place() {
-        let root = fresh("details-lists-loaded");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -939,7 +896,7 @@ pub(crate) mod tests {
         let (held, entered, release) = held_root();
         let lists = Arc::clone(&held);
         let parts = move || Parts {
-            folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+            folders: Ok(root.folders()),
             network: lists.clone(),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
@@ -965,7 +922,7 @@ pub(crate) mod tests {
 
     #[test]
     fn types_each_address_from_the_lists_it_kept() {
-        let root = fresh("type");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -1008,7 +965,7 @@ pub(crate) mod tests {
 
     #[test]
     fn types_a_mobile_address_from_the_lookups_it_asks() {
-        let root = fresh("type-mobile");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -1031,7 +988,7 @@ pub(crate) mod tests {
 
     #[test]
     fn shows_each_peers_city_and_each_local_devices_maker() {
-        let root = fresh("city-maker");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -1048,13 +1005,10 @@ pub(crate) mod tests {
                     local: 6672,
                     remote: 6672,
                 },
-                remote: Ipv4Addr::from(remote).into(),
-                reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
                 local: Ipv4Addr::from(local).into(),
                 hardware: Some(hardware),
-                direction: Direction::Sent,
-                bytes: 100,
                 time: now(),
+                ..Datagram::sample(Ipv4Addr::from(remote).into())
             })
         };
         let outcome = run_creating(
@@ -1091,7 +1045,7 @@ pub(crate) mod tests {
 
     #[test]
     fn types_every_peer_of_a_capture() {
-        let root = fresh("types");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -1103,17 +1057,8 @@ pub(crate) mod tests {
             0
         );
         let peer = CaptureEvent::Datagram(Datagram {
-            ports: sniffer_engine::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: Ipv4Addr::new(173, 245, 48, 1).into(),
-            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17).into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
             time: now(),
+            ..Datagram::sample(Ipv4Addr::new(173, 245, 48, 1).into())
         });
         let outcome = run_creating(
             &["types", "--for", "1"],
@@ -1200,23 +1145,14 @@ pub(crate) mod tests {
 
     fn datagram(remote: [u8; 4]) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            ports: sniffer_engine::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: Ipv4Addr::from(remote).into(),
-            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17).into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
             time: now(),
+            ..Datagram::sample(Ipv4Addr::from(remote).into())
         })
     }
 
     #[test]
     fn hides_peers_by_rule_and_still_counts_them() {
-        let root = fresh("hiding");
+        let root = fresh();
         assert_eq!(
             run_creating(
                 &["lists"],
@@ -1275,7 +1211,7 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_each_hide_rule_for_the_next_run() {
-        let root = fresh("kept-rules");
+        let root = fresh();
         let run = |arguments: &[&str]| {
             run_creating(
                 arguments,
@@ -1301,7 +1237,7 @@ pub(crate) mod tests {
 
     #[test]
     fn saves_and_removes_an_ipv6_address_and_block_rule() {
-        let root = fresh("ipv6-rules");
+        let root = fresh();
         let run = |arguments: &[&str]| {
             run_creating(
                 arguments,
@@ -1331,7 +1267,7 @@ pub(crate) mod tests {
 
     #[test]
     fn warns_before_hiding_a_game_server_network_until_confirmed() {
-        for (case, (rule, confirmation, warning)) in [
+        for (rule, confirmation, warning) in [
             (
                 ["--hide-network", "AS46555"],
                 "network:AS46555",
@@ -1342,13 +1278,10 @@ pub(crate) mod tests {
                 "type:game-server",
                 "--hide-type game-server would hide Game server networks: Rockstar AS46555, Rockstar AS202021,",
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_creating(&arguments, served(&format!("warned-network-{case}")), "", crate::recording::create);
+            let warned = run_creating(&arguments, served(), "", crate::recording::create);
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)
@@ -1359,7 +1292,7 @@ pub(crate) mod tests {
                 warned.errors
             );
             arguments.extend(["--confirm", confirmation]);
-            let confirmed = run_creating(&arguments, served("confirmed"), "", crate::recording::create);
+            let confirmed = run_creating(&arguments, served(), "", crate::recording::create);
             assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
             assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
         }
@@ -1375,7 +1308,7 @@ pub(crate) mod tests {
                 "--confirm",
                 "type:game-server,network:AS46555",
             ],
-            served("both-confirmed"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1390,7 +1323,7 @@ pub(crate) mod tests {
                 "--confirm",
                 "address:1.1.1.1",
             ],
-            served("unneeded-confirm"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1445,7 +1378,7 @@ pub(crate) mod tests {
         for typed in ["hosting", "Hosting"] {
             let accepted = run_creating(
                 &["types", "--for", "0", "--hide-type", typed],
-                served("typed"),
+                served(),
                 "",
                 crate::recording::create,
             );
@@ -1462,7 +1395,7 @@ pub(crate) mod tests {
                 "--confirm",
                 "network:AS46555",
             ],
-            served("confirmed-bare-network"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1474,7 +1407,7 @@ pub(crate) mod tests {
     fn names_unhide_when_the_rule_is_not_one() {
         let refused = run_creating(
             &["unhide", "address", "nowhere"],
-            served("unhide-nowhere"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1490,7 +1423,7 @@ pub(crate) mod tests {
 
     #[test]
     fn warns_before_hiding_a_game_server_address_block_or_organization_until_confirmed() {
-        for (case, (rule, confirmation, warning)) in [
+        for (rule, confirmation, warning) in [
             (
                 ["--hide-address", "104.255.104.10"],
                 "address:104.255.104.10",
@@ -1511,13 +1444,10 @@ pub(crate) mod tests {
                 "organization:Rockstar Games, Inc.",
                 "--hide-organization Rockstar Games, Inc. would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
             ),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        ] {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_creating(&arguments, served(&format!("warned-block-{case}")), "", crate::recording::create);
+            let warned = run_creating(&arguments, served(), "", crate::recording::create);
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)
@@ -1528,7 +1458,7 @@ pub(crate) mod tests {
                 warned.errors
             );
             arguments.extend(["--confirm", confirmation]);
-            let confirmed = run_creating(&arguments, served("hide-game-networks"), "", crate::recording::create);
+            let confirmed = run_creating(&arguments, served(), "", crate::recording::create);
             assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
             assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
         }
@@ -1536,7 +1466,7 @@ pub(crate) mod tests {
 
     #[test]
     fn prints_every_list_with_its_age_records_and_last_error() {
-        let outcome = run_creating(&["lists"], served("table"), "", crate::recording::create);
+        let outcome = run_creating(&["lists"], served(), "", crate::recording::create);
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         let lines: Vec<&str> = outcome.output.lines().collect();
         assert!(
@@ -1568,7 +1498,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tries_a_list_once_from_another_address_and_keeps_nothing() {
-        let parts = served("trial");
+        let parts = served();
         let refused = run_creating(
             &[
                 "lists",
@@ -1596,7 +1526,7 @@ pub(crate) mod tests {
                 "--from",
                 "https://www.cloudflare.com/ips-v4",
             ],
-            served("trial-accepted"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1615,7 +1545,7 @@ pub(crate) mod tests {
                 "--from",
                 "https://example.com/",
             ],
-            served("trial-unknown"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1683,7 +1613,7 @@ pub(crate) mod tests {
                 "--from",
                 "https://example.com/panic",
             ],
-            served("trial-panic"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1731,7 +1661,7 @@ pub(crate) mod tests {
     fn a_lists_wait_that_runs_late_says_it_timed_out() {
         let sniffer = Sniffer::assemble(
             Parts {
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1741,6 +1671,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -1756,7 +1687,7 @@ pub(crate) mod tests {
     fn an_interrupt_ends_the_wait_for_a_trial_answer() {
         let sniffer = Sniffer::assemble(
             Parts {
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1766,6 +1697,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_always_interrupted,
@@ -1785,10 +1717,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_trial_does_not_read_an_earlier_trials_answer() {
-        let root = fresh("trial-own");
+        let root = fresh();
         let sniffer = Sniffer::assemble(
             Parts {
-                folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+                folders: Ok(root.folders()),
                 network: Arc::new(Served),
                 lists: Arc::new(Served),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
@@ -1798,12 +1730,16 @@ pub(crate) mod tests {
         .expect("the Sniffer starts");
         let (reply, answer) =
             sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
-        assert!(sniffer.lists.has_sent(sniffer_engine::lists::Command::Try {
-            key: "cloudflare".to_owned(),
-            from:
-                HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
-            reply,
-        }));
+        assert!(
+            sniffer
+                .lists_commands()
+                .has_sent(sniffer_engine::lists::Command::Try {
+                    key: "cloudflare".to_owned(),
+                    from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
+                        .expect("an HTTPS address"),
+                    reply,
+                })
+        );
         assert!(matches!(
             answer.recv_timeout(Duration::from_secs(5)),
             Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
@@ -1812,6 +1748,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -1841,7 +1778,7 @@ pub(crate) mod tests {
                 "--from",
                 "https://example.com/slow",
             ],
-            served("deadline"),
+            served(),
             "",
             crate::recording::create,
         );
@@ -1867,11 +1804,12 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_always_interrupted,
         };
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         assert_eq!(
             wait(&sniffer, &host, None, |_| false),
             Err(crate::command::CommandFailure::Reported)
@@ -1899,10 +1837,10 @@ pub(crate) mod tests {
 
     #[test]
     fn a_lists_service_that_loaded_and_then_stopped_still_stops_a_command() {
-        let root = fresh("lists-loaded-then-died");
+        let root = fresh();
         let sniffer = Sniffer::assemble(
             Parts {
-                folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
+                folders: Ok(root.folders()),
                 network: Arc::new(LoadedThenDied),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
@@ -1911,9 +1849,7 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let waited = crate::waiting::until(
-            &sniffer.changes,
-            &sniffer.lists,
+        let waited = sniffer.wait_lists(
             Some(Instant::now() + Duration::from_secs(5)),
             &is_never_interrupted,
             |_| None::<()>,
@@ -1923,7 +1859,10 @@ pub(crate) mod tests {
                 &waited,
                 crate::waiting::Waited::Stopped(Some(stopped))
                     if stopped.thread == "lists"
-                        && stopped.cause == "the lists service died after it loaded"
+                        && stopped.cause
+                        == Cause::Said(Message::new(
+                            "the lists service died after it loaded",
+                        ))
             ),
             "{waited:?}"
         );
@@ -1931,6 +1870,7 @@ pub(crate) mod tests {
         let host = Host {
             parts: &parts,
             clock: &now,
+            pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
             is_interrupted: &is_never_interrupted,
@@ -1945,13 +1885,13 @@ pub(crate) mod tests {
         assert!(matches!(
             wait(&sniffer, &host, None, |_| false),
             Ok(ListWaited::Stopped(Some(stopped)))
-                if stopped.cause == "the lists service died after it loaded"
+                if stopped.cause
+                == Cause::Said(Message::new("the lists service died after it loaded"))
         ));
         let loaded = LoadedThenDied;
         assert_eq!(loaded.sha256(b"abc"), None);
         assert!(loaded.watch_reach(Sink::new(|_| true)).is_none());
         let _ = sniffer.stop();
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -2025,7 +1965,7 @@ pub(crate) mod tests {
                 network: Arc::new(Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
-                lists: Arc::new(Unplugged),
+                lists: Arc::new(Served),
             },
             "",
             crate::recording::create,
@@ -2041,10 +1981,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn hashes_nothing_on_a_test_pc() {
-        assert!(Unplugged.exchange().is_err());
-        assert_eq!(Unplugged.sha256(b"abc"), None);
-        assert_eq!(Served.sha256(b"abc"), None);
+    fn says_when_it_cannot_hash_a_list_download() {
+        let outcome = run_creating(&["lists"], served(), "", crate::recording::create);
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            outcome
+                .output
+                .lines()
+                .any(|line| line.starts_with("origin-asn ")
+                    && line.contains("Sniffer couldn't hash the download to check it")),
+            "{}",
+            outcome.output
+        );
     }
 
     #[test]

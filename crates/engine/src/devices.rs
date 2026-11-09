@@ -61,7 +61,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Device, Devices};
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::recording::{self, Entry};
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
@@ -81,8 +81,6 @@ mod tests {
         direction: Direction,
     ) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::from(remote).into(),
-            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::from(local).into(),
             hardware,
             ports: Ports {
@@ -92,6 +90,7 @@ mod tests {
             direction,
             bytes: 48,
             time: at(1),
+            ..Datagram::sample(Ipv4Addr::from(remote).into())
         }
     }
 

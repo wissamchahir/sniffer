@@ -6,7 +6,7 @@ mod service;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::IpAddr;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
@@ -351,10 +351,10 @@ impl Session {
         self.feeds_seen = self.feeds_seen.saturating_add(1);
     }
 
-    fn apply(&mut self, lifecycle: RunLifecycle, at: SystemTime) {
+    fn apply(&mut self, lifecycle: RunLifecycle, at: SystemTime, instant: Instant) {
         match lifecycle {
             RunLifecycle::Started => self.start(),
-            RunLifecycle::Resumed => self.resume(at),
+            RunLifecycle::Resumed => self.resume(at, instant),
             RunLifecycle::Paused => self.pause(),
             RunLifecycle::Closed => self.close(),
         }
@@ -367,13 +367,13 @@ impl Session {
         self.feeds_seen = feeds_seen;
     }
 
-    fn resume(&mut self, at: SystemTime) {
+    fn resume(&mut self, at: SystemTime, instant: Instant) {
         match self.phase {
             Phase::Idle | Phase::Closed => self.start(),
             Phase::Paused => self.phase = Phase::Live,
             Phase::Live => return,
         }
-        self.clock.heard(at);
+        self.clock.heard(at, instant);
     }
 
     fn pause(&mut self) {
@@ -397,14 +397,14 @@ impl Session {
         }
     }
 
-    fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
+    fn has_rejoined(&mut self, datagram: Datagram, owner: Owner, instant: Instant) -> bool {
         if self.phase == Phase::Idle {
             self.start();
         }
         if self.phase != Phase::Live {
             return false;
         }
-        self.clock.heard(datagram.time);
+        self.clock.heard(datagram.time, instant);
         let now = self.clock.reading(datagram.time);
         self.settle(now);
         let remote = datagram.remote;
@@ -458,6 +458,17 @@ impl Session {
         }
         let next = self.deadlines.keys().next()?.saturating_add(TICK);
         self.clock.moment(next.max(self.seen.saturating_add(TICK)))
+    }
+
+    #[must_use]
+    fn next_wake(&self) -> Option<Instant> {
+        let next = self.next_change()?;
+        self.clock.instant_at(next)
+    }
+
+    #[must_use]
+    fn time_at(&self, instant: Instant) -> Option<SystemTime> {
+        self.clock.time_at(instant)
     }
 
     #[cfg(test)]
@@ -593,12 +604,12 @@ fn distance(first: Duration, second: Duration) -> Duration {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::time::{Duration, SystemTime};
+    use std::time::{Duration, Instant, SystemTime};
 
     use super::clock::TICK;
     use super::numbers::tests::report_with;
     use super::{Kind, Numbers, Owner, Phase, Session, State};
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
 
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
     const RELAY: [u8; 4] = [185, 56, 65, 10];
@@ -628,10 +639,7 @@ mod tests {
     ) {
         session.has_rejoined(
             Datagram {
-                remote: Ipv4Addr::from(remote).into(),
-                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                hardware: None,
                 ports: Ports {
                     local: 6672,
                     remote: 6672,
@@ -639,27 +647,27 @@ mod tests {
                 direction,
                 bytes: 120,
                 time: at(milliseconds),
+                ..Datagram::sample(Ipv4Addr::from(remote).into())
             },
             owner,
+            Instant::now(),
         );
     }
 
     fn ipv6_packet(session: &mut Session, address: &str, milliseconds: u64) {
         session.has_rejoined(
             Datagram {
-                remote: address.parse::<Ipv6Addr>().expect("an address").into(),
-                reading: AddressReading::Ipv6Header,
                 local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                hardware: None,
                 ports: Ports {
                     local: 6672,
                     remote: 6672,
                 },
-                direction: Direction::Sent,
                 bytes: 120,
                 time: at(milliseconds),
+                ..Datagram::sample(address.parse::<Ipv6Addr>().expect("an address").into())
             },
             Owner::Unlisted,
+            Instant::now(),
         );
     }
 
@@ -862,8 +870,33 @@ mod tests {
         );
         let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
         assert_eq!(session.phase(), Phase::Idle);
-        session.apply(crate::recording::RunLifecycle::Resumed, at(1_000));
+        session.apply(
+            crate::recording::RunLifecycle::Resumed,
+            at(1_000),
+            Instant::now(),
+        );
         assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
+    }
+
+    #[test]
+    fn a_resume_of_a_live_run_leaves_its_wake_alone() {
+        let mut session = session();
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            1_000,
+            Owner::Unlisted,
+        );
+        let wake = session.next_wake().expect("a live run wakes");
+        let change = session.next_change();
+        session.apply(
+            crate::recording::RunLifecycle::Resumed,
+            at(500_000),
+            Instant::now(),
+        );
+        assert_eq!(session.next_change(), change);
+        assert_eq!(session.next_wake(), Some(wake));
     }
 
     #[test]
@@ -874,7 +907,11 @@ mod tests {
         );
         let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
         assert_eq!(session.phase(), Phase::Idle);
-        session.apply(crate::recording::RunLifecycle::Closed, at(1_000));
+        session.apply(
+            crate::recording::RunLifecycle::Closed,
+            at(1_000),
+            Instant::now(),
+        );
         assert_eq!(session.phase(), Phase::Idle);
     }
 
@@ -915,8 +952,8 @@ mod tests {
             Owner::Unlisted,
         );
         assert_eq!(state(&session, PLAYERS[2]), None);
-        session.resume(at(900_000));
-        session.resume(at(900_000));
+        session.resume(at(900_000), Instant::now());
+        session.resume(at(900_000), Instant::now());
         assert_eq!(
             session.next_change(),
             Some(at(931_500) + Duration::from_micros(1))
@@ -966,7 +1003,7 @@ mod tests {
             state(&session, PLAYERS[1]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.resume(at(1_000_000));
+        session.resume(at(1_000_000), Instant::now());
         assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
     }
 
@@ -1079,7 +1116,7 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.resume(at(500_000));
+        session.resume(at(500_000), Instant::now());
         assert_eq!(
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
@@ -1294,11 +1331,11 @@ mod tests {
         );
         session.pause();
         assert_eq!(session.next_change(), None);
-        session.resume(at(500_000));
+        session.resume(at(500_000), Instant::now());
         assert_eq!(session.next_change(), None);
         session.close();
         assert_eq!(session.next_change(), None);
-        session.resume(at(1_000_000));
+        session.resume(at(1_000_000), Instant::now());
         assert_eq!(
             (session.phase(), session.next_change()),
             (Phase::Live, None)

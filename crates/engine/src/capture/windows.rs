@@ -71,7 +71,7 @@ pub(super) mod tests {
     use std::mem::size_of;
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
     use std::os::windows::io::IntoRawHandle;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, mpsc};
@@ -81,16 +81,14 @@ pub(super) mod tests {
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
-    use crate::folders::Folders;
-    use crate::lookups::UnpluggedLookups;
     use crate::npcap::detect;
     use crate::recorder;
     use crate::service::Handle;
     use crate::session::numbers::tests::REPORT;
     use crate::session::{EveryAddressUnlisted, Numbers};
-    use crate::sniffer::{Parts, SessionParts, Sniffer};
+    use crate::sniffer::Sniffer;
     use crate::special::Registry;
-    use crate::test_support::PATIENCE;
+    use crate::test_support::{PATIENCE, Scratch, TestEngine};
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -393,28 +391,6 @@ pub(super) mod tests {
         }
     }
 
-    struct Scratch(PathBuf);
-
-    impl Scratch {
-        fn unique(name: &str) -> Self {
-            Self(std::env::temp_dir().join(format!("sniffer-flood-{}-{name}", std::process::id())))
-        }
-
-        fn folders(&self) -> Folders {
-            Folders::under(&self.0.join("Roaming"), &self.0.join("Local"))
-        }
-
-        fn recording(&self) -> PathBuf {
-            self.0.join("flood.recording")
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     fn flood_system(load: Load, shape: Shape, delivered: &Arc<AtomicU64>) -> Flood {
         Flood {
             load,
@@ -424,31 +400,26 @@ pub(super) mod tests {
     }
 
     fn ready(sniffer: &Sniffer) {
-        assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+        assert!(crate::test_support::until(
+            sniffer.changes_handle(),
             PATIENCE,
             || sniffer
-                .capture
+                .capture_handle()
                 .read(|capturing| capturing.npcap().is_some())
         ));
-        assert!(sniffer.capture.has_sent(crate::capturing::Command::start()));
+        assert!(
+            sniffer
+                .capture_handle()
+                .has_sent(crate::capturing::Command::start())
+        );
     }
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
         let delivered = Arc::new(AtomicU64::new(0));
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(flood_system(load, shape, &delivered)),
-                folders: Err(crate::folders::FolderError::Windows(
-                    "the ceiling measurement keeps no history".to_owned(),
-                )),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(crate::lists::tests::Computer::offline("flood")),
-            },
-            None,
-        )
-        .expect("the services start");
+        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+            .capturing(flood_system(load, shape, &delivered))
+            .build()
+            .expect("the services start");
         ready(&sniffer);
         (sniffer, delivered)
     }
@@ -458,25 +429,25 @@ pub(super) mod tests {
         shape: Shape,
     ) -> (Sniffer, Arc<AtomicU64>, recorder::Recording, Scratch) {
         let delivered = Arc::new(AtomicU64::new(0));
-        let scratch = Scratch::unique(&format!("{shape:?}"));
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(flood_system(load, shape, &delivered)),
-                folders: Ok(scratch.folders()),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(crate::lists::tests::Computer::offline("flood")),
-            },
-            Some(SessionParts {
-                numbers: Numbers::read(REPORT).expect("the report reads"),
-                owners: Box::new(EveryAddressUnlisted),
-            }),
-        )
-        .expect("the services start");
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+            .capturing(flood_system(load, shape, &delivered))
+            .keeping(&scratch)
+            .with_session(
+                Numbers::read(REPORT).expect("the report reads"),
+                EveryAddressUnlisted,
+            )
+            .build()
+            .expect("the services start");
         let recorder = sniffer
-            .record(scratch.recording().to_str().expect("a path"), |path| {
-                Ok(Box::new(File::create_new(path)?))
-            })
+            .record(
+                scratch
+                    .path()
+                    .join("flood.recording")
+                    .to_str()
+                    .expect("a path"),
+                |path| Ok(Box::new(File::create_new(path)?)),
+            )
             .expect("the recorder starts");
         ready(&sniffer);
         (sniffer, delivered, recorder, scratch)
@@ -494,22 +465,22 @@ pub(super) mod tests {
     impl Queues {
         fn backlogs(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
-                capture: sniffer.capture.backlog(),
-                storage: sniffer.storage.backlog(),
-                lookups: sniffer.lookups.backlog(),
-                lists: sniffer.lists.backlog(),
-                session: sniffer.session().map_or(0, Handle::backlog),
+                capture: sniffer.capture_handle().backlog(),
+                storage: sniffer.storage_handle().backlog(),
+                lookups: sniffer.lookups_handle().backlog(),
+                lists: sniffer.lists_handle().backlog(),
+                session: sniffer.session_handle().map_or(0, Handle::backlog),
                 recorder: recorder.backlog(),
             }
         }
 
         fn left_behind(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
-                capture: sniffer.capture.left_behind(),
-                storage: sniffer.storage.left_behind(),
-                lookups: sniffer.lookups.left_behind(),
-                lists: sniffer.lists.left_behind(),
-                session: sniffer.session().map_or(0, Handle::left_behind),
+                capture: sniffer.capture_handle().left_behind(),
+                storage: sniffer.storage_handle().left_behind(),
+                lookups: sniffer.lookups_handle().left_behind(),
+                lists: sniffer.lists_handle().left_behind(),
+                session: sniffer.session_handle().map_or(0, Handle::left_behind),
                 recorder: recorder.left_behind(),
             }
         }
@@ -602,10 +573,10 @@ pub(super) mod tests {
             UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
         let target = receiver.local_addr().expect("its address");
         let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
-        assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+        assert!(crate::test_support::until(
+            sniffer.changes_handle(),
             PATIENCE,
-            || sniffer.capture.read(|capturing| matches!(
+            || sniffer.capture_handle().read(|capturing| matches!(
                 capturing.state(),
                 crate::capturing::CaptureState::Capturing {
                     statistics: Some(_),
@@ -629,7 +600,7 @@ pub(super) mod tests {
             std::thread::sleep(
                 (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
             );
-            let (statistics, handled, peers) = sniffer.capture.read(|capturing| {
+            let (statistics, handled, peers) = sniffer.capture_handle().read(|capturing| {
                 let statistics = match capturing.state() {
                     crate::capturing::CaptureState::Capturing { statistics, .. } => *statistics,
                     _ => None,
@@ -672,11 +643,11 @@ pub(super) mod tests {
         }
         let read = delivered.load(Ordering::Relaxed);
         assert!(read > 0, "{shape:?} read no datagram");
-        assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+        assert!(crate::test_support::until(
+            sniffer.changes_handle(),
             PATIENCE,
-            || sniffer.capture.read(handled) == read
-                && recorder.progress().datagrams == sniffer.capture.read(accepted)
+            || sniffer.capture_handle().read(handled) == read
+                && recorder.progress().datagrams == sniffer.capture_handle().read(accepted)
         ));
         largest.write("largest backlog", shape);
         left.write("left behind", shape);
@@ -705,12 +676,13 @@ pub(super) mod tests {
         let total = u64::from(CEILING_DATAGRAMS);
         let mut read_in = None;
         let mut most_behind = 0;
-        while sniffer.capture.read(handled) < total && start.elapsed() < CEILING_DEADLINE {
+        while sniffer.capture_handle().read(handled) < total && start.elapsed() < CEILING_DEADLINE {
             let read = delivered.load(Ordering::Relaxed);
             if read == total && read_in.is_none() {
                 read_in = Some(start.elapsed());
             }
-            most_behind = most_behind.max(read.saturating_sub(sniffer.capture.read(handled)));
+            most_behind =
+                most_behind.max(read.saturating_sub(sniffer.capture_handle().read(handled)));
             std::thread::sleep(Duration::from_millis(10));
         }
         let handled_in = start.elapsed();

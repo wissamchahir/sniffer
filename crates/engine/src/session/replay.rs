@@ -1,3 +1,6 @@
+#[cfg(test)]
+use std::time::Instant;
+
 use super::Session;
 #[cfg(test)]
 use super::{Numbers, Owners};
@@ -15,10 +18,10 @@ impl Session {
         let mut runs = Runs::new();
         for entry in entries {
             if let Some(lifecycle) = runs.track(&entry)? {
-                session.apply(lifecycle, entry.time());
+                session.apply(lifecycle, entry.time(), Instant::now());
             }
             if let Entry::Datagram(datagram) = entry {
-                session.has_rejoined(datagram, owners.owner(datagram.remote));
+                session.has_rejoined(datagram, owners.owner(datagram.remote), Instant::now());
             }
         }
         Ok(session)
@@ -35,7 +38,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
@@ -63,10 +66,6 @@ mod tests {
             .flat_map(|moment| {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     Entry::Datagram(Datagram {
-                        remote: Ipv4Addr::from(remote).into(),
-                        reading: AddressReading::Ipv4Header,
-                        local: Ipv4Addr::new(192, 168, 18, 17).into(),
-                        hardware: None,
                         ports: Ports {
                             local: 6672,
                             remote: 6672,
@@ -74,6 +73,7 @@ mod tests {
                         direction,
                         bytes: 120,
                         time: at(moment),
+                        ..Datagram::sample(Ipv4Addr::from(remote).into())
                     })
                 })
             })

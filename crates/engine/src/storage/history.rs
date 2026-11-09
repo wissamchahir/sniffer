@@ -326,56 +326,45 @@ pub(crate) mod tests {
     use super::{Health, HistoryRecorder, SAVE_INTERVAL, SniffNumber, StoredJoin, everyone, peer};
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
-    use crate::database::tests::Scratch;
-    use crate::datagram::{AddressReading, Datagram, Direction};
+    use crate::datagram::{Datagram, Direction};
     use crate::peers::Traffic;
-    use crate::service::tests::is_done_within;
     use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
     use crate::storage::files::{File, read_integer};
-    use crate::test_support::{FRIEND, THIS_COMPUTER, TestCapture};
+    use crate::test_support::Scratch;
+    use crate::test_support::until;
+    use crate::test_support::{FRIEND, TestCapture};
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
     pub(crate) fn datagram_at(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
         Datagram {
-            ports: crate::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: remote.into(),
-            reading: AddressReading::Ipv4Header,
-            local: THIS_COMPUTER.into(),
-            hardware: None,
             direction,
             bytes,
             time: SystemTime::now(),
+            ..Datagram::sample(remote.into())
         }
     }
 
     pub(crate) fn real_run() -> Run {
         let changes = Changes::default();
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            |publisher, mailbox| {
-                CaptureService::new(
-                    publisher,
-                    Box::new(TestCapture::opened()),
-                    mailbox,
-                    Arc::new(Registry::built_in()),
-                )
-            },
-        )
+        let capture = start(Capturing::default(), &changes, |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(TestCapture::opened()),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
         .expect("the capture starts");
-        assert!(is_done_within(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, Duration::from_secs(1), || capture
             .read(|capturing| capturing.npcap().is_some())));
         assert!(capture.has_sent(Command::start()));
         let live = |capturing: &Capturing| match capturing.state() {
             CaptureState::Capturing { run, .. } => Some(run.clone()),
             _ => None,
         };
-        assert!(is_done_within(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, Duration::from_secs(1), || capture
             .read(|capturing| live(capturing).is_some())));
         assert_eq!(live(&Capturing::default()), None);
         capture.read(live).expect("a live run")
@@ -411,17 +400,10 @@ pub(crate) mod tests {
 
     fn datagram_of(remote: Ipv4Addr, direction: Direction, bytes: u16, seconds: u64) -> Datagram {
         Datagram {
-            ports: crate::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: remote.into(),
-            reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17).into(),
-            hardware: None,
             direction,
             bytes,
             time: wall(seconds),
+            ..Datagram::sample(remote.into())
         }
     }
 
@@ -445,8 +427,8 @@ pub(crate) mod tests {
         recorder: HistoryRecorder,
     }
 
-    fn opened(test: &str) -> Opened {
-        let scratch = Scratch::new(test);
+    fn opened() -> Opened {
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         Opened {
             scratch,
@@ -465,7 +447,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-rejoin-order");
+        } = opened();
         feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
         recorder.heard(
             datagram_of(FRIEND, Direction::Sent, 10, 1),
@@ -515,7 +497,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-first-collision");
+        } = opened();
         feed(
             &mut recorder,
             &history,
@@ -588,7 +570,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-interval");
+        } = opened();
         assert_eq!(recorder.due(), None);
         feed(
             &mut recorder,
@@ -689,7 +671,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-sniffs");
+        } = opened();
         feed(
             &mut recorder,
             &history,
@@ -762,7 +744,7 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_unsaved_counts_after_a_failed_save_and_tries_again_later() {
-        let scratch = Scratch::new("history-failed");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let mut recorder = HistoryRecorder::default();
@@ -801,7 +783,7 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_unsaved_counts_after_the_peer_count_cannot_be_saved() {
-        let scratch = Scratch::new("history-count-failed");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let mut recorder = HistoryRecorder::default();
@@ -836,7 +818,7 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
-        let scratch = Scratch::new("history-count-failed-first");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let mut recorder = HistoryRecorder::default();
@@ -869,7 +851,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_peer_summary_that_cannot_be_written_saves_no_join() {
-        let scratch = Scratch::new("history-peer-summary");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         let clock = Clock::new();
         let mut recorder = HistoryRecorder::default();
@@ -960,7 +942,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-failure-resumed");
+        } = opened();
         feed(
             &mut recorder,
             &history,
@@ -1015,7 +997,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-failed-close");
+        } = opened();
         feed(
             &mut recorder,
             &history,
@@ -1084,7 +1066,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-failed-open");
+        } = opened();
         refuse_joins(&history);
         feed(
             &mut recorder,
@@ -1130,7 +1112,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-one-bad-sniff");
+        } = opened();
         refuse_joins_for(&history, FRIEND);
         feed(
             &mut recorder,
@@ -1189,7 +1171,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-missing-join");
+        } = opened();
         feed(
             &mut recorder,
             &history,
@@ -1240,7 +1222,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-ipv6");
+        } = opened();
         let folder = scratch.path();
         let friend: IpAddr = "2001:4860:4860::8888".parse().expect("an address");
         feed(
@@ -1297,7 +1279,7 @@ pub(crate) mod tests {
 
     #[test]
     fn moves_a_saved_layout_three_address_to_text_and_keeps_its_history() {
-        let scratch = Scratch::new("history-address-text");
+        let scratch = Scratch::new();
         let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
         for layout in [super::LAYOUT_1, super::LAYOUT_2, super::LAYOUT_3] {
             history.execute(layout).expect("an older layout");
@@ -1339,7 +1321,7 @@ pub(crate) mod tests {
 
     #[test]
     fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
-        let scratch = Scratch::new("history-join-number-layout");
+        let scratch = Scratch::new();
         let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
         history.execute(super::LAYOUT_1).expect("the first layout");
         history
@@ -1400,7 +1382,7 @@ pub(crate) mod tests {
 
     #[test]
     fn drops_the_sniff_start_time_from_a_saved_layout_two() {
-        let scratch = Scratch::new("history-sniff-start-time");
+        let scratch = Scratch::new();
         let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
         history.execute(super::LAYOUT_1).expect("the first layout");
         history.execute(super::LAYOUT_2).expect("the second layout");
@@ -1425,7 +1407,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_saved_peer_whose_number_is_not_an_address() {
-        let scratch = Scratch::new("history-address");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         history
             .execute("INSERT INTO peers VALUES ('8589934592', 0, 0, 1, 1)")
@@ -1438,7 +1420,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_saved_count_below_zero() {
-        let scratch = Scratch::new("history-count-below-zero");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         history
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 0, -1, 1)")
@@ -1451,7 +1433,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_saved_time_before_1970() {
-        let scratch = Scratch::new("history-time-before-1970");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         history
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, -1, 1, 1)")
@@ -1465,7 +1447,7 @@ pub(crate) mod tests {
     #[cfg(windows)]
     #[test]
     fn refuses_a_saved_time_past_windows_range() {
-        let scratch = Scratch::new("history-distant-time");
+        let scratch = Scratch::new();
         let history = File::History.open(scratch.path()).expect("it opens");
         history
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 9223372036854775807, 1, 1)")
@@ -1484,7 +1466,7 @@ pub(crate) mod tests {
             clock,
             run,
             mut recorder,
-        } = opened("history-nothing-due");
+        } = opened();
         feed(
             &mut recorder,
             &history,

@@ -85,17 +85,25 @@ fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
             })
 }
 
-enum Container {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frame {
     Object,
-    Array(usize),
+    Array,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Expect {
+    Value,
+    KeyOrEnd,
+    AfterValue,
 }
 
 struct Reader<'text> {
     text: &'text str,
     offset: usize,
     deepest: usize,
+    frames: Vec<Frame>,
     path: Vec<Step<'text>>,
-    containers: Vec<Container>,
 }
 
 pub(crate) fn visit<'text>(
@@ -119,8 +127,8 @@ pub(crate) fn walk<'text>(
         text,
         offset: 0,
         deepest,
+        frames: Vec::new(),
         path: Vec::new(),
-        containers: Vec::new(),
     };
     reader.document(visitor)
 }
@@ -130,23 +138,68 @@ impl<'text> Reader<'text> {
         &mut self,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
     ) -> Result<(), JsonError> {
+        let mut expect = Expect::Value;
         loop {
-            if self.value(visitor)? {
-                self.close(visitor)?;
-            }
-            if self.containers.is_empty() {
-                self.skip_space();
-                return if self.offset == self.text.len() {
-                    Ok(())
-                } else {
-                    Err(self.error())
-                };
-            }
+            expect = match expect {
+                Expect::Value => self.value(visitor)?,
+                Expect::KeyOrEnd => {
+                    self.skip_space();
+                    if self.peek() == Some(b'}') {
+                        self.close_empty(visitor);
+                        Expect::AfterValue
+                    } else {
+                        self.key()?;
+                        Expect::Value
+                    }
+                }
+                Expect::AfterValue => {
+                    self.skip_space();
+                    let is_object = match self.frames.last() {
+                        None => {
+                            return if self.offset == self.text.len() {
+                                Ok(())
+                            } else {
+                                Err(self.error())
+                            };
+                        }
+                        Some(Frame::Object) => true,
+                        Some(Frame::Array) => false,
+                    };
+                    if is_object {
+                        match self.peek() {
+                            Some(b',') => {
+                                self.offset += 1;
+                                self.path.pop();
+                                self.key()?;
+                                Expect::Value
+                            }
+                            Some(b'}') => {
+                                self.close(visitor);
+                                Expect::AfterValue
+                            }
+                            _ => return Err(self.error()),
+                        }
+                    } else {
+                        match self.peek() {
+                            Some(b',') => {
+                                self.offset += 1;
+                                self.next_index();
+                                Expect::Value
+                            }
+                            Some(b']') => {
+                                self.close(visitor);
+                                Expect::AfterValue
+                            }
+                            _ => return Err(self.error()),
+                        }
+                    }
+                }
+            };
         }
     }
 
     fn enter(&mut self) -> Result<(), JsonError> {
-        if self.containers.len() < self.deepest {
+        if self.frames.len() < self.deepest {
             Ok(())
         } else {
             Err(JsonError::TooDeep {
@@ -159,93 +212,77 @@ impl<'text> Reader<'text> {
     fn value(
         &mut self,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-    ) -> Result<bool, JsonError> {
+    ) -> Result<Expect, JsonError> {
         self.skip_space();
         match self.peek() {
             Some(b'{') => {
                 self.enter()?;
                 self.offset += 1;
-                self.containers.push(Container::Object);
-                visitor(&self.path, JsonEvent::Object);
-                self.skip_space();
-                if self.peek() == Some(b'}') {
-                    self.offset += 1;
-                    self.containers.pop();
-                    visitor(&self.path, JsonEvent::End);
-                    return Ok(true);
-                }
-                self.key()?;
-                Ok(false)
+                self.frames.push(Frame::Object);
+                self.emit(visitor, JsonEvent::Object);
+                Ok(Expect::KeyOrEnd)
             }
             Some(b'[') => {
                 self.enter()?;
                 self.offset += 1;
-                self.containers.push(Container::Array(0));
-                visitor(&self.path, JsonEvent::List);
+                self.frames.push(Frame::Array);
+                self.emit(visitor, JsonEvent::List);
                 self.skip_space();
                 if self.peek() == Some(b']') {
-                    self.offset += 1;
-                    self.containers.pop();
-                    visitor(&self.path, JsonEvent::End);
-                    return Ok(true);
+                    self.close_empty(visitor);
+                    Ok(Expect::AfterValue)
+                } else {
+                    self.path.push(Step::Index(0));
+                    Ok(Expect::Value)
                 }
-                self.path.push(Step::Index(0));
-                Ok(false)
             }
             Some(b'"') => {
                 let text = self.string()?;
-                visitor(&self.path, JsonEvent::Scalar(Scalar::Text(text)));
-                Ok(true)
+                self.emit(visitor, JsonEvent::Scalar(Scalar::Text(text)));
+                Ok(Expect::AfterValue)
             }
-            Some(b't') => self.literal("true", Scalar::Boolean(true), visitor),
-            Some(b'f') => self.literal("false", Scalar::Boolean(false), visitor),
-            Some(b'n') => self.literal("null", Scalar::Null, visitor),
+            Some(b't') => {
+                self.literal("true", Scalar::Boolean(true), visitor)?;
+                Ok(Expect::AfterValue)
+            }
+            Some(b'f') => {
+                self.literal("false", Scalar::Boolean(false), visitor)?;
+                Ok(Expect::AfterValue)
+            }
+            Some(b'n') => {
+                self.literal("null", Scalar::Null, visitor)?;
+                Ok(Expect::AfterValue)
+            }
             Some(b'-' | b'0'..=b'9') => {
                 let number = self.number()?;
-                visitor(&self.path, JsonEvent::Scalar(Scalar::Number(number)));
-                Ok(true)
+                self.emit(visitor, JsonEvent::Scalar(Scalar::Number(number)));
+                Ok(Expect::AfterValue)
             }
             _ => Err(self.error()),
         }
     }
 
-    fn close(
-        &mut self,
-        visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
-    ) -> Result<(), JsonError> {
-        while let Some(is_object) = self
-            .containers
-            .last()
-            .map(|container| matches!(container, Container::Object))
-        {
-            self.path.pop();
-            self.skip_space();
-            match (is_object, self.peek()) {
-                (true, Some(b',')) => {
-                    self.offset += 1;
-                    self.skip_space();
-                    return self.key();
-                }
-                (false, Some(b',')) => {
-                    self.offset += 1;
-                    if let Some(Container::Array(index)) = self.containers.last_mut() {
-                        *index += 1;
-                        self.path.push(Step::Index(*index));
-                    }
-                    return Ok(());
-                }
-                (true, Some(b'}')) | (false, Some(b']')) => {
-                    self.offset += 1;
-                    self.containers.pop();
-                    visitor(&self.path, JsonEvent::End);
-                }
-                _ => return Err(self.error()),
-            }
+    fn close(&mut self, visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>)) {
+        self.offset += 1;
+        self.path.pop();
+        self.frames.pop();
+        self.emit(visitor, JsonEvent::End);
+    }
+
+    fn close_empty(&mut self, visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>)) {
+        self.offset += 1;
+        self.frames.pop();
+        self.emit(visitor, JsonEvent::End);
+    }
+
+    fn next_index(&mut self) {
+        if let Some(Step::Index(index)) = self.path.last_mut() {
+            *index = index.saturating_add(1);
         }
-        Ok(())
     }
 
     fn key(&mut self) -> Result<(), JsonError> {
+        self.skip_space();
         if self.peek() != Some(b'"') {
             return Err(self.error());
         }
@@ -259,6 +296,14 @@ impl<'text> Reader<'text> {
         Ok(())
     }
 
+    fn emit(
+        &self,
+        visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+        event: JsonEvent<'text>,
+    ) {
+        visitor(&self.path, event);
+    }
+
     fn literal(
         &mut self,
         word: &str,
@@ -270,7 +315,7 @@ impl<'text> Reader<'text> {
             return Err(self.error());
         }
         self.offset = end;
-        visitor(&self.path, JsonEvent::Scalar(scalar));
+        self.emit(visitor, JsonEvent::Scalar(scalar));
         Ok(true)
     }
 
@@ -600,6 +645,29 @@ mod tests {
             assert!(scalars(cut).is_err(), "{cut}");
         }
         assert!(scalars(document).is_ok());
+    }
+
+    #[test]
+    fn reads_a_value_after_a_comma_and_rejects_anything_else() {
+        assert_eq!(
+            scalars(r#"{"a":[1,{"b":2}],"c":[]}"#).expect("the sample is JSON"),
+            vec![
+                ("a.0".to_owned(), Scalar::Number("1")),
+                ("a.1.b".to_owned(), Scalar::Number("2")),
+            ]
+        );
+        for text in [
+            r#"{"a":1,,"b":2}"#,
+            "[1,,2]",
+            r#"{"a":1 "b":2}"#,
+            "[1 2]",
+            r#"{"a":}"#,
+            "{a:1}",
+            r#"{"a":1]"#,
+            "[1}",
+        ] {
+            assert!(scalars(text).is_err(), "{text}");
+        }
     }
 
     #[test]

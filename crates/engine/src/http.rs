@@ -27,9 +27,9 @@ const RETRY_AFTER: &str = "Retry-After";
 const CONTENT_LENGTH: &str = "Content-Length";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Host(String);
+pub(crate) struct HostName(String);
 
-impl Host {
+impl HostName {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         is_domain_name(text).then(|| Self(text.to_ascii_lowercase()))
     }
@@ -42,7 +42,7 @@ impl Host {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpsAddress {
     text: String,
-    host: Host,
+    host: HostName,
     port: u16,
     object: String,
 }
@@ -59,15 +59,6 @@ pub enum AddressError {
     CarriesAPublicAddress,
 }
 
-impl fmt::Display for AddressError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::NotHttps => "isn't an HTTPS address with a domain name",
-            Self::CarriesAPublicAddress => "carries a public address",
-        })
-    }
-}
-
 impl HttpsAddress {
     pub fn parse(text: &str) -> Result<Self, AddressError> {
         if !(has_https_scheme(text) && is_plain_text(text)) {
@@ -78,7 +69,7 @@ impl HttpsAddress {
             .find(['/', '?'])
             .map_or((after_scheme, ""), |start| after_scheme.split_at(start));
         let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
-        let host = Host::parse(host).ok_or(AddressError::NotHttps)?;
+        let host = HostName::parse(host).ok_or(AddressError::NotHttps)?;
         Ok(Self {
             text: text.to_owned(),
             host,
@@ -101,7 +92,7 @@ impl HttpsAddress {
     }
 
     #[must_use]
-    pub(crate) fn host(&self) -> &Host {
+    pub(crate) fn host(&self) -> &HostName {
         &self.host
     }
 
@@ -227,6 +218,17 @@ impl LastModified {
 
     pub(crate) fn text(&self) -> &str {
         &self.0
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn is_no_later_than(&self, other: &Self, received: SystemTime) -> bool {
+        match (
+            date::http_date(self.text(), received),
+            date::http_date(other.text(), received),
+        ) {
+            (Some(page), Some(asked)) => page <= asked,
+            _ => false,
+        }
     }
 }
 
@@ -543,10 +545,7 @@ fn receive(
     deadline: Option<Instant>,
     stop: Option<&AtomicBool>,
 ) -> Result<u64, FetchError> {
-    let mut saving = Saving {
-        sink,
-        has_failed: false,
-    };
+    let mut saving = Saving::Writing(sink);
     let mut guarded = Guarded {
         body,
         deadline,
@@ -602,30 +601,49 @@ fn is_overdue(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|deadline| Instant::now() >= deadline)
 }
 
-struct Saving<'sink> {
-    sink: &'sink mut dyn Write,
-    has_failed: bool,
+enum Saving<'sink> {
+    Writing(&'sink mut dyn Write),
+    Failed,
 }
 
 impl Saving<'_> {
     fn failure(&self, error: &io::Error) -> FetchError {
-        if self.has_failed {
-            FetchError::Unsaved(error.to_string())
-        } else {
-            FetchError::Interrupted(error.to_string())
+        match self {
+            Self::Failed => FetchError::Unsaved(error.to_string()),
+            Self::Writing(_) => FetchError::Interrupted(error.to_string()),
         }
     }
 }
 
 impl Write for Saving<'_> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.sink.write(bytes);
-        self.has_failed = !matches!(written, Ok(1..));
-        written
+        let written = match self {
+            Self::Writing(sink) => sink.write(bytes),
+            Self::Failed => return Err(io::Error::other("the save already failed")),
+        };
+        match written {
+            Ok(written) if written > 0 => Ok(written),
+            Ok(_) => {
+                *self = Self::Failed;
+                Ok(0)
+            }
+            Err(error) => {
+                *self = Self::Failed;
+                Err(error)
+            }
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.sink.flush().inspect_err(|_| self.has_failed = true)
+        let flushed = match self {
+            Self::Writing(sink) => sink.flush(),
+            Self::Failed => return Err(io::Error::other("the save already failed")),
+        };
+        if let Some(error) = flushed.err() {
+            *self = Self::Failed;
+            return Err(error);
+        }
+        Ok(())
     }
 }
 
@@ -638,19 +656,20 @@ fn wait_asked_for(text: &str, received: SystemTime) -> Option<Duration> {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, Read, Write};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::io::{self, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use crate::test_support::{Page, ServedPages};
     use crate::time::Date;
 
     use super::{
-        Accept, AddressError, Ceiling, Conditional, EntityTag, Exchange, FetchError, Fetched,
-        Header, Headers, Http, HttpsAddress, Incoming, LastModified, Outgoing, Request, RetryAfter,
+        Accept, AddressError, Ceiling, Conditional, EntityTag, FetchError, Fetched, Header,
+        Headers, Http, HttpsAddress, LastModified, Outgoing, Request, RetryAfter, Saving,
         Validators, date::http_date, wait_asked_for,
     };
 
@@ -659,15 +678,13 @@ mod tests {
     const RFC_9110_DATE_SECONDS: u64 = 784_111_777;
     const RECEIVED_SECONDS: u64 = 1_794_009_600;
 
-    type Heard = (String, Vec<Header>);
-
     #[test]
     fn reads_a_host_as_one_value_whatever_its_casing() {
         let upper = HttpsAddress::parse("https://RDAP.Example.NET/rdap").expect("an HTTPS address");
         let lower = HttpsAddress::parse("https://rdap.example.net/rdap").expect("an HTTPS address");
         assert_eq!(upper.host(), lower.host());
         assert_eq!(upper.host().text(), "rdap.example.net");
-        assert_eq!(super::Host::parse("rdap.example.net/rdap"), None);
+        assert_eq!(super::HostName::parse("rdap.example.net/rdap"), None);
     }
 
     #[test]
@@ -677,112 +694,32 @@ mod tests {
         assert_eq!(outgoing.budget(), Duration::from_secs(30));
     }
 
-    #[derive(Clone, Copy)]
-    enum Shape {
-        Whole,
-        Endless,
-        Broken,
-        Trickling,
-        Stopping,
+    fn list_page(status: u16, body: &[u8]) -> Page {
+        Page::answering(status, body)
+            .received_at(UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS))
     }
 
-    #[derive(Clone)]
-    struct Server {
-        answer: Result<u16, String>,
-        final_address: String,
-        headers: Headers,
-        received: SystemTime,
-        body: Vec<u8>,
-        shape: Shape,
-        stop: Arc<AtomicBool>,
-        reads: Arc<AtomicUsize>,
-        heard: Arc<Mutex<Vec<Heard>>>,
+    fn served(page: Page) -> ServedPages {
+        let pages = ServedPages::default();
+        pages.serve(LIST, page);
+        pages
     }
 
-    impl Server {
-        fn answering(status: u16, body: &[u8]) -> Self {
-            Self {
-                answer: Ok(status),
-                final_address: LIST.to_owned(),
-                headers: Headers::default(),
-                received: UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS),
-                body: body.to_vec(),
-                shape: Shape::Whole,
-                stop: Arc::default(),
-                reads: Arc::default(),
-                heard: Arc::default(),
-            }
-        }
-
-        fn heard(&self) -> Vec<Heard> {
-            self.heard
-                .lock()
-                .expect("the fake server's log is readable")
-                .clone()
-        }
+    fn answered(status: u16, body: &[u8]) -> ServedPages {
+        served(list_page(status, body))
     }
 
-    impl Exchange for Server {
-        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            self.heard
-                .lock()
-                .expect("the fake server's log is writable")
-                .push((outgoing.address.text().to_owned(), outgoing.headers.clone()));
-            let start: Box<dyn Read> = Box::new(io::Cursor::new(self.body.clone()));
-            let body: Box<dyn Read> = match self.shape {
-                Shape::Trickling => Box::new(Trickle),
-                Shape::Stopping => Box::new(Stopping {
-                    stop: Arc::clone(&self.stop),
-                    reads: Arc::clone(&self.reads),
-                }),
-                Shape::Endless => Box::new(start.chain(io::repeat(b'x'))),
-                Shape::Broken => Box::new(start.chain(Broken)),
-                Shape::Whole => start,
-            };
-            Ok(Incoming {
-                status: self.answer.clone()?,
-                final_address: self.final_address.clone(),
-                received: self.received,
-                headers: self.headers.clone(),
-                body,
-            })
-        }
+    fn redirecting(to: &str, page: Page) -> ServedPages {
+        let pages = ServedPages::default();
+        pages.serve(LIST, Page::redirecting(to));
+        pages.serve(to, page);
+        pages
     }
 
-    struct Trickle;
-
-    impl Read for Trickle {
-        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-            std::thread::sleep(Duration::from_millis(1));
-            Ok(bytes.get_mut(..1).map_or(0, |first| {
-                first[0] = b'x';
-                1
-            }))
-        }
-    }
-
-    struct Stopping {
-        stop: Arc<AtomicBool>,
-        reads: Arc<AtomicUsize>,
-    }
-
-    impl Read for Stopping {
-        fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-            self.reads.fetch_add(1, Ordering::Relaxed);
-            self.stop.store(true, Ordering::Release);
-            Ok(bytes.get_mut(..1).map_or(0, |first| {
-                first[0] = b'x';
-                1
-            }))
-        }
-    }
-
-    struct Broken;
-
-    impl Read for Broken {
-        fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
-            Err(io::Error::from(io::ErrorKind::ConnectionReset))
-        }
+    fn failing(reason: &str) -> ServedPages {
+        let pages = ServedPages::default();
+        pages.failing_missing(reason);
+        pages
     }
 
     #[derive(Default)]
@@ -817,7 +754,7 @@ mod tests {
     }
 
     fn fetch(
-        server: &Server,
+        pages: &ServedPages,
         validators: &Validators,
         is_conditional: bool,
         ceiling: Ceiling,
@@ -829,7 +766,7 @@ mod tests {
         } else {
             Conditional::Unconditional
         };
-        Http::new(Box::new(server.clone())).fetch(
+        Http::new(Box::new(pages.clone())).fetch(
             &Request {
                 address: &list,
                 conditional,
@@ -842,9 +779,9 @@ mod tests {
         )
     }
 
-    fn fetch_once(server: &Server) -> Result<Fetched, FetchError> {
+    fn fetch_once(pages: &ServedPages) -> Result<Fetched, FetchError> {
         fetch(
-            server,
+            pages,
             &Validators::default(),
             false,
             Ceiling(u64::MAX),
@@ -853,12 +790,12 @@ mod tests {
     }
 
     fn fetch_with(
-        server: &Server,
+        pages: &ServedPages,
         budget: Duration,
         stop: Option<&AtomicBool>,
     ) -> Result<Fetched, FetchError> {
         let list = address(LIST);
-        Http::new(Box::new(server.clone())).fetch(
+        Http::new(Box::new(pages.clone())).fetch(
             &Request {
                 address: &list,
                 conditional: Conditional::Unconditional,
@@ -960,18 +897,6 @@ mod tests {
     }
 
     #[test]
-    fn says_why_an_address_is_refused() {
-        assert_eq!(
-            AddressError::NotHttps.to_string(),
-            "isn't an HTTPS address with a domain name"
-        );
-        assert_eq!(
-            AddressError::CarriesAPublicAddress.to_string(),
-            "carries a public address"
-        );
-    }
-
-    #[test]
     fn refuses_a_host_that_is_not_a_domain_name() {
         for text in [
             "https://134744072/",
@@ -1069,9 +994,11 @@ mod tests {
 
     #[test]
     fn asks_for_rdap_json_only_for_rdap() {
-        let server = Server::answering(200, b"{}");
-        let lookup = address("https://rdap.arin.net/registry/ip/8.8.8.8");
-        let mut http = Http::new(Box::new(server.clone()));
+        let pages = answered(200, b"{}");
+        let text = "https://rdap.arin.net/registry/ip/8.8.8.8";
+        pages.serve(text, list_page(200, b"{}"));
+        let lookup = address(text);
+        let mut http = Http::new(Box::new(pages.clone()));
         for accept in [Accept::RdapJson, Accept::Anything] {
             let fetched = http.fetch(
                 &Request {
@@ -1088,7 +1015,7 @@ mod tests {
         }
         let asked = "https://rdap.arin.net/registry/ip/8.8.8.8".to_owned();
         assert_eq!(
-            server.heard(),
+            pages.asked(),
             [
                 (asked.clone(), vec![Header::AcceptRdapJson]),
                 (asked, vec![])
@@ -1098,11 +1025,11 @@ mod tests {
 
     #[test]
     fn asks_whether_a_list_changed_with_its_entity_tag_first() {
-        let server = Server::answering(200, b"list");
+        let pages = answered(200, b"list");
         let only_date = Validators::parse(None, Some(RFC_9110_DATE.to_owned()));
         for validators in [&both_validators(), &only_date, &Validators::default()] {
             fetch(
-                &server,
+                &pages,
                 validators,
                 true,
                 Ceiling(u64::MAX),
@@ -1111,15 +1038,15 @@ mod tests {
             .expect("the fake server answers");
         }
         fetch(
-            &server,
+            &pages,
             &both_validators(),
             false,
             Ceiling(u64::MAX),
             &mut Disk::default(),
         )
         .expect("the fake server answers");
-        let headers: Vec<_> = server
-            .heard()
+        let headers: Vec<_> = pages
+            .asked()
             .into_iter()
             .map(|(_, headers)| headers)
             .collect();
@@ -1138,12 +1065,12 @@ mod tests {
 
     #[test]
     fn skips_a_validator_that_cannot_be_a_header() {
-        let server = Server::answering(200, b"list");
+        let pages = answered(200, b"list");
         for entity_tag in ["", "\"tag\"\r\nCookie: session=1"] {
             let validators =
                 Validators::parse(Some(entity_tag.to_owned()), Some(RFC_9110_DATE.to_owned()));
             fetch(
-                &server,
+                &pages,
                 &validators,
                 true,
                 Ceiling(u64::MAX),
@@ -1151,8 +1078,8 @@ mod tests {
             )
             .expect("the fake server answers");
         }
-        let headers: Vec<_> = server
-            .heard()
+        let headers: Vec<_> = pages
+            .asked()
             .into_iter()
             .map(|(_, headers)| headers)
             .collect();
@@ -1213,12 +1140,14 @@ mod tests {
 
     #[test]
     fn saves_a_changed_list_with_its_new_validators() {
-        let mut server = Server::answering(200, b"new list");
-        server.headers.entity_tag = Some(EntityTag::of("\"new\"".to_owned()));
-        server.headers.last_modified = Some(LastModified::of(RFC_9110_DATE.to_owned()));
+        let pages = served(
+            list_page(200, b"new list")
+                .with_entity_tag("\"new\"")
+                .with_last_modified(RFC_9110_DATE),
+        );
         let mut disk = Disk::default();
         let fetched = fetch(
-            &server,
+            &pages,
             &both_validators(),
             true,
             Ceiling(u64::MAX),
@@ -1238,11 +1167,13 @@ mod tests {
 
     #[test]
     fn drops_a_received_validator_that_could_start_a_header() {
-        let mut server = Server::answering(200, b"list");
-        server.headers.entity_tag = Some(EntityTag::of("\"tag\"\r\nCookie: session=1".to_owned()));
-        server.headers.last_modified = Some(LastModified::of(RFC_9110_DATE.to_owned()));
+        let pages = served(
+            list_page(200, b"list")
+                .with_entity_tag("\"tag\"\r\nCookie: session=1")
+                .with_last_modified(RFC_9110_DATE),
+        );
         assert_eq!(
-            fetch_with(&server, Duration::from_secs(1), None),
+            fetch_with(&pages, Duration::from_secs(1), None),
             Ok(Fetched::Changed {
                 validators: Validators::parse(None, Some(RFC_9110_DATE.to_owned())),
             })
@@ -1251,11 +1182,11 @@ mod tests {
 
     #[test]
     fn reads_not_modified_as_unchanged_only_after_asking_with_a_validator() {
-        let server = Server::answering(304, b"");
+        let pages = answered(304, b"");
         let mut disk = Disk::default();
         assert_eq!(
             fetch(
-                &server,
+                &pages,
                 &both_validators(),
                 true,
                 Ceiling(u64::MAX),
@@ -1265,7 +1196,7 @@ mod tests {
         );
         assert_eq!(
             fetch(
-                &server,
+                &pages,
                 &both_validators(),
                 false,
                 Ceiling(u64::MAX),
@@ -1281,9 +1212,9 @@ mod tests {
 
     #[test]
     fn accepts_a_list_exactly_at_its_ceiling() {
-        let server = Server::answering(200, b"1234");
+        let pages = answered(200, b"1234");
         let fetched = fetch(
-            &server,
+            &pages,
             &Validators::default(),
             false,
             Ceiling(4),
@@ -1299,27 +1230,19 @@ mod tests {
 
     #[test]
     fn stops_reading_an_endless_list_past_its_ceiling() {
-        let mut server = Server::answering(200, b"");
-        server.shape = Shape::Endless;
+        let pages = served(list_page(200, b"").endless());
         let mut disk = Disk::default();
-        let fetched = fetch(
-            &server,
-            &Validators::default(),
-            false,
-            Ceiling(4),
-            &mut disk,
-        );
+        let fetched = fetch(&pages, &Validators::default(), false, Ceiling(4), &mut disk);
         assert_eq!(fetched, Err(FetchError::TooLarge(Ceiling(4))));
         assert!(disk.saved.len() <= 5);
     }
 
     #[test]
     fn stops_reading_a_body_that_trickles_past_the_request_budget() {
-        let mut server = Server::answering(200, b"");
-        server.shape = Shape::Trickling;
+        let pages = served(list_page(200, b"").trickling());
         let started = Instant::now();
         assert_eq!(
-            fetch_with(&server, Duration::from_millis(20), None),
+            fetch_with(&pages, Duration::from_millis(20), None),
             Err(FetchError::TimedOut)
         );
         assert!(started.elapsed() < Duration::from_secs(5));
@@ -1327,9 +1250,9 @@ mod tests {
 
     #[test]
     fn times_out_an_answer_that_arrives_after_the_budget() {
-        let server = Server::answering(304, b"");
+        let pages = answered(304, b"");
         let list = address(LIST);
-        let fetched = Http::new(Box::new(server)).fetch(
+        let fetched = Http::new(Box::new(pages)).fetch(
             &Request {
                 address: &list,
                 conditional: Conditional::IfChanged(&both_validators()),
@@ -1345,32 +1268,30 @@ mod tests {
 
     #[test]
     fn stops_reading_once_a_capture_starts() {
-        let mut server = Server::answering(200, b"");
-        server.shape = Shape::Stopping;
-        let stop = Arc::clone(&server.stop);
+        let stop = Arc::new(AtomicBool::new(false));
+        let pages = served(list_page(200, b"list").stopping(Arc::clone(&stop)));
         assert_eq!(
-            fetch_with(&server, Duration::from_secs(30), Some(stop.as_ref())),
+            fetch_with(&pages, Duration::from_secs(30), Some(stop.as_ref())),
             Err(FetchError::Stopped)
         );
-        assert_eq!(server.reads.load(Ordering::Relaxed), 1);
+        assert!(stop.load(Ordering::Acquire));
         let stopped = AtomicBool::new(true);
-        let server = Server::answering(200, b"list");
+        let pages = answered(200, b"list");
         assert_eq!(
-            fetch_with(&server, Duration::from_secs(30), Some(&stopped)),
+            fetch_with(&pages, Duration::from_secs(30), Some(&stopped)),
             Err(FetchError::Stopped)
         );
-        assert_eq!(server.heard(), []);
+        assert_eq!(pages.asked(), []);
     }
 
     #[test]
     fn tells_a_broken_download_from_a_failed_save() {
-        let mut server = Server::answering(200, b"start");
-        server.shape = Shape::Broken;
+        let pages = served(list_page(200, b"start").broken());
         assert!(matches!(
-            fetch_once(&server),
+            fetch_once(&pages),
             Err(FetchError::Interrupted(_))
         ));
-        let server = Server::answering(200, b"list");
+        let pages = answered(200, b"list");
         for disk in [
             Disk {
                 is_full: true,
@@ -1387,7 +1308,7 @@ mod tests {
         ] {
             let mut disk = disk;
             let fetched = fetch(
-                &server,
+                &pages,
                 &Validators::default(),
                 false,
                 Ceiling(u64::MAX),
@@ -1398,8 +1319,52 @@ mod tests {
     }
 
     #[test]
+    fn refuses_to_save_again_once_the_sink_has_failed() {
+        struct Broken {
+            attempts: usize,
+        }
+
+        impl Write for Broken {
+            fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+                self.attempts += 1;
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Err(io::Error::from(io::ErrorKind::StorageFull))
+            }
+        }
+
+        let mut sink = Broken { attempts: 0 };
+        let mut saving = Saving::Writing(&mut sink);
+        assert!(saving.write(b"list").is_err());
+        assert!(matches!(
+            saving.failure(&io::Error::other("the disk is full")),
+            FetchError::Unsaved(_)
+        ));
+        assert!(saving.write(b"more").is_err());
+        assert!(saving.flush().is_err());
+        assert_eq!(sink.attempts, 1);
+
+        let mut sink = Broken { attempts: 0 };
+        let mut saving = Saving::Writing(&mut sink);
+        assert!(saving.flush().is_err());
+        assert!(matches!(
+            saving.failure(&io::Error::other("the disk is full")),
+            FetchError::Unsaved(_)
+        ));
+        assert!(saving.write(b"more").is_err());
+        assert_eq!(sink.attempts, 0);
+
+        let mut disk = Vec::new();
+        let mut saving = Saving::Writing(&mut disk);
+        assert_eq!(saving.write(b"list").ok(), Some(4));
+        assert!(saving.flush().is_ok());
+        assert_eq!(disk, b"list");
+    }
+
+    #[test]
     fn refuses_a_body_that_does_not_match_its_content_length() {
-        let mut server = Server::answering(200, &[b'x'; 1_000]);
         let cases = [
             (
                 100_000,
@@ -1421,24 +1386,23 @@ mod tests {
             ),
         ];
         for (content_length, fetched) in cases {
-            server.headers.content_length = Some(content_length);
-            assert_eq!(fetch_once(&server), fetched, "{content_length}");
+            let pages = served(list_page(200, &[b'x'; 1_000]).with_content_length(content_length));
+            assert_eq!(fetch_once(&pages), fetched, "{content_length}");
         }
     }
 
     #[test]
     fn refuses_an_answer_that_ended_on_an_address_it_would_not_ask() {
-        let mut server = Server::answering(200, b"list");
         for final_address in [
             "http://data.iana.org/rdap/ipv4.json",
             "",
             "https://8.8.8.8/rdap/ipv4.json",
             "https://data..iana.org/rdap/ipv4.json",
         ] {
-            server.final_address = final_address.to_owned();
+            let pages = redirecting(final_address, list_page(200, b"list"));
             let mut disk = Disk::default();
             let fetched = fetch(
-                &server,
+                &pages,
                 &Validators::default(),
                 false,
                 Ceiling(u64::MAX),
@@ -1454,16 +1418,15 @@ mod tests {
 
     #[test]
     fn accepts_an_rdap_answer_redirected_to_another_registry() {
-        let mut server = Server::answering(200, b"{}");
-        server.final_address = "https://rdap.db.ripe.net/ip/8.8.8.8".to_owned();
-        assert!(matches!(fetch_once(&server), Ok(Fetched::Changed { .. })));
+        let pages = redirecting("https://rdap.db.ripe.net/ip/8.8.8.8", list_page(200, b"{}"));
+        assert!(matches!(fetch_once(&pages), Ok(Fetched::Changed { .. })));
     }
 
     #[test]
     fn refuses_a_redirect_windows_did_not_follow() {
         for status in [301, 302, 303, 307, 308] {
             assert_eq!(
-                fetch_once(&Server::answering(status, b"")),
+                fetch_once(&answered(status, b"")),
                 Err(FetchError::RefusedRedirect)
             );
         }
@@ -1471,17 +1434,24 @@ mod tests {
 
     #[test]
     fn reports_an_unreachable_server() {
-        let mut server = Server::answering(200, b"");
-        server.answer = Err("no route".to_owned());
+        let pages = failing("no route");
         assert_eq!(
-            fetch_once(&server),
+            fetch_once(&pages),
             Err(FetchError::Unreachable("no route".to_owned()))
         );
     }
 
-    fn retry_after(server: &mut Server, header: &str) -> Result<Fetched, FetchError> {
-        server.headers.retry_after = Some(RetryAfter::of(header.to_owned()));
-        fetch_once(server)
+    fn retry_after(header: &str) -> Result<Fetched, FetchError> {
+        retry_after_at(UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS), header)
+    }
+
+    fn retry_after_at(received: SystemTime, header: &str) -> Result<Fetched, FetchError> {
+        let pages = served(
+            list_page(503, b"")
+                .with_retry_after(header)
+                .received_at(received),
+        );
+        fetch_once(&pages)
     }
 
     fn unavailable(wait: Option<Duration>) -> Result<Fetched, FetchError> {
@@ -1512,9 +1482,8 @@ mod tests {
 
     #[test]
     fn reads_retry_after_as_seconds_or_a_date() {
-        let mut server = Server::answering(503, b"");
         assert_eq!(
-            fetch_once(&server),
+            fetch_once(&answered(503, b"")),
             Err(FetchError::Status {
                 code: 503,
                 wait: None
@@ -1546,17 +1515,12 @@ mod tests {
                 Some(waited(253_402_300_799)),
             ),
         ] {
-            assert_eq!(
-                retry_after(&mut server, header),
-                unavailable(read),
-                "{header}"
-            );
+            assert_eq!(retry_after(header), unavailable(read), "{header}");
         }
     }
 
     #[test]
     fn reads_no_time_from_retry_after_text_that_is_not_a_date() {
-        let mut server = Server::answering(503, b"");
         for header in [
             "+120",
             "-1",
@@ -1588,17 +1552,12 @@ mod tests {
             "Sun Nov 6 08:49:37 1994",
             "Sun Nov  6 08:49:37 1994 ",
         ] {
-            assert_eq!(
-                retry_after(&mut server, header),
-                unavailable(None),
-                "{header:?}"
-            );
+            assert_eq!(retry_after(header), unavailable(None), "{header:?}");
         }
     }
 
     #[test]
     fn reads_a_two_digit_year_as_at_most_fifty_years_ahead() {
-        let mut server = Server::answering(503, b"");
         for (received, header, read) in [
             (
                 1_794_009_600,
@@ -1632,10 +1591,9 @@ mod tests {
                 Some(951_782_400),
             ),
         ] {
-            server.received = time(received);
             let wait = read.map(|at| wait_between(received, at));
             assert_eq!(
-                retry_after(&mut server, header),
+                retry_after_at(time(received), header),
                 unavailable(wait),
                 "{received} {header}"
             );

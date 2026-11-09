@@ -1,12 +1,32 @@
-use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
-use sniffer_engine::service::Sink;
+pub(crate) use sniffer_engine::test_support::UnpluggedLookups;
 
-pub(crate) const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
+#[cfg(test)]
+pub(crate) struct TestPacer {
+    now: std::sync::Mutex<std::time::Instant>,
+}
 
-pub(crate) struct UnpluggedLookups;
+#[cfg(test)]
+impl Default for TestPacer {
+    fn default() -> Self {
+        Self {
+            now: std::sync::Mutex::new(std::time::Instant::now()),
+        }
+    }
+}
 
-impl LookupSystem for UnpluggedLookups {
-    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        let _ = reply.has_delivered(DnsReply::Failed(UNPLUGGED.to_owned()));
+#[cfg(test)]
+impl crate::command::Pacer for TestPacer {
+    fn now(&self) -> std::time::Instant {
+        *self
+            .now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn wait(&self, _sniffer: &sniffer_engine::sniffer::Sniffer, duration: std::time::Duration) {
+        *self
+            .now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) += duration;
     }
 }

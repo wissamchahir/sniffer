@@ -14,7 +14,7 @@ pub struct Bootstrap {
 
 impl Bootstrap {
     #[must_use]
-    pub fn read(file: &Json) -> Option<Self> {
+    pub(crate) fn read(file: &Json) -> Option<Self> {
         let mut prefixes = Vec::new();
         let mut refusals = Vec::new();
         for service in file.member("services")?.items() {

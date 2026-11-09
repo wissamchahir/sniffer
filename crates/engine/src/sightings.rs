@@ -28,7 +28,7 @@ pub struct TrafficSighting {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Sighting<'book> {
+pub struct Sighting {
     pub address: IpAddr,
     pub traffic: Option<TrafficSighting>,
     pub place: Option<Place>,
@@ -36,7 +36,7 @@ pub struct Sighting<'book> {
     pub organization: Option<String>,
     pub hostname: Option<ResolvedHostname>,
     pub label: Option<String>,
-    pub hidden_by: Option<&'book Rule>,
+    pub hidden_by: Option<Rule>,
     pub session: Option<SessionSighting>,
 }
 
@@ -47,8 +47,8 @@ pub struct DeviceSighting {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Sightings<'book> {
-    pub rows: Vec<Sighting<'book>>,
+pub struct Sightings {
+    pub rows: Vec<Sighting>,
     pub devices: Vec<DeviceSighting>,
     pub is_measured: bool,
     pub problems: Vec<Problem>,
@@ -56,8 +56,11 @@ pub struct Sightings<'book> {
 
 impl Sniffer {
     #[must_use]
-    pub fn sightings<'book>(&self, book: &'book RuleBook) -> Sightings<'book> {
-        let (peers, devices) = self.capture.read(|capturing| {
+    pub fn sightings(&self) -> Sightings {
+        let book = self
+            .storage_handle()
+            .read(|stored| stored.notebook.book().clone());
+        let (peers, devices) = self.capture_handle().read(|capturing| {
             (
                 capturing.peers().iter().copied().collect::<Vec<_>>(),
                 capturing.devices().iter().copied().collect::<Vec<_>>(),
@@ -65,21 +68,21 @@ impl Sniffer {
         });
         let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
         let by_address = peers.into_iter().map(|peer| (peer.address, peer)).collect();
-        self.join(Some(book), &addresses, &by_address, &devices)
+        self.join(Some(&book), &addresses, &by_address, &devices)
     }
 
     #[must_use]
-    pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings<'_> {
+    pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings {
         self.join(None, addresses, &HashMap::new(), &[])
     }
 
-    fn join<'book>(
+    fn join(
         &self,
-        book: Option<&'book RuleBook>,
+        book: Option<&RuleBook>,
         addresses: &[IpAddr],
         peers: &HashMap<IpAddr, Peer>,
         devices: &[Device],
-    ) -> Sightings<'book> {
+    ) -> Sightings {
         let (answered, hostnames) = self.answers(addresses);
         let (observed, places, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
@@ -115,7 +118,7 @@ impl Sniffer {
                     organization: observed.organization,
                     hostname: hostnames.get(&observed.address).cloned(),
                     label: labels.get(&observed.address).cloned(),
-                    hidden_by,
+                    hidden_by: hidden_by.cloned(),
                     session: session
                         .as_ref()
                         .and_then(|session| session.get(&observed.address))
@@ -129,7 +132,7 @@ impl Sniffer {
     }
 
     fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, ResolvedHostname>) {
-        self.lookups.read(|lookups| {
+        self.lookups_handle().read(|lookups| {
             let answered = lookups.answered(addresses.iter().copied());
             let hostnames: HashMap<IpAddr, ResolvedHostname> = addresses
                 .iter()
@@ -150,7 +153,7 @@ impl Sniffer {
         answered: &AnswerSet,
         devices: &[Device],
     ) -> (Vec<Observed>, HashMap<IpAddr, Place>, Vec<DeviceSighting>) {
-        self.lists.read(|lists| {
+        self.lists_handle().read(|lists| {
             let observed: Vec<Observed> = addresses
                 .iter()
                 .map(|address| lists.observe(*address, answered))
@@ -168,7 +171,7 @@ impl Sniffer {
     }
 
     fn labels(&self, addresses: &[IpAddr]) -> (HashMap<IpAddr, String>, Vec<Problem>) {
-        self.storage.read(|stored| {
+        self.storage_handle().read(|stored| {
             let labels: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
@@ -188,7 +191,7 @@ impl Sniffer {
     }
 
     fn sessions(&self, addresses: &[IpAddr]) -> Option<HashMap<IpAddr, SessionSighting>> {
-        self.session().map(|handle| {
+        self.session_handle().map(|handle| {
             handle.read(|model| {
                 addresses
                     .iter()

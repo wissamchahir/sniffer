@@ -213,6 +213,27 @@ impl<'frame> Parsed<'frame> {
 }
 
 impl Datagram {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn sample(remote: IpAddr) -> Self {
+        Self {
+            remote,
+            reading: match remote {
+                IpAddr::V4(_) => AddressReading::Ipv4Header,
+                IpAddr::V6(_) => AddressReading::Ipv6Header,
+            },
+            local: crate::test_support::THIS_COMPUTER.into(),
+            hardware: None,
+            ports: Ports {
+                local: 3074,
+                remote: 3074,
+            },
+            direction: Direction::Sent,
+            bytes: 100,
+            time: SystemTime::UNIX_EPOCH,
+        }
+    }
+
     #[must_use]
     pub fn read(
         frame: &[u8],
@@ -650,17 +671,15 @@ pub(crate) mod tests {
         assert_eq!(
             sent,
             Datagram {
-                remote: IpAddr::V6(Ipv6Addr::from(PLAYER_V6)),
-                reading: AddressReading::Ipv6Header,
                 local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 50_000,
                     remote: 6672
                 },
-                direction: Direction::Sent,
                 bytes: 58,
                 time: time(),
+                ..Datagram::sample(IpAddr::V6(Ipv6Addr::from(PLAYER_V6)))
             }
         );
         let received = read(&ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 50_001), 20))
@@ -978,17 +997,15 @@ pub(crate) mod tests {
         assert_eq!(
             read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)),
             Some(Datagram {
-                remote: Ipv4Addr::from(PLAYER).into(),
-                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::from(CONSOLE).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 6672,
                     remote: 6672
                 },
-                direction: Direction::Sent,
                 bytes: 128,
                 time: time(),
+                ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
             })
         );
     }

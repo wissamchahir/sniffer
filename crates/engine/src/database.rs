@@ -450,31 +450,11 @@ pub(crate) mod tests {
     #[cfg(windows)]
     use std::ffi::CStr;
     use std::ffi::c_int;
-    use std::path::{Path, PathBuf};
-    use std::{env, fs, process};
+    use std::fs;
+    use std::path::PathBuf;
 
     use super::{Database, DatabaseError, Value};
-
-    pub(crate) struct Scratch(PathBuf);
-
-    impl Scratch {
-        pub(crate) fn new(test: &str) -> Self {
-            let folder = env::temp_dir().join(format!("sniffer-storage-{test}-{}", process::id()));
-            let _ = fs::remove_dir_all(&folder);
-            fs::create_dir_all(&folder).expect("a scratch folder");
-            Self(folder)
-        }
-
-        pub(crate) fn path(&self) -> &Path {
-            &self.0
-        }
-    }
-
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
+    use crate::test_support::Scratch;
 
     fn words(database: &Database) -> Vec<(i64, Option<String>)> {
         let mut statement = database
@@ -500,7 +480,7 @@ pub(crate) mod tests {
 
     #[test]
     fn keeps_numbers_text_and_nothing_across_a_reopen() {
-        let scratch = Scratch::new("round-trip");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let mut insert = database
             .prepare("INSERT INTO words(number, word) VALUES (?, ?)")
@@ -521,7 +501,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_what_sqlite_refused_in_its_own_words() {
-        let scratch = Scratch::new("refusals");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let duplicate = database
             .execute("INSERT INTO words VALUES (1, 'one'); INSERT INTO words VALUES (1, 'uno');")
@@ -554,7 +534,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_what_it_cannot_hand_to_sqlite() {
-        let scratch = Scratch::new("misuse");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         assert_eq!(
             refusal(database.execute("SELECT 1\0")),
@@ -603,7 +583,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_a_missing_value_in_a_column_that_needs_one() {
-        let scratch = Scratch::new("required");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let mut select = database.prepare("SELECT NULL").expect("a query");
         let mut answers = Vec::new();
@@ -634,7 +614,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_why_sqlite_refused_a_value() {
-        let scratch = Scratch::new("too-big");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         unsafe { super::sqlite3_limit(database.connection.as_ptr(), 0, 30) };
         let mut insert = database
@@ -648,7 +628,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_text_that_is_not_utf_8() {
-        let scratch = Scratch::new("not-utf-8");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         database
             .execute("INSERT INTO words VALUES (1, CAST(x'ff' AS TEXT));")
@@ -663,7 +643,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_reading_rows_at_the_first_error_the_reader_returns() {
-        let scratch = Scratch::new("reader-error");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         database
             .execute("INSERT INTO words VALUES (1, 'one'), (2, 'two');")
@@ -687,7 +667,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_transaction_keeps_all_or_nothing() {
-        let scratch = Scratch::new("transaction");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         database
             .execute("PRAGMA foreign_keys = ON; CREATE TABLE uses(word INTEGER REFERENCES words(number) DEFERRABLE INITIALLY DEFERRED);")
@@ -716,7 +696,7 @@ pub(crate) mod tests {
 
     #[test]
     fn counts_only_the_rows_a_statement_changed_itself() {
-        let scratch = Scratch::new("changes");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         database
             .execute("CREATE TABLE log(word TEXT); CREATE TRIGGER logged AFTER INSERT ON words BEGIN INSERT INTO log VALUES (new.word); INSERT INTO log VALUES (new.word); END;")
@@ -731,7 +711,7 @@ pub(crate) mod tests {
 
     #[test]
     fn binds_values_by_name_whatever_their_order() {
-        let scratch = Scratch::new("named");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let mut insert = database
             .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
@@ -776,7 +756,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_named_values_that_do_not_fit_the_sql() {
-        let scratch = Scratch::new("named-refused");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let mut insert = database
             .prepare("INSERT INTO words(number, word) VALUES (:number, :word)")
@@ -819,7 +799,7 @@ pub(crate) mod tests {
 
     #[test]
     fn writes_nothing_after_sqlite_ends_a_transaction_on_its_own() {
-        let scratch = Scratch::new("ended");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         database
             .execute("PRAGMA max_page_count = 3;")
@@ -855,7 +835,7 @@ pub(crate) mod tests {
 
     #[test]
     fn refuses_later_writes_after_a_rollback_fails() {
-        let scratch = Scratch::new("rollback");
+        let scratch = Scratch::new();
         let database = with_words(&scratch);
         let original = limit_sql_length(&database, -1);
         let outcome = database.transaction(|database| {
@@ -873,7 +853,7 @@ pub(crate) mod tests {
 
     #[test]
     fn tells_a_file_that_is_not_a_database_from_other_refusals() {
-        let scratch = Scratch::new("not-a-database");
+        let scratch = Scratch::new();
         let path = scratch.path().join("broken.sqlite");
         fs::write(&path, "not a database").expect("a broken file");
         let database = Database::open(&path).expect("SQLite opens the file");
@@ -890,7 +870,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_why_a_database_does_not_open() {
-        let scratch = Scratch::new("open");
+        let scratch = Scratch::new();
         let missing = Database::open(&scratch.path().join("missing").join("words.sqlite"));
         assert_eq!(
             missing.err().map(|error| error.to_string()),

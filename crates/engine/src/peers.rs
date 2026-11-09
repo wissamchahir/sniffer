@@ -225,7 +225,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Admission, Peer, Roster, Traffic};
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     fn at(seconds: u64) -> SystemTime {
@@ -234,10 +234,7 @@ mod tests {
 
     fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::from(remote).into(),
-            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23).into(),
-            hardware: None,
             ports: Ports {
                 local: 6672,
                 remote: 6672,
@@ -245,6 +242,7 @@ mod tests {
             direction,
             bytes,
             time: at(seconds),
+            ..Datagram::sample(Ipv4Addr::from(remote).into())
         }
     }
 

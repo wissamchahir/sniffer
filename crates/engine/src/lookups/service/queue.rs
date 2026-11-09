@@ -1,9 +1,9 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use super::hosts::Hosts;
 use super::retries::Retries;
-use crate::http::Host;
 use crate::lookups::Bootstrap;
 use crate::service::Moment;
 
@@ -13,10 +13,10 @@ pub(super) struct Waiting {
 }
 
 impl Waiting {
-    pub(super) fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<Host, Instant>) -> Instant {
+    pub(super) fn due(&self, bootstrap: &Bootstrap, hosts: &Hosts) -> Instant {
         bootstrap
             .base(self.address)
-            .and_then(|base| paused.get(base.host()).copied())
+            .and_then(|base| hosts.until(base.host()))
             .map_or(self.not_before, |until| until.max(self.not_before))
     }
 }
@@ -78,20 +78,16 @@ impl Queue {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::Duration;
 
     use super::Queue;
-    use crate::service::Moment;
 
     const GOOGLE: IpAddr = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
     const CONSOLE: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 168, 137, 2));
 
     #[test]
     fn keeps_waiting_addresses_in_the_order_they_become_due() {
-        let now = Moment {
-            instant: Instant::now(),
-            wall: SystemTime::UNIX_EPOCH,
-        };
+        let now = crate::test_support::moment();
         let mut queue = Queue::default();
         assert!(queue.is_empty());
         assert_eq!(queue.next_time(), None);

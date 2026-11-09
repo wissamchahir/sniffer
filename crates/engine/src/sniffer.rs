@@ -1,21 +1,33 @@
-use std::fmt;
+use std::net::IpAddr;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
 
-use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Subscription};
+use crate::adapter::Choice;
+use crate::capture::STATISTICS_INTERVAL;
+use crate::capturing::{
+    CaptureService, CaptureSystem, Capturing, Command, StartAnswer, StartRefusal, Subscription,
+};
 use crate::folders::{FolderError, Folders};
-use crate::lists::{Lists, ListsService, ListsSystem, Sources};
-use crate::lookups::{self, LookupService, LookupSystem, Lookups};
+use crate::http::HttpsAddress;
+use crate::lists::hiding::{Approved, Rule, RuleId};
+use crate::lists::{Lists, ListsService, ListsSystem, Sources, TrialAnswer};
+use crate::lookups::{self, LookUpAnswer, LookUpRefusal, LookupService, LookupSystem, Lookups};
 use crate::network::Network;
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{
-    Changes, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, Stopped, start,
+    Changes, Commands, Doorbell, Handle, Mailbox, Reply, Service, StartError, StartFailure, Step,
+    Stopped, Waited, start,
 };
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
-use crate::storage::{Event, Problem, StorageService, Stored};
+use crate::storage::{
+    Command as StorageCommand, Edit, Event, PeerHistory, PeerNotes, Problem, Query, StorageService,
+    Stored, ask,
+};
 
 #[derive(Default)]
 struct Wiring(OnceLock<StartError>);
@@ -68,11 +80,11 @@ impl Parts {
 }
 
 pub struct Sniffer {
-    pub changes: Changes,
-    pub capture: Handle<CaptureService>,
-    pub storage: Handle<StorageService>,
-    pub lookups: Handle<LookupService>,
-    pub lists: Handle<ListsService>,
+    changes: Changes,
+    capture: Handle<CaptureService>,
+    storage: Handle<StorageService>,
+    lookups: Handle<LookupService>,
+    lists: Handle<ListsService>,
     session: Option<Handle<SessionService>>,
 }
 
@@ -84,19 +96,15 @@ fn start_session(
     wiring: Arc<Wiring>,
 ) -> Result<Handle<SessionService>, StartError> {
     let SessionParts { numbers, owners } = parts;
-    start(
-        Session::new(numbers),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            let fallback = Sink::new(|_: Event| false);
-            let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
-            wiring.join(
-                capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
-                Step::SessionFeed,
-            );
-            SessionService::new(publisher, owners, history)
-        },
-    )
+    start(Session::new(numbers), changes, move |publisher, mailbox| {
+        let fallback = Sink::new(|_: Event| false);
+        let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
+        wiring.join(
+            capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
+            Step::SessionFeed,
+        );
+        SessionService::new(publisher, owners, history)
+    })
 }
 
 fn start_lookups(
@@ -110,17 +118,13 @@ fn start_lookups(
 ) -> Result<Handle<LookupService>, StartError> {
     let feeds = capture.commands();
     let wire = Arc::clone(wiring);
-    start(
-        Lookups::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            wire.join(
-                feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
-                Step::LookupPeers,
-            );
-            LookupService::new(publisher, system, network, folders, mailbox, special)
-        },
-    )
+    start(Lookups::default(), changes, move |publisher, mailbox| {
+        wire.join(
+            feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
+            Step::LookupPeers,
+        );
+        LookupService::new(publisher, system, network, folders, mailbox, special)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -129,25 +133,14 @@ pub enum StopError {
     Service(Stopped),
 }
 
-impl fmt::Display for StopError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Save(problem) => problem.fmt(formatter),
-            Self::Service(stopped) => stopped.fmt(formatter),
-        }
-    }
-}
-
-fn start_capture(
+fn start_capturing(
     changes: &Changes,
     system: Box<dyn CaptureSystem>,
     special: Arc<Registry>,
 ) -> Result<Handle<CaptureService>, StartError> {
-    start(
-        Capturing::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| CaptureService::new(publisher, system, mailbox, special),
-    )
+    start(Capturing::default(), changes, move |publisher, mailbox| {
+        CaptureService::new(publisher, system, mailbox, special)
+    })
 }
 
 fn start_storage(
@@ -160,19 +153,15 @@ fn start_storage(
     let wire = Arc::clone(wiring);
     let mut events = None;
     let slot = &mut events;
-    let storage = start(
-        Stored::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            let service = StorageService::new(publisher, folders);
-            wire.join(
-                feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
-                Step::HistoryFeed,
-            );
-            *slot = Some(mailbox);
-            service
-        },
-    );
+    let storage = start(Stored::default(), changes, move |publisher, mailbox| {
+        let service = StorageService::new(publisher, folders);
+        wire.join(
+            feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
+            Step::HistoryFeed,
+        );
+        *slot = Some(mailbox);
+        service
+    });
     let storage = storage?;
     wiring.join(
         capture.has_sent(Command::Choose(
@@ -195,28 +184,24 @@ fn start_lists(
 ) -> Result<Handle<ListsService>, StartError> {
     let commands = capture.commands();
     let wire = Arc::clone(wiring);
-    let lists = start(
-        Lists::default(),
-        &changes.doorbell(),
-        move |publisher, mailbox| {
-            ListsService::new(
-                publisher,
-                Sources {
-                    system,
-                    network,
-                    folders,
-                },
-                mailbox,
-                Box::new(move |feed| {
-                    wire.join(
-                        commands.has_subscribed(Subscription::Feed(feed)),
-                        Step::ListFeed,
-                    );
-                }),
-                special,
-            )
-        },
-    );
+    let lists = start(Lists::default(), changes, move |publisher, mailbox| {
+        ListsService::new(
+            publisher,
+            Sources {
+                system,
+                network,
+                folders,
+            },
+            mailbox,
+            Box::new(move |feed| {
+                wire.join(
+                    commands.has_subscribed(Subscription::Feed(feed)),
+                    Step::ListFeed,
+                );
+            }),
+            special,
+        )
+    });
     let lists = lists?;
     wiring.check()?;
     Ok(lists)
@@ -234,7 +219,7 @@ impl Sniffer {
         let changes = Changes::default();
         let wiring = Arc::new(Wiring::default());
         let special = Arc::new(Registry::built_in());
-        let capture = start_capture(&changes, capture_system, Arc::clone(&special))?;
+        let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
         let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
         let lookups = start_lookups(
             &changes,
@@ -288,11 +273,6 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn session(&self) -> Option<&Handle<SessionService>> {
-        self.session.as_ref()
-    }
-
-    #[must_use]
     pub fn died(&self) -> Option<Stopped> {
         [
             self.capture.death(),
@@ -305,6 +285,205 @@ impl Sniffer {
         .flatten()
         .min_by_key(|(order, _)| *order)
         .map(|(_, stopped)| stopped)
+    }
+
+    pub fn wait(&self, longest: Duration) {
+        self.changes.wait(longest);
+    }
+
+    #[must_use]
+    pub fn doorbell(&self) -> Doorbell {
+        self.changes.doorbell()
+    }
+
+    #[must_use]
+    pub fn choose(&self, choice: Choice) -> bool {
+        self.capture.has_sent(Command::Choose(choice))
+    }
+
+    #[must_use]
+    pub fn start_capture(
+        &self,
+        choice: Option<&Choice>,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+    ) -> Waited<StartAnswer> {
+        if let Some(choice) = choice {
+            self.capture.has_sent(Command::Choose(choice.clone()));
+        }
+        let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
+        self.capture.has_sent(Command::Start(reply));
+        wait_for_answer(&answer, deadline, is_interrupted)
+    }
+
+    #[must_use]
+    pub fn capture<T>(&self, read: impl FnOnce(&Capturing) -> T) -> T {
+        self.capture.read(read)
+    }
+
+    #[must_use]
+    pub fn wait_capture<T>(
+        &self,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+        look: impl Fn(&Capturing) -> Option<T>,
+    ) -> Waited<T> {
+        wait_until(&self.changes, &self.capture, deadline, is_interrupted, look)
+    }
+
+    #[must_use]
+    pub fn has_seen_feeds(&self, sent: u64) -> bool {
+        self.session.as_ref().is_none_or(|session| {
+            session
+                .read(Session::feeds_seen)
+                .saturating_add(session.left_behind())
+                >= sent
+        })
+    }
+
+    #[must_use]
+    pub fn look_up(
+        &self,
+        address: IpAddr,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+    ) -> Waited<LookUpAnswer> {
+        let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
+        self.lookups
+            .has_sent(lookups::Command::LookUp(address, reply));
+        wait_for_answer(&answer, deadline, is_interrupted)
+    }
+
+    #[must_use]
+    pub fn lookups<T>(&self, read: impl FnOnce(&Lookups) -> T) -> T {
+        self.lookups.read(read)
+    }
+
+    #[must_use]
+    pub fn wait_lookups<T>(
+        &self,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+        look: impl Fn(&Lookups) -> Option<T>,
+    ) -> Waited<T> {
+        wait_until(&self.changes, &self.lookups, deadline, is_interrupted, look)
+    }
+
+    #[must_use]
+    pub fn try_list(
+        &self,
+        key: &str,
+        from: &HttpsAddress,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+    ) -> Waited<TrialAnswer> {
+        let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
+        self.lists.has_sent(crate::lists::Command::Try {
+            key: key.to_owned(),
+            from: from.clone(),
+            reply,
+        });
+        wait_for_answer(&answer, deadline, is_interrupted)
+    }
+
+    #[must_use]
+    pub fn lists<T>(&self, read: impl FnOnce(&Lists) -> T) -> T {
+        self.lists.read(read)
+    }
+
+    #[must_use]
+    pub fn wait_lists<T>(
+        &self,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+        look: impl Fn(&Lists) -> Option<T>,
+    ) -> Waited<T> {
+        wait_until(&self.changes, &self.lists, deadline, is_interrupted, look)
+    }
+
+    #[must_use]
+    pub fn choice(&self) -> Choice {
+        self.storage.read(|stored| stored.choice().clone())
+    }
+
+    #[must_use]
+    pub fn is_lists_running(&self) -> bool {
+        self.lists.is_running()
+    }
+
+    pub fn rules(&self) -> Result<Vec<Rule>, Problem> {
+        let (problem, rules) = self.storage.read(|stored| {
+            (
+                stored.notebook_problem.clone(),
+                stored.notebook.rules().to_vec(),
+            )
+        });
+        match problem {
+            Some(problem) => Err(problem),
+            None => Ok(rules),
+        }
+    }
+
+    pub fn add_rule(&self, approved: Approved) -> Result<RuleId, Problem> {
+        ask(&self.storage, |reply| {
+            StorageCommand::AddRule(approved, reply)
+        })
+    }
+
+    pub fn turn_rule_on(&self, id: RuleId) -> Result<(), Problem> {
+        ask(&self.storage, |reply| StorageCommand::TurnRuleOn(id, reply))
+    }
+
+    pub fn turn_rule_off(&self, id: RuleId) -> Result<(), Problem> {
+        ask(&self.storage, |reply| {
+            StorageCommand::TurnRuleOff(id, reply)
+        })
+    }
+
+    pub fn remove_rule(&self, id: RuleId) -> Result<(), Problem> {
+        ask(&self.storage, |reply| StorageCommand::RemoveRule(id, reply))
+    }
+
+    pub(crate) fn capture_handle(&self) -> &Handle<CaptureService> {
+        &self.capture
+    }
+
+    pub(crate) fn changes_handle(&self) -> &Changes {
+        &self.changes
+    }
+
+    pub(crate) fn storage_handle(&self) -> &Handle<StorageService> {
+        &self.storage
+    }
+
+    pub(crate) fn lookups_handle(&self) -> &Handle<LookupService> {
+        &self.lookups
+    }
+
+    pub(crate) fn lists_handle(&self) -> &Handle<ListsService> {
+        &self.lists
+    }
+
+    pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
+        self.session.as_ref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn capture_commands(&self) -> Commands<CaptureService> {
+        self.capture.commands()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn storage_commands(&self) -> Commands<StorageService> {
+        self.storage.commands()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn lists_commands(&self) -> Commands<ListsService> {
+        self.lists.commands()
     }
 
     pub fn stop(mut self) -> Result<(), StopError> {
@@ -325,6 +504,62 @@ impl Sniffer {
     }
 }
 
+fn wait_for_answer<T>(
+    answers: &Receiver<T>,
+    deadline: Option<Instant>,
+    is_interrupted: &dyn Fn() -> bool,
+) -> Waited<T> {
+    loop {
+        if is_interrupted() {
+            return Waited::Interrupted;
+        }
+        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(STATISTICS_INTERVAL)
+        });
+        match answers.recv_timeout(wait) {
+            Ok(answer) => break Waited::Ready(answer),
+            Err(RecvTimeoutError::Timeout) => {
+                if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    break Waited::Late;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break Waited::Stopped(None),
+        }
+    }
+}
+
+fn wait_until<S: Service, T>(
+    changes: &Changes,
+    service: &Handle<S>,
+    deadline: Option<Instant>,
+    is_interrupted: &dyn Fn() -> bool,
+    look: impl Fn(&S::State) -> Option<T>,
+) -> Waited<T> {
+    if is_interrupted() {
+        return Waited::Interrupted;
+    }
+    if !service.is_running() {
+        return Waited::Stopped(service.died());
+    }
+    loop {
+        changes.wait(STATISTICS_INTERVAL);
+        if is_interrupted() {
+            return Waited::Interrupted;
+        }
+        if let Some(found) = service.read(&look) {
+            return Waited::Ready(found);
+        }
+        if !service.is_running() {
+            return Waited::Stopped(service.died());
+        }
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+            return Waited::Late;
+        }
+    }
+}
+
 fn stop_error(saved: Option<Problem>, outcome: Option<Stopped>) -> Result<(), StopError> {
     match (saved, outcome) {
         (Some(problem), _) => Err(StopError::Save(problem)),
@@ -334,20 +569,35 @@ fn stop_error(saved: Option<Problem>, outcome: Option<Stopped>) -> Result<(), St
 }
 
 pub struct StorageOnly {
-    pub changes: Changes,
-    pub storage: Handle<StorageService>,
+    storage: Handle<StorageService>,
 }
 
 impl StorageOnly {
     pub fn open(folders: Result<Folders, FolderError>) -> Result<Self, StartError> {
         let changes = Changes::default();
-        let storage = start(
-            Stored::default(),
-            &changes.doorbell(),
-            move |publisher, _mailbox| StorageService::new(publisher, folders),
-        );
+        let storage = start(Stored::default(), &changes, move |publisher, _mailbox| {
+            StorageService::new(publisher, folders)
+        });
         let storage = storage?;
-        Ok(Self { changes, storage })
+        Ok(Self { storage })
+    }
+
+    pub fn edit(&self, edit: Edit) -> Result<(), Problem> {
+        ask(&self.storage, |reply| StorageCommand::Edit(edit, reply))
+    }
+
+    pub fn history(&self, query: Query) -> Result<Vec<PeerHistory>, Problem> {
+        ask(&self.storage, |reply| StorageCommand::History(query, reply))
+    }
+
+    pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
+        let (notes, unavailable) = self
+            .storage
+            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
+        match unavailable {
+            Some(problem) => Err(problem),
+            None => Ok(notes),
+        }
     }
 
     pub fn stop(self) -> Result<(), StopError> {
@@ -363,56 +613,45 @@ impl StorageOnly {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, SystemTime};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::time::{Duration, Instant};
 
-    use super::{Parts, Sniffer, StopError, StorageOnly, Wiring};
+    use super::{Sniffer, StopError, StorageOnly, Wiring, wait_for_answer};
     use crate::adapter::Choice;
-    use crate::capture::CaptureEvent;
+    use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
     use crate::connectivity::Reach;
-    use crate::database::tests::Scratch;
-    use crate::datagram::{AddressReading, Datagram, Direction};
-    use crate::folders::{FolderError, Folders};
+    use crate::datagram::Datagram;
+    use crate::folders::Folders;
     use crate::http::Exchange;
     use crate::lists::Lists;
-    use crate::lists::hiding::{MemoryRules, RuleBook, RuleId, Target};
+    use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
-    use crate::location::AsNumber;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::service::tests::{Fake, addresses, names};
-    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, UnpluggedLookups};
+    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup};
+    use crate::message::Message;
     use crate::network::Network;
     use crate::peers::Traffic;
     use crate::service::Sink;
-    use crate::service::tests::{has_settled_within, is_done_within};
-    use crate::service::{Changes, StartError, StartFailure, Step, start};
+    use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
-    use crate::test_support::{GOOGLE, Opening, THIS_COMPUTER, TestCapture};
+    use crate::test_support::Scratch;
+    use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
+    use crate::test_support::{settle_within, until};
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
     fn datagram(remote: Ipv4Addr) -> Datagram {
-        Datagram {
-            ports: crate::datagram::Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: IpAddr::V4(remote),
-            reading: AddressReading::Ipv4Header,
-            local: THIS_COMPUTER.into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
-            time: SystemTime::UNIX_EPOCH,
-        }
+        Datagram::sample(remote.into())
     }
 
     fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
         let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
-        is_done_within(&sniffer.changes, Duration::from_secs(10), || {
+        until(&sniffer.changes, Duration::from_secs(10), || {
             sniffer.lookups.read(|lookups| {
                 lookups
                     .answers(GOOGLE)
@@ -431,14 +670,12 @@ mod tests {
     const PLAYER_V6: &str = "2606:4700:4700::1111";
 
     fn ipv6_datagram(remote: &str) -> Datagram {
-        Datagram {
-            remote: remote
+        Datagram::sample(
+            remote
                 .parse::<std::net::Ipv6Addr>()
                 .expect("an address")
                 .into(),
-            reading: AddressReading::Ipv6Header,
-            ..datagram(GOOGLE)
-        }
+        )
     }
 
     fn two_pcs() -> TestCapture {
@@ -498,8 +735,8 @@ mod tests {
             self.sinks
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(changes);
-            Some(Box::new(()))
+                .push(changes.clone());
+            self.computer.watch_reach(changes)
         }
     }
 
@@ -533,139 +770,163 @@ mod tests {
         }
     }
 
-    fn has_settled(sniffer: &Sniffer, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        has_settled_within(
-            &sniffer.changes,
-            &sniffer.capture,
-            Duration::from_secs(1),
-            is_done,
-        )
-    }
-
     #[test]
-    fn says_why_stopping_fell_short() {
+    fn keeps_the_kind_of_a_stop_that_fell_short() {
         let save = StopError::Save(crate::storage::Problem::Failed(
             crate::storage::ProblemFailure::Refused("disk I/O error".to_owned()),
         ));
-        let service = StopError::Service(crate::service::Stopped {
+        let service = StopError::Service(Stopped {
             thread: "storage".to_owned(),
-            cause: "the disk gave up".to_owned(),
+            cause: Cause::Said(Message::new("the disk gave up")),
             order: 0,
         });
+        assert!(matches!(save, StopError::Save(_)));
+        assert!(matches!(
+            service,
+            StopError::Service(Stopped {
+                cause: Cause::Said(_),
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn a_wait_for_an_answer_says_ready_stopped_late_or_interrupted() {
+        let (sender, answers) = mpsc::channel();
+        sender.send(7).expect("an answer");
+        assert_eq!(wait_for_answer(&answers, None, &|| false), Waited::Ready(7));
+
+        let (sender, answers) = mpsc::channel::<u32>();
+        drop(sender);
         assert_eq!(
-            save.to_string(),
-            "Sniffer couldn't use its storage: disk I/O error"
+            wait_for_answer(&answers, None, &|| false),
+            Waited::Stopped(None)
         );
+
+        let (_sender, answers) = mpsc::channel::<u32>();
         assert_eq!(
-            service.to_string(),
-            "Sniffer's storage service stopped: the disk gave up"
+            wait_for_answer(&answers, Some(Instant::now()), &|| false),
+            Waited::Late
         );
+
+        let (_sender, answers) = mpsc::channel::<u32>();
+        assert_eq!(
+            wait_for_answer(&answers, None, &|| true),
+            Waited::Interrupted
+        );
+    }
+
+    #[test]
+    fn a_wait_for_an_answer_keeps_waiting_until_its_deadline() {
+        let (_sender, answers) = mpsc::channel::<u32>();
+        let deadline = Some(Instant::now() + STATISTICS_INTERVAL + STATISTICS_INTERVAL / 10);
+        assert_eq!(wait_for_answer(&answers, deadline, &|| false), Waited::Late);
+    }
+
+    #[test]
+    fn a_wait_stops_when_the_caller_is_interrupted_after_it_began() {
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        sniffer.doorbell().ring();
+        let calls = AtomicUsize::new(0);
+        let is_interrupted = || calls.fetch_add(1, Ordering::Relaxed) > 0;
+        assert_eq!(
+            sniffer.wait_capture(None, &is_interrupted, |_| None::<()>),
+            Waited::Interrupted
+        );
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
     fn starts_every_service_on_the_shared_doorbell() {
-        let computer = Computer::offline("sniffer");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(two_pcs()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(has_settled(&sniffer, |capturing| matches!(
-            capturing.state(),
-            CaptureState::Capturing { .. }
-        )));
-        assert!(is_done_within(
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(two_pcs())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer.lookups.read(|lookups| {
-                    [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
-                        lookups
-                            .answers(address)
-                            .is_some_and(|answers| answers.hostname == Lookup::Offline)
-                    })
-                })
-            }
+            |capturing| capturing.npcap().is_some()
         ));
-        assert!(is_done_within(
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(settle_within(
             &sniffer.changes,
-            Duration::from_secs(10),
-            || sniffer.lists.read(Lists::is_idle)
+            &sniffer.capture,
+            Duration::from_secs(1),
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.lookups.read(|lookups| {
+                [GOOGLE, CLOUDFLARE].into_iter().all(|address| {
+                    lookups
+                        .answers(address)
+                        .is_some_and(|answers| answers.hostname == Lookup::Offline)
+                })
+            })
+        }));
+        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+            .lists
+            .read(Lists::is_idle)));
     }
 
     #[test]
     fn says_which_service_died_first_and_why() {
-        let computer = Computer::offline("sniffer-died");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(panicking_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(panicking_pc())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || { sniffer.died().is_some() }
+            |capturing| capturing.npcap().is_some()
         ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.died().is_some()
+        }));
         let died = sniffer.died().expect("the capture service died");
         assert_eq!(died.thread, "capturing");
-        assert_eq!(died.cause, "the capture can't open");
-        let stopped = sniffer.stop().expect_err("a service died");
         assert_eq!(
-            stopped.to_string(),
-            "Sniffer's capturing service stopped: the capture can't open"
+            died.cause,
+            Cause::Said(Message::new("the capture can't open"))
         );
+        let stopped = sniffer.stop().expect_err("a service died");
+        assert!(matches!(
+            stopped,
+            StopError::Service(Stopped {
+                thread,
+                cause: Cause::Said(message),
+                ..
+            }) if thread == "capturing" && message == Message::new("the capture can't open")
+        ));
     }
 
     #[test]
-    fn one_sightings_read_joins_the_peer_with_its_capture_and_its_hiding_rule() {
-        let computer = Computer::offline("sightings");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(one_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+    fn one_sightings_read_joins_the_peer_with_its_capture() {
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer
-                    .capture
-                    .read(|capturing| capturing.peers().count() == 1)
-            }
+            |capturing| capturing.npcap().is_some()
         ));
-        let book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
-        let sightings = sniffer.sightings(&book);
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        let sightings = sniffer.sightings();
         assert_eq!(sightings.rows.len(), 1);
         let row = &sightings.rows[0];
         assert_eq!(row.address, GOOGLE);
@@ -682,52 +943,31 @@ mod tests {
             sightings.problems.first(),
             Some(crate::storage::Problem::NoFolders(_))
         ));
-        let mut book = book;
-        let warned = crate::test_support::approved(Target::Network(AsNumber(46_555)));
-        book.add(warned).expect("the warned rule is added");
-        let approved = crate::test_support::approved(Target::Address(GOOGLE.into()));
-        book.add(approved).expect("the rule is added");
-        let sightings = sniffer.sightings(&book);
-        assert_eq!(
-            sightings
-                .rows
-                .iter()
-                .map(|row| row.hidden_by.map(|rule| rule.id))
-                .collect::<Vec<_>>(),
-            [Some(RuleId(2))]
-        );
         assert!(sniffer.stop().is_ok());
     }
 
     #[test]
     fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
-        let computer = Computer::offline("sightings-ipv6");
-        let sniffer = Sniffer::assemble(
-            Parts {
-                network: Arc::new(crate::network::UnpluggedNetwork),
-                capture: Box::new(two_pcs()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                lookups: Box::new(UnpluggedLookups),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(has_settled(&sniffer, |capturing| capturing
-            .npcap()
-            .is_some()));
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(
+        let scratch = Scratch::new();
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(two_pcs())
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
             &sniffer.changes,
+            &sniffer.capture,
             Duration::from_secs(1),
-            || {
-                sniffer
-                    .capture
-                    .read(|capturing| capturing.peers().count() == 3)
-            }
+            |capturing| capturing.npcap().is_some()
         ));
-        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
-        let sightings = sniffer.sightings(&book);
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 3)
+        }));
+        let sightings = sniffer.sightings();
         let player = IpAddr::V6(PLAYER_V6.parse().expect("an address"));
         let row = sightings
             .rows
@@ -747,15 +987,22 @@ mod tests {
         assert!(row.label.is_none());
         assert!(row.session.is_none());
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
-        let approved = crate::test_support::approved(Target::Address(player));
-        book.add(approved).expect("the rule is added");
-        let sightings = sniffer.sightings(&book);
-        assert!(
+        let added = ask(&sniffer.storage, |reply| {
+            StorageCommand::AddRule(
+                crate::test_support::approved(Target::Address(player)),
+                reply,
+            )
+        });
+        assert_eq!(added, Ok(RuleId(1)));
+        let sightings = sniffer.sightings();
+        assert_eq!(
             sightings
                 .rows
                 .iter()
-                .find(|row| row.address == player)
-                .is_some_and(|row| row.hidden_by.is_some())
+                .filter(|row| row.address == player)
+                .map(|row| row.hidden_by.as_ref().map(|rule| rule.id))
+                .collect::<Vec<_>>(),
+            [Some(RuleId(1))]
         );
         assert!(sniffer.stop().is_ok());
     }
@@ -763,18 +1010,14 @@ mod tests {
     #[test]
     fn a_wiring_send_that_a_stopped_capture_refuses_names_it() {
         let changes = Changes::default();
-        let capture = start(
-            Capturing::default(),
-            &changes.doorbell(),
-            |publisher, mailbox| {
-                CaptureService::new(
-                    publisher,
-                    Box::new(one_pc()),
-                    mailbox,
-                    Arc::new(Registry::built_in()),
-                )
-            },
-        )
+        let capture = start(Capturing::default(), &changes, |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(one_pc()),
+                mailbox,
+                Arc::new(Registry::built_in()),
+            )
+        })
         .expect("the capture service starts");
         let commands = capture.commands();
         let wiring = Wiring::default();
@@ -799,7 +1042,7 @@ mod tests {
 
     #[test]
     fn a_storage_only_start_saves_the_notebook_without_the_other_services() {
-        let scratch = Scratch::new("sniffer-storage-only");
+        let scratch = Scratch::new();
         let folders = Folders::under(
             &scratch.path().join("Roaming"),
             &scratch.path().join("Local"),
@@ -828,24 +1071,17 @@ mod tests {
 
     #[test]
     fn both_services_watch_the_one_network_parts_built() {
-        let computer = Computer::new("sniffer-one-watch");
+        let computer = Computer::new();
         let watching = Watching::new(&computer);
-        let sniffer = Sniffer::assemble(
-            Parts {
-                capture: Box::new(one_pc()),
-                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
-                network: Arc::new(watching.clone()),
-                lookups: Box::new(Fake::default()),
-                lists: Arc::new(computer),
-            },
-            None,
-        )
-        .expect("the services start");
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || { watching.count() == 2 }
-        ));
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .watching(watching.clone())
+            .resolving(Fake::default())
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            watching.count() == 2
+        }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(
@@ -853,53 +1089,71 @@ mod tests {
                 .lookups
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || {
-                sniffer
-                    .lookups
-                    .read(|lookups| lookups.answers(GOOGLE).is_some())
-            }
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .lookups
+                .read(|lookups| lookups.answers(GOOGLE).is_some())
+        }));
         assert!(watching.has_rung(Reach::Offline));
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(1),
-            || {
-                sniffer.lookups.read(|lookups| {
-                    lookups
-                        .answers(GOOGLE)
-                        .is_some_and(|answers| answers.hostname == Lookup::Offline)
-                })
-            }
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer.lookups.read(|lookups| {
+                lookups
+                    .answers(GOOGLE)
+                    .is_some_and(|answers| answers.hostname == Lookup::Offline)
+            })
+        }));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
+        let scratch = Scratch::new();
+        let folders = Folders::under(
+            &scratch.path().join("Roaming"),
+            &scratch.path().join("Local"),
+        );
+        let computer = Computer::new();
+        let watching = Watching::new(&computer);
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .with_folders(Ok(folders))
+            .watching(watching)
+            .resolving(Fake::default())
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, Duration::from_secs(5), || sniffer
+            .lists
+            .read(|lists| lists.statuses().iter().any(|status| status.key
+                == "cloudflare"
+                && status.records == Some(4)))));
         assert!(sniffer.stop().is_ok());
     }
 
     #[test]
     fn keeps_every_kind_of_data_in_the_one_scratch_root_across_a_restart() {
-        let scratch = Scratch::new("sniffer-one-root");
+        let scratch = Scratch::new();
         let root = scratch.path().to_path_buf();
         let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
-        let computer = Computer::new("sniffer-one-root");
+        let computer = Computer::new();
         let fake = Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
             ("dns.google", addresses(&[GOOGLE.into()])),
         ]);
-        let parts = || Parts {
-            capture: Box::new(one_pc()),
-            folders: Ok(folders.clone()),
-            network: Arc::new(OneList(computer.clone())),
-            lookups: Box::new(fake.clone()),
-            lists: Arc::new(computer.clone()),
+        let parts = || {
+            TestEngine::new(Arc::new(computer.clone()))
+                .capturing(one_pc())
+                .with_folders(Ok(folders.clone()))
+                .watching(OneList(computer.clone()))
+                .resolving(fake.clone())
+                .build()
+                .expect("the services start")
         };
         let friend = |sniffer: &Sniffer| {
             sniffer
                 .storage
                 .read(|stored| stored.label(GOOGLE.into()).map(|label| label.text.clone()))
         };
-        let sniffer = Sniffer::assemble(parts(), None).expect("the services start");
+        let sniffer = parts();
         let edit = Edit::Label {
             peer: GOOGLE.into(),
             text: NonEmptyText::parse("Friend"),
@@ -917,11 +1171,9 @@ mod tests {
                 .has_sent(LookupCommand::LookUp(GOOGLE.into(), reply))
         );
         assert!(has_found_hostname(&sniffer, "dns.google"));
-        assert!(is_done_within(
-            &sniffer.changes,
-            Duration::from_secs(10),
-            || sniffer.lists.read(Lists::is_idle)
-        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
+            .lists
+            .read(Lists::is_idle)));
         assert!(sniffer.stop().is_ok());
         for file in [
             "Sniffer.sqlite",
@@ -933,7 +1185,7 @@ mod tests {
             assert!(path.is_file(), "{}", path.display());
         }
         let asked = fake.asked().len();
-        let again = Sniffer::assemble(parts(), None).expect("the services start again");
+        let again = parts();
         assert_eq!(friend(&again), Some("Friend".to_owned()));
         let history = ask(&again.storage, |reply| {
             StorageCommand::History(crate::storage::Query::Peer(GOOGLE.into()), reply)
@@ -944,18 +1196,14 @@ mod tests {
                 .iter()
                 .any(|peer| peer.address == IpAddr::from(GOOGLE))
         );
-        assert!(is_done_within(
-            &again.changes,
-            Duration::from_secs(10),
-            || {
-                again.lists.read(|lists| {
-                    lists
-                        .statuses()
-                        .iter()
-                        .any(|status| status.key == "cloudflare" && status.records.is_some())
-                })
-            }
-        ));
+        assert!(until(&again.changes, Duration::from_secs(10), || {
+            again.lists.read(|lists| {
+                lists
+                    .statuses()
+                    .iter()
+                    .any(|status| status.key == "cloudflare" && status.records.is_some())
+            })
+        }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(

@@ -1,26 +1,226 @@
+use std::io::{self, Cursor, Read};
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs, process};
 
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use crate::block::AddressBlock;
+#[cfg(test)]
+use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
+use crate::folders::{FolderError, Folders};
+use crate::http::{
+    EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
+};
+use crate::lists::ListsSystem;
 use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
+use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
+use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
-use crate::service::Sink;
+use crate::service::{Changes, Clock, Moment, Sink, StartError, View};
+use crate::session::{Numbers, Owners};
+use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
 
 const POLL: Duration = Duration::from_millis(5);
 const PREFIX_LENGTH: u8 = 24;
+const REDIRECT_LIMIT: usize = 8;
+const REDIRECT_STATUS: u16 = 302;
+const NOT_MODIFIED: u16 = 304;
+const NOT_FOUND: u16 = 404;
+
+static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct Scratch(Arc<ScratchFolder>);
+
+struct ScratchFolder(PathBuf);
+
+#[expect(
+    clippy::new_without_default,
+    reason = "a scratch folder is made by a test, not defaulted into being"
+)]
+impl Scratch {
+    #[must_use]
+    pub fn new() -> Self {
+        let number = NEXT_SCRATCH.fetch_add(1, Ordering::Relaxed);
+        let folder = env::temp_dir().join(format!("sniffer-test-{}-{number}", process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        let _ = fs::create_dir_all(&folder);
+        Self(Arc::new(ScratchFolder(folder)))
+    }
+
+    #[must_use]
+    pub fn path(&self) -> &Path {
+        &self.0.0
+    }
+
+    #[must_use]
+    pub fn folders(&self) -> Folders {
+        Folders::under(&self.0.0.join("Roaming"), &self.0.0.join("Local"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shelf(&self, owner: &str) -> Result<Shelf, FolderError> {
+        self.folders().cache(owner)
+    }
+
+    #[must_use]
+    pub fn cache_folder(&self) -> PathBuf {
+        self.0.0.join("Local").join("Sniffer").join("Cache")
+    }
+
+    #[must_use]
+    pub fn shelf_folder(&self, owner: &str) -> PathBuf {
+        self.cache_folder().join(owner)
+    }
+}
+
+impl Drop for ScratchFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub struct UnpluggedLookups;
+
+impl LookupSystem for UnpluggedLookups {
+    fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+        reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
+    }
+}
+
+pub struct TestEngine {
+    capture: Box<dyn CaptureSystem>,
+    folders: Result<Folders, FolderError>,
+    network: Arc<dyn Network>,
+    lookups: Box<dyn LookupSystem>,
+    lists: Arc<dyn ListsSystem>,
+    session: Option<SessionParts>,
+}
+
+impl TestEngine {
+    #[must_use]
+    pub fn new(lists: Arc<dyn ListsSystem>) -> Self {
+        Self {
+            capture: Box::new(TestCapture::opened()),
+            folders: Err(FolderError::Windows(
+                "this test keeps no folders".to_owned(),
+            )),
+            network: Arc::new(UnpluggedNetwork),
+            lookups: Box::new(UnpluggedLookups),
+            lists,
+            session: None,
+        }
+    }
+
+    #[must_use]
+    pub fn capturing(mut self, capture: impl CaptureSystem + 'static) -> Self {
+        self.capture = Box::new(capture);
+        self
+    }
+
+    #[must_use]
+    pub fn with_folders(mut self, folders: Result<Folders, FolderError>) -> Self {
+        self.folders = folders;
+        self
+    }
+
+    #[must_use]
+    pub fn keeping(mut self, scratch: &Scratch) -> Self {
+        self.folders = Ok(scratch.folders());
+        self
+    }
+
+    #[must_use]
+    pub fn watching(mut self, network: impl Network + 'static) -> Self {
+        self.network = Arc::new(network);
+        self
+    }
+
+    #[must_use]
+    pub fn resolving(mut self, lookups: impl LookupSystem + 'static) -> Self {
+        self.lookups = Box::new(lookups);
+        self
+    }
+
+    #[must_use]
+    pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
+        self.session = Some(SessionParts {
+            numbers,
+            owners: Box::new(owners),
+        });
+        self
+    }
+
+    pub fn build(self) -> Result<Sniffer, StartError> {
+        Sniffer::assemble(
+            Parts {
+                capture: self.capture,
+                folders: self.folders,
+                network: self.network,
+                lookups: self.lookups,
+                lists: self.lists,
+            },
+            self.session,
+        )
+    }
+}
 
 pub const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
+
+#[must_use]
+pub fn clock() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
+}
+
+#[must_use]
+pub fn moment() -> Moment {
+    moment_at(clock())
+}
+
+#[must_use]
+pub fn moment_at(wall: SystemTime) -> Moment {
+    Moment {
+        instant: Instant::now(),
+        wall,
+    }
+}
+
+pub fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        changes.wait(deadline.saturating_duration_since(Instant::now()));
+        if is_done() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+    }
+}
+
+pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
+    settle_within(changes, view, PATIENCE, is_done)
+}
+
+pub fn settle_within<T>(
+    changes: &Changes,
+    view: &View<T>,
+    within: Duration,
+    is_done: impl Fn(&T) -> bool,
+) -> bool {
+    until(changes, within, || view.read(&is_done))
+}
 
 pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -46,6 +246,379 @@ pub mod fixtures {
     pub const CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
     pub const CITIES_CITY_ONLY: &[u8] = include_bytes!("lists/test-cities-city-only.mmdb");
     pub const CITIES_NAMELESS: &[u8] = include_bytes!("lists/test-cities-nameless.mmdb");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Matched {
+    Whole,
+    Part,
+}
+
+#[derive(Clone)]
+enum Answer {
+    Page(Page),
+    Panic,
+}
+
+#[derive(Clone)]
+enum Shape {
+    Whole,
+    Trickling,
+    Slow,
+    Stopping(Arc<AtomicBool>),
+    Endless,
+    Broken,
+}
+
+#[derive(Clone)]
+pub struct Page {
+    status: u16,
+    headers: Headers,
+    body: Vec<u8>,
+    shape: Shape,
+    redirect: Option<String>,
+    received: SystemTime,
+}
+
+impl Page {
+    #[must_use]
+    pub fn answering(status: u16, body: impl Into<Vec<u8>>) -> Self {
+        Self {
+            status,
+            headers: Headers::default(),
+            body: body.into(),
+            shape: Shape::Whole,
+            redirect: None,
+            received: SystemTime::now(),
+        }
+    }
+
+    #[must_use]
+    pub fn empty(status: u16) -> Self {
+        Self::answering(status, Vec::new())
+    }
+
+    #[must_use]
+    pub fn redirecting(to: &str) -> Self {
+        Self {
+            redirect: Some(to.to_owned()),
+            ..Self::empty(REDIRECT_STATUS)
+        }
+    }
+
+    #[must_use]
+    pub fn with_entity_tag(mut self, tag: &str) -> Self {
+        self.headers.entity_tag = Some(EntityTag::of(tag.to_owned()));
+        self
+    }
+
+    #[must_use]
+    pub fn with_last_modified(mut self, date: &str) -> Self {
+        self.headers.last_modified = Some(LastModified::of(date.to_owned()));
+        self
+    }
+
+    #[must_use]
+    pub fn with_retry_after(mut self, wait: &str) -> Self {
+        self.headers.retry_after = Some(RetryAfter::of(wait.to_owned()));
+        self
+    }
+
+    #[must_use]
+    pub fn trickling(mut self) -> Self {
+        self.shape = Shape::Trickling;
+        self
+    }
+
+    #[must_use]
+    pub fn slowing(mut self) -> Self {
+        self.shape = Shape::Slow;
+        self
+    }
+
+    #[must_use]
+    pub fn stopping(mut self, stop: Arc<AtomicBool>) -> Self {
+        self.shape = Shape::Stopping(stop);
+        self
+    }
+
+    #[must_use]
+    pub fn endless(mut self) -> Self {
+        self.shape = Shape::Endless;
+        self
+    }
+
+    #[must_use]
+    pub fn broken(mut self) -> Self {
+        self.shape = Shape::Broken;
+        self
+    }
+
+    #[must_use]
+    pub fn with_content_length(mut self, length: u64) -> Self {
+        self.headers.content_length = Some(length);
+        self
+    }
+
+    #[must_use]
+    pub fn received_at(mut self, received: SystemTime) -> Self {
+        self.received = received;
+        self
+    }
+
+    fn reader(&self) -> Box<dyn Read> {
+        match &self.shape {
+            Shape::Whole => Box::new(Cursor::new(self.body.clone())),
+            Shape::Trickling => Box::new(Trickle),
+            Shape::Slow => Box::new(Slow),
+            Shape::Stopping(stop) => Box::new(Stopping {
+                body: Cursor::new(self.body.clone()),
+                stop: Arc::clone(stop),
+            }),
+            Shape::Endless => Box::new(Cursor::new(self.body.clone()).chain(io::repeat(b'x'))),
+            Shape::Broken => Box::new(Cursor::new(self.body.clone()).chain(Broken)),
+        }
+    }
+}
+
+#[derive(Clone)]
+struct ServedPage {
+    text: String,
+    matched: Matched,
+    answer: Answer,
+}
+
+#[derive(Clone, Default)]
+enum Missing {
+    #[default]
+    NotFound,
+    Failing(String),
+}
+
+struct AskedPage {
+    address: String,
+    headers: Vec<Header>,
+    at: Instant,
+}
+
+type RequestObserver = Arc<dyn Fn(&str, &[Header]) + Send + Sync>;
+
+#[derive(Default)]
+struct Served {
+    pages: Vec<ServedPage>,
+    missing: Missing,
+    asked: Vec<AskedPage>,
+}
+
+#[derive(Clone, Default)]
+pub struct ServedPages {
+    shared: Arc<Mutex<Served>>,
+    observer: Option<RequestObserver>,
+    clock: Clock,
+}
+
+impl ServedPages {
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn serve(&self, address: &str, page: Page) {
+        self.insert(address, Matched::Whole, Answer::Page(page));
+    }
+
+    pub fn serve_containing(&self, fragment: &str, page: Page) {
+        self.insert(fragment, Matched::Part, Answer::Page(page));
+    }
+
+    pub fn panics_on(&self, fragment: &str) {
+        self.insert(fragment, Matched::Part, Answer::Panic);
+    }
+
+    pub fn failing_missing(&self, reason: &str) {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .missing = Missing::Failing(reason.to_owned());
+    }
+
+    #[must_use]
+    pub fn on_request(
+        mut self,
+        observer: impl Fn(&str, &[Header]) + Send + Sync + 'static,
+    ) -> Self {
+        self.observer = Some(Arc::new(observer));
+        self
+    }
+
+    #[must_use]
+    pub fn asked(&self) -> Vec<(String, Vec<Header>)> {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+            .iter()
+            .map(|asked| (asked.address.clone(), asked.headers.clone()))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn asked_at(&self) -> Vec<(String, Instant)> {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .asked
+            .iter()
+            .map(|asked| (asked.address.clone(), asked.at))
+            .collect()
+    }
+
+    fn insert(&self, text: &str, matched: Matched, answer: Answer) {
+        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(page) = shared
+            .pages
+            .iter_mut()
+            .find(|page| page.matched == matched && page.text == text)
+        {
+            page.answer = answer;
+        } else {
+            shared.pages.push(ServedPage {
+                text: text.to_owned(),
+                matched,
+                answer,
+            });
+        }
+    }
+
+    fn page_for(shared: &Served, address: &str) -> Result<Page, String> {
+        let served = shared.pages.iter().find(|page| match page.matched {
+            Matched::Whole => address == page.text,
+            Matched::Part => address.contains(&page.text),
+        });
+        match served {
+            Some(served) => match &served.answer {
+                Answer::Page(page) => Ok(page.clone()),
+                Answer::Panic => unreachable!("the fetch gave up"),
+            },
+            None => match &shared.missing {
+                Missing::NotFound => Ok(Page::empty(NOT_FOUND)),
+                Missing::Failing(reason) => Err(reason.clone()),
+            },
+        }
+    }
+}
+
+impl Exchange for ServedPages {
+    fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+        let address = outgoing.address().text().to_owned();
+        let headers = outgoing.headers().to_vec();
+        if let Some(observer) = &self.observer {
+            observer(&address, &headers);
+        }
+        let mut final_address = address;
+        let mut page = {
+            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            shared.asked.push(AskedPage {
+                address: final_address.clone(),
+                headers: headers.clone(),
+                at: self.clock.now().instant,
+            });
+            Self::page_for(&shared, &final_address)?
+        };
+        for _ in 0..REDIRECT_LIMIT {
+            let Some(destination) = page.redirect.clone() else {
+                break;
+            };
+            final_address = destination;
+            let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            page = Self::page_for(&shared, &final_address)?;
+        }
+        if page.redirect.is_some() {
+            return Err("the fake redirected too many times".to_owned());
+        }
+        let received = page.received;
+        let is_not_modified = answers_not_modified(&page, &headers, received);
+        let status = if is_not_modified {
+            NOT_MODIFIED
+        } else {
+            page.status
+        };
+        let body: Box<dyn Read> = if is_not_modified {
+            Box::new(io::empty())
+        } else {
+            page.reader()
+        };
+        Ok(Incoming::new(
+            status,
+            final_address,
+            received,
+            page.headers,
+            body,
+        ))
+    }
+}
+
+fn answers_not_modified(page: &Page, headers: &[Header], received: SystemTime) -> bool {
+    if let Some(tag) = page.headers.entity_tag.as_ref()
+        && headers
+            .iter()
+            .any(|header| matches!(header, Header::IfNoneMatch(asked) if asked == tag))
+    {
+        return true;
+    }
+    let Some(page_date) = page.headers.last_modified.as_ref() else {
+        return false;
+    };
+    let Some(asked_date) = headers.iter().find_map(|header| match header {
+        Header::IfModifiedSince(asked) => Some(asked),
+        Header::AcceptRdapJson | Header::IfNoneMatch(_) => None,
+    }) else {
+        return false;
+    };
+    page_date.is_no_later_than(asked_date, received)
+}
+
+struct Trickle;
+
+impl Read for Trickle {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(Duration::from_millis(1));
+        Ok(bytes.first_mut().map_or(0, |first| {
+            *first = b'[';
+            1
+        }))
+    }
+}
+
+struct Slow;
+
+impl Read for Slow {
+    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+        thread::sleep(Duration::from_hours(1));
+        Ok(0)
+    }
+}
+
+struct Stopping {
+    body: Cursor<Vec<u8>>,
+    stop: Arc<AtomicBool>,
+}
+
+impl Read for Stopping {
+    fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
+        self.stop.store(true, Ordering::Release);
+        self.body.read(bytes)
+    }
+}
+
+struct Broken;
+
+impl Read for Broken {
+    fn read(&mut self, _bytes: &mut [u8]) -> io::Result<usize> {
+        Err(io::Error::from(io::ErrorKind::ConnectionReset))
+    }
 }
 
 #[must_use]
@@ -437,17 +1010,27 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::Duration;
 
-    use super::{Opening, PATIENCE, TestCapture, adapter, fixtures, standard, wi_fi};
+    use super::{
+        Opening, PATIENCE, Page, ServedPages, TestCapture, adapter, fixtures, standard, wi_fi,
+    };
     use crate::adapter::CaptureAdapter;
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
     use crate::capturing::CaptureSystem;
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::Datagram;
+    use crate::http::{
+        Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, Request, Validators,
+    };
     use crate::message::Message;
     use crate::service::Sink;
     use crate::special::Registry;
 
     const OTHER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 9);
+    const PAGE: &str = "https://example.com/page";
+    const OTHER_PAGE: &str = "https://example.com/other";
+    const DATE: &str = "Sun, 06 Nov 1994 08:49:37 GMT";
+    const LATER_DATE: &str = "Mon, 07 Nov 1994 08:49:37 GMT";
+    const EARLIER_DATE: &str = "Sat, 05 Nov 1994 08:49:37 GMT";
 
     fn capture() -> CaptureAdapter {
         let adapter = wi_fi();
@@ -460,19 +1043,7 @@ mod tests {
     }
 
     fn datagram(remote: Ipv4Addr) -> CaptureEvent {
-        CaptureEvent::Datagram(Datagram {
-            ports: Ports {
-                local: 3074,
-                remote: 3074,
-            },
-            remote: remote.into(),
-            reading: AddressReading::Ipv4Header,
-            local: super::THIS_COMPUTER.into(),
-            hardware: None,
-            direction: Direction::Sent,
-            bytes: 100,
-            time: std::time::SystemTime::UNIX_EPOCH,
-        })
+        CaptureEvent::Datagram(Datagram::sample(remote.into()))
     }
 
     fn opened(computer: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {
@@ -697,5 +1268,153 @@ mod tests {
         ] {
             assert!(Cities::open(cities.to_vec()).is_ok());
         }
+    }
+
+    fn fetch(
+        pages: &ServedPages,
+        text: &str,
+        validators: Option<&Validators>,
+    ) -> (Result<Fetched, FetchError>, Vec<u8>) {
+        let address = HttpsAddress::parse(text).expect("the test address is HTTPS");
+        let conditional = match validators {
+            Some(validators) => Conditional::IfChanged(validators),
+            None => Conditional::Unconditional,
+        };
+        let mut saved = Vec::new();
+        let result = Http::new(Box::new(pages.clone())).fetch(
+            &Request {
+                address: &address,
+                conditional,
+                ceiling: Ceiling(u64::MAX),
+                accept: Accept::Anything,
+                budget: Duration::from_secs(30),
+                stop: None,
+            },
+            &mut saved,
+        );
+        (result, saved)
+    }
+
+    #[test]
+    fn serves_a_page_by_its_whole_address_or_a_part_of_it() {
+        let pages = ServedPages::default();
+        pages.serve(
+            PAGE,
+            Page::answering(200, b"exact").with_entity_tag("\"exact\""),
+        );
+        pages.serve_containing("/part", Page::answering(200, b"partial"));
+        let (result, body) = fetch(&pages, PAGE, None);
+        assert_eq!(
+            result,
+            Ok(Fetched::Changed {
+                validators: Validators::parse(Some("\"exact\"".to_owned()), None),
+            })
+        );
+        assert_eq!(body, b"exact");
+        let (result, body) = fetch(&pages, "https://example.com/a/part", None);
+        assert_eq!(
+            result,
+            Ok(Fetched::Changed {
+                validators: Validators::default(),
+            })
+        );
+        assert_eq!(body, b"partial");
+        assert_eq!(pages.asked().len(), 2);
+    }
+
+    #[test]
+    fn answers_404_unless_the_test_says_a_missing_page_is_a_failure() {
+        let pages = ServedPages::default();
+        assert_eq!(
+            fetch(&pages, PAGE, None).0,
+            Err(FetchError::Status {
+                code: 404,
+                wait: None,
+            })
+        );
+        pages.failing_missing("no such page in the fake");
+        assert_eq!(
+            fetch(&pages, PAGE, None).0,
+            Err(FetchError::Unreachable(
+                "no such page in the fake".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn answers_not_modified_for_a_matching_entity_tag_or_a_later_date() {
+        let pages = ServedPages::default();
+        pages.serve(
+            PAGE,
+            Page::answering(200, b"list")
+                .with_entity_tag("\"tag\"")
+                .with_last_modified(DATE),
+        );
+        let tag = Validators::parse(Some("\"tag\"".to_owned()), None);
+        assert_eq!(fetch(&pages, PAGE, Some(&tag)).0, Ok(Fetched::Unchanged));
+        let later = Validators::parse(None, Some(LATER_DATE.to_owned()));
+        assert_eq!(fetch(&pages, PAGE, Some(&later)).0, Ok(Fetched::Unchanged));
+        let earlier = Validators::parse(None, Some(EARLIER_DATE.to_owned()));
+        let (result, body) = fetch(&pages, PAGE, Some(&earlier));
+        assert!(matches!(result, Ok(Fetched::Changed { .. })));
+        assert_eq!(body, b"list");
+        let unreadable = Validators::parse(None, Some("not a date".to_owned()));
+        let (result, body) = fetch(&pages, PAGE, Some(&unreadable));
+        assert!(matches!(result, Ok(Fetched::Changed { .. })));
+        assert_eq!(body, b"list");
+    }
+
+    #[test]
+    fn follows_a_redirect_to_the_page_and_address_it_names() {
+        let pages = ServedPages::default();
+        pages.serve("https://example.com/old", Page::redirecting(OTHER_PAGE));
+        pages.serve(OTHER_PAGE, Page::answering(200, b"new"));
+        let (result, body) = fetch(&pages, "https://example.com/old", None);
+        assert_eq!(
+            result,
+            Ok(Fetched::Changed {
+                validators: Validators::default(),
+            })
+        );
+        assert_eq!(body, b"new");
+        assert_eq!(
+            pages.asked(),
+            [("https://example.com/old".to_owned(), Vec::new())]
+        );
+        pages.serve(
+            "https://example.com/insecure",
+            Page::redirecting("http://example.com/new"),
+        );
+        assert_eq!(
+            fetch(&pages, "https://example.com/insecure", None).0,
+            Err(FetchError::LeftHttps("http://example.com/new".to_owned()))
+        );
+        pages.serve(
+            "https://example.com/loop-one",
+            Page::redirecting("https://example.com/loop-two"),
+        );
+        pages.serve(
+            "https://example.com/loop-two",
+            Page::redirecting("https://example.com/loop-one"),
+        );
+        assert_eq!(
+            fetch(&pages, "https://example.com/loop-one", None).0,
+            Err(FetchError::Unreachable(
+                "the fake redirected too many times".to_owned()
+            ))
+        );
+    }
+
+    #[test]
+    fn sends_the_retry_after_a_page_names() {
+        let pages = ServedPages::default();
+        pages.serve(PAGE, Page::answering(503, b"").with_retry_after("90"));
+        assert_eq!(
+            fetch(&pages, PAGE, None).0,
+            Err(FetchError::Status {
+                code: 503,
+                wait: Some(Duration::from_secs(90)),
+            })
+        );
     }
 }
