@@ -2,7 +2,7 @@
 mod windows;
 
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::num::ParseIntError;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -196,7 +196,7 @@ pub enum StartAnswer {
 pub enum Subscription {
     Feed(Sink<Feed>),
     History(Sink<Feed>),
-    Peers(Sink<Ipv4Addr>),
+    Peers(Sink<IpAddr>),
 }
 
 pub enum Command {
@@ -710,7 +710,7 @@ pub struct CaptureService {
     watch: Option<Box<dyn Send>>,
     open_run: Option<OpenRun>,
     subscribers: Vec<Sink<Feed>>,
-    peer_subscribers: Vec<Sink<Ipv4Addr>>,
+    peer_subscribers: Vec<Sink<IpAddr>>,
     history: Option<Sink<Feed>>,
 }
 
@@ -816,7 +816,7 @@ impl CaptureService {
         }
     }
 
-    fn announce(&mut self, address: Ipv4Addr) {
+    fn announce(&mut self, address: IpAddr) {
         self.peer_subscribers
             .retain(|subscriber| subscriber.deliver(address));
     }
@@ -889,7 +889,7 @@ impl CaptureService {
         }
     }
 
-    fn subscribe_peers(&mut self, subscriber: Sink<Ipv4Addr>) {
+    fn subscribe_peers(&mut self, subscriber: Sink<IpAddr>) {
         self.peer_subscribers.push(subscriber);
     }
 
@@ -1050,11 +1050,30 @@ mod tests {
         capturing
     }
 
+    fn ipv6_datagram(direction: Direction) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            remote: "2606:4700:4700::1111"
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address")
+                .into(),
+            reading: AddressReading::Ipv6Header,
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
+            hardware: None,
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            direction,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH,
+        })
+    }
+
     fn datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote: Ipv4Addr::from(PLAYER),
+            remote: Ipv4Addr::from(PLAYER).into(),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 137, 23),
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
             hardware: None,
             ports: Ports {
                 local: 6672,
@@ -1341,9 +1360,9 @@ mod tests {
                 local: 3074,
                 remote: 3074,
             },
-            remote,
+            remote: IpAddr::V4(remote),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 137, 23),
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
             hardware: None,
             direction,
             bytes: 48,
@@ -1382,7 +1401,7 @@ mod tests {
         assert_eq!(
             capturing
                 .peers()
-                .get(Ipv4Addr::from(PLAYER))
+                .get(Ipv4Addr::from(PLAYER).into())
                 .map(|peer| (peer.sent.packets, peer.received.packets)),
             Some((1, 1))
         );
@@ -1514,7 +1533,7 @@ mod tests {
                 .iter()
                 .map(|device| (device.address, device.hardware))
                 .collect::<Vec<_>>(),
-            [(console, sony), (phone, random)]
+            [(IpAddr::V4(console), sony), (IpAddr::V4(phone), random)]
         );
         assert_eq!(capturing.devices().count(), 2);
         capturing.start();
@@ -1527,9 +1546,9 @@ mod tests {
                 local: 3074,
                 remote: 3074,
             },
-            remote: Ipv4Addr::from(PLAYER),
+            remote: Ipv4Addr::from(PLAYER).into(),
             reading: AddressReading::Ipv4Header,
-            local,
+            local: IpAddr::V4(local),
             hardware: Some(hardware),
             direction,
             bytes: 48,
@@ -2405,9 +2424,17 @@ mod tests {
         }
         let other = Ipv4Addr::new(203, 0, 113, 9);
         assert!(bench.capture(0, from(other, Direction::Sent)));
-        assert!(bench.settle(|capturing| capturing.peers().count() == 2));
-        assert_eq!(announced.recv_timeout(PATIENCE), Ok(Ipv4Addr::from(PLAYER)));
-        assert_eq!(announced.recv_timeout(PATIENCE), Ok(other));
+        let player = "2606:4700:4700::1111"
+            .parse::<std::net::Ipv6Addr>()
+            .expect("an address");
+        assert!(bench.capture(0, ipv6_datagram(Direction::Sent)));
+        assert!(bench.settle(|capturing| capturing.peers().count() == 3));
+        assert_eq!(
+            announced.recv_timeout(PATIENCE),
+            Ok(IpAddr::V4(Ipv4Addr::from(PLAYER)))
+        );
+        assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V4(other)));
+        assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V6(player)));
         assert!(announced.try_recv().is_err());
     }
 
@@ -2936,8 +2963,10 @@ mod tests {
             );
             assert_eq!(reads * PEER_LIMIT, copied);
             assert_eq!(
-                publisher
-                    .read(|capturing| capturing.peers().get(player).map(|peer| peer.sent.packets)),
+                publisher.read(|capturing| capturing
+                    .peers()
+                    .get(player.into())
+                    .map(|peer| peer.sent.packets)),
                 Some(1 + 2 * u64::try_from(UPDATES).expect("the count fits"))
             );
             assert_eq!(

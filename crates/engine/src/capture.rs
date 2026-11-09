@@ -524,11 +524,16 @@ mod tests {
             .write(&mut readable, &inner)
             .expect("the frame is built");
         let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+        let other = [
+            0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x08,
+        ];
         let frames: Vec<(u32, u32, Vec<u8>)> = [
             ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),
             ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10),
             ipv6_udp(CONSOLE_V6, PLAYER_V6, (60_795, 53), 10),
             ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
+            ipv6_udp(PLAYER_V6, other, (6672, 6672), 10),
+            ipv6_udp(other, PLAYER_V6, (6672, 6672), 10),
             game,
             tunnel,
             readable,
@@ -537,34 +542,101 @@ mod tests {
         .map(|frame| (1_793_999_534, 0, frame))
         .collect();
         let recording = Recording::of(&frames, 0);
+        let expected = vec![
+            (
+                "2001:4860::7".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                },
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                },
+            ),
+            (
+                "74.125.250.129".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 48,
+                },
+                Traffic::default(),
+            ),
+            (
+                "81.12.40.7".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 92,
+                },
+                Traffic::default(),
+            ),
+        ];
         let (events, end) = replay(&mut recording.open());
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(counted(&events), (2, 1));
-        assert_eq!(
-            summary(&peers(&events)),
-            [
-                (
-                    "74.125.250.129".to_owned(),
-                    Traffic {
-                        packets: 1,
-                        bytes: 48
-                    },
-                    Traffic::default()
-                ),
-                (
-                    "81.12.40.7".to_owned(),
-                    Traffic {
-                        packets: 1,
-                        bytes: 92
-                    },
-                    Traffic::default()
-                ),
-            ]
-        );
+        assert_eq!(summary(&peers(&events)), expected);
         let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
         let (events, _) = replay(&mut capture);
         assert_eq!(counted(&events), (2, 1));
-        assert_eq!(peers(&events).count(), 2);
+        assert_eq!(summary(&peers(&events)), expected);
+    }
+
+    #[test]
+    fn reads_the_ipv6_peers_and_counts_only_the_teredo_tunnel() {
+        let mut game = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv4([192, 168, 18, 17], [74, 125, 250, 129], 64)
+            .udp(50_000, 3478)
+            .write(&mut game, &[0; 20])
+            .expect("the frame is built");
+        let mut tunnel = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
+            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
+            .udp(3544, 50_001)
+            .write(&mut tunnel, &[0; 20])
+            .expect("the frame is built");
+        let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+        let frames: Vec<(u32, u32, Vec<u8>)> = [
+            ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),
+            ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10),
+            ipv6_udp(CONSOLE_V6, PLAYER_V6, (60_795, 53), 10),
+            ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
+            game,
+            tunnel,
+        ]
+        .into_iter()
+        .map(|frame| (1_793_999_534, 0, frame))
+        .collect();
+        let recording = Recording::of(&frames, 0);
+        let expected = vec![
+            (
+                "2001:4860::7".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                },
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                },
+            ),
+            (
+                "74.125.250.129".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 48,
+                },
+                Traffic::default(),
+            ),
+        ];
+        let (events, end) = replay(&mut recording.open());
+        assert_eq!(end, CaptureEnd::Finished);
+        assert_eq!(counted(&events), (0, 1));
+        assert_eq!(summary(&peers(&events)), expected);
+        let mut capture = filtered(recording.open(), this_pc()).expect("the filter compiles");
+        let (events, _) = replay(&mut capture);
+        assert_eq!(counted(&events), (0, 1));
+        assert_eq!(summary(&peers(&events)), expected);
     }
 
     proptest::proptest! {
@@ -600,9 +672,9 @@ mod tests {
         assert_eq!(
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
-                remote: Ipv4Addr::new(162, 159, 207, 0),
+                remote: Ipv4Addr::new(162, 159, 207, 0).into(),
                 reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17),
+                local: Ipv4Addr::new(192, 168, 18, 17).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 57_365,
@@ -847,9 +919,9 @@ mod tests {
         assert_eq!(
             events,
             [CaptureEvent::Datagram(Datagram {
-                remote: INTERNET_PEER,
+                remote: INTERNET_PEER.into(),
                 reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 18, 17),
+                local: Ipv4Addr::new(192, 168, 18, 17).into(),
                 hardware: None,
                 ports: Ports {
                     local: 50_000,

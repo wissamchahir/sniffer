@@ -1,6 +1,6 @@
 use std::fmt;
 use std::io::{BufRead, Read};
-use std::net::SocketAddrV4;
+use std::net::SocketAddr;
 use std::str::{self, FromStr};
 use std::time::SystemTime;
 
@@ -284,8 +284,8 @@ impl Entry {
             }
             Self::Datagram(datagram) => {
                 let (local, remote) = (
-                    SocketAddrV4::new(datagram.local, datagram.ports.local),
-                    SocketAddrV4::new(datagram.remote, datagram.ports.remote),
+                    SocketAddr::new(datagram.local, datagram.ports.local),
+                    SocketAddr::new(datagram.remote, datagram.ports.remote),
                 );
                 match layout {
                     Layout::One => write!(
@@ -554,13 +554,13 @@ fn datagram(
         }
     };
     let (local, remote) = (
-        local.parse::<SocketAddrV4>().ok()?,
-        remote.parse::<SocketAddrV4>().ok()?,
+        local.parse::<SocketAddr>().ok()?,
+        remote.parse::<SocketAddr>().ok()?,
     );
     Some(Datagram {
-        remote: *remote.ip(),
+        remote: remote.ip(),
         reading: AddressReading::Ipv4Header,
-        local: *local.ip(),
+        local: local.ip(),
         hardware,
         ports: Ports {
             local: local.port(),
@@ -766,7 +766,7 @@ impl<R: BufRead> Iterator for Entries<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
     use std::io::{self, Read};
@@ -798,9 +798,9 @@ mod tests {
 
     fn datagram(direction: Direction, remote_port: u16) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::new(162, 159, 207, 0),
+            remote: Ipv4Addr::new(162, 159, 207, 0).into(),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17),
+            local: Ipv4Addr::new(192, 168, 18, 17).into(),
             hardware: None,
             ports: Ports {
                 local: 57_365,
@@ -810,6 +810,25 @@ mod tests {
             bytes: 48,
             time: at(1_793_999_534_137_643),
         }
+    }
+
+    #[test]
+    fn writes_and_reads_a_packet_of_either_family() {
+        let player = "2606:4700:4700::1111"
+            .parse::<Ipv6Addr>()
+            .expect("an address");
+        let console = "fd00::17".parse::<Ipv6Addr>().expect("an address");
+        let entry = Entry::Datagram(Datagram {
+            remote: player.into(),
+            local: console.into(),
+            ..datagram(Direction::Sent, 3478)
+        });
+        let line = entry.to_string();
+        assert_eq!(
+            line,
+            "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -"
+        );
+        assert_eq!(line.parse::<Entry>(), Ok(entry));
     }
 
     #[test]

@@ -9,14 +9,14 @@ Sniffer captures on the adapter the console joins, as set up in [console-sharing
 With no console adapter, it captures this PC's own traffic instead.
 It only listens, and never sends, spoofs or redirects traffic.
 
-| Kept                                          | Dropped                                              |
-| --------------------------------------------- | ---------------------------------------------------- |
-| IPv4 UDP between the console and the internet | TCP, which carries store, login and updates          |
-| Every UDP port                                | DNS on port 53 and NTP on port 123                   |
-| Rockstar, Sony and Microsoft networks         | Private, reserved, multicast and broadcast addresses |
+| Kept                                                   | Dropped                                              |
+| ------------------------------------------------------ | ---------------------------------------------------- |
+| IPv4 and IPv6 UDP between the console and the internet | TCP, which carries store, login and updates          |
+| Every UDP port                                         | DNS on port 53 and NTP on port 123                   |
+| Rockstar, Sony and Microsoft networks                  | Private, reserved, multicast and broadcast addresses |
 
 A fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
-IPv6 UDP is counted as packets Sniffer can't read and never becomes a peer.
+An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP Sniffer can't name as a peer is counted as a packet it can't read.
 A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names one: Sniffer reads the peer's IPv4 address and port from the peer's Teredo address, or, on a received packet, from the origin indication, and counts the rest as Teredo packets it can't read.
 
 Sniffer never drops a company's network in the capture filter.

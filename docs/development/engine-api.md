@@ -137,7 +137,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 
 `Subscription::Feed(Sink<Feed>)` delivers every `Feed` item from now on, starting with `Resumed(run)` when a run is live.
 `Subscription::History(Sink<Feed>)` sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live.
-`Subscription::Peers(Sink<Ipv4Addr>)` delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed.
+`Subscription::Peers(Sink<IpAddr>)` delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed.
 
 `StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(String)`.
 `Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
@@ -182,16 +182,16 @@ A sink returning `false` unsubscribes itself.
 
 ## Peers
 
-| Type                       | Fields                                                                                                                                              |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                                                          |
-| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                          |
-| `peers::Peer`              | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                                                          |
-| `peers::Traffic`           | `packets`, `bytes`                                                                                                                                  |
-| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                |
-| `datagram::Datagram`       | `remote`, `reading: AddressReading`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
-| `datagram::AddressReading` | `Ipv4Header`, `TeredoAddress`, `OriginIndication`, how `remote` was read                                                                            |
-| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                  |
+| Type                       | Fields                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                              |
+| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                            |
+| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                                                                                    |
+| `peers::Traffic`           | `packets`, `bytes`                                                                                                                                                                    |
+| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                  |
+| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
+| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, `OriginIndication`, how `remote` was read                                                                                                |
+| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                    |
 
 ```rust
 let rows: Vec<_> = sniffer.capture.read(|capturing| {
@@ -204,7 +204,7 @@ let rows: Vec<_> = sniffer.capture.read(|capturing| {
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
 `Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
 A published `lists::Lists` answers from the `Locations` built from the lists it holds, so one snapshot gives one answer.
-`location::Locations::locate(Ipv4Addr) -> Location` reads that snapshot, `Locations::place` reads its city database, and `Locations::is_public` reads its special blocks.
+`location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database, and `Locations::is_public` reads its special blocks, for either family.
 
 | Type                  | Fields                                                            |
 | --------------------- | ----------------------------------------------------------------- |
@@ -220,7 +220,7 @@ let country = location.country.map(|country| country.code).unwrap_or_default();
 let is_public = sniffer.lists.read(|lists| lists.is_public(peer.address));
 ```
 
-`special::is_public(Ipv4Addr)` says whether an address is a public one, from the built-in IANA special-purpose registry.
+`special::is_public(impl Into<IpAddr>)` says whether an address is a public one, from the built-in IANA special-purpose registries, one per family.
 It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the special list that snapshot holds.
 
 ## Connectivity
@@ -307,7 +307,7 @@ The peer table admits an address only once a device on the captured adapter send
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `Capturing::packets_before_console_sent()` | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
 | `Capturing::left_out()`                    | packets to new addresses left out once the table is full                                                      |
-| `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't read, counted but never listed                                              |
+| `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't name as a peer, counted but never listed                                    |
 | `Capturing::unread_teredo()`               | UDP 3544 packets whose peer the reader can't read, counted but never listed                                   |
 
 ```rust
@@ -380,7 +380,7 @@ if let Some(session) = sniffer.session() {
 | Type                   | Values                                                                                                                                      |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session::Kind`        | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                 |
-| `session::State`       | `Active`, `Quiet`, `BehindRelay(Ipv4Addr)`, `Left`, `Paused`                                                                                |
+| `session::State`       | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                  |
 | `session::PeerSession` | `address`, `kind`, `state`, `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                   |
 | `session::Join`        | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
 | `session::Phase`       | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |

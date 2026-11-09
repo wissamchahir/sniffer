@@ -3,7 +3,7 @@ pub mod numbers;
 use std::collections::HashMap;
 use std::fmt::{self, Write as _};
 use std::io::BufRead;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::capture::Statistics;
@@ -44,7 +44,7 @@ pub struct Packet {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Series {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub location: Location,
     pub owner: Owner,
     pub packets: Vec<Packet>,
@@ -146,10 +146,10 @@ impl Stretching {
 
 struct Tally<'locate> {
     facts: Facts,
-    index: HashMap<Ipv4Addr, usize>,
+    index: HashMap<IpAddr, usize>,
     stretching: Stretching,
     runs: Runs,
-    locate: &'locate dyn Fn(Ipv4Addr) -> Location,
+    locate: &'locate dyn Fn(IpAddr) -> Location,
 }
 
 impl Tally<'_> {
@@ -217,7 +217,7 @@ impl Tally<'_> {
 pub fn gather(
     input: impl BufRead,
     name: &str,
-    locate: &dyn Fn(Ipv4Addr) -> Location,
+    locate: &dyn Fn(IpAddr) -> Location,
 ) -> Result<Facts, ReadError> {
     let mut tally = Tally {
         facts: Facts {
@@ -401,7 +401,7 @@ impl fmt::Display for Spread {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
 
     use super::{Ending, Facts, Owner, Packet, Spread, Stretching, gaps, gather, owner};
     use crate::capture::Statistics;
@@ -413,7 +413,10 @@ pub(crate) mod tests {
     pub(crate) const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
     pub(crate) const VOICE: Ipv4Addr = Ipv4Addr::new(100, 42, 96, 9);
 
-    pub(crate) fn locate(address: Ipv4Addr) -> Location {
+    pub(crate) fn locate(address: IpAddr) -> Location {
+        let IpAddr::V4(address) = address else {
+            return Location::default();
+        };
         Location {
             country: None,
             network: match address {
@@ -453,6 +456,18 @@ pub(crate) mod tests {
         )
     }
 
+    pub(crate) fn ipv6_packet(
+        milliseconds: u64,
+        direction: &str,
+        remote: &str,
+        bytes: u16,
+    ) -> String {
+        line(
+            milliseconds,
+            &format!("{direction} 192.168.137.23:6672 [{remote}]:6672 {bytes} -"),
+        )
+    }
+
     pub(crate) fn recording(lines: &[String]) -> String {
         format!("{}\n{}", crate::recording::first_line(), lines.concat())
     }
@@ -476,6 +491,22 @@ pub(crate) mod tests {
         assert_eq!(stretching.close(25), Some(5));
         assert_eq!(stretching.number(), 4);
         assert_eq!(stretching.close(30), None);
+    }
+
+    #[test]
+    fn keeps_an_ipv6_peer_with_an_unknown_location() {
+        let text = recording(&[
+            line(0, STARTED),
+            ipv6_packet(1_000, "sent", "2606:4700:4700::1111", 100),
+        ]);
+        let facts = facts(&text);
+        assert_eq!(facts.packets, 1);
+        let series = facts.series.first().expect("the IPv6 peer");
+        assert_eq!(
+            series.address,
+            IpAddr::V6("2606:4700:4700::1111".parse().expect("an address"))
+        );
+        assert_eq!(series.location, Location::default());
     }
 
     #[test]
@@ -516,7 +547,10 @@ pub(crate) mod tests {
             .collect();
         assert_eq!(
             addresses,
-            [(PLAYER, Owner::Unlisted), (RELAY, Owner::Company)]
+            [
+                (IpAddr::V4(PLAYER), Owner::Unlisted),
+                (IpAddr::V4(RELAY), Owner::Company)
+            ]
         );
         let player: Vec<_> = facts
             .series

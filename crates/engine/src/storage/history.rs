@@ -298,7 +298,7 @@ impl Recorder {
     }
 
     pub(crate) fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
-        self.heard_at(datagram.remote.into(), datagram, is_join_start, now);
+        self.heard_at(datagram.remote, datagram, is_join_start, now);
     }
 
     fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, is_join_start: bool, now: Moment) {
@@ -634,9 +634,9 @@ pub(crate) mod tests {
                 local: 3074,
                 remote: 3074,
             },
-            remote,
+            remote: remote.into(),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC,
+            local: THIS_PC.into(),
             hardware: None,
             direction,
             bytes,
@@ -706,9 +706,9 @@ pub(crate) mod tests {
                 local: 3074,
                 remote: 3074,
             },
-            remote,
+            remote: remote.into(),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 18, 17),
+            local: Ipv4Addr::new(192, 168, 18, 17).into(),
             hardware: None,
             direction,
             bytes,

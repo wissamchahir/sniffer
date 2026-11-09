@@ -305,7 +305,7 @@ fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
@@ -337,7 +337,7 @@ mod tests {
 
     fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting<'static> {
         Sighting {
-            address: Ipv4Addr::from(address),
+            address: IpAddr::V4(Ipv4Addr::from(address)),
             traffic: Some(TrafficSighting {
                 sent: Traffic {
                     packets: 1,
@@ -522,7 +522,7 @@ mod tests {
             [
                 label(Kind::Relay, State::Quiet, 0),
                 label(Kind::Service, State::Left, 1),
-                label(Kind::Player, State::BehindRelay(relay), 2),
+                label(Kind::Player, State::BehindRelay(IpAddr::V4(relay)), 2),
                 label(Kind::Unconfirmed, State::Paused, 0),
             ],
             [
@@ -550,7 +550,7 @@ mod tests {
             rows: vec![shown, hidden],
             devices: vec![DeviceSighting {
                 device: Device {
-                    address: Ipv4Addr::new(192, 168, 18, 17),
+                    address: IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17)),
                     hardware: [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
                 },
                 maker: Some("Intel Corporate".to_owned()),
@@ -631,6 +631,28 @@ mod tests {
         assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
         assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
         assert!(!text.contains("\nStorage: fake"), "{text}");
+    }
+
+    #[test]
+    fn shows_an_ipv6_peer_without_a_country_or_network() {
+        let mut row = sighting([74, 125, 250, 129], None);
+        row.address = IpAddr::V6("2606:4700:4700::1111".parse().expect("an IPv6 address"));
+        let sightings = Sightings {
+            rows: vec![row],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::built_in(),
+            Layout::Watch,
+        );
+        assert!(
+            text.lines()
+                .any(|line| line.starts_with("Unknown") && line.contains("2606:4700:4700::1111")),
+            "{text}"
+        );
     }
 
     #[test]

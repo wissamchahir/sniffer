@@ -1,9 +1,9 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::SystemTime;
 
 use etherparse::{
-    IpNumber, Ipv4HeaderSlice, Ipv4Slice, LinkSlice, NetSlice, SlicedPacket, TransportSlice,
-    UdpHeader, UdpHeaderSlice,
+    IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6Slice, LinkSlice, NetSlice, SlicedPacket,
+    TransportSlice, UdpHeader, UdpHeaderSlice,
 };
 
 use crate::block::AddressBlock;
@@ -42,6 +42,7 @@ pub enum Direction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressReading {
     Ipv4Header,
+    Ipv6Header,
     TeredoAddress,
     OriginIndication,
 }
@@ -71,10 +72,15 @@ impl Unread {
         }
         match &packet.net {
             Some(NetSlice::Ipv6(ipv6)) => {
-                let is_udp = ipv6.header().next_header() == IpNumber::UDP;
-                let is_multicast = ipv6.header().destination_addr().is_multicast();
+                let header = ipv6.header();
+                let (source, destination) = (header.source_addr(), header.destination_addr());
+                let has_one_local = is_local_ipv6(source) != is_local_ipv6(destination);
                 match &packet.transport {
-                    Some(TransportSlice::Udp(udp)) if is_udp && !is_multicast => {
+                    Some(TransportSlice::Udp(udp))
+                        if header.next_header() == IpNumber::UDP
+                            && !destination.is_multicast()
+                            && !has_one_local =>
+                    {
                         is_kept_port(udp.source_port(), udp.destination_port())
                             .then_some(Self::Ipv6)
                     }
@@ -116,9 +122,9 @@ fn is_kept_port(source: u16, destination: u16) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Datagram {
-    pub remote: Ipv4Addr,
+    pub remote: IpAddr,
     pub reading: AddressReading,
-    pub local: Ipv4Addr,
+    pub local: IpAddr,
     pub hardware: Option<[u8; 6]>,
     pub ports: Ports,
     pub direction: Direction,
@@ -140,9 +146,6 @@ impl Datagram {
             Link::Ip => SlicedPacket::from_ip(frame),
         }
         .ok()?;
-        let Some(NetSlice::Ipv4(ipv4)) = &packet.net else {
-            return None;
-        };
         let hardware = match &packet.link {
             Some(LinkSlice::Ethernet2(ethernet)) => Some(ethernet.source()),
             _ => None,
@@ -150,6 +153,23 @@ impl Datagram {
         if !packet.link_exts.is_empty() {
             return None;
         }
+        match &packet.net {
+            Some(NetSlice::Ipv4(ipv4)) => {
+                Self::read_ipv4(&packet, ipv4, network, time, special, hardware)
+            }
+            Some(NetSlice::Ipv6(ipv6)) => Self::read_ipv6(ipv6, time, special, hardware),
+            Some(NetSlice::Arp(_)) | None => None,
+        }
+    }
+
+    fn read_ipv4(
+        packet: &SlicedPacket<'_>,
+        ipv4: &Ipv4Slice<'_>,
+        network: AddressBlock,
+        time: SystemTime,
+        special: &Registry,
+        hardware: Option<[u8; 6]>,
+    ) -> Option<Self> {
         let header = ipv4.header();
         if header.protocol() != IpNumber::UDP {
             return None;
@@ -169,7 +189,7 @@ impl Datagram {
             (true, true) | (false, false) => return None,
         };
         let (remote, remote_port, reading) = if ports.contains(&TEREDO_PORT) {
-            let endpoint = teredo::peer(udp_payload(&packet, ipv4)?, direction)?.endpoint?;
+            let endpoint = teredo::peer(udp_payload(packet, ipv4)?, direction)?.endpoint?;
             if !special.is_public(endpoint.address) {
                 return None;
             }
@@ -185,9 +205,9 @@ impl Datagram {
             (remote, remote_port, AddressReading::Ipv4Header)
         };
         Some(Self {
-            remote,
+            remote: IpAddr::V4(remote),
             reading,
-            local,
+            local: IpAddr::V4(local),
             hardware,
             ports: Ports {
                 local: match direction {
@@ -201,6 +221,59 @@ impl Datagram {
             time,
         })
     }
+
+    fn read_ipv6(
+        ipv6: &Ipv6Slice<'_>,
+        time: SystemTime,
+        special: &Registry,
+        hardware: Option<[u8; 6]>,
+    ) -> Option<Self> {
+        let header = ipv6.header();
+        if header.next_header() != IpNumber::UDP {
+            return None;
+        }
+        if header.destination_addr().is_multicast() {
+            return None;
+        }
+        let payload = ipv6.payload().payload;
+        let udp = UdpHeaderSlice::from_slice(payload).ok()?;
+        if usize::from(udp.length()) < payload.len() {
+            return None;
+        }
+        let (source_port, destination_port) = (udp.source_port(), udp.destination_port());
+        if !is_kept_port(source_port, destination_port) {
+            return None;
+        }
+        let (source, destination) = (header.source_addr(), header.destination_addr());
+        let (remote, local, direction) = match (is_local_ipv6(source), is_local_ipv6(destination)) {
+            (true, false) => (destination, source, Direction::Sent),
+            (false, true) => (source, destination, Direction::Received),
+            (true, true) | (false, false) => return None,
+        };
+        special.is_public(remote).then_some(Self {
+            remote: IpAddr::V6(remote),
+            reading: AddressReading::Ipv6Header,
+            local: IpAddr::V6(local),
+            hardware,
+            ports: match direction {
+                Direction::Sent => Ports {
+                    local: source_port,
+                    remote: destination_port,
+                },
+                Direction::Received => Ports {
+                    local: destination_port,
+                    remote: source_port,
+                },
+            },
+            direction,
+            bytes: header.payload_length().saturating_add(40),
+            time,
+        })
+    }
+}
+
+fn is_local_ipv6(address: Ipv6Addr) -> bool {
+    address.is_unicast_link_local() || address.is_unique_local()
 }
 
 fn udp_payload<'a>(packet: &SlicedPacket<'a>, ipv4: &Ipv4Slice<'a>) -> Option<&'a [u8]> {
@@ -221,7 +294,7 @@ fn first_fragment(header: &Ipv4HeaderSlice<'_>, payload: &[u8]) -> Option<[u16; 
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
     use etherparse::{PacketBuilder, VlanId};
@@ -340,10 +413,7 @@ pub(crate) mod tests {
         frame
     }
 
-    pub(crate) fn expected(
-        spec: &Spec,
-        network: AddressBlock,
-    ) -> Option<(Ipv4Addr, Direction, u16)> {
+    pub(crate) fn expected(spec: &Spec, network: AddressBlock) -> Option<(IpAddr, Direction, u16)> {
         let bytes = match (spec.piece, spec.has_tag) {
             (_, true) | (Piece::Later, false) => return None,
             (Piece::Whole, false) => 28 + spec.payload + spec.trailing,
@@ -365,7 +435,7 @@ pub(crate) mod tests {
         };
         special::is_public(remote).then(|| {
             (
-                remote,
+                IpAddr::V4(remote),
                 direction,
                 u16::try_from(bytes).expect("a frame under 64 KiB"),
             )
@@ -470,9 +540,10 @@ pub(crate) mod tests {
         Datagram::read(frame, Link::Ethernet, network(), time(), &special)
     }
 
-    pub(crate) const CONSOLE_V6: [u8; 16] = [0xfd, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
+    pub(crate) const CONSOLE_V6: [u8; 16] =
+        [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
     pub(crate) const PLAYER_V6: [u8; 16] = [
-        0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
+        0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
     ];
 
     pub(crate) fn ipv6_udp(
@@ -492,25 +563,103 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn counts_each_ipv6_packet_it_cannot_read_and_never_names_it_a_peer() {
-        let sent = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
-        let received = ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 6672), 10);
-        assert_eq!(read(&sent), None);
-        assert_eq!(read(&received), None);
+    fn reads_a_public_ipv6_peer_in_either_direction() {
+        let sent = read(&ipv6_udp(CONSOLE_V6, PLAYER_V6, (50_000, 6672), 10))
+            .expect("a datagram the console sends");
         assert_eq!(
-            Unread::of(&sent, Link::Ethernet, network()),
-            Some(Unread::Ipv6)
+            sent,
+            Datagram {
+                remote: IpAddr::V6(Ipv6Addr::from(PLAYER_V6)),
+                reading: AddressReading::Ipv6Header,
+                local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
+                ports: Ports {
+                    local: 50_000,
+                    remote: 6672
+                },
+                direction: Direction::Sent,
+                bytes: 58,
+                time: time(),
+            }
         );
+        let received = read(&ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 50_001), 20))
+            .expect("a datagram the console receives");
         assert_eq!(
-            Unread::of(&received, Link::Ethernet, network()),
-            Some(Unread::Ipv6)
+            (received.remote, received.local, received.direction),
+            (
+                IpAddr::V6(Ipv6Addr::from(PLAYER_V6)),
+                IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
+                Direction::Received
+            )
         );
+        assert_eq!(received.bytes, 68);
         let mut packet = Vec::new();
         PacketBuilder::ipv6(CONSOLE_V6, PLAYER_V6, 64)
             .udp(6672, 6672)
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");
+        assert!(
+            Datagram::read(&packet, Link::Ip, network(), time(), &Registry::built_in()).is_some()
+        );
+        let mut tcp = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv6(CONSOLE_V6, PLAYER_V6, 64)
+            .tcp(50_000, 443, 1, 64_240)
+            .write(&mut tcp, &[0; 10])
+            .expect("the frame is built");
+        assert_eq!(read(&tcp), None);
+        let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
+        assert_eq!(
+            read(&ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10)),
+            None
+        );
+        let mut claims_less = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
+        claims_less[58..60].copy_from_slice(&8_u16.to_be_bytes());
+        assert_eq!(read(&claims_less), None);
+    }
+
+    #[test]
+    fn leaves_a_peer_of_a_link_local_or_unique_local_address_out() {
+        let mut link_local = [0_u8; 16];
+        link_local[0] = 0xfe;
+        link_local[1] = 0x80;
+        link_local[15] = 2;
+        let mut unique_local = [0_u8; 16];
+        unique_local[0] = 0xfd;
+        unique_local[15] = 2;
+        for (peer, direction) in [
+            (link_local, true),
+            (link_local, false),
+            (unique_local, true),
+            (unique_local, false),
+        ] {
+            let frame = if direction {
+                ipv6_udp(CONSOLE_V6, peer, (6672, 6672), 10)
+            } else {
+                ipv6_udp(peer, CONSOLE_V6, (6672, 6672), 10)
+            };
+            assert_eq!(read(&frame), None, "{peer:?} {direction}");
+            assert_eq!(
+                Unread::of(&frame, Link::Ethernet, network()),
+                Some(Unread::Ipv6),
+                "{peer:?} {direction}"
+            );
+        }
+        let mut packet = Vec::new();
+        PacketBuilder::ipv6(CONSOLE_V6, link_local, 64)
+            .udp(6672, 6672)
+            .write(&mut packet, &[0; 10])
+            .expect("the packet is built");
         assert_eq!(Unread::of(&packet, Link::Ip, network()), Some(Unread::Ipv6));
+        let public: [u8; 16] = [
+            0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+        ];
+        let both_public = ipv6_udp(public, PLAYER_V6, (6672, 6672), 10);
+        assert_eq!(read(&both_public), None);
+        assert_eq!(
+            Unread::of(&both_public, Link::Ethernet, network()),
+            Some(Unread::Ipv6)
+        );
     }
 
     #[test]
@@ -616,9 +765,9 @@ pub(crate) mod tests {
                 datagram.direction
             )),
             Some((
-                Ipv4Addr::from(PLAYER),
+                IpAddr::V4(Ipv4Addr::from(PLAYER)),
                 AddressReading::TeredoAddress,
-                Ipv4Addr::from(CONSOLE),
+                IpAddr::V4(Ipv4Addr::from(CONSOLE)),
                 Ports {
                     local: 50_000,
                     remote: 40_000
@@ -637,9 +786,9 @@ pub(crate) mod tests {
                 datagram.direction
             )),
             Some((
-                Ipv4Addr::from(PLAYER),
+                IpAddr::V4(Ipv4Addr::from(PLAYER)),
                 AddressReading::TeredoAddress,
-                Ipv4Addr::from(CONSOLE),
+                IpAddr::V4(Ipv4Addr::from(CONSOLE)),
                 Ports {
                     local: 50_001,
                     remote: 40_000
@@ -663,7 +812,7 @@ pub(crate) mod tests {
                 datagram.direction
             )),
             Some((
-                Ipv4Addr::new(1, 2, 3, 4),
+                IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
                 AddressReading::OriginIndication,
                 Ports {
                     local: 50_001,
@@ -683,7 +832,7 @@ pub(crate) mod tests {
         let envelope = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
         assert_eq!(
             read(&fragment(&envelope, 0, true, 1480)).map(|datagram| datagram.remote),
-            Some(Ipv4Addr::from(PLAYER))
+            Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
         );
         assert_eq!(Unread::of(&envelope, Link::Ethernet, network()), None);
         let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
@@ -731,9 +880,9 @@ pub(crate) mod tests {
         assert_eq!(
             read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)),
             Some(Datagram {
-                remote: Ipv4Addr::from(PLAYER),
+                remote: Ipv4Addr::from(PLAYER).into(),
                 reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::from(CONSOLE),
+                local: Ipv4Addr::from(CONSOLE).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 6672,
@@ -860,15 +1009,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn drops_ipv6_and_frames_it_cannot_read() {
-        let builder = PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv6([0xfd; 16], [0x20; 16], 64)
-            .udp(6672, 6672);
-        let mut frame = Vec::new();
-        builder
-            .write(&mut frame, &[0; 10])
-            .expect("the frame is built");
-        assert_eq!(read(&frame), None);
+    fn drops_frames_it_cannot_read() {
         let whole = udp(CONSOLE, PLAYER, (6672, 6672), 10);
         assert_eq!(read(&whole[..20]), None);
         assert_eq!(read(&[]), None);

@@ -366,6 +366,7 @@ impl Service for Recorder {
                 time,
                 opening: opening(&run),
             },
+            Feed::Datagram(datagram) if datagram.remote.is_ipv6() => return,
             Feed::Datagram(datagram) => {
                 self.written.datagrams += 1;
                 Entry::Datagram(datagram)
@@ -599,9 +600,9 @@ mod tests {
 
     fn datagram(bytes: u16) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::new(162, 159, 207, 0),
+            remote: Ipv4Addr::new(162, 159, 207, 0).into(),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC,
+            local: THIS_PC.into(),
             hardware: None,
             ports: Ports {
                 local: 57_365,
@@ -610,6 +611,17 @@ mod tests {
             direction: Direction::Sent,
             bytes,
             time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        }
+    }
+
+    fn ipv6_datagram() -> Datagram {
+        Datagram {
+            remote: "2606:4700:4700::1111"
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address")
+                .into(),
+            reading: AddressReading::Ipv6Header,
+            ..datagram(48)
         }
     }
 
@@ -669,6 +681,28 @@ mod tests {
             })
             .map(str::to_owned)
             .collect()
+    }
+
+    #[test]
+    fn leaves_an_ipv6_datagram_out_until_the_recording_format_takes_it() {
+        let pc = delivering(vec![
+            CaptureEvent::Datagram(datagram(48)),
+            CaptureEvent::Datagram(ipv6_datagram()),
+        ]);
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        assert!(sniffer.capture.send(CaptureCommand::start()));
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .datagrams
+            == 1));
+        assert!(recording.finish().is_ok());
+        assert_eq!(
+            kinds(&file.entries()),
+            ["started", "datagram", "closed", "ended"]
+        );
+        assert_eq!(file.entries().get(1), Some(&Entry::Datagram(datagram(48))));
     }
 
     #[test]
