@@ -91,9 +91,9 @@ impl Storage {
         Ok(Notebook::load(database)?)
     }
 
-    fn edit(&self, edit: &Edit, now: Moment) -> Result<Change, Problem> {
+    fn edit(&self, edit: &Edit) -> Result<Change, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::apply(database, edit, now.wall)?)
+        Ok(notebook::apply(database, edit)?)
     }
 
     fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
@@ -207,7 +207,7 @@ impl Service for StorageService {
 
     fn command(&mut self, command: Command, now: Moment) {
         match command {
-            Command::Edit(edit, reply) => match self.storage.edit(&edit, now) {
+            Command::Edit(edit, reply) => match self.storage.edit(&edit) {
                 Ok(change) => {
                     self.stored.update(|stored| stored.notebook.apply(change));
                     reply.send(Ok(()));

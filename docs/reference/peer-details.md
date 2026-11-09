@@ -10,7 +10,6 @@
 
 | Detail          | Source                        |
 | --------------- | ----------------------------- |
-| Continent       | UN M49, from the country      |
 | Country         | ip-location-db `user-country` |
 | Region and city | DB-IP City Lite               |
 

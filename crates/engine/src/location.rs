@@ -4,21 +4,15 @@ mod atlas;
 #[cfg(test)]
 mod hex;
 mod reader;
-mod regions;
 
 pub use atlas::Locations;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
-pub use regions::Continent;
 
 #[cfg(test)]
 use reader::BUILT_IN_NETWORKS;
-#[cfg(test)]
-use regions::{BUILT_IN_REGIONS, continents};
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Country {
     pub code: String,
-    pub continent: Option<Continent>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -61,8 +55,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        AsNumber, BUILT_IN_NETWORKS, BUILT_IN_REGIONS, Cities, Continent, Country, Location,
-        Locations, MaxMindDatabase, MaxMindLayout, NetworkName, Place, continents,
+        AsNumber, BUILT_IN_NETWORKS, Cities, Country, Location, Locations, MaxMindDatabase,
+        MaxMindLayout, NetworkName, Place,
     };
     use crate::block::AddressBlock;
     use crate::special::SpecialBlocks;
@@ -71,29 +65,24 @@ mod tests {
         CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
     };
 
-    fn located(
-        locations: &Locations,
-        address: [u8; 4],
-    ) -> (Option<String>, Option<Continent>, Option<AsNumber>) {
+    fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
         let location = locations.locate(Ipv4Addr::from(address));
         (
             location
                 .country
                 .as_ref()
                 .map(|country| country.code.clone()),
-            location.country.and_then(|country| country.continent),
             location.network.map(|network| network.number),
         )
     }
 
     #[test]
-    fn locates_the_country_continent_and_network_of_a_public_address() {
+    fn locates_the_country_and_network_of_a_public_address() {
         assert_eq!(
             Locations::built_in().locate(INTERNET_PEER),
             Location {
                 country: Some(Country {
                     code: "US".to_owned(),
-                    continent: Some(Continent::Americas),
                 }),
                 network: Some(NetworkName {
                     number: AsNumber(15_169),
@@ -104,51 +93,31 @@ mod tests {
     }
 
     #[test]
-    fn locates_addresses_on_every_continent() {
+    fn locates_addresses_from_every_region_of_the_country_table() {
         let locations = Locations::built_in();
-        assert_eq!(
-            located(&locations, [102, 89, 42, 17]),
-            (
-                Some("NG".to_owned()),
-                Some(Continent::Africa),
-                Some(AsNumber(29_465))
-            )
-        );
-        assert_eq!(
-            located(&locations, [133, 200, 9, 54]),
-            (
-                Some("JP".to_owned()),
-                Some(Continent::Asia),
-                Some(AsNumber(2_518))
-            )
-        );
-        assert_eq!(
-            located(&locations, [51, 137, 137, 111]),
-            (
-                Some("GB".to_owned()),
-                Some(Continent::Europe),
-                Some(AsNumber(8_075))
-            )
-        );
-        assert_eq!(
-            located(&locations, [1, 128, 9, 44]),
-            (
-                Some("AU".to_owned()),
-                Some(Continent::Oceania),
-                Some(AsNumber(1_221))
-            )
-        );
+        for (address, country, network) in [
+            ([102, 89, 42, 17], "NG", 29_465),
+            ([133, 200, 9, 54], "JP", 2_518),
+            ([51, 137, 137, 111], "GB", 8_075),
+            ([1, 128, 9, 44], "AU", 1_221),
+        ] {
+            assert_eq!(
+                located(&locations, address),
+                (Some(country.to_owned()), Some(AsNumber(network))),
+                "{country}"
+            );
+        }
     }
 
     #[test]
     fn names_the_networks_of_game_companies() {
         let locations = Locations::built_in();
         assert_eq!(
-            located(&locations, [104, 255, 104, 1]).2,
+            located(&locations, [104, 255, 104, 1]).1,
             Some(AsNumber(46_555))
         );
         assert_eq!(
-            located(&locations, [185, 56, 64, 1]).2,
+            located(&locations, [185, 56, 64, 1]).1,
             Some(AsNumber(202_021))
         );
     }
@@ -277,7 +246,6 @@ mod tests {
             Location {
                 country: Some(Country {
                     code: "IE".to_owned(),
-                    continent: Some(Continent::Europe),
                 }),
                 network: Some(NetworkName {
                     number: AsNumber(15_169),
@@ -343,40 +311,5 @@ mod tests {
             .expect("the built-in copy is an ASN database");
         assert_eq!(refreshed.built(), 1_793_930_746);
         assert_eq!(refreshed.nodes(), 666_610);
-    }
-
-    #[test]
-    fn reads_every_region_of_the_un_table() {
-        let continents = continents(BUILT_IN_REGIONS);
-        assert_eq!(continents.len(), 247);
-        assert_eq!(continents.get("DZ"), Some(&Continent::Africa));
-        assert_eq!(continents.get("CA"), Some(&Continent::Americas));
-        assert_eq!(continents.get("JP"), Some(&Continent::Asia));
-        assert_eq!(continents.get("DE"), Some(&Continent::Europe));
-        assert_eq!(continents.get("NZ"), Some(&Continent::Oceania));
-        assert_eq!(continents.get("AQ"), None);
-    }
-
-    #[test]
-    fn skips_a_region_that_is_not_a_continent() {
-        let continents = continents("Region Name,ISO-alpha2 Codes\nAtlantis,XA\nEurope,DEFR\n");
-        assert_eq!(continents.len(), 2);
-        assert_eq!(continents.get("FR"), Some(&Continent::Europe));
-        assert_eq!(continents.get("XA"), None);
-    }
-
-    #[test]
-    fn names_each_continent_as_the_un_does() {
-        let names: Vec<String> = [
-            Continent::Africa,
-            Continent::Americas,
-            Continent::Asia,
-            Continent::Europe,
-            Continent::Oceania,
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        assert_eq!(names, ["Africa", "Americas", "Asia", "Europe", "Oceania"]);
     }
 }

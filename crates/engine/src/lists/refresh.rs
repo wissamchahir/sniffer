@@ -729,15 +729,16 @@ mod tests {
 
     use super::{
         Capped, Existing, Index, Order, Refresh, Refreshed, SHA_256_BYTES, Unpacking, admit, load,
-        parse,
+        parse, request,
     };
     use crate::block::IpRange;
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{
-        Exchange, FetchError, Header, Headers, Http, Incoming, Outgoing, Validators,
+        Conditional, Exchange, FetchError, Header, Headers, Http, HttpsAddress, Incoming, Outgoing,
+        Validators,
     };
-    use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
+    use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Expected, ListKind, ListSource};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
     use crate::lists::index::Blocks;
@@ -1479,6 +1480,33 @@ mod tests {
         let names = shelf.names().expect("the shelf lists");
         assert!(names.contains(&old), "{names:?}");
         assert_eq!(names.len(), 2, "{names:?}");
+    }
+
+    #[test]
+    fn asks_for_each_monthly_packed_file_without_a_validator() {
+        let packed: Vec<Expected> = CATALOGUE
+            .iter()
+            .filter_map(|entry| match entry.source {
+                ListSource::Monthly { packed, .. } => Some(packed),
+                ListSource::BuiltIn
+                | ListSource::Feed(_)
+                | ListSource::Page { .. }
+                | ListSource::Checksummed { .. } => None,
+            })
+            .collect();
+        assert_eq!(packed.len(), 1);
+        let address = HttpsAddress::parse_list(
+            "https://download.db-ip.com/free/dbip-city-lite-2026-11.mmdb.gz",
+        )
+        .expect("an HTTPS address");
+        let validators = Validators {
+            entity_tag: Some("\"seven\"".to_owned()),
+            last_modified: None,
+        };
+        for expected in packed {
+            let request = request(&address, &validators, expected, None);
+            assert_eq!(request.conditional, Conditional::Unconditional);
+        }
     }
 
     #[test]

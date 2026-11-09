@@ -225,7 +225,7 @@ mod tests {
             Some("wal".to_owned())
         );
         assert_eq!(number(&notebook, "PRAGMA synchronous"), Ok(2));
-        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(4));
+        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(5));
         assert_eq!(number(&notebook, "PRAGMA foreign_keys"), Ok(1));
         let history = File::History.open(&folder).expect("History.sqlite opens");
         assert!(folder.join("History.sqlite").is_file());
@@ -469,6 +469,6 @@ mod tests {
             Ok("Sniffer.sqlite.corrupt2".to_owned())
         );
         let database = File::Notebook.open(&folder).expect("a fresh notebook");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
     }
 }
