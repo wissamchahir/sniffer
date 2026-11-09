@@ -70,18 +70,24 @@ impl Keyword {
 enum Layout {
     One,
     Two,
+    Three,
 }
 
 impl Layout {
-    const NEWEST: Self = Self::Two;
-    const NUMBER: u64 = 2;
+    const NEWEST: Self = Self::Three;
+    const NUMBER: u64 = 3;
 
     fn of(number: u64) -> Option<Self> {
         match number {
             1 => Some(Self::One),
             2 => Some(Self::Two),
+            3 => Some(Self::Three),
             _ => None,
         }
+    }
+
+    fn has_ipv6(self) -> bool {
+        matches!(self, Self::Three)
     }
 }
 
@@ -284,7 +290,7 @@ impl Entry {
                         Time(datagram.time),
                         datagram.bytes
                     ),
-                    Layout::Two => write!(
+                    Layout::Two | Layout::Three => write!(
                         formatter,
                         "{} {keyword} {local} {remote} {} {}",
                         Time(datagram.time),
@@ -516,7 +522,7 @@ fn datagram(
             let [local, remote, bytes] = exactly(fields)?;
             (local, remote, bytes, None)
         }
-        Layout::Two => {
+        Layout::Two | Layout::Three => {
             let [local, remote, bytes, address] = exactly(fields)?;
             let hardware = if address == "-" {
                 None
@@ -530,6 +536,9 @@ fn datagram(
         local.parse::<SocketAddr>().ok()?,
         remote.parse::<SocketAddr>().ok()?,
     );
+    if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
+        return None;
+    }
     Some(Datagram {
         remote: remote.ip(),
         reading: if remote.is_ipv4() && local.is_ipv4() {
@@ -793,7 +802,8 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_reads_a_packet_of_either_family() {
+    fn writes_and_reads_a_version_three_packet_of_either_family() {
+        assert_eq!(first_line(), "sniffer-recording 3");
         let player = "2606:4700:4700::1111"
             .parse::<Ipv6Addr>()
             .expect("an address");
@@ -810,6 +820,12 @@ mod tests {
             "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -"
         );
         assert_eq!(read(&format!("{}\n{line}\n", first_line())), [Ok(entry)]);
+        let ipv4 = datagram(Direction::Received, 61_455);
+        let line = Entry::Datagram(ipv4).to_string();
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Datagram(ipv4))]
+        );
     }
 
     #[test]
@@ -1165,6 +1181,34 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_version_one_or_two_recording_to_ipv4() {
+        for (version, ipv4, ipv6) in [
+            (
+                1,
+                "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48",
+                "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48",
+            ),
+            (
+                2,
+                "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -",
+                "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -",
+            ),
+        ] {
+            let text = format!("sniffer-recording {version}\n{ipv4}\n");
+            assert!(
+                matches!(read(&text).as_slice(), [Ok(Entry::Datagram(_))]),
+                "{text}"
+            );
+            let text = format!("sniffer-recording {version}\n{ipv6}\n");
+            assert_eq!(
+                read(&text),
+                [Err(ReadError::Unreadable { line: 2 })],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn refuses_a_packet_that_does_not_match_its_version() {
         for text in [
             "sniffer-recording 1\n\
@@ -1334,6 +1378,7 @@ mod tests {
         assert!(matches!(read.get(2), Some(Ok(Entry::Note { .. }))));
         assert_eq!(entries("sniffer-recording 1\n".as_bytes()).count(), 0);
         assert_eq!(entries("sniffer-recording 2\n".as_bytes()).count(), 0);
+        assert_eq!(entries("sniffer-recording 3\n".as_bytes()).count(), 0);
     }
 
     #[test]
@@ -1353,13 +1398,13 @@ mod tests {
 
     #[test]
     fn names_a_recording_written_by_a_newer_sniffer() {
-        let read = read("sniffer-recording 3\n1793999600.000000 ended\n");
+        let read = read("sniffer-recording 4\n1793999600.000000 ended\n");
         assert_eq!(
             read.first()
                 .and_then(|result| result.as_ref().err())
                 .map(ToString::to_string)
                 .as_deref(),
-            Some("This recording is in version 3, and this Sniffer reads up to version 2.")
+            Some("This recording is in version 4, and this Sniffer reads up to version 3.")
         );
     }
 

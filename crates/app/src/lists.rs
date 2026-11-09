@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
@@ -37,7 +37,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "type",
         usage: "sniffer type ADDRESS...",
-        summary: "Prints each IPv4 address's IP type and whose list matched",
+        summary: "Prints each IPv4 or IPv6 address's IP type and whose list matched",
         run: classify,
     },
     Subcommand {
@@ -133,14 +133,14 @@ fn classify(
     let addresses = arguments
         .iter()
         .map(|argument| {
-            argument
-                .parse::<Ipv4Addr>()
-                .map_err(|_| CommandFailure::Usage(format!("{argument} is no IPv4 address.")))
+            argument.parse::<IpAddr>().map_err(|_| {
+                CommandFailure::Usage(format!("{argument} is no IPv4 or IPv6 address."))
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {
         return Err(CommandFailure::Usage(
-            "Give at least one IPv4 address.".to_owned(),
+            "Give at least one IPv4 or IPv6 address.".to_owned(),
         ));
     }
     let text = with_engine(host, |sniffer| {
@@ -964,18 +964,27 @@ pub(crate) mod tests {
             0
         );
         let outcome = run_creating(
-            &["type", "173.245.48.1", "192.168.1.1", "8.8.8.8"],
+            &[
+                "type",
+                "173.245.48.1",
+                "192.168.1.1",
+                "8.8.8.8",
+                "2001:db8::1",
+            ],
             kept(root, Vec::new(), Vec::new()),
             "",
             crate::recording::create,
         );
         assert_eq!(
             outcome.output,
-            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n"
+            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n"
         );
         for (arguments, error) in [
-            (vec!["type"], "Give at least one IPv4 address."),
-            (vec!["type", "nowhere"], "nowhere is no IPv4 address."),
+            (vec!["type"], "Give at least one IPv4 or IPv6 address."),
+            (
+                vec!["type", "nowhere"],
+                "nowhere is no IPv4 or IPv6 address.",
+            ),
             (vec!["types"], "--for is needed, in seconds."),
         ] {
             let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);

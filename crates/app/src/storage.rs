@@ -146,14 +146,14 @@ fn list(
                 list: (*list).to_owned(),
                 peer,
             },
-            format!("Added {peer} to {list}."),
+            format!("Added {peer} to {}.", wording::shown(list)),
         ),
         (None, Some(list)) => (
             Edit::RemoveFromList {
                 list: (*list).to_owned(),
                 peer,
             },
-            format!("Took {peer} off {list}."),
+            format!("Took {peer} off {}.", wording::shown(list)),
         ),
         _ => {
             return Err(CommandFailure::Usage(format!(
@@ -959,6 +959,28 @@ mod tests {
             (
                 0,
                 "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: none\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    #[test]
+    fn a_list_name_echoes_on_one_line_with_its_tab_and_newline_escaped() {
+        let scratch = Scratch::new("list-echo");
+        let list = "Odd\tList\nName\u{1b}[31m";
+        assert_eq!(
+            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--add", list])),
+            (
+                0,
+                "Added 203.0.113.7 to Odd\\tList\\nName\\u{1b}[31m.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&scratch.run(&["list", "--peer", "203.0.113.7", "--remove", list])),
+            (
+                0,
+                "Took 203.0.113.7 off Odd\\tList\\nName\\u{1b}[31m.\n",
                 ""
             )
         );

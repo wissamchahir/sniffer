@@ -50,12 +50,12 @@ Name each recording without an address in its name, and `sniffer analyse FILE --
 
 Every line is in [recording-format.md](../reference/recording-format.md).
 
-A recording is text, one entry per line, and its first line is `sniffer-recording 2`.
+A recording is text, one entry per line, and its first line is `sniffer-recording 3`.
 Each line starts with the time in seconds and microseconds since 1970.
-Sniffer reads version 1 recordings too.
+Sniffer reads versions 1 and 2 too.
 
 ```text
-sniffer-recording 2
+sniffer-recording 3
 1793999534.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}
 1793999534.137643 sent 192.168.137.23:57365 162.159.207.0:3478 48 -
 1793999540.512000 note playing

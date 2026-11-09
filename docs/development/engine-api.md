@@ -503,7 +503,7 @@ let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden wi
 `Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<&Rule>` and `session: Option<SessionSighting>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
-`Sniffer::sightings_of(&[Ipv4Addr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.
+`Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.
 
 ```rust
 use sniffer_engine::lists::hiding::RuleBook;

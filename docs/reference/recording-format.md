@@ -6,8 +6,8 @@ How to record a session is in [recording.md](../guides/recording.md).
 ## Lines
 
 A recording is UTF-8 text, one entry per line, each ending in a line feed.
-Its first line is `sniffer-recording 2`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
-The number is the format's version, and Sniffer reads versions 1 and 2.
+Its first line is `sniffer-recording 3`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
+The number is the format's version, and Sniffer reads versions 1, 2 and 3.
 
 | Entry             | Line                                                  | Fields                                                                                                                                |
 | ----------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
@@ -40,7 +40,9 @@ A recording that names any other run is refused.
 
 Version 1 packet lines stop at `BYTES`.
 Version 2 adds `HARDWARE`, so a version 1 recording reads with no hardware address for any packet.
-A first line naming a version above 2 is refused, and the message says which version the file is and which version Sniffer reads.
+Version 3 adds IPv6 addresses to packet lines, written in brackets as `[fd00::17]:57365`, so a version 1 or 2 packet line holds IPv4 addresses only.
+A version 1 or 2 packet line with an IPv6 address is refused.
+A first line naming a version above 3 is refused, and the message says which version the file is and which version Sniffer reads.
 
 ## An example
 
@@ -74,7 +76,7 @@ A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest li
 | The file                                            | `sniffer analyse` says                                                                                                 |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                       |
-| Names a version above 2                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 2.`, and stops    |
+| Names a version above 3                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 3.`, and stops    |
 | Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                        |
 | Names a run that isn't the open one                 | `Sniffer couldn't analyse FILE: The recording names run N while run M is open.`, or `while no run is open.`, and stops |
 | Has a line longer than 16,384 bytes                 | `Sniffer couldn't analyse FILE: Line N is longer than 16384 bytes, the longest line Sniffer reads.`, and stops         |
