@@ -210,19 +210,6 @@ fn session_column(sighting: &Sighting<'_>, is_measured: bool) -> String {
 }
 
 fn label(kind: Kind, state: State, rejoins: u32) -> String {
-    let kind = match kind {
-        Kind::Unconfirmed => "Unconfirmed",
-        Kind::Player => "Player",
-        Kind::Relay => "Relay",
-        Kind::Service => "Service",
-    };
-    let state = match state {
-        State::Active => "active".to_owned(),
-        State::Quiet => "quiet".to_owned(),
-        State::BehindRelay(relay) => format!("behind relay {relay}"),
-        State::Left => "left".to_owned(),
-        State::Paused => "paused".to_owned(),
-    };
     let rejoins = match rejoins {
         0 => String::new(),
         rejoins => format!(

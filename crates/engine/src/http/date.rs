@@ -5,6 +5,7 @@ use crate::time;
 const FIRST_YEAR: i64 = 1900;
 const LAST_YEAR: i64 = 9999;
 const TWO_DIGIT_YEAR_REACH: i64 = 50;
+const FEBRUARY: usize = 1;
 const MONTHS: [(&str, i64); 12] = [
     ("Jan", 31),
     ("Feb", 28),
@@ -145,7 +146,7 @@ fn is_leap(year: i64) -> bool {
 fn days_in_month(year: i64, month: usize) -> Option<i64> {
     MONTHS
         .get(month)
-        .map(|(name, days)| days + i64::from(*name == "Feb" && is_leap(year)))
+        .map(|(_, days)| days + i64::from(month == FEBRUARY && is_leap(year)))
 }
 
 fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {

@@ -6,6 +6,10 @@ use crate::json::Json;
 use crate::lists::ip_types;
 
 const COUNTRY_LETTERS: usize = 2;
+const REGISTRANT_ROLE: &str = "registrant";
+const ABUSE_ROLE: &str = "abuse";
+#[cfg(test)]
+const TECHNICAL_ROLE: &str = "technical";
 const VCARD_PROPERTIES_INDEX: usize = 1;
 const VCARD_VALUE_INDEX: usize = 3;
 const INVISIBLE: [(char, char); 21] = [
@@ -113,7 +117,7 @@ impl Registration {
 fn organization(entities: &[Json]) -> Option<String> {
     entities
         .iter()
-        .find(|entity| has_role(entity, "registrant") && property(entity, "kind") == Some("org"))
+        .find(|entity| has_role(entity, REGISTRANT_ROLE) && property(entity, "kind") == Some("org"))
         .and_then(|entity| property(entity, "fn"))
         .and_then(clean)
 }
@@ -121,7 +125,7 @@ fn organization(entities: &[Json]) -> Option<String> {
 fn abuse(entities: &[Json]) -> Option<String> {
     let mut waiting: VecDeque<&Json> = entities.iter().collect();
     while let Some(entity) = waiting.pop_front() {
-        if has_role(entity, "abuse")
+        if has_role(entity, ABUSE_ROLE)
             && let Some(email) = property(entity, "email").and_then(clean)
         {
             return Some(email);
@@ -170,7 +174,7 @@ fn clean(text: &str) -> Option<String> {
 pub(crate) mod tests {
     use std::net::Ipv4Addr;
 
-    use super::Registration;
+    use super::{ABUSE_ROLE, REGISTRANT_ROLE, Registration, TECHNICAL_ROLE};
     use crate::json::Json;
     use crate::json::tests::{object, text};
     use crate::test_support::GOOGLE;
@@ -209,12 +213,12 @@ pub(crate) mod tests {
     #[test]
     fn reads_arin_whose_abuse_contact_sits_inside_the_registrant() {
         let abuse = entity(
-            &["abuse"],
+            &[ABUSE_ROLE],
             &[("fn", "Abuse"), ("email", "network-abuse@google.com")],
             vec![],
         );
         let registrant = entity(
-            &["registrant"],
+            &[REGISTRANT_ROLE],
             &[("fn", "Google LLC"), ("kind", "org")],
             vec![abuse],
         );
@@ -243,21 +247,21 @@ pub(crate) mod tests {
     #[test]
     fn prefers_the_organization_among_registrants_and_the_top_level_abuse_contact() {
         let maintainer = entity(
-            &["registrant"],
+            &[REGISTRANT_ROLE],
             &[("fn", "RIPE-NCC-MNT"), ("kind", "individual")],
             vec![],
         );
         let organization = entity(
-            &["registrant"],
+            &[REGISTRANT_ROLE],
             &[("fn", "RIPE NCC"), ("kind", "org")],
             vec![entity(
-                &["abuse"],
+                &[ABUSE_ROLE],
                 &[("email", "nested@example.net")],
                 vec![],
             )],
         );
         let operations = entity(
-            &["abuse"],
+            &[ABUSE_ROLE],
             &[("fn", "RIPE NCC Operations"), ("email", "abuse@ripe.net")],
             vec![],
         );
@@ -312,7 +316,7 @@ pub(crate) mod tests {
             vec![(
                 "entities",
                 Json::List(vec![entity(
-                    &["technical"],
+                    &[TECHNICAL_ROLE],
                     &[("fn", "Infrastructure Team"), ("email", "a@b.net")],
                     vec![],
                 )]),
@@ -334,7 +338,7 @@ pub(crate) mod tests {
                 (
                     "entities",
                     Json::List(vec![entity(
-                        &["registrant"],
+                        &[REGISTRANT_ROLE],
                         &[("kind", "org"), ("fn", "Evil\u{1b}[31m Corp\n")],
                         vec![],
                     )]),
@@ -367,7 +371,7 @@ pub(crate) mod tests {
                     "entities",
                     Json::List(vec![
                         entity(
-                            &["registrant"],
+                            &[REGISTRANT_ROLE],
                             &[
                                 ("kind", "org"),
                                 (
@@ -378,7 +382,7 @@ pub(crate) mod tests {
                             vec![],
                         ),
                         entity(
-                            &["abuse"],
+                            &[ABUSE_ROLE],
                             &[("email", "abuse@\u{2067}example.com\u{e0041}\u{ad}")],
                             vec![],
                         ),
@@ -426,7 +430,7 @@ pub(crate) mod tests {
             vec![(
                 "entities",
                 Json::List(vec![entity(
-                    &["registrant"],
+                    &[REGISTRANT_ROLE],
                     &[("fn", "BTNET-MNT"), ("kind", "individual")],
                     vec![],
                 )]),

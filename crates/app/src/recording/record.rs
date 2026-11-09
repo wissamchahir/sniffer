@@ -5,8 +5,7 @@ use sniffer_engine::recording::MARKERS;
 
 use crate::capture::follow;
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, chosen, options, positional, seconds, unwritable,
-    with_engine,
+    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, chosen, options, seconds, unwritable, with_engine,
 };
 use crate::wording;
 
@@ -15,8 +14,7 @@ pub(super) fn record(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = positional(arguments)
-        .ok_or_else(|| CommandFailure::Usage("Name a new file to record to.".to_owned()))?;
+    let (path, rest) = super::first_path(arguments, "Name a new file to record to.")?;
     let options = options(rest, &[ADAPTER_FLAG, FOR_FLAG])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);

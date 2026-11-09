@@ -4,7 +4,7 @@ use std::net::SocketAddr;
 use std::str::{self, FromStr};
 use std::time::SystemTime;
 
-use crate::adapter::{AdapterId, Origin, Sharing};
+use crate::adapter::{AdapterId, Origin};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
@@ -132,16 +132,6 @@ pub const MARKERS: [&str; 6] = [
     Marker::PartyOff.word(),
 ];
 
-fn origin_of(word: &str) -> Option<Origin> {
-    match word {
-        "this-pc" => Some(Origin::ThisPc),
-        "mobile-hotspot" => Some(Origin::Console(Sharing::MobileHotspot)),
-        "internet-connection-sharing" => Some(Origin::Console(Sharing::InternetConnectionSharing)),
-        "chosen" => Some(Origin::Chosen),
-        _ => None,
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Note(String);
 
@@ -181,16 +171,11 @@ pub struct Opening {
 
 impl fmt::Display for Opening {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let origin = match self.origin {
-            Origin::ThisPc => "this-pc",
-            Origin::Console(Sharing::MobileHotspot) => "mobile-hotspot",
-            Origin::Console(Sharing::InternetConnectionSharing) => "internet-connection-sharing",
-            Origin::Chosen => "chosen",
-        };
         write!(
             formatter,
-            "{} {origin} {} {}",
+            "{} {} {} {}",
             self.run,
+            self.origin.word(),
             self.network,
             one_line(&self.adapter.to_string())
         )
@@ -530,7 +515,7 @@ fn opening(fields: &str) -> Option<Opening> {
         (words.next()?, words.next()?, words.next()?, words.next()?);
     Some(Opening {
         run: run.parse().ok()?,
-        origin: origin_of(origin)?,
+        origin: Origin::named(origin)?,
         network: AddressBlock::try_from(network).ok()?,
         adapter: AdapterId::of(adapter),
     })

@@ -1,12 +1,12 @@
 use std::net::Ipv4Addr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::hostname::HOSTNAME_LIFETIME;
 use super::ranges::{Range, Ranges};
 use super::{Hostname, Registration, Settled};
 use crate::cache::{Durability, FileName, Shelf};
 
 pub(crate) const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
-const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 const UNTIL: &str = "until ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

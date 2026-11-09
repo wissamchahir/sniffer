@@ -539,7 +539,7 @@ fn label(
     changed: Value<'_>,
 ) -> Result<Change, EditError> {
     let text = written(text, now);
-    save_text(database, SET_LABEL, peer, text.as_ref(), changed)?;
+    save_text(database, "label", peer, text.as_ref(), changed)?;
     Ok(Change::Label { peer, text })
 }
 
@@ -551,20 +551,25 @@ fn note(
     changed: Value<'_>,
 ) -> Result<Change, EditError> {
     let text = written(text, now);
-    save_text(database, SET_NOTE, peer, text.as_ref(), changed)?;
+    save_text(database, "note", peer, text.as_ref(), changed)?;
     Ok(Change::Note { peer, text })
 }
 
 fn save_text(
     database: &Database,
-    sql: &str,
+    column: &str,
     peer: IpAddr,
     text: Option<&Stamped>,
     changed: Value<'_>,
 ) -> Result<(), EditError> {
+    let sql = format!(
+        "INSERT INTO peers(address, {column}, {column}_changed) VALUES (?, ?, ?) \
+         ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}, \
+         {column}_changed = excluded.{column}_changed"
+    );
     set(
         database,
-        sql,
+        &sql,
         peer,
         text.map(|stamped| stamped.text.as_str()),
         changed,
@@ -660,9 +665,6 @@ fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
         .run(&[Value::Text(ADAPTER), Value::Text(&choice.to_string())])?;
     Ok(Change::Chose(choice.clone()))
 }
-
-const SET_LABEL: &str = "INSERT INTO peers(address, label, label_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET label = excluded.label, label_changed = excluded.label_changed";
-const SET_NOTE: &str = "INSERT INTO peers(address, note, note_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET note = excluded.note, note_changed = excluded.note_changed";
 
 fn written(text: Option<&str>, changed: SystemTime) -> Option<Stamped> {
     text.filter(|text| has_words(text)).map(|text| Stamped {

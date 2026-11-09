@@ -40,11 +40,8 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
             (Field::Network, Scalar::Number(number)) => {
                 *network = number.parse().ok().map(AsNumber);
             }
-            (Field::Category, Scalar::Text(name)) if name == "hosting" => {
-                *category = Some(Category::Hosting);
-            }
-            (Field::Category, Scalar::Text(name)) if name == "isp" => {
-                *category = Some(Category::Isp);
+            (Field::Category, Scalar::Text(name)) => {
+                *category = Category::named(&name);
             }
             (Field::Network | Field::Category | Field::Other, _) => {}
         }
@@ -65,10 +62,7 @@ pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {
     let mut kept = String::from("[");
     for (index, (network, category)) in categories.iter().enumerate() {
         let separator = if index == 0 { "" } else { "," };
-        let name = match category {
-            Category::Hosting => "hosting",
-            Category::Isp => "isp",
-        };
+        let name = category.word();
         let _ = write!(
             kept,
             "{separator}{{\"asn\":{},\"metadata\":{{\"category\":\"{name}\"}}}}",

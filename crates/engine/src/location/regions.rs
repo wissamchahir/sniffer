@@ -17,27 +17,28 @@ pub enum Continent {
 }
 
 impl Continent {
+    const ALL: [(Self, &str); 5] = [
+        (Self::Africa, "Africa"),
+        (Self::Americas, "Americas"),
+        (Self::Asia, "Asia"),
+        (Self::Europe, "Europe"),
+        (Self::Oceania, "Oceania"),
+    ];
+
     fn from_region(name: &str) -> Option<Self> {
-        match name {
-            "Africa" => Some(Self::Africa),
-            "Americas" => Some(Self::Americas),
-            "Asia" => Some(Self::Asia),
-            "Europe" => Some(Self::Europe),
-            "Oceania" => Some(Self::Oceania),
-            _ => None,
-        }
+        Self::ALL
+            .into_iter()
+            .find(|(_, region)| *region == name)
+            .map(|(continent, _)| continent)
     }
 }
 
 impl fmt::Display for Continent {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::Africa => "Africa",
-            Self::Americas => "Americas",
-            Self::Asia => "Asia",
-            Self::Europe => "Europe",
-            Self::Oceania => "Oceania",
-        })
+        Self::ALL
+            .into_iter()
+            .find(|(continent, _)| continent == self)
+            .map_or(Ok(()), |(_, name)| formatter.write_str(name))
     }
 }
 pub(super) fn continents(table: &str) -> HashMap<String, Continent> {

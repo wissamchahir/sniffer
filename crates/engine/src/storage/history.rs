@@ -227,8 +227,7 @@ impl HistoryRecorder {
             Direction::Sent => &mut open.sent,
             Direction::Received => &mut open.received,
         };
-        traffic.packets = traffic.packets.saturating_add(1);
-        traffic.bytes = traffic.bytes.saturating_add(u64::from(datagram.bytes));
+        traffic.add(datagram.bytes);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
         open.state = open.state.changed();

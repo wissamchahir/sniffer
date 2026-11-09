@@ -7,15 +7,14 @@ use std::path::Path;
 use sniffer_engine::analysis::{self, numbers};
 use sniffer_engine::location::Locations;
 
-use crate::command::{CommandFailure, Host, SAVE_FLAG, options, positional, unwritable};
+use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
 
 pub(super) fn analyse(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let (path, rest) = positional(arguments)
-        .ok_or_else(|| CommandFailure::Usage("Name the recording to analyse.".to_owned()))?;
+    let (path, rest) = super::first_path(arguments, "Name the recording to analyse.")?;
     let options = options(rest, &[SAVE_FLAG])?;
     let unable = |reason: &dyn std::fmt::Display| {
         CommandFailure::Unable(format!("Sniffer couldn't analyse {path}: {reason}"))

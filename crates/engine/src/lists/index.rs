@@ -41,6 +41,24 @@ pub(crate) enum Category {
     Isp,
 }
 
+impl Category {
+    const ALL: [(Self, &str); 2] = [(Self::Hosting, "hosting"), (Self::Isp, "isp")];
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|(_, word)| *word == name)
+            .map(|(category, _)| category)
+    }
+
+    pub(crate) fn word<'word>(self) -> &'word str {
+        Self::ALL
+            .into_iter()
+            .find(|(category, _)| *category == self)
+            .map_or("", |(_, word)| word)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Table<K, V> {
     rows: Vec<(K, V)>,

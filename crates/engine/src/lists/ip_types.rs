@@ -240,9 +240,13 @@ impl Lists {
     fn local(&self, address: IpAddr) -> Option<Typing<'static>> {
         (!self.locations().is_public(address)).then(|| {
             let held = self.held(|kind| matches!(kind, ListKind::Special));
+            let owner = CATALOGUE
+                .iter()
+                .find(|entry| matches!(entry.kind, ListKind::Special))
+                .map_or("", |entry| entry.owner);
             Typing {
                 ip_type: IpType::Local,
-                matched: Matched::List(held.map_or("IANA", |(entry, _)| entry.owner)),
+                matched: Matched::List(owner),
                 is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
             }
         })

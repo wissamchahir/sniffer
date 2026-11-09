@@ -41,8 +41,8 @@ pub struct Traffic {
 
 impl Traffic {
     pub(crate) fn add(&mut self, bytes: u16) {
-        self.packets += 1;
-        self.bytes += u64::from(bytes);
+        self.packets = self.packets.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(u64::from(bytes));
     }
 }
 
@@ -312,6 +312,22 @@ mod tests {
                 },
                 last_packet: at(12),
             }]
+        );
+    }
+
+    #[test]
+    fn stops_a_traffic_count_at_the_largest_number() {
+        let mut traffic = Traffic {
+            packets: u64::MAX,
+            bytes: u64::MAX,
+        };
+        traffic.add(1);
+        assert_eq!(
+            traffic,
+            Traffic {
+                packets: u64::MAX,
+                bytes: u64::MAX
+            }
         );
     }
 

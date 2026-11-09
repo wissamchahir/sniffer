@@ -169,8 +169,6 @@ pub(super) fn write_sniff(
     let mut insert = history.prepare(INSERT_JOIN)?;
     let mut update = history.prepare(UPDATE_JOIN)?;
     let mut count = history.prepare(COUNT_PEER)?;
-    let mut rejoin = history.prepare(COUNT_REJOIN)?;
-    let mut touch = history.prepare(TOUCH_PEER)?;
     let mut written = Vec::new();
     for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
         let address = peer.to_string();
@@ -197,11 +195,14 @@ pub(super) fn write_sniff(
                         index,
                         number: join_number,
                     });
-                    if open.is_rejoin {
-                        rejoin.run(&[Value::Text(&address), first, last])?;
-                    } else {
-                        count.run(&[Value::Text(&address), first, last])?;
-                    }
+                    let sniffs = Value::Integer(i64::from(!open.is_rejoin));
+                    count.run(&[
+                        Value::Text(&address),
+                        first,
+                        last,
+                        sniffs,
+                        Value::Integer(1),
+                    ])?;
                 }
                 Some(join_number) => {
                     let number = if update.run_named(&row.updating(join_number))? == 0 {
@@ -214,7 +215,13 @@ pub(super) fn write_sniff(
                         index,
                         number,
                     });
-                    touch.run(&[Value::Text(&address), first, last])?;
+                    count.run(&[
+                        Value::Text(&address),
+                        first,
+                        last,
+                        Value::Integer(0),
+                        Value::Integer(0),
+                    ])?;
                 }
             }
         }
@@ -227,9 +234,7 @@ pub(super) fn write_sniff(
 
 const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received) RETURNING number";
 const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received WHERE number = :number";
-const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 1, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), sniffs = sniffs + 1, joins = joins + 1";
-const COUNT_REJOIN: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 0, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), joins = joins + 1";
-const TOUCH_PEER: &str = "UPDATE peers SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3) WHERE address = ?1";
+const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 fn stored(count: u64) -> i64 {
     i64::try_from(count).unwrap_or(i64::MAX)
