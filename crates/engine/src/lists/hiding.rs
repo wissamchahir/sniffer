@@ -1,3 +1,4 @@
+use std::fmt;
 use std::net::IpAddr;
 
 use super::Lists;
@@ -73,16 +74,39 @@ pub struct Rule {
     pub is_on: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleError {
+    NoSuchRule(RuleId),
+    DuplicateRule,
+    Unpublished(String),
+    Stopped,
+    Failed(String),
+}
+
+impl fmt::Display for RuleError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoSuchRule(id) => write!(formatter, "no rule has the ID {}", id.0),
+            Self::DuplicateRule => formatter.write_str("That hide rule already exists."),
+            Self::Unpublished(key) => {
+                write!(formatter, "the saved rule for {key} isn't published")
+            }
+            Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
+            Self::Failed(reason) => formatter.write_str(reason),
+        }
+    }
+}
+
 pub trait RuleStore: Send {
-    fn rules(&self) -> Result<Vec<Rule>, String>;
+    fn rules(&self) -> Result<Vec<Rule>, RuleError>;
 
-    fn add(&mut self, target: Target) -> Result<Rule, String>;
+    fn add(&mut self, target: Target) -> Result<Rule, RuleError>;
 
-    fn turn_on(&mut self, id: RuleId) -> Result<(), String>;
+    fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError>;
 
-    fn turn_off(&mut self, id: RuleId) -> Result<(), String>;
+    fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError>;
 
-    fn remove(&mut self, id: RuleId) -> Result<(), String>;
+    fn remove(&mut self, id: RuleId) -> Result<(), RuleError>;
 }
 
 #[cfg(test)]
@@ -94,11 +118,11 @@ pub struct MemoryRules {
 
 #[cfg(test)]
 impl RuleStore for MemoryRules {
-    fn rules(&self) -> Result<Vec<Rule>, String> {
+    fn rules(&self) -> Result<Vec<Rule>, RuleError> {
         Ok(self.rules.clone())
     }
 
-    fn add(&mut self, target: Target) -> Result<Rule, String> {
+    fn add(&mut self, target: Target) -> Result<Rule, RuleError> {
         self.next += 1;
         let rule = Rule {
             id: RuleId(self.next),
@@ -109,19 +133,19 @@ impl RuleStore for MemoryRules {
         Ok(rule)
     }
 
-    fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+    fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
         self.set(id, true)
     }
 
-    fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+    fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
         self.set(id, false)
     }
 
-    fn remove(&mut self, id: RuleId) -> Result<(), String> {
+    fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
         let before = self.rules.len();
         self.rules.retain(|rule| rule.id != id);
         if self.rules.len() == before {
-            Err(format!("no rule has the ID {}", id.0))
+            Err(RuleError::NoSuchRule(id))
         } else {
             Ok(())
         }
@@ -130,12 +154,12 @@ impl RuleStore for MemoryRules {
 
 #[cfg(test)]
 impl MemoryRules {
-    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), RuleError> {
         let rule = self
             .rules
             .iter_mut()
             .find(|rule| rule.id == id)
-            .ok_or_else(|| format!("no rule has the ID {}", id.0))?;
+            .ok_or(RuleError::NoSuchRule(id))?;
         rule.is_on = is_on;
         Ok(())
     }
@@ -201,7 +225,7 @@ pub struct RuleBook {
 }
 
 impl RuleBook {
-    pub fn open(store: Box<dyn RuleStore>) -> Result<Self, String> {
+    pub fn open(store: Box<dyn RuleStore>) -> Result<Self, RuleError> {
         let rules = store.rules()?;
         Ok(Self { store, rules })
     }
@@ -211,22 +235,22 @@ impl RuleBook {
         &self.rules
     }
 
-    pub fn add(&mut self, approved: Approved) -> Result<RuleId, String> {
+    pub fn add(&mut self, approved: Approved) -> Result<RuleId, RuleError> {
         let rule = self.store.add(approved.target)?;
         let id = rule.id;
         self.rules.push(rule);
         Ok(id)
     }
 
-    pub fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+    pub fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
         self.set(id, true)
     }
 
-    pub fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+    pub fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
         self.set(id, false)
     }
 
-    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), RuleError> {
         if is_on {
             self.store.turn_on(id)?;
         } else {
@@ -238,7 +262,7 @@ impl RuleBook {
         Ok(())
     }
 
-    pub fn remove(&mut self, id: RuleId) -> Result<(), String> {
+    pub fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
         self.store.remove(id)?;
         self.rules.retain(|rule| rule.id != id);
         Ok(())
@@ -259,7 +283,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Approved, MemoryRules, Observed, Proposal, Rule, RuleBook, RuleId, RuleStore, Target,
+        Approved, MemoryRules, Observed, Proposal, Rule, RuleBook, RuleError, RuleId, RuleStore,
+        Target,
     };
     use crate::block::AddressBlock;
     use crate::lists::Lists;
@@ -439,34 +464,34 @@ mod tests {
         assert_eq!(book.rules(), []);
         assert_eq!(
             book.turn_on(RuleId(1)),
-            Err("no rule has the ID 1".to_owned())
+            Err(RuleError::NoSuchRule(RuleId(1)))
         );
         assert_eq!(
             book.remove(RuleId(1)),
-            Err("no rule has the ID 1".to_owned())
+            Err(RuleError::NoSuchRule(RuleId(1)))
         );
     }
 
     struct Forgetful(MemoryRules);
 
     impl RuleStore for Forgetful {
-        fn rules(&self) -> Result<Vec<Rule>, String> {
-            Err("the disk can't be read".to_owned())
+        fn rules(&self) -> Result<Vec<Rule>, RuleError> {
+            Err(RuleError::Failed("the disk can't be read".to_owned()))
         }
 
-        fn add(&mut self, target: Target) -> Result<Rule, String> {
+        fn add(&mut self, target: Target) -> Result<Rule, RuleError> {
             self.0.add(target)
         }
 
-        fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+        fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
             self.0.turn_on(id)
         }
 
-        fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+        fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
             self.0.turn_off(id)
         }
 
-        fn remove(&mut self, id: RuleId) -> Result<(), String> {
+        fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
             self.0.remove(id)
         }
     }
@@ -475,7 +500,7 @@ mod tests {
     fn follows_each_write_without_reading_the_store_back() {
         assert_eq!(
             RuleBook::open(Box::new(Forgetful(MemoryRules::default()))).err(),
-            Some("the disk can't be read".to_owned())
+            Some(RuleError::Failed("the disk can't be read".to_owned()))
         );
         let mut book = RuleBook {
             store: Box::new(Forgetful(MemoryRules::default())),
@@ -644,6 +669,30 @@ mod tests {
             waiting.classification,
             Classification::Provisional(_)
         ));
+    }
+
+    #[test]
+    fn says_each_rule_failure_in_a_sentence() {
+        let words: Vec<String> = [
+            RuleError::NoSuchRule(RuleId(9)),
+            RuleError::DuplicateRule,
+            RuleError::Unpublished("AS13335".to_owned()),
+            RuleError::Stopped,
+            RuleError::Failed("Sniffer couldn't use its storage: disk I/O error".to_owned()),
+        ]
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+        assert_eq!(
+            words,
+            [
+                "no rule has the ID 9",
+                "That hide rule already exists.",
+                "the saved rule for AS13335 isn't published",
+                "Sniffer's storage service stopped.",
+                "Sniffer couldn't use its storage: disk I/O error",
+            ]
+        );
     }
 
     #[test]

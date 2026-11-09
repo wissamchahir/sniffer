@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
 
@@ -19,6 +20,25 @@ pub(crate) enum MaxMindLayout {
     Networks,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum GeoIpError {
+    Unreadable(String),
+    WrongDatabase { found: String, expected: String },
+}
+
+impl fmt::Display for GeoIpError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unreadable(reason) => {
+                write!(formatter, "the file isn't a GeoIP database: {reason}")
+            }
+            Self::WrongDatabase { found, expected } => {
+                write!(formatter, "the database is {found}, not {expected}")
+            }
+        }
+    }
+}
+
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
     records: OnceLock<usize>,
@@ -36,15 +56,15 @@ impl MaxMindDatabase {
         })
     }
 
-    pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, String> {
+    pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
         let reader = Reader::from_source(Cow::Owned(download))
-            .map_err(|error| format!("the file isn't a GeoIP database: {error}"))?;
+            .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
         let expected = Self::built_in(layout)
             .map(|database| database.reader.metadata().database_type.clone())
             .unwrap_or_default();
         let found = reader.metadata().database_type.clone();
         if found != expected {
-            return Err(format!("the database is {found}, not {expected}"));
+            return Err(GeoIpError::WrongDatabase { found, expected });
         }
         Ok(Self {
             reader,
@@ -125,12 +145,15 @@ pub(crate) struct Cities {
 }
 
 impl Cities {
-    pub(crate) fn open(download: Vec<u8>) -> Result<Self, String> {
+    pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
         let reader = Reader::from_source(download)
-            .map_err(|error| format!("the file isn't a GeoIP database: {error}"))?;
+            .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
         let found = &reader.metadata().database_type;
         if found != CITIES {
-            return Err(format!("the database is {found}, not {CITIES}"));
+            return Err(GeoIpError::WrongDatabase {
+                found: found.clone(),
+                expected: CITIES.to_owned(),
+            });
         }
         Ok(Self {
             reader: Arc::new(reader),
@@ -179,4 +202,25 @@ fn autonomous_system<'reader>(
         .ok()?
         .decode::<geoip2::Asn<'_>>()
         .ok()?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::GeoIpError;
+
+    #[test]
+    fn says_why_a_geoip_file_will_not_open() {
+        assert_eq!(
+            GeoIpError::Unreadable("not a database".to_owned()).to_string(),
+            "the file isn't a GeoIP database: not a database"
+        );
+        assert_eq!(
+            GeoIpError::WrongDatabase {
+                found: "DBIP-City-Lite".to_owned(),
+                expected: "GeoIP2-Country".to_owned(),
+            }
+            .to_string(),
+            "the database is DBIP-City-Lite, not GeoIP2-Country"
+        );
+    }
 }

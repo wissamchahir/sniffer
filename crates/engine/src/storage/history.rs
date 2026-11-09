@@ -797,6 +797,34 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn a_peer_summary_that_cannot_be_written_saves_no_join() {
+        let scratch = Scratch::new("history-peer-summary");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let mut recorder = HistoryRecorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(real_run()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 1),
+            clock.at(1),
+        );
+        history
+            .execute(
+                "CREATE TRIGGER refuse_peers BEFORE INSERT ON peers BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+            )
+            .expect("a full disk");
+        assert!(recorder.save(&history, clock.at(6)).is_err());
+        assert_eq!(joins(&history), 0);
+        assert!(is_failing(&recorder));
+    }
+
     fn refuse_joins(history: &Database) {
         history
             .execute("CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'disk full'); END;")

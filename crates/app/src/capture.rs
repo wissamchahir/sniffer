@@ -228,7 +228,7 @@ fn start(
         StoredRules::open(&sniffer.storage)
             .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
     ))
-    .map_err(CommandFailure::Unable)?;
+    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
     lists::wait_loaded(sniffer, host)?;
     Ok(book)
 }

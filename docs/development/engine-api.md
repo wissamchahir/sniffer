@@ -258,14 +258,15 @@ sniffer.storage.read(|stored| {
 });
 ```
 
-| Type                 | Fields                                                                                                                                                                                                                                                                           |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                     |
-| `storage::Stamped`   | `text`                                                                                                                                                                                                                                                                           |
-| `storage::HideRule`  | `key: RuleKey`, `is_on`                                                                                                                                                                                                                                                          |
-| `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                            |
-| `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                           |
+| Type                      | Fields                                                                                                                                                                                                                                                                                   |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                             |
+| `storage::Stamped`        | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                            |
+| `storage::HideRule`       | `key: RuleKey`, `is_on`                                                                                                                                                                                                                                                                  |
+| `storage::RuleKind`       | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                                    |
+| `storage::Problem`        | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; its `Display` is a sentence to show the user |
+| `storage::ProblemFailure` | `Database(String)`, a SQLite failure; `File(FileFailure)`, an `io::Error` and its kind; `Foreign(String)`, another program's file; or `Refused(String)`, an edit the storage refused                                                                                                     |
+| `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                                   |
 
 ### Commands
 
@@ -452,7 +453,8 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
-`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal, with `Display` writing the sentence the screen shows.
+`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
 `lookups::Answered` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 

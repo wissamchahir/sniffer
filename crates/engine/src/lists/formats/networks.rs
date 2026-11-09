@@ -10,7 +10,10 @@ pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> 
         .next()
         .is_none_or(|header| header.fields.first().map(String::as_str) != Some("ASN"))
     {
-        return Err(ParseError("the list has no ASN column".to_owned()));
+        return Err(ParseError::NoColumn {
+            list: "the list".to_owned(),
+            column: "ASN".to_owned(),
+        });
     }
     rows.filter(|row| !row.is_blank())
         .map(|row| {
@@ -18,7 +21,7 @@ pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> 
                 .first()
                 .and_then(|network| network_number(network.trim()))
                 .map(|network| (network, ()))
-                .ok_or_else(|| ParseError(format!("line {} holds no AS number", row.line)))
+                .ok_or(ParseError::NoAsNumber { line: row.line })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Networks::keeping_the_first)
@@ -36,7 +39,10 @@ pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
                 header.iter().position(|name| name == "% of Country")?,
             ))
         })
-        .ok_or_else(|| ParseError("the report has no AS and % of Country columns".to_owned()))?;
+        .ok_or_else(|| ParseError::NoColumns {
+            list: "the report".to_owned(),
+            columns: "AS and % of Country".to_owned(),
+        })?;
     rows.filter(|row| !row.is_blank())
         .map(|row| {
             row.fields
@@ -47,9 +53,7 @@ pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
                         .get(share_column)
                         .and_then(|share| hundredths(share)),
                 )
-                .ok_or_else(|| {
-                    ParseError(format!("line {} holds no AS number and share", row.line))
-                })
+                .ok_or(ParseError::NoAsShare { line: row.line })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Shares::keeping_the_highest)

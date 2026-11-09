@@ -4,7 +4,7 @@ use std::sync::mpsc::{self, Receiver};
 use crate::database::DatabaseError;
 use crate::service::{Handle, Sink};
 
-use super::files::Unopened;
+use super::files::{FileFailure, Unopened};
 use super::notebook::EditError;
 use super::service::{Command, StorageService};
 
@@ -15,8 +15,26 @@ pub enum Problem {
     Newer { found: i64, known: i64 },
     Edit(EditError),
     Corrupt { file: String, kept_as: String },
-    Failed(String),
+    Failed(ProblemFailure),
     Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProblemFailure {
+    Database(String),
+    File(FileFailure),
+    Foreign(String),
+    Refused(String),
+}
+
+impl fmt::Display for ProblemFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Database(reason) | Self::Refused(reason) => formatter.write_str(reason),
+            Self::File(error) => write!(formatter, "{error}"),
+            Self::Foreign(name) => write!(formatter, "{name} holds another program's data"),
+        }
+    }
 }
 
 impl From<Unopened> for Problem {
@@ -24,8 +42,12 @@ impl From<Unopened> for Problem {
         match unopened {
             Unopened::Held => Self::Held,
             Unopened::Newer { found, known } => Self::Newer { found, known },
-            Unopened::Corrupt => Self::Failed("a storage file is unreadable".to_owned()),
-            Unopened::Failed(reason) => Self::Failed(reason),
+            Unopened::Corrupt => Self::Failed(ProblemFailure::Database(
+                "a storage file is unreadable".to_owned(),
+            )),
+            Unopened::Database(error) => Self::Failed(ProblemFailure::Database(error.to_string())),
+            Unopened::File(error) => Self::Failed(ProblemFailure::File(error)),
+            Unopened::Foreign(name) => Self::Failed(ProblemFailure::Foreign(name)),
         }
     }
 }
@@ -39,7 +61,7 @@ impl From<DatabaseError> for Problem {
 impl From<EditError> for Problem {
     fn from(error: EditError) -> Self {
         match error {
-            EditError::Failed(reason) => Self::Failed(reason),
+            EditError::Failed(reason) => Self::Failed(ProblemFailure::Refused(reason)),
             refusal => Self::Edit(refusal),
         }
     }

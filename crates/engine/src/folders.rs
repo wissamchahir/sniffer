@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod windows;
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::cache::{FileName, Shelf};
@@ -20,7 +21,26 @@ pub struct Folders {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FolderError(pub String);
+pub enum FolderError {
+    Unnamed,
+    Windows(String),
+}
+
+impl fmt::Display for FolderError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.reason())
+    }
+}
+
+impl FolderError {
+    #[must_use]
+    pub fn reason(&self) -> &str {
+        match self {
+            Self::Unnamed => NO_NAMES,
+            Self::Windows(reason) => reason,
+        }
+    }
+}
 
 impl Folders {
     #[must_use]
@@ -42,7 +62,7 @@ impl Folders {
     }
 
     pub fn cache(&self, owner: &str) -> Result<Shelf, FolderError> {
-        let owner = FileName::new(owner).ok_or_else(|| FolderError(NO_NAMES.to_owned()))?;
+        let owner = FileName::new(owner).ok_or(FolderError::Unnamed)?;
         Ok(Shelf::open(self, &owner))
     }
 }
@@ -51,7 +71,7 @@ impl Folders {
 mod tests {
     use std::path::Path;
 
-    use super::Folders;
+    use super::{FolderError, Folders};
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::database::tests::Scratch;
 
@@ -89,6 +109,25 @@ mod tests {
             .expect("the file is in the local cache"),
             b"held"
         );
-        assert!(folders.cache("lists/other").is_err());
+        assert!(matches!(
+            folders.cache("lists/other"),
+            Err(FolderError::Unnamed)
+        ));
+    }
+
+    #[test]
+    fn says_why_a_folder_has_no_name_or_windows_gave_none() {
+        assert_eq!(
+            FolderError::Unnamed.to_string(),
+            "Sniffer's cache files have no names"
+        );
+        assert_eq!(
+            FolderError::Windows("Element not found.".to_owned()).to_string(),
+            "Element not found."
+        );
+        assert_eq!(
+            FolderError::Windows("Element not found.".to_owned()).reason(),
+            "Element not found."
+        );
     }
 }

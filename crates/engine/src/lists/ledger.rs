@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::failure::Failure;
 use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::Validators;
@@ -95,7 +96,7 @@ pub(crate) fn encode<'memory>(
     for (key, memory) in memories {
         let error = memory
             .error()
-            .map(|error| error.replace(['\t', '\r', '\n'], " "));
+            .map(|error| error.plain().replace(['\t', '\r', '\n'], " "));
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
             (!not_before.is_empty()).then(|| (retry.streak().to_string(), not_before))
@@ -170,7 +171,7 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
     let last_modified = fields.next().and_then(|field| text(field, is_escaped));
     let streak = fields.next().and_then(|field| field.parse().ok());
     let not_before = fields.next().and_then(time);
-    let error = fields.next().and_then(raw);
+    let error = fields.next().and_then(raw).map(Failure::Stored);
     let stamp = fields
         .next()
         .and_then(|field| text(field, is_escaped))
@@ -268,6 +269,7 @@ mod tests {
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::Validators;
+    use crate::lists::Failure;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
     use crate::test_support::NOW;
 
@@ -283,7 +285,7 @@ mod tests {
                 last_modified: Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             },
             Some(Retry::new(at(NOW + 60), 1)),
-            Some("Mullvad answered 503".to_owned()),
+            Some(Failure::Stored("Mullvad answered 503".to_owned())),
             Some(Stamp::Day("20261107".to_owned())),
         )
     }
@@ -350,7 +352,10 @@ mod tests {
         assert_eq!(memory.confirmed(), None);
         assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2)));
         assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"tag\""));
-        assert_eq!(memory.error(), Some("an error"));
+        assert_eq!(
+            memory.error(),
+            Some(&Failure::Stored("an error".to_owned()))
+        );
         assert_eq!(
             memory.stamp().cloned(),
             Some(Stamp::Day("20261107".to_owned()))
@@ -373,7 +378,7 @@ mod tests {
                 last_modified: Some("Fri, 06 Nov\n2026".to_owned()),
             },
             Some(Retry::new(at(NOW + 60), 1)),
-            Some("line one\r\nline\ttwo".to_owned()),
+            Some(Failure::Stored("line one\r\nline\ttwo".to_owned())),
             Some(Stamp::Day("20261107".to_owned())),
         );
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
@@ -383,7 +388,10 @@ mod tests {
         assert_eq!(key, "aws");
         assert_eq!(decoded.validators(), memory.validators());
         assert_eq!(decoded.stamp(), memory.stamp());
-        assert_eq!(decoded.error(), Some("line one  line two"));
+        assert_eq!(
+            decoded.error(),
+            Some(&Failure::Stored("line one  line two".to_owned()))
+        );
     }
 
     #[test]
@@ -412,7 +420,7 @@ mod tests {
             remembered.confirmed(),
             remembered.validators().clone(),
             Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2)),
-            remembered.error().map(str::to_owned),
+            remembered.error().cloned(),
             remembered.stamp().cloned(),
         );
         let decoded = decode(&encode([("mullvad", &memory)])).expect("a ledger");

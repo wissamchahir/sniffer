@@ -539,7 +539,9 @@ mod tests {
 
     #[test]
     fn says_why_stopping_fell_short() {
-        let save = StopError::Save(crate::storage::Problem::Failed("disk I/O error".to_owned()));
+        let save = StopError::Save(crate::storage::Problem::Failed(
+            crate::storage::ProblemFailure::Refused("disk I/O error".to_owned()),
+        ));
         let service = StopError::Service(crate::service::Stopped {
             thread: "storage".to_owned(),
             cause: "the disk gave up".to_owned(),
@@ -562,7 +564,7 @@ mod tests {
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(two_pcs()),
-                folders: Err(FolderError("no folders in this test".to_owned())),
+                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(computer),
             },
@@ -604,7 +606,7 @@ mod tests {
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(panicking_pc()),
-                folders: Err(FolderError("no folders in this test".to_owned())),
+                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(computer),
             },
@@ -644,7 +646,7 @@ mod tests {
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(one_pc()),
-                folders: Err(FolderError("no folders in this test".to_owned())),
+                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(computer),
             },
@@ -712,7 +714,7 @@ mod tests {
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(two_pcs()),
-                folders: Err(FolderError("no folders in this test".to_owned())),
+                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(computer),
             },
@@ -842,7 +844,7 @@ mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 capture: Box::new(one_pc()),
-                folders: Err(FolderError("no folders in this test".to_owned())),
+                folders: Err(FolderError::Windows("no folders in this test".to_owned())),
                 network: Arc::new(watching.clone()),
                 lookups: Box::new(Fake::default()),
                 lists: Arc::new(computer),

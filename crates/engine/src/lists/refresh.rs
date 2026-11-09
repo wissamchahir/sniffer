@@ -214,24 +214,27 @@ struct Install<'install> {
 
 pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
     match kind {
-        ListKind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
+        ListKind::Addresses { format, .. } => {
+            formats::addresses(format, &download).map(Index::Blocks)
+        }
         ListKind::Categories => formats::categories(&download).map(Index::Categories),
         ListKind::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
         ListKind::Shares => formats::shares(&download).map(Index::Shares),
         ListKind::Makers => formats::makers(&download).map(Index::Makers),
         ListKind::Special => SpecialBlocks::parse(formats::text(&download)?)
             .map(Index::Special)
-            .ok_or_else(|| ParseError("the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned())),
+            .ok_or(ParseError::NoRegistryRows),
         ListKind::Countries => database(download, MaxMindLayout::Countries),
         ListKind::Networks => database(download, MaxMindLayout::Networks),
         ListKind::Cities => Cities::open(download)
             .map(|cities| Index::Cities(Arc::new(cities)))
-            .map_err(ParseError),
+            .map_err(|error| ParseError::GeoIp(error.to_string())),
     }
 }
 
 fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseError> {
-    let database = MaxMindDatabase::open(download, layout).map_err(ParseError)?;
+    let database = MaxMindDatabase::open(download, layout)
+        .map_err(|error| ParseError::GeoIp(error.to_string()))?;
     Ok(match layout {
         MaxMindLayout::Countries => Index::Countries(Arc::new(database)),
         MaxMindLayout::Networks => Index::Registry(Arc::new(database)),
@@ -242,7 +245,7 @@ pub(crate) fn load(
     entry: &CatalogueEntry<'_>,
     shelf: &Shelf,
     stamp: Option<&Stamp>,
-) -> Result<Option<Index>, String> {
+) -> Result<Option<Index>, Failure> {
     if matches!(entry.source, ListSource::BuiltIn) {
         return Ok(parse(&entry.kind, Vec::new()).ok());
     }
@@ -255,18 +258,19 @@ pub(crate) fn load(
     else {
         return Ok(None);
     };
-    let index = parse(&entry.kind, download).map_err(|error| unreadable(entry, &error.0))?;
+    let index =
+        parse(&entry.kind, download).map_err(|error| unreadable(entry, &error.to_string()))?;
     if index.records() == 0 {
         return Err(unreadable(entry, "it holds no records"));
     }
     Ok(Some(index))
 }
 
-fn unreadable(entry: &CatalogueEntry<'_>, reason: &str) -> String {
-    format!(
-        "Sniffer couldn't read the saved {} list: {reason}",
-        entry.key
-    )
+fn unreadable(entry: &CatalogueEntry<'_>, reason: &str) -> Failure {
+    Failure::Saved {
+        list: entry.key.to_owned(),
+        reason: reason.to_owned(),
+    }
 }
 
 fn dated(entry: &CatalogueEntry<'_>, stamp: &Stamp) -> Result<FileName, Failure> {
@@ -1058,8 +1062,11 @@ mod tests {
         let problem = load(origin, &shelf, Some(&day("20200101")))
             .err()
             .expect("the broken file is named");
-        assert!(problem.contains("saved origin-asn list"), "{problem}");
-        assert!(problem.contains("GeoIP database"), "{problem}");
+        assert!(
+            problem.to_string().contains("saved origin-asn list"),
+            "{problem}"
+        );
+        assert!(problem.to_string().contains("GeoIP database"), "{problem}");
         assert!(
             load(origin, &shelf, Some(&day("20200102")))
                 .expect("a missing file is no problem")
@@ -1075,7 +1082,10 @@ mod tests {
             .expect("the empty file commits");
         assert_eq!(
             load(entry("cloudflare"), &shelf, None).err(),
-            Some("Sniffer couldn't read the saved cloudflare list: it holds no records".to_owned())
+            Some(Failure::Saved {
+                list: "cloudflare".to_owned(),
+                reason: "it holds no records".to_owned(),
+            })
         );
     }
 
@@ -1133,7 +1143,7 @@ mod tests {
                 b"<html>".as_slice(),
                 4,
                 &calm,
-                Failure::Unparsed(ParseError("line 1 holds no address block".to_owned())),
+                Failure::Unparsed(ParseError::NoAddressBlock { line: 1 }),
             ),
             (200, b"# nothing\n".as_slice(), 0, &calm, Failure::Empty),
             (

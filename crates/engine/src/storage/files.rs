@@ -1,4 +1,6 @@
+use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 
 use crate::StaticText;
@@ -15,7 +17,37 @@ pub(crate) enum Unopened {
     Held,
     Newer { found: i64, known: i64 },
     Corrupt,
-    Failed(String),
+    Database(DatabaseError),
+    File(FileFailure),
+    Foreign(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileFailure {
+    kind: io::ErrorKind,
+    reason: String,
+}
+
+impl FileFailure {
+    #[must_use]
+    pub fn kind(&self) -> io::ErrorKind {
+        self.kind
+    }
+}
+
+impl From<io::Error> for FileFailure {
+    fn from(error: io::Error) -> Self {
+        Self {
+            kind: error.kind(),
+            reason: error.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for FileFailure {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.reason)
+    }
 }
 
 impl From<DatabaseError> for Unopened {
@@ -25,7 +57,7 @@ impl From<DatabaseError> for Unopened {
         } else if error.is_corrupt() {
             Self::Corrupt
         } else {
-            Self::Failed(error.to_string())
+            Self::Database(error)
         }
     }
 }
@@ -81,7 +113,7 @@ impl File {
     }
 
     pub(crate) fn open(self, folder: &Path) -> Result<Database, Unopened> {
-        fs::create_dir_all(folder).map_err(|error| Unopened::Failed(error.to_string()))?;
+        fs::create_dir_all(folder).map_err(|error| Unopened::File(error.into()))?;
         let database = Database::open(&folder.join(self.name()))?;
         database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
         let found = number(&database, "PRAGMA user_version")?;
@@ -115,7 +147,7 @@ impl File {
     }
 
     fn other_programs_file(self) -> Unopened {
-        Unopened::Failed(format!("{} holds another program's data", self.name()))
+        Unopened::Foreign(self.name().to_owned())
     }
 
     fn mark(self, database: &Database) -> Result<(), DatabaseError> {
@@ -131,19 +163,19 @@ impl File {
             kept = format!("{name}.corrupt{number}");
         }
         fs::rename(folder.join(name), folder.join(&kept))
-            .map_err(|error| Unopened::Failed(error.to_string()))?;
+            .map_err(|error| Unopened::File(error.into()))?;
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             let source = folder.join(format!("{name}{suffix}"));
             if source.exists() {
                 fs::rename(&source, folder.join(format!("{kept}{suffix}")))
-                    .map_err(|error| Unopened::Failed(error.to_string()))?;
+                    .map_err(|error| Unopened::File(error.into()))?;
             }
         }
         Ok(kept)
     }
 
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
-        fs::create_dir_all(into).map_err(|error| Unopened::Failed(error.to_string()))?;
+        fs::create_dir_all(into).map_err(|error| Unopened::File(error.into()))?;
         if into.join(self.name()).exists() || !folder.join(self.name()).exists() {
             return Ok(());
         }
@@ -163,7 +195,7 @@ impl File {
         if fs::rename(&source, &target).is_ok() {
             return Ok(());
         }
-        fs::copy(&source, &target).map_err(|error| Unopened::Failed(error.to_string()))?;
+        fs::copy(&source, &target).map_err(|error| Unopened::File(error.into()))?;
         let _ = fs::remove_file(&source);
         Ok(())
     }
@@ -197,7 +229,7 @@ pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseErro
 
 #[cfg(test)]
 mod tests {
-    use super::{File, Unopened, migrate, number};
+    use super::{File, FileFailure, Unopened, migrate, number};
     use crate::database::Database;
     use crate::database::tests::Scratch;
 
@@ -274,9 +306,7 @@ mod tests {
             let before = std::fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
             assert_eq!(
                 File::Notebook.open(&folder).err(),
-                Some(Unopened::Failed(
-                    "Sniffer.sqlite holds another program's data".to_owned()
-                ))
+                Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
             );
             assert_eq!(
                 std::fs::read(folder.join("Sniffer.sqlite")).ok(),
@@ -364,7 +394,7 @@ mod tests {
             .expect("writes again");
         assert!(matches!(
             moved,
-            Err(Unopened::Failed(reason)) if !reason.is_empty()
+            Err(Unopened::File(reason)) if !reason.to_string().is_empty()
         ));
     }
 
@@ -425,7 +455,7 @@ mod tests {
         std::fs::write(&blocker, "a file where the folder goes").expect("a file");
         assert!(matches!(
             File::Notebook.open(&blocker).err(),
-            Some(Unopened::Failed(reason)) if !reason.is_empty()
+            Some(Unopened::File(reason)) if !reason.to_string().is_empty()
         ));
         let corrupt = scratch.path().join("corrupt");
         std::fs::create_dir_all(&corrupt).expect("a folder");
@@ -470,5 +500,12 @@ mod tests {
         );
         let database = File::Notebook.open(&folder).expect("a fresh notebook");
         assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+    }
+
+    #[test]
+    fn keeps_the_kind_of_a_file_error() {
+        let failure = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(failure.kind(), std::io::ErrorKind::PermissionDenied);
+        assert_eq!(failure.to_string(), "permission denied");
     }
 }

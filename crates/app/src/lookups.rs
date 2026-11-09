@@ -697,7 +697,7 @@ mod tests {
                 let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
                 parts.lookups = Box::new(NoShelf);
                 parts.network = Arc::new(NoShelf);
-                parts.folders = Err(FolderError("Windows named no folder".to_owned()));
+                parts.folders = Err(FolderError::Windows("Windows named no folder".to_owned()));
                 parts
             },
             "",

@@ -580,7 +580,7 @@ impl Service for LookupService {
             Ok(held) => (Some(Kept::new(held, now.wall)), None),
             Err(error) => (
                 None,
-                Some(format!("Sniffer couldn't keep lookup answers: {}", error.0)),
+                Some(format!("Sniffer couldn't keep lookup answers: {error}")),
             ),
         };
         self.kept = kept;
@@ -875,10 +875,10 @@ pub(crate) mod tests {
     impl Fake {
         fn folders(&self) -> Result<Folders, FolderError> {
             if let Some(problem) = &self.shelf_problem {
-                return Err(FolderError(problem.clone()));
+                return Err(FolderError::Windows(problem.clone()));
             }
             let Some(root) = self.shelf_root.as_ref() else {
-                return Err(FolderError("the tests keep no cache".to_owned()));
+                return Err(FolderError::Windows("the tests keep no cache".to_owned()));
             };
             Ok(Folders::under(&root.join("Roaming"), &root.join("Local")))
         }
@@ -1459,7 +1459,7 @@ pub(crate) mod tests {
         let unplugged = run_with(
             Box::new(UnpluggedLookups),
             Arc::new(crate::network::UnpluggedNetwork),
-            Err(FolderError("the tests keep no cache".to_owned())),
+            Err(FolderError::Windows("the tests keep no cache".to_owned())),
         );
         assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&unplugged, GOOGLE, |answers| answers

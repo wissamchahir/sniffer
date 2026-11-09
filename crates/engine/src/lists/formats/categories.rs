@@ -46,7 +46,7 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
             (Field::Network | Field::Category | Field::Other, _) => {}
         }
     })
-    .map_err(|error| ParseError(error.to_string()))?;
+    .map_err(|error| ParseError::Json(error.to_string()))?;
     found.extend(complete(entry));
     Ok(Categories::keeping_the_first(found))
 }

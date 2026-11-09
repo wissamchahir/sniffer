@@ -210,7 +210,7 @@ fn types(
             StoredRules::open(&sniffer.storage)
                 .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
         ))
-        .map_err(CommandFailure::Unable)?;
+        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
         wait_loaded(sniffer, host)?;
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
@@ -254,14 +254,15 @@ fn unhide(
             StoredRules::open(&sniffer.storage)
                 .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
         ))
-        .map_err(CommandFailure::Unable)?;
+        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
         let id = book
             .rules()
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
             .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
-        book.remove(id).map_err(CommandFailure::Unable)?;
+        book.remove(id)
+            .map_err(|error| CommandFailure::Unable(error.to_string()))?;
         writeln!(output, "The rule for {key} hides no peer from now on.")
             .map_err(|error| unwritable(&error))
     })
@@ -360,10 +361,12 @@ fn approve(
             Some(kept) if kept.is_on => {}
             Some(kept) => {
                 let id = kept.id;
-                book.turn_on(id).map_err(CommandFailure::Unable)?;
+                book.turn_on(id)
+                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
             }
             None => {
-                book.add(approved).map_err(CommandFailure::Unable)?;
+                book.add(approved)
+                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
             }
         }
     }
@@ -1650,7 +1653,7 @@ pub(crate) mod tests {
                 "https://example.com/",
             ],
             || Parts {
-                folders: Err(sniffer_engine::folders::FolderError(
+                folders: Err(sniffer_engine::folders::FolderError::Windows(
                     "this test keeps no lists".to_owned(),
                 )),
                 network: Arc::new(TrialDying),
@@ -1960,7 +1963,7 @@ pub(crate) mod tests {
                 "https://www.cloudflare.com/ips-v4",
             ],
             || Parts {
-                folders: Err(sniffer_engine::folders::FolderError(
+                folders: Err(sniffer_engine::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 network: Arc::new(Unplugged),

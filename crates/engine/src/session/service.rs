@@ -433,7 +433,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-one")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer.clone()),
@@ -457,7 +457,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-start")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer),
@@ -616,7 +616,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-two")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer),
