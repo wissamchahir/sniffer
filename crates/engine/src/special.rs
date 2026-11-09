@@ -6,6 +6,8 @@ use crate::lists::csv::records;
 
 const BUILT_IN_REGISTRY: &str = include_str!("special/iana-ipv4-special-registry-1.csv");
 const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-registry-1.csv");
+const ADDRESS_BLOCK: &str = "Address Block";
+const GLOBALLY_REACHABLE: &str = "Globally Reachable";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
@@ -108,14 +110,16 @@ impl Registry {
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     let mut rows = records(registry);
     let header = rows.next()?.fields;
-    let block_column = header.iter().position(|name| name == "Address Block")?;
-    let reachable_column = header
-        .iter()
-        .position(|name| name == "Globally Reachable")?;
+    let block_column = header.iter().position(|name| name == ADDRESS_BLOCK)?;
+    let reachable_column = header.iter().position(|name| name == GLOBALLY_REACHABLE)?;
     let mut specials = Vec::new();
     for row in rows {
-        let is_globally_reachable =
-            row.fields.get(reachable_column)?.split_whitespace().next() == Some("True");
+        let is_globally_reachable = row
+            .fields
+            .get(reachable_column)?
+            .split_whitespace()
+            .next()
+            .is_some_and(|status| status.eq_ignore_ascii_case("true"));
         for cell in row.fields.get(block_column)?.split(',') {
             let block = AddressBlock::try_from(cell.split_whitespace().next()?).ok()?;
             specials.push(SpecialBlock {
@@ -241,6 +245,27 @@ mod tests {
                 .count(),
             9
         );
+    }
+
+    #[test]
+    fn reads_the_reachable_status_whatever_its_case() {
+        for (status, is_public) in [
+            ("True", true),
+            ("true", true),
+            ("TRUE", true),
+            ("False", false),
+            ("false", false),
+        ] {
+            let registry = SpecialBlocks::parse(&format!(
+                "Address Block,Globally Reachable\n192.0.2.0/24,{status} [1]\n"
+            ))
+            .expect("a registry");
+            assert_eq!(
+                registry.is_public(Ipv4Addr::new(192, 0, 2, 1)),
+                is_public,
+                "{status}"
+            );
+        }
     }
 
     #[test]

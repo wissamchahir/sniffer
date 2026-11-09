@@ -29,7 +29,9 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable};
-use self::failure::{Failure, escaped};
+pub use self::failure::Failure;
+use self::failure::escaped;
+pub use self::formats::ParseError;
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
 use self::upkeep::{DownloadState, Memory, Stamp, file_name, next_to_start, next_wake};
@@ -63,7 +65,7 @@ pub enum Command {
 pub struct Trial {
     pub key: String,
     pub from: String,
-    pub outcome: Result<usize, String>,
+    pub outcome: Result<usize, Failure>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -276,7 +278,7 @@ impl Lists {
                     age: age(entry, shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
-                    error: upkeep.memory.error().map(str::to_owned),
+                    error: upkeep.memory.error().map(ToString::to_string),
                     credit: entry.credit,
                 }
             })
@@ -313,8 +315,8 @@ struct ListCache {
 }
 
 impl ListCache {
-    fn open(folders: &Folders) -> Result<Self, String> {
-        let shelf = folders.cache(LISTS_SHELF).map_err(|error| error.0)?;
+    fn open(folders: &Folders) -> Result<Self, FolderError> {
+        let shelf = folders.cache(LISTS_SHELF)?;
         let ledger = Ledger::new();
         shelf.sweep();
         Ok(Self { shelf, ledger })
@@ -734,8 +736,8 @@ impl Service for ListsService {
             );
         }
         let place = match &self.folders {
-            Ok(folders) => ListCache::open(folders),
-            Err(error) => Err(error.0.clone()),
+            Ok(folders) => ListCache::open(folders).map_err(|error| error.to_string()),
+            Err(error) => Err(error.to_string()),
         };
         match place {
             Ok(mut place) => {
@@ -778,10 +780,8 @@ impl Service for ListsService {
         self.trial_replies.insert(number, reply);
         let spawned = self.builder("lists-trial").spawn(move || {
             let outcome = panic::catch_unwind(AssertUnwindSafe(|| match (held, exchange) {
-                (None, _) => Err(format!("no list is named {key}")),
-                (Some(_), Err(reason)) => {
-                    Err(Failure::Fetch(FetchError::Stack(reason)).to_string())
-                }
+                (None, _) => Err(Failure::UnknownList(key.clone())),
+                (Some(_), Err(reason)) => Err(Failure::Fetch(FetchError::Stack(reason))),
                 (Some((entry, shelved)), Ok(exchange)) => {
                     let held = Existing {
                         validators: shelved.memory().validators(),
@@ -790,12 +790,9 @@ impl Service for ListsService {
                         stamp: shelved.memory().stamp(),
                     };
                     refresh::trial(entry, &from, &held, &mut Http::new(exchange))
-                        .map_err(|failure| failure.to_string())
                 }
             }))
-            .unwrap_or_else(|_| {
-                Err("Sniffer's trial thread stopped before it answered".to_owned())
-            });
+            .unwrap_or(Err(Failure::ThreadStopped));
             tried.has_delivered((
                 number,
                 Trial {
@@ -809,7 +806,7 @@ impl Service for ListsService {
             let trial = Trial {
                 key: spawn_failure_key,
                 from: spawn_failure_from,
-                outcome: Err(format!("Sniffer couldn't start the trial: {error}")),
+                outcome: Err(Failure::Unstarted(error.to_string())),
             };
             self.lists.update(|lists| lists.trial = Some(trial.clone()));
             if let Some(reply) = self.trial_replies.remove(&number) {
@@ -986,8 +983,8 @@ fn shelve(
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),
                 Err(problem) => {
-                    problems.push(problem.clone());
-                    (None, memory.without_index().with_error(escaped(&problem)))
+                    problems.push(problem.to_string());
+                    (None, memory.without_index().with_error(problem))
                 }
             }
         })
@@ -1012,9 +1009,9 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use super::{
-        Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
-        SHA_256_BYTES, Settings, Shelved, Sources, Trial, TrialAnswer, age, credits, ledger,
-        retiring,
+        Age, CATALOGUE, Command as ListsCommand, Failure, ListStatus, Lists, ListsService,
+        ListsSystem, ParseError, SHA_256_BYTES, Settings, Shelved, Sources, Trial, TrialAnswer,
+        age, credits, ledger, retiring,
     };
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
@@ -1022,7 +1019,9 @@ pub(crate) mod tests {
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
-    use crate::http::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators};
+    use crate::http::{
+        Exchange, FetchError, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators,
+    };
     use crate::lists::upkeep::{Memory, Stamp};
     use crate::network::Network;
     use crate::service::tests::{has_settled_within, is_done_within};
@@ -1148,7 +1147,7 @@ pub(crate) mod tests {
 
         fn folders(&self) -> Result<Folders, FolderError> {
             if let Some(problem) = &self.folders_problem {
-                return Err(FolderError(problem.clone()));
+                return Err(FolderError::Windows(problem.clone()));
             }
             if self.has_folders {
                 Ok(Folders::under(
@@ -1156,32 +1155,40 @@ pub(crate) mod tests {
                     &self.root.join("Local"),
                 ))
             } else {
-                Err(FolderError(
+                Err(FolderError::Windows(
                     "Windows knows no local application data folder".to_owned(),
                 ))
             }
         }
     }
 
-    fn digest(bytes: &[u8]) -> [u8; SHA_256_BYTES] {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "an order takes the system's digest, which can fail"
+    )]
+    pub(crate) fn digest(bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
         let mut digest = [0; SHA_256_BYTES];
         for (index, byte) in bytes.iter().enumerate() {
-            digest[index % SHA_256_BYTES] ^= *byte;
+            digest[index % SHA_256_BYTES] ^=
+                byte.wrapping_add(u8::try_from(index % 251).expect("a small index"));
         }
-        digest
+        Some(digest)
     }
 
-    fn published(bytes: &[u8]) -> Vec<u8> {
-        let hex = digest(bytes).iter().fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        });
+    pub(crate) fn published(bytes: &[u8]) -> Vec<u8> {
+        let hex = digest(bytes)
+            .expect("a digest")
+            .iter()
+            .fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
         format!("{hex}  file.mmdb\n").into_bytes()
     }
 
     impl ListsSystem for Computer {
         fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            Some(digest(bytes))
+            digest(bytes)
         }
     }
 
@@ -1575,7 +1582,9 @@ pub(crate) mod tests {
         }));
         assert_eq!(
             tried(&refresher, "cloudflare", "https://example.com/one"),
-            Err("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open".to_owned())
+            Err(Failure::Fetch(FetchError::Stack(
+                "WinHTTP didn't open".to_owned()
+            )))
         );
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -1946,8 +1955,7 @@ pub(crate) mod tests {
             ),
             None
         );
-        let failed: Result<super::refresh::Refreshed, super::failure::Failure> =
-            Err(super::failure::Failure::Stopped);
+        let failed: Result<super::refresh::Refreshed, Failure> = Err(Failure::Stopped);
         assert_eq!(
             retiring(origin, Some(&Stamp::Day("20261107".to_owned())), &failed),
             None
@@ -2144,7 +2152,7 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&computer.root);
     }
 
-    fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usize, String> {
+    fn tried(refresher: &Refresher, key: &str, from: &str) -> Result<usize, Failure> {
         let (reply, _) = Reply::channel(TrialAnswer::Stopped);
         assert!(refresher.handle.has_sent(ListsCommand::Try {
             key: key.to_owned(),
@@ -2177,34 +2185,36 @@ pub(crate) mod tests {
         );
         assert_eq!(
             tried(&refresher, "cloudflare", "https://example.com/none"),
-            Err("the download holds no records".to_owned())
+            Err(Failure::Empty)
         );
         assert_eq!(
             tried(&refresher, "cloudflare", "https://example.com/one"),
-            Err("the download holds 1 records, fewer than half of the 4 in use".to_owned())
+            Err(Failure::TooFew {
+                records: 1,
+                held: 4,
+            })
         );
         assert!(
             tried(&refresher, "origin-asn", "https://example.com/one")
-                .is_err_and(|reason| reason.contains("checked against its own files"))
+                .is_err_and(|reason| matches!(reason, Failure::NoTrial(_)))
         );
         assert!(
             tried(&refresher, "azure", "https://example.com/none")
-                .is_err_and(|reason| reason.contains("not JSON"))
+                .is_err_and(|reason| reason.to_string().contains("not JSON"))
         );
         assert_eq!(
             tried(&refresher, "nordvpn", "https://example.com/hostile"),
-            Err(
-                "the download isn't the list: 1.2.3.4\\nfake\\u{1b}[31m is no IP address or block"
-                    .to_owned()
-            )
+            Err(Failure::Unparsed(ParseError::NotAnAddress(
+                "1.2.3.4\nfake\u{1b}[31m".to_owned()
+            )))
         );
         assert_eq!(
             tried(&refresher, "nothing", "https://example.com/one"),
-            Err("no list is named nothing".to_owned())
+            Err(Failure::UnknownList("nothing".to_owned()))
         );
         assert_eq!(
             tried(&refresher, "cloudflare", "https://example.com/panic"),
-            Err("Sniffer's trial thread stopped before it answered".to_owned())
+            Err(Failure::ThreadStopped)
         );
         assert_eq!(refresher.status("cloudflare").records, Some(4));
         assert!(refresher.handle.stop().is_ok());
@@ -2214,14 +2224,16 @@ pub(crate) mod tests {
         assert!(unreachable.has_settled(Lists::is_idle));
         assert_eq!(
             tried(&unreachable, "cloudflare", "https://example.com/one"),
-            Err("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open".to_owned())
+            Err(Failure::Fetch(FetchError::Stack(
+                "WinHTTP didn't open".to_owned()
+            )))
         );
         assert!(unreachable.handle.stop().is_ok());
         let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));
         assert!(stackless.has_settled(Lists::is_idle));
         assert!(
             tried(&stackless, "cloudflare", "https://example.com/one")
-                .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the trial"))
+                .is_err_and(|reason| matches!(reason, Failure::Unstarted(_)))
         );
         assert!(stackless.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -2250,9 +2262,10 @@ pub(crate) mod tests {
             Ok(TrialAnswer::Tried(Trial {
                 key: "cloudflare".to_owned(),
                 from: "https://example.com/one".to_owned(),
-                outcome: Err(
-                    "the download holds 1 records, fewer than half of the 4 in use".to_owned()
-                ),
+                outcome: Err(Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                }),
             }))
         );
         assert_eq!(

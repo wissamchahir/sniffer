@@ -203,6 +203,12 @@ impl fmt::Display for Refusal {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Section {
+    Inside,
+    After,
+}
+
 struct Lines<'report> {
     recording: Option<&'report str>,
     numbers: HashMap<Number, &'report str>,
@@ -210,19 +216,20 @@ struct Lines<'report> {
 
 impl<'report> Lines<'report> {
     fn of(report: &'report str) -> Result<Self, Refusal> {
-        let mut section = report.lines().skip_while(|line| line.trim_end() != HEADING);
-        if section.next().is_none() {
+        let mut found = report.lines().skip_while(|line| line.trim_end() != HEADING);
+        if found.next().is_none() {
             return Err(Refusal::NoSection);
         }
         let mut lines = Self {
             recording: None,
             numbers: HashMap::new(),
         };
-        let mut is_inside = true;
-        for line in section {
-            is_inside &= !line.starts_with('#');
-            if line.trim_end() == HEADING || (is_inside && !line.trim().is_empty()) {
-                lines.add(line)?;
+        let mut section = Section::Inside;
+        for line in found {
+            match section {
+                Section::Inside if line.starts_with('#') => section = Section::After,
+                Section::Inside if !line.trim().is_empty() => lines.add(line)?,
+                Section::Inside | Section::After => {}
             }
         }
         Ok(lines)
@@ -723,13 +730,15 @@ Prose the model skips.
             refusal(&stray),
             "Sniffer can't read this line of the report: stray words"
         );
+    }
+
+    #[test]
+    fn reads_only_the_first_session_section_when_a_second_heading_appears() {
         let second = format!(
             "{REPORT}\n## Session numbers\n\n- Quiet after: 30 s, from 9 gaps, of one, again\n"
         );
-        assert_eq!(
-            refusal(&second),
-            "Sniffer can't read this line of the report: ## Session numbers"
-        );
+        let numbers = Numbers::read(&second).expect("the first section reads");
+        assert_eq!(numbers.quiet_after().amount(), Duration::from_millis(4_218));
     }
 
     #[test]

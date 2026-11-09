@@ -11,13 +11,14 @@ use std::time::SystemTime;
 
 use crate::adapter::Choice;
 
+pub use files::FileFailure;
 #[cfg(test)]
 use files::{File, Unopened};
 pub use history::{PeerHistory, StoredJoin};
 pub use notebook::{
     Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
 };
-pub use reply::{Problem, StorageReply, ask};
+pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use rules::StoredRules;
 pub use service::{Command, Event, Query, StorageService};
 
@@ -59,15 +60,15 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Command, Edit, EditError, Event, File, Problem, Query, StorageReply, StorageService,
-        Stored, StoredRules, ask,
+        Command, Edit, EditError, Event, File, FileFailure, Problem, ProblemFailure, Query,
+        StorageReply, StorageService, Stored, StoredRules, ask,
     };
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
     use crate::database::tests::Scratch;
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
-    use crate::lists::hiding::{Observed, Proposal, RuleBook, RuleId, Target};
+    use crate::lists::hiding::{Observed, RuleBook, RuleError, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
     use crate::service::tests::{has_settled_within, is_done_within};
@@ -76,8 +77,7 @@ mod tests {
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
-    use crate::test_support::FRIEND;
-    use crate::test_support::TestCapture;
+    use crate::test_support::{FRIEND, TestCapture, approved};
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(
@@ -104,13 +104,6 @@ mod tests {
         has_settled_within(&sniffer.changes, &sniffer.storage, within, is_done)
     }
 
-    fn approve(target: Target) -> crate::lists::hiding::Approved {
-        match RuleBook::propose(target, &crate::location::Locations::built_in()) {
-            Proposal::Clear(approved) => approved,
-            Proposal::Warn(warned) => warned.confirm(),
-        }
-    }
-
     fn label(text: &str) -> Edit {
         Edit::Label {
             peer: FRIEND.into(),
@@ -135,14 +128,14 @@ mod tests {
         ];
         let ids = targets
             .clone()
-            .map(|target| book.add(approve(target)).expect("a saved rule"));
+            .map(|target| book.add(approved(target)).expect("a saved rule"));
         assert_eq!(
-            book.add(approve(Target::Network(AsNumber(13_335)))),
-            Err("That hide rule already exists.".to_owned())
+            book.add(approved(Target::Network(AsNumber(13_335)))),
+            Err(RuleError::DuplicateRule)
         );
         assert_eq!(
             book.turn_off(RuleId(99)),
-            Err("no rule has the ID 99".to_owned())
+            Err(RuleError::NoSuchRule(RuleId(99)))
         );
         std::thread::sleep(Duration::from_millis(20));
         book.turn_off(ids[1]).expect("a switched rule");
@@ -171,14 +164,14 @@ mod tests {
             ]
         );
         let added = book
-            .add(approve(Target::Address(
+            .add(approved(Target::Address(
                 Ipv4Addr::new(203, 0, 113, 8).into(),
             )))
             .expect("a saved rule");
         assert_eq!(added, RuleId(6));
         book.remove(added).expect("a removed rule");
         let reused = book
-            .add(approve(Target::Address(
+            .add(approved(Target::Address(
                 Ipv4Addr::new(203, 0, 113, 9).into(),
             )))
             .expect("a saved rule");
@@ -214,6 +207,21 @@ mod tests {
             [(Ipv4Addr::new(81, 2, 69, 160).into(), targets[3].clone())]
         );
         assert!(second.stop().is_ok());
+    }
+
+    #[test]
+    fn a_rule_book_whose_storage_stopped_says_its_storage_stopped() {
+        let scratch = Scratch::new("service-rules-stopped");
+        let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        let mut book = RuleBook::open(Box::new(
+            StoredRules::open(&first.storage).expect("a notebook"),
+        ))
+        .expect("a book");
+        assert!(first.stop().is_ok());
+        assert_eq!(
+            book.add(approved(Target::Address(FRIEND.into()))),
+            Err(RuleError::Stopped)
+        );
     }
 
     #[test]
@@ -275,7 +283,7 @@ mod tests {
         .expect("a book");
         let block = AddressBlock::try_from("2001:4860::/32").expect("an IPv6 block");
         let id = book
-            .add(approve(Target::Block(block)))
+            .add(approved(Target::Block(block)))
             .expect("a saved rule");
         assert_eq!(id, RuleId(1));
         assert!(first.stop().is_ok());
@@ -514,7 +522,7 @@ mod tests {
         let (database, warning) = open_file(File::Notebook, &folder);
         assert!(matches!(
             database.err(),
-            Some(Problem::Failed(reason)) if !reason.is_empty()
+            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
         ));
         assert_eq!(warning, None);
         permissions.set_mode(0o755);
@@ -535,14 +543,14 @@ mod tests {
         let opened = sniffer(Ok(folders), TestCapture::opened());
         assert!(matches!(
             opened.storage.read(|stored| stored.unavailable.clone()),
-            Some(Problem::Failed(reason)) if !reason.is_empty()
+            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
         ));
     }
 
     #[test]
     fn without_folders_storage_says_why() {
         let lost = sniffer(
-            Err(FolderError("Element not found.".to_owned())),
+            Err(FolderError::Windows("Element not found.".to_owned())),
             TestCapture::opened(),
         );
         let problem = Problem::NoFolders("Element not found.".to_owned());
@@ -553,6 +561,17 @@ mod tests {
         assert_eq!(
             ask(&lost.storage, |reply| Command::Edit(label("Friend"), reply)),
             Err(problem)
+        );
+    }
+
+    #[test]
+    fn an_unnamed_folder_failure_does_not_read_as_a_missing_appdata_folder() {
+        let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
+        assert_eq!(
+            lost.storage.read(|stored| stored.unavailable.clone()),
+            Some(Problem::Failed(ProblemFailure::Refused(
+                "Sniffer's cache files have no names".to_owned()
+            )))
         );
     }
 
@@ -589,7 +608,7 @@ mod tests {
     #[test]
     fn a_missing_folder_does_not_fail_a_command_that_never_saved() {
         let lost = sniffer(
-            Err(FolderError("Element not found.".to_owned())),
+            Err(FolderError::Windows("Element not found.".to_owned())),
             TestCapture::opened(),
         );
         assert!(lost.stop().is_ok());
@@ -651,7 +670,18 @@ mod tests {
     fn says_each_problem_in_words() {
         assert_eq!(
             Problem::from(super::Unopened::Corrupt),
-            Problem::Failed("a storage file is unreadable".to_owned())
+            Problem::Failed(ProblemFailure::Database(
+                "a storage file is unreadable".to_owned()
+            ))
+        );
+        assert_eq!(
+            Problem::from(super::Unopened::Foreign("Sniffer.sqlite".to_owned())),
+            Problem::Failed(ProblemFailure::Foreign("Sniffer.sqlite".to_owned()))
+        );
+        let file = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert_eq!(
+            Problem::from(super::Unopened::File(file.clone())),
+            Problem::Failed(ProblemFailure::File(file.clone()))
         );
         let words: Vec<String> = [
             Problem::NoFolders("Element not found.".to_owned()),
@@ -665,7 +695,9 @@ mod tests {
                 file: "Sniffer.sqlite".to_owned(),
                 kept_as: "Sniffer.sqlite.corrupt".to_owned(),
             },
-            Problem::Failed("disk I/O error".to_owned()),
+            Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned())),
+            Problem::Failed(ProblemFailure::File(file)),
+            Problem::Failed(ProblemFailure::Foreign("Sniffer.sqlite".to_owned())),
             Problem::Stopped,
         ]
         .iter()
@@ -683,6 +715,8 @@ mod tests {
                 "There is no such hide rule.",
                 "Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.",
                 "Sniffer couldn't use its storage: disk I/O error",
+                "Sniffer couldn't use its storage: permission denied",
+                "Sniffer couldn't use its storage: Sniffer.sqlite holds another program's data",
                 "Sniffer's storage service stopped.",
             ]
         );
@@ -692,7 +726,7 @@ mod tests {
     fn an_edit_failure_reads_like_a_storage_failure() {
         assert_eq!(
             Problem::from(EditError::Failed("disk I/O error".to_owned())),
-            Problem::Failed("disk I/O error".to_owned())
+            Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned()))
         );
         assert_eq!(
             Problem::Edit(EditError::Failed("disk I/O error".to_owned())).to_string(),

@@ -1,3 +1,5 @@
+use std::fmt;
+
 mod addresses;
 mod categories;
 mod networks;
@@ -15,11 +17,61 @@ pub(crate) use pages::{checksum, link};
 pub(crate) use registry::makers;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ParseError(pub(crate) String);
+pub enum ParseError {
+    NotText(String),
+    Json(String),
+    GeoIp(String),
+    NoColumns { list: String, columns: String },
+    NoColumn { list: String, column: String },
+    NoAssignment { line: usize },
+    NoAsNumber { line: usize },
+    NoAsShare { line: usize },
+    NoAddressBlock { line: usize },
+    NotAnAddress(String),
+    NoChecksum,
+    NoPageFile { starts: String, ends: String },
+    TwoPageFiles { first: String, second: String },
+    NoRegistryRows,
+}
+
+impl fmt::Display for ParseError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotText(reason) => write!(formatter, "the list isn't UTF-8 text: {reason}"),
+            Self::Json(reason) | Self::GeoIp(reason) => formatter.write_str(reason),
+            Self::NoColumns { list, columns } => {
+                write!(formatter, "{list} has no {columns} columns")
+            }
+            Self::NoColumn { list, column } => {
+                write!(formatter, "{list} has no {column} column")
+            }
+            Self::NoAssignment { line } => write!(formatter, "line {line} holds no assignment"),
+            Self::NoAsNumber { line } => write!(formatter, "line {line} holds no AS number"),
+            Self::NoAsShare { line } => {
+                write!(formatter, "line {line} holds no AS number and share")
+            }
+            Self::NoAddressBlock { line } => {
+                write!(formatter, "line {line} holds no address block")
+            }
+            Self::NotAnAddress(address) => {
+                write!(formatter, "{address} is no IP address or block")
+            }
+            Self::NoChecksum => formatter.write_str("the checksum file holds no SHA-256"),
+            Self::NoPageFile { starts, ends } => {
+                write!(formatter, "the page names no {starts}…{ends} file")
+            }
+            Self::TwoPageFiles { first, second } => {
+                write!(formatter, "the page names two files, {first} and {second}")
+            }
+            Self::NoRegistryRows => formatter.write_str(
+                "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
+            ),
+        }
+    }
+}
 
 pub(crate) fn text(download: &[u8]) -> Result<&str, ParseError> {
-    let text = str::from_utf8(download)
-        .map_err(|error| ParseError(format!("the list isn't UTF-8 text: {error}")))?;
+    let text = str::from_utf8(download).map_err(|error| ParseError::NotText(error.to_string()))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
 
@@ -136,13 +188,16 @@ mod tests {
         assert_eq!(networks.records(), 2);
         assert_eq!(
             hosting_networks(b"Entity,ASN\n"),
-            Err(ParseError("the list has no ASN column".to_owned()))
+            Err(ParseError::NoColumn {
+                list: "the list".to_owned(),
+                column: "ASN".to_owned(),
+            })
         );
         for row in ["AS12,x", "+12,x", ",x"] {
             let list = format!("ASN,Entity\n{row}\n");
             assert_eq!(
                 hosting_networks(list.as_bytes()),
-                Err(ParseError("line 2 holds no AS number".to_owned())),
+                Err(ParseError::NoAsNumber { line: 2 }),
                 "{row}"
             );
         }
@@ -159,7 +214,7 @@ mod tests {
             let report = format!("AS,% of Country\n{network},1.00\n");
             assert_eq!(
                 super::shares(report.as_bytes()),
-                Err(ParseError("line 2 holds no AS number and share".to_owned())),
+                Err(ParseError::NoAsShare { line: 2 }),
                 "{network}"
             );
         }
@@ -199,7 +254,7 @@ mod tests {
         assert!(super::makers(b"Registry,Assignment\n").is_err());
         assert_eq!(
             super::makers(b"Registry,Assignment,Organization Name\nMA-L,28-6F-B9,Nokia\n"),
-            Err(ParseError("line 2 holds no assignment".to_owned()))
+            Err(ParseError::NoAssignment { line: 2 })
         );
     }
 
@@ -268,7 +323,7 @@ mod tests {
         let deepest = super::deepest_path();
         assert_eq!(
             addresses(&PIA, deeper.as_bytes()),
-            Err(ParseError(format!(
+            Err(ParseError::Json(format!(
                 "nested deeper than {deepest} levels at byte 38"
             )))
         );
@@ -348,7 +403,7 @@ mod tests {
         ] {
             assert_eq!(
                 addresses(format, list.as_bytes()),
-                Err(ParseError(format!("line {line} holds no address block"))),
+                Err(ParseError::NoAddressBlock { line }),
                 "{list}"
             );
         }
@@ -357,13 +412,87 @@ mod tests {
                 format!(r#"{{"values":[{{"properties":{{"addressPrefixes":["{prefix}"]}}}}]}}"#);
             assert_eq!(
                 addresses(&AZURE, tags.as_bytes()),
-                Err(ParseError(format!("{prefix} is no IP address or block")))
+                Err(ParseError::NotAnAddress(prefix.to_owned()))
             );
         }
         assert_eq!(
             addresses(&PIA, b"<html></html>"),
-            Err(ParseError("not JSON at byte 0".to_owned()))
+            Err(ParseError::Json("not JSON at byte 0".to_owned()))
         );
         assert!(text(b"10.0.0.0/8\xff").is_err());
+    }
+
+    #[test]
+    fn says_each_parse_failure_in_a_sentence() {
+        let failures = [
+            (
+                ParseError::NotText("invalid utf-8".to_owned()),
+                "the list isn't UTF-8 text: invalid utf-8",
+            ),
+            (
+                ParseError::Json("not JSON at byte 0".to_owned()),
+                "not JSON at byte 0",
+            ),
+            (
+                ParseError::GeoIp("the database is X, not Y".to_owned()),
+                "the database is X, not Y",
+            ),
+            (
+                ParseError::NoColumns {
+                    list: "the registry".to_owned(),
+                    columns: "Assignment and Organization Name".to_owned(),
+                },
+                "the registry has no Assignment and Organization Name columns",
+            ),
+            (
+                ParseError::NoColumn {
+                    list: "the list".to_owned(),
+                    column: "ASN".to_owned(),
+                },
+                "the list has no ASN column",
+            ),
+            (
+                ParseError::NoAssignment { line: 2 },
+                "line 2 holds no assignment",
+            ),
+            (
+                ParseError::NoAsNumber { line: 2 },
+                "line 2 holds no AS number",
+            ),
+            (
+                ParseError::NoAsShare { line: 2 },
+                "line 2 holds no AS number and share",
+            ),
+            (
+                ParseError::NoAddressBlock { line: 2 },
+                "line 2 holds no address block",
+            ),
+            (
+                ParseError::NotAnAddress("x".to_owned()),
+                "x is no IP address or block",
+            ),
+            (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
+            (
+                ParseError::NoPageFile {
+                    starts: "a".to_owned(),
+                    ends: "b".to_owned(),
+                },
+                "the page names no a…b file",
+            ),
+            (
+                ParseError::TwoPageFiles {
+                    first: "a".to_owned(),
+                    second: "b".to_owned(),
+                },
+                "the page names two files, a and b",
+            ),
+            (
+                ParseError::NoRegistryRows,
+                "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
+            ),
+        ];
+        for (failure, words) in failures {
+            assert_eq!(failure.to_string(), words);
+        }
     }
 }

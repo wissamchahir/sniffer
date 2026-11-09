@@ -74,7 +74,10 @@ impl Service for SessionService {
 
     fn event(&mut self, feed: Feed, now: Moment) {
         if let Some(lifecycle) = feed.run_lifecycle() {
-            self.session.update(|session| session.apply(lifecycle));
+            self.session.update(|session| {
+                session.apply(lifecycle);
+                session.saw_feed();
+            });
         }
         match feed {
             Feed::Started(run) => {
@@ -95,9 +98,11 @@ impl Service for SessionService {
                     });
                 }
                 let owner = self.owners.owner(datagram.remote);
-                let is_join_start = self
-                    .session
-                    .update(|session| session.has_rejoined(datagram, owner));
+                let is_join_start = self.session.update(|session| {
+                    let is_join_start = session.has_rejoined(datagram, owner);
+                    session.saw_feed();
+                    is_join_start
+                });
                 self.history.has_delivered(StorageEvent::Datagram {
                     datagram,
                     is_join_start,
@@ -143,7 +148,7 @@ mod tests {
     use crate::database::tests::Scratch;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::npcap::{Npcap, NpcapProblem};
     use crate::service::Sink;
     use crate::service::tests::is_done_within;
     use crate::service::{Changes, MAILBOX_CEILING, start};
@@ -195,10 +200,7 @@ mod tests {
 
     impl CaptureSystem for Computer {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
+            Ok(crate::test_support::standard())
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
@@ -297,10 +299,7 @@ mod tests {
 
     impl CaptureSystem for OnDemand {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
+            Ok(crate::test_support::standard())
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
@@ -362,24 +361,15 @@ mod tests {
         }
     }
 
-    fn quick() -> Numbers {
-        let mut report = report_with("Quiet after", Some("0.05 s, from 3 gaps, of a test, quick"));
-        for (number, line) in [
-            ("Left after", "0.3 s, from 3 gaps, of a test, quick"),
-            (
-                "Packets to show",
-                "1 packets, from 3 peers, of a test, quick",
-            ),
-            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
-            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
-            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
-            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
-        ] {
+    fn report(changes: &[(&str, &str)]) -> Numbers {
+        let mut report = report_with(changes[0].0, Some(changes[0].1));
+        for (number, line) in &changes[1..] {
+            let prefix = format!("- {number}: ");
             report = report
                 .lines()
                 .map(|text| {
-                    if text.starts_with(&format!("- {number}: ")) {
-                        format!("- {number}: {line}")
+                    if text.starts_with(&prefix) {
+                        format!("{prefix}{line}")
                     } else {
                         text.to_owned()
                     }
@@ -390,27 +380,41 @@ mod tests {
         Numbers::read(&report).expect("the report reads")
     }
 
+    fn quick() -> Numbers {
+        report(&[
+            ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Left after", "0.3 s, from 3 gaps, of a test, quick"),
+            (
+                "Packets to show",
+                "1 packets, from 3 peers, of a test, quick",
+            ),
+            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
+            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
+        ])
+    }
+
     fn slow() -> Numbers {
         let quick = quick();
-        let mut report =
-            String::from("## Session numbers\n\n- Recording: test.recording, 60 s, 900 packets\n");
-        for line in [
-            "Quiet after: 0.05 s, from 3 gaps, of a test, quick",
-            "Left after: 3 s, from 3 gaps, of a test, slow enough to time a wake",
-            "Packets to show: 1 packets, from 3 peers, of a test, quick",
-            "Stream gap: 0.02 s, from 3 gaps, of a test, quick",
-            "Stream lasts: 0.05 s, from 3 gaps, of a test, quick",
-            "Together within: 0.05 s, from 3 gaps, of a test, quick",
-            "Together count: 2 peers, from 3 gaps, of a test, quick",
-            "Voice smallest: not measured, a test",
-            "Voice largest: not measured, a test",
-            "Relaying above: not measured, a test",
-        ] {
-            report.push_str("- ");
-            report.push_str(line);
-            report.push('\n');
-        }
-        let slow = Numbers::read(&report).expect("the report reads");
+        let slow = report(&[
+            ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
+            (
+                "Left after",
+                "3 s, from 3 gaps, of a test, slow enough to time a wake",
+            ),
+            (
+                "Packets to show",
+                "1 packets, from 3 peers, of a test, quick",
+            ),
+            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
+            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
+            ("Voice smallest", "not measured, a test"),
+            ("Voice largest", "not measured, a test"),
+            ("Relaying above", "not measured, a test"),
+        ]);
         assert_eq!(slow.quiet_after(), quick.quiet_after());
         slow
     }
@@ -433,7 +437,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-one")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer.clone()),
@@ -457,7 +461,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-start")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer),
@@ -616,7 +620,7 @@ mod tests {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Computer::offline("session-two")),
                 lookups: Box::new(crate::lookups::UnpluggedLookups),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "this test keeps no history".to_owned(),
                 )),
                 capture: Box::new(computer),

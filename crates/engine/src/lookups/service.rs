@@ -580,7 +580,7 @@ impl Service for LookupService {
             Ok(held) => (Some(Kept::new(held, now.wall)), None),
             Err(error) => (
                 None,
-                Some(format!("Sniffer couldn't keep lookup answers: {}", error.0)),
+                Some(format!("Sniffer couldn't keep lookup answers: {error}")),
             ),
         };
         self.kept = kept;
@@ -875,28 +875,16 @@ pub(crate) mod tests {
     impl Fake {
         fn folders(&self) -> Result<Folders, FolderError> {
             if let Some(problem) = &self.shelf_problem {
-                return Err(FolderError(problem.clone()));
+                return Err(FolderError::Windows(problem.clone()));
             }
             let Some(root) = self.shelf_root.as_ref() else {
-                return Err(FolderError("the tests keep no cache".to_owned()));
+                return Err(FolderError::Windows("the tests keep no cache".to_owned()));
             };
             Ok(Folders::under(&root.join("Roaming"), &root.join("Local")))
         }
     }
 
-    pub(crate) fn names(names: &[&str]) -> DnsReply {
-        DnsReply::Names {
-            names: names.iter().map(|name| (*name).to_owned()).collect(),
-            lifetime: Duration::from_secs(72_883),
-        }
-    }
-
-    pub(crate) fn addresses(addresses: &[IpAddr]) -> DnsReply {
-        DnsReply::Addresses {
-            addresses: addresses.to_vec(),
-            lifetime: Duration::from_secs(59),
-        }
-    }
+    pub(crate) use crate::lookups::hostname::tests::{addresses, names};
 
     pub(crate) struct LookupRun {
         pub(crate) changes: Changes,
@@ -1459,7 +1447,7 @@ pub(crate) mod tests {
         let unplugged = run_with(
             Box::new(UnpluggedLookups),
             Arc::new(crate::network::UnpluggedNetwork),
-            Err(FolderError("the tests keep no cache".to_owned())),
+            Err(FolderError::Windows("the tests keep no cache".to_owned())),
         );
         assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&unplugged, GOOGLE, |answers| answers

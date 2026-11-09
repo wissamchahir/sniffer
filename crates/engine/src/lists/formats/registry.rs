@@ -9,8 +9,9 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
     let column = |name: &str| header.iter().position(|field| field == name);
     let (assignment, organization) = column("Assignment")
         .zip(column("Organization Name"))
-        .ok_or_else(|| {
-            ParseError("the registry has no Assignment and Organization Name columns".to_owned())
+        .ok_or_else(|| ParseError::NoColumns {
+            list: "the registry".to_owned(),
+            columns: "Assignment and Organization Name".to_owned(),
         })?;
     rows.filter(|row| !row.is_blank())
         .map(|row| {
@@ -22,7 +23,7 @@ pub(crate) fn makers(download: &[u8]) -> Result<Makers, ParseError> {
                         .get(organization)
                         .map(|maker| maker.trim().into()),
                 )
-                .ok_or_else(|| ParseError(format!("line {} holds no assignment", row.line)))
+                .ok_or(ParseError::NoAssignment { line: row.line })
         })
         .collect::<Result<Vec<_>, _>>()
         .map(Makers::keeping_the_first)

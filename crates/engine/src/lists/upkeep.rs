@@ -37,7 +37,7 @@ pub(crate) struct Memory {
     confirmed: Option<SystemTime>,
     validators: Validators,
     retry: Option<Retry>,
-    error: Option<String>,
+    error: Option<Failure>,
     stamp: Option<Stamp>,
 }
 
@@ -97,7 +97,7 @@ impl Memory {
         confirmed: Option<SystemTime>,
         validators: Validators,
         retry: Option<Retry>,
-        error: Option<String>,
+        error: Option<Failure>,
         stamp: Option<Stamp>,
     ) -> Self {
         Self {
@@ -121,8 +121,8 @@ impl Memory {
         self.retry
     }
 
-    pub(crate) fn error(&self) -> Option<&str> {
-        self.error.as_deref()
+    pub(crate) fn error(&self) -> Option<&Failure> {
+        self.error.as_ref()
     }
 
     pub(crate) fn stamp(&self) -> Option<&Stamp> {
@@ -137,7 +137,7 @@ impl Memory {
         }
     }
 
-    pub(crate) fn with_error(mut self, error: String) -> Self {
+    pub(crate) fn with_error(mut self, error: Failure) -> Self {
         self.error = Some(error);
         self
     }
@@ -165,11 +165,11 @@ impl Memory {
             _ => None,
         };
         self.retry = Some(retry(self.retry, told, every, now));
-        self.error = Some(failure.to_string());
+        self.error = Some(failure.clone());
     }
 
     pub(crate) fn stopped(&mut self) {
-        self.error = Some(Failure::Stopped.to_string());
+        self.error = Some(Failure::Stopped);
     }
 
     pub(crate) fn network_returned(&mut self) {
@@ -388,7 +388,7 @@ mod tests {
     fn a_success_confirms_the_list_and_clears_its_wait_and_error() {
         let mut memory = Memory {
             retry: Some(waiting(NOW + 60)),
-            error: Some("the server answered 503".to_owned()),
+            error: Some(Failure::Stored("the server answered 503".to_owned())),
             ..Memory::default()
         };
         memory.succeeded(at(NOW));
@@ -404,8 +404,10 @@ mod tests {
         memory.failed(&unreachable, Every::Days(1), at(NOW));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
         assert_eq!(
-            memory.error.as_deref(),
-            Some("the server can't be reached: 0x80072EE7")
+            memory.error.as_ref(),
+            Some(&Failure::Fetch(FetchError::Unreachable(
+                "0x80072EE7".to_owned()
+            )))
         );
         memory.failed(&unreachable, Every::Days(1), at(NOW + 60));
         assert_eq!(
@@ -440,10 +442,7 @@ mod tests {
             ..Memory::default()
         };
         memory.stopped();
-        assert_eq!(
-            memory.error.as_deref(),
-            Some("a capture started, so the download waits")
-        );
+        assert_eq!(memory.error.as_ref(), Some(&Failure::Stopped));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
     }
 

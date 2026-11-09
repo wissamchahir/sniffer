@@ -428,7 +428,7 @@ pub(super) mod tests {
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(flood_system(load, shape, &delivered)),
-                folders: Err(crate::folders::FolderError(
+                folders: Err(crate::folders::FolderError::Windows(
                     "the ceiling measurement keeps no history".to_owned(),
                 )),
                 lookups: Box::new(UnpluggedLookups),

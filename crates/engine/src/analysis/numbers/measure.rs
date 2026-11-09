@@ -242,7 +242,7 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
 struct JoinWindow {
     join: Span,
     playing: Span,
-    next_session: u64,
+    next_session: Option<u64>,
 }
 
 fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
@@ -257,9 +257,9 @@ fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
         let next_session = after
             .clone()
             .find(|run| matches!(run.activity, Some(Activity::Home | Activity::Joining)))
-            .map_or(u64::MAX, |run| run.start);
+            .map(|run| run.start);
         let Some(playing) = after
-            .take_while(|run| run.start < next_session)
+            .take_while(|run| next_session.is_none_or(|next| run.start < next))
             .find(|run| run.activity == Some(Activity::Playing))
         else {
             continue;
@@ -305,8 +305,8 @@ fn silent_players(
                 .max()?;
             let is_silent = !series.packets.iter().any(|packet| {
                 packet.direction == Direction::Received
-                    && packet.time >= window.join.end
-                    && packet.time < window.next_session
+                    && window.join.end.is_none_or(|end| packet.time >= end)
+                    && window.next_session.is_none_or(|next| packet.time < next)
             });
             is_silent.then(|| last.abs_diff(relay_start))
         })

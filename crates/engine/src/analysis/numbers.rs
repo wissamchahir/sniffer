@@ -11,7 +11,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{MeasuredValue, Outcome, measure, section};
-    use crate::analysis::tests::{PLAYER, RELAY, VOICE, facts, line, packet, recording};
+    use crate::analysis::tests::{PLAYER, RELAY, STARTED, VOICE, facts, line, packet, recording};
     use crate::session::Number;
     use crate::session::Numbers;
 
@@ -23,7 +23,7 @@ mod tests {
 
     fn evening() -> String {
         recording(&[
-            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            line(0, STARTED),
             line(1000, "note home"),
             packet(1100, "received", STRAY, 60),
             packet(1250, "sent", STRAY, 60),
@@ -67,11 +67,7 @@ mod tests {
     }
 
     fn outcome(name: Number) -> Outcome {
-        measure(&facts(&evening()))
-            .into_iter()
-            .find(|(measured, _)| *measured == name)
-            .map(|(_, outcome)| outcome)
-            .expect("every name is measured")
+        found(&evening(), name)
     }
 
     fn value(name: Number) -> Option<(MeasuredValue, usize, String)> {
@@ -320,7 +316,7 @@ mod tests {
     #[test]
     fn measures_no_join_without_a_playing_stretch_and_its_relay() {
         let text = recording(&[
-            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            line(0, STARTED),
             line(1000, "note joining"),
             packet(1100, "sent", FIRST, 90),
             packet(1200, "received", FIRST, 90),
@@ -380,7 +376,7 @@ mod tests {
     #[test]
     fn counts_only_players_who_talk_both_ways() {
         let text = recording(&[
-            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            line(0, STARTED),
             line(1000, "note playing"),
             packet(1100, "sent", PLAYER, 90),
             packet(1100, "sent", RELAY, 90),
@@ -405,7 +401,7 @@ mod tests {
     #[test]
     fn measures_no_silence_across_a_return_home() {
         let text = recording(&[
-            line(0, "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}"),
+            line(0, STARTED),
             line(1000, "note playing"),
             packet(1100, "sent", PLAYER, 90),
             packet(1200, "received", PLAYER, 90),

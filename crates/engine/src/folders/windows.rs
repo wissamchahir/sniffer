@@ -26,7 +26,7 @@ pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
             unsafe { CoTaskMemFree(Some(path.as_ptr().cast_const().cast())) };
             Ok(located)
         }
-        Err(error) => Err(FolderError(error.message())),
+        Err(error) => Err(FolderError::Windows(error.message())),
     }
 }
 

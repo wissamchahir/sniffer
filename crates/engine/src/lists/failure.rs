@@ -4,7 +4,7 @@ use super::formats::ParseError;
 use crate::http::FetchError;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
+pub enum Failure {
     Address(String),
     Fetch(FetchError),
     Unparsed(ParseError),
@@ -13,10 +13,15 @@ pub(crate) enum Failure {
     Older { built: u64, held: u64 },
     Checksum,
     Unhashed,
+    UnknownList(String),
     NoTrial(String),
     NotPublished(String),
     Unpacked(String),
     Unsaved(String),
+    Unstarted(String),
+    ThreadStopped,
+    Saved { list: String, reason: String },
+    Stored(String),
     Stopped,
 }
 
@@ -27,7 +32,7 @@ impl fmt::Display for Failure {
 }
 
 impl Failure {
-    fn plain(&self) -> String {
+    pub(crate) fn plain(&self) -> String {
         match self {
             Self::Address(address) => format!("{address} is no HTTPS address"),
             Self::Fetch(FetchError::Stack(reason)) => {
@@ -47,7 +52,7 @@ impl Failure {
             }
             Self::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason))
             | Self::Unsaved(reason) => format!("the download didn't finish: {reason}"),
-            Self::Unparsed(ParseError(reason)) => format!("the download isn't the list: {reason}"),
+            Self::Unparsed(error) => format!("the download isn't the list: {error}"),
             Self::Empty => "the download holds no records".to_owned(),
             Self::TooFew { records, held } => format!(
                 "the download holds {records} records, fewer than half of the {held} in use"
@@ -55,6 +60,13 @@ impl Failure {
             Self::Older { .. } => "the download is older than the copy in use".to_owned(),
             Self::Checksum => "the download doesn't match its published SHA-256".to_owned(),
             Self::Unhashed => "Sniffer couldn't hash the download to check it".to_owned(),
+            Self::UnknownList(key) => format!("no list is named {key}"),
+            Self::Unstarted(reason) => format!("Sniffer couldn't start the trial: {reason}"),
+            Self::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
+            Self::Saved { list, reason } => {
+                format!("Sniffer couldn't read the saved {list} list: {reason}")
+            }
+            Self::Stored(words) => words.clone(),
             Self::NotPublished(month) => format!("the file for {month} isn't published yet"),
             Self::NoTrial(key) => format!(
                 "{key} takes no other address, since it is built in or checked against its own files"
@@ -134,7 +146,7 @@ mod tests {
                 "the download didn't finish: disk",
             ),
             (
-                Failure::Unparsed(ParseError("line 2 holds no address block".to_owned())),
+                Failure::Unparsed(ParseError::NoAddressBlock { line: 2 }),
                 "the download isn't the list: line 2 holds no address block",
             ),
             (Failure::Empty, "the download holds no records"),
@@ -181,14 +193,46 @@ mod tests {
     }
 
     #[test]
+    fn says_why_a_trial_could_not_start_or_find_its_list() {
+        let failures = [
+            (
+                Failure::UnknownList("missing".to_owned()),
+                "no list is named missing",
+            ),
+            (
+                Failure::Unstarted("Resource temporarily unavailable".to_owned()),
+                "Sniffer couldn't start the trial: Resource temporarily unavailable",
+            ),
+            (
+                Failure::ThreadStopped,
+                "Sniffer's trial thread stopped before it answered",
+            ),
+            (
+                Failure::Saved {
+                    list: "cloudflare".to_owned(),
+                    reason: "it holds no records".to_owned(),
+                },
+                "Sniffer couldn't read the saved cloudflare list: it holds no records",
+            ),
+            (
+                Failure::Stored("the server answered 503".to_owned()),
+                "the server answered 503",
+            ),
+        ];
+        for (failure, words) in failures {
+            assert_eq!(failure.to_string(), words);
+        }
+    }
+
+    #[test]
     fn escapes_control_characters_a_server_or_a_download_could_carry() {
         let reached = Failure::Fetch(FetchError::Unreachable("line 1\nfake\u{1b}[31m".to_owned()));
         assert_eq!(
             reached.to_string(),
             "the server can't be reached: line 1\\nfake\\u{1b}[31m"
         );
-        let parsed = Failure::Unparsed(ParseError(
-            "line 1\nfake\u{1b}[31m is no IP address or block".to_owned(),
+        let parsed = Failure::Unparsed(ParseError::NotAnAddress(
+            "line 1\nfake\u{1b}[31m".to_owned(),
         ));
         assert_eq!(
             parsed.to_string(),

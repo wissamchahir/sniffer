@@ -292,6 +292,7 @@ pub struct Capturing {
     unread_ipv6: u64,
     unread_teredo: u64,
     last_run: u64,
+    feeds_sent: u64,
 }
 
 impl Default for Capturing {
@@ -305,6 +306,7 @@ impl Default for Capturing {
             unread_ipv6: 0,
             unread_teredo: 0,
             last_run: 0,
+            feeds_sent: 0,
         }
     }
 }
@@ -380,6 +382,19 @@ impl Capturing {
     #[must_use]
     pub fn unread_teredo(&self) -> u64 {
         self.unread_teredo
+    }
+
+    #[must_use]
+    pub fn feeds_sent(&self) -> u64 {
+        self.feeds_sent
+    }
+
+    fn sent_feed(&mut self) {
+        self.feeds_sent = self.feeds_sent.saturating_add(1);
+    }
+
+    fn sent_feeds(&mut self, count: usize) {
+        self.feeds_sent = self.feeds_sent.saturating_add(count as u64);
     }
 
     #[must_use]
@@ -796,7 +811,11 @@ impl CaptureService {
     }
 
     fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
-        let (result, mut transitions) = self.capturing.update(change);
+        let (result, mut transitions) = self.capturing.update(|capturing| {
+            let (result, transitions) = change(capturing);
+            capturing.sent_feeds(transitions.len());
+            (result, transitions)
+        });
         while let Some(opening) = self.settle_once() {
             if let OpeningRun::Refused(mut more) = opening {
                 transitions.append(&mut more);
@@ -820,10 +839,16 @@ impl CaptureService {
         } else {
             None
         };
-        let admission = self
-            .capturing
-            .update(|capturing| capturing.captured(run, event));
-        if let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
+        let (admission, is_sent) = self.capturing.update(|capturing| {
+            let admission = capturing.captured(run, event);
+            let is_sent = matches!(admission, Some(Admission::Kept { .. }));
+            if is_sent {
+                capturing.sent_feed();
+            }
+            (admission, is_sent)
+        });
+        if is_sent && let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission)
+        {
             if is_new {
                 self.announce(datagram.remote);
             }
@@ -867,11 +892,13 @@ impl CaptureService {
         };
         let listing = self.listing();
         OpeningRun::Refused(self.capturing.update(|capturing| {
-            capturing.end(
+            let transitions = capturing.end(
                 number,
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
                 listing,
-            )
+            );
+            capturing.sent_feeds(transitions.len());
+            transitions
         }))
     }
 
@@ -995,7 +1022,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::npcap::{Npcap, NpcapProblem};
     use crate::peers::{Admission, PEER_LIMIT};
     use crate::service::tests::{has_settled, is_done_within};
     use crate::service::{Changes, Doorbell, Sink, View, start};
@@ -1009,10 +1036,7 @@ mod tests {
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn npcap() -> Npcap {
-        Npcap {
-            version: NpcapVersion::MINIMUM,
-            access: CaptureAccess::StandardUser,
-        }
+        crate::test_support::standard()
     }
 
     fn adapter(name: &str, description: &str, address: [u8; 4]) -> Adapter {
@@ -2349,14 +2373,7 @@ mod tests {
     #[test]
     fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         assert!(bench.has_captured(0, datagram(Direction::Sent)));
@@ -2386,14 +2403,7 @@ mod tests {
     #[test]
     fn feeds_no_datagram_from_an_address_the_console_never_answered() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         assert!(bench.has_captured(0, datagram(Direction::Received)));
@@ -2450,14 +2460,7 @@ mod tests {
     #[test]
     fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (feed, heard) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    feed.send(item).is_ok()
-                })))
-        );
+        let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_opened(1));
         bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
@@ -2831,14 +2834,7 @@ mod tests {
     #[test]
     fn a_dead_feed_sink_stops_hearing_the_feed() {
         let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
-        let (live_feed, live) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .has_subscribed(Subscription::Feed(Sink::new(move |item| {
-                    live_feed.send(item).is_ok()
-                })))
-        );
+        let live = subscribed(&bench);
         let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&visits);
         assert!(

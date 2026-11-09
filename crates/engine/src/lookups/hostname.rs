@@ -413,7 +413,7 @@ fn is_label(label: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::VecDeque;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
@@ -431,17 +431,17 @@ mod tests {
     const DAY: Duration = Duration::from_secs(72_883);
     const MINUTE: Duration = Duration::from_secs(59);
 
-    fn names(names: &[&str], lifetime: Duration) -> DnsReply {
+    pub(crate) fn names(names: &[&str]) -> DnsReply {
         DnsReply::Names {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
-            lifetime,
+            lifetime: DAY,
         }
     }
 
-    fn addresses(addresses: &[IpAddr], lifetime: Duration) -> DnsReply {
+    pub(crate) fn addresses(addresses: &[IpAddr]) -> DnsReply {
         DnsReply::Addresses {
             addresses: addresses.to_vec(),
-            lifetime,
+            lifetime: MINUTE,
         }
     }
 
@@ -599,10 +599,12 @@ mod tests {
 
     #[test]
     fn tries_valid_pointer_names_in_one_order_and_once_each() {
-        let resolved = Resolution::Pointer { peer: GOOGLE }.advance(names(
-            &["b.example", "A.example.", "a.example", "dns.google"],
-            DAY,
-        ));
+        let resolved = Resolution::Pointer { peer: GOOGLE }.advance(names(&[
+            "b.example",
+            "A.example.",
+            "a.example",
+            "dns.google",
+        ]));
         assert_eq!(
             resolved,
             LookupProgress::Ask {
@@ -624,8 +626,7 @@ mod tests {
     #[test]
     fn skips_pointer_names_that_are_not_hostnames() {
         assert_eq!(
-            Resolution::Pointer { peer: GOOGLE }
-                .advance(names(&["a..example", "DNS.google."], DAY)),
+            Resolution::Pointer { peer: GOOGLE }.advance(names(&["a..example", "DNS.google."])),
             LookupProgress::Ask {
                 resolution: Resolution::Address {
                     peer: GOOGLE,
@@ -663,7 +664,7 @@ mod tests {
             long_name.as_str(),
         ] {
             assert_eq!(
-                Resolution::Pointer { peer: GOOGLE }.advance(names(&[hostile], DAY)),
+                Resolution::Pointer { peer: GOOGLE }.advance(names(&[hostile])),
                 LookupProgress::Done {
                     peer: GOOGLE,
                     hostname: None,
@@ -689,7 +690,7 @@ mod tests {
 
     #[test]
     fn verifies_a_name_whose_addresses_point_back_for_the_shorter_lifetime() {
-        let first = Resolution::Pointer { peer: GOOGLE }.advance(names(&["DNS.google."], DAY));
+        let first = Resolution::Pointer { peer: GOOGLE }.advance(names(&["DNS.google."]));
         let verifying = Resolution::Address {
             peer: GOOGLE,
             name: "dns.google".to_owned(),
@@ -707,7 +708,7 @@ mod tests {
                 }
             }
         );
-        let back = addresses(&[IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), GOOGLE], MINUTE);
+        let back = addresses(&[IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), GOOGLE]);
         assert_eq!(
             verifying.advance(back),
             LookupProgress::Done {
@@ -728,7 +729,7 @@ mod tests {
             fallback: None,
         };
         assert_eq!(
-            verifying.advance(addresses(&[PLAYER_V6], MINUTE)),
+            verifying.advance(addresses(&[PLAYER_V6])),
             LookupProgress::Done {
                 peer: PLAYER_V6,
                 hostname: Some(Hostname::Verified("host.example".to_owned())),
@@ -747,7 +748,7 @@ mod tests {
             fallback: None,
         };
         assert_eq!(
-            elsewhere.advance(addresses(&[ELSEWHERE], MINUTE)),
+            elsewhere.advance(addresses(&[ELSEWHERE])),
             LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("spoofed.example".to_owned())),
@@ -825,7 +826,7 @@ mod tests {
             }
         );
         assert_eq!(
-            verifying.advance(addresses(&[GOOGLE], MINUTE)),
+            verifying.advance(addresses(&[GOOGLE])),
             LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Verified("dns.google".to_owned())),
@@ -843,7 +844,7 @@ mod tests {
             remaining: VecDeque::from(["b.example".to_owned()]),
             fallback: None,
         };
-        let next = first.advance(addresses(&[ELSEWHERE], MINUTE));
+        let next = first.advance(addresses(&[ELSEWHERE]));
         let failed = Resolution::Address {
             peer: GOOGLE,
             name: "b.example".to_owned(),
@@ -913,7 +914,7 @@ mod tests {
             unverified
         );
         assert_eq!(
-            missing.advance(addresses(&[ELSEWHERE], MINUTE)),
+            missing.advance(addresses(&[ELSEWHERE])),
             LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("b.example".to_owned())),
@@ -925,7 +926,7 @@ mod tests {
     #[test]
     fn refuses_a_reply_that_answers_a_different_question() {
         assert_eq!(
-            Resolution::Pointer { peer: GOOGLE }.advance(addresses(&[GOOGLE], MINUTE)),
+            Resolution::Pointer { peer: GOOGLE }.advance(addresses(&[GOOGLE])),
             LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "Windows answered a different DNS question".to_owned()
@@ -939,7 +940,7 @@ mod tests {
             fallback: None,
         };
         assert_eq!(
-            address.advance(names(&["dns.google"], MINUTE)),
+            address.advance(names(&["dns.google"])),
             LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "Windows answered a different DNS question".to_owned()

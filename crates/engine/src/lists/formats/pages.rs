@@ -25,20 +25,23 @@ pub(crate) fn link<'page>(
         let candidate = tail.get(..end).unwrap_or_default();
         if candidate.ends_with(ends) {
             if found.is_some_and(|known| known != candidate) {
-                return Err(ParseError(format!(
-                    "the page names two files, {} and {candidate}",
-                    found.unwrap_or_default()
-                )));
+                return Err(ParseError::TwoPageFiles {
+                    first: found.unwrap_or_default().to_owned(),
+                    second: candidate.to_owned(),
+                });
             }
             found = Some(candidate);
         }
         rest = tail.get(end..).unwrap_or_default();
     }
-    found.ok_or_else(|| ParseError(format!("the page names no {starts}…{ends} file")))
+    found.ok_or_else(|| ParseError::NoPageFile {
+        starts: starts.to_owned(),
+        ends: ends.to_owned(),
+    })
 }
 
 pub(crate) fn checksum(download: &[u8]) -> Result<[u8; SHA_256_BYTES], ParseError> {
-    let refusal = || ParseError("the checksum file holds no SHA-256".to_owned());
+    let refusal = || ParseError::NoChecksum;
     let digits = text(download)?
         .split_whitespace()
         .next()

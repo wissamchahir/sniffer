@@ -30,11 +30,11 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
                     .map_or(text, |(document, _)| document),
             };
             texts_at(document, deepest_path(), paths)
-                .map_err(|error| ParseError(error.to_string()))?
+                .map_err(|error| ParseError::Json(error.to_string()))?
                 .iter()
                 .map(|address| {
                     IpRange::try_from(address.as_ref())
-                        .map_err(|_| ParseError(format!("{address} is no IP address or block")))
+                        .map_err(|_| ParseError::NotAnAddress(address.to_string()))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
@@ -60,7 +60,7 @@ fn lines<'text>(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let refusal = || ParseError(format!("line {} holds no address block", index + 1));
+        let refusal = || ParseError::NoAddressBlock { line: index + 1 };
         let block = block(line).ok_or_else(refusal)?;
         found.push(IpRange::try_from(block).map_err(|_| refusal())?);
     }
