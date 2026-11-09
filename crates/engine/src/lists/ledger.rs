@@ -262,13 +262,101 @@ mod tests {
     use std::process;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{Ledger, decode, encode, escape};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::http::{EntityTag, Validators};
+    use crate::http::{EntityTag, LastModified, Validators};
     use crate::lists::Failure;
+    use crate::lists::month::Month;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
     use crate::test_support::NOW;
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_plain_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            any::<char>().prop_filter("no line break or tab", |character| {
+                !matches!(character, '\t' | '\r' | '\n')
+            }),
+            1..12,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    fn a_field_value() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            any::<char>().prop_filter("an ASCII field value", |character| {
+                character.is_ascii_graphic() || matches!(character, ' ' | '\t')
+            }),
+            1..12,
+        )
+        .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    fn a_stamp() -> impl Strategy<Value = Option<Stamp>> {
+        prop_oneof![
+            Just(None),
+            (0_u32..100_000_000).prop_map(|day| Some(Stamp::Day(format!("{day:08}")))),
+            (0_i64..=9999, 1_u8..=12).prop_map(|(year, month)| {
+                Some(Stamp::Month(
+                    Month::parse(&format!("{year:04}-{month:02}")).expect("a month"),
+                ))
+            }),
+        ]
+    }
+
+    fn a_memory() -> impl Strategy<Value = Memory> {
+        (
+            0_u64..=253_402_300_799,
+            any::<bool>(),
+            any::<bool>(),
+            any::<bool>(),
+            0_u64..=253_402_300_799,
+            any::<u32>(),
+            a_field_value(),
+            a_field_value(),
+            a_plain_text(),
+            a_stamp(),
+        )
+            .prop_map(
+                |(
+                    confirmed,
+                    has_entity_tag,
+                    has_last_modified,
+                    has_retry,
+                    not_before,
+                    streak,
+                    entity_tag,
+                    last_modified,
+                    error,
+                    stamp,
+                )| {
+                    Memory::new(
+                        Some(UNIX_EPOCH + Duration::from_secs(confirmed)),
+                        Validators {
+                            entity_tag: has_entity_tag.then(|| EntityTag::of(entity_tag)),
+                            last_modified: has_last_modified
+                                .then(|| LastModified::of(last_modified)),
+                        },
+                        has_retry.then(|| {
+                            Retry::new(UNIX_EPOCH + Duration::from_secs(not_before), streak)
+                        }),
+                        Some(Failure::Stored(error)),
+                        stamp,
+                    )
+                },
+            )
+    }
 
     fn at(seconds: u64) -> SystemTime {
         UNIX_EPOCH + Duration::from_secs(seconds)
@@ -518,5 +606,23 @@ mod tests {
         );
         assert!(!refusal.contains("another Sniffer"), "{refusal}");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_line_it_writes(key in "[a-z][a-z0-9_-]{0,11}", memory in a_memory()) {
+            let [(decoded_key, decoded_memory)] =
+                <[(String, Memory); 1]>::try_from(decode(&encode([(key.as_str(), &memory)])).expect("a ledger"))
+                    .expect("one line");
+            prop_assert_eq!(decoded_key, key);
+            prop_assert_eq!(decoded_memory, memory);
+        }
+
+        #[test]
+        fn reads_any_bytes_without_panicking(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+            let _ = decode(&bytes);
+        }
     }
 }

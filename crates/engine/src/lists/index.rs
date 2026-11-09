@@ -137,11 +137,39 @@ impl<K: Ord, V: Ord> Table<K, V> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use super::{Blocks, Categories, Category, Makers, Networks, Share, Shares};
-    use crate::block::IpRange;
+    use crate::block::{AddressBlock, IpRange};
     use crate::location::AsNumber;
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_block() -> impl Strategy<Value = AddressBlock> {
+        prop_oneof![
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| (
+                IpAddr::V4(Ipv4Addr::from_bits(bits)),
+                prefix_length
+            )),
+            (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| (
+                IpAddr::V6(Ipv6Addr::from_bits(bits)),
+                prefix_length
+            )),
+        ]
+        .prop_map(|(address, prefix_length)| {
+            AddressBlock::new(address, prefix_length).expect("a prefix in range")
+        })
+    }
 
     #[test]
     fn finds_a_network_in_each_kind_of_network_list() {
@@ -322,5 +350,24 @@ mod tests {
         assert!(blocks.has_address(Ipv6Addr::from(15)));
         assert!(blocks.has_address(Ipv6Addr::from(30)));
         assert!(!blocks.has_address(Ipv6Addr::from(31)));
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn finds_exactly_the_addresses_of_every_generated_block(
+            blocks in prop::collection::vec(a_block(), 0..32),
+            probes in prop::collection::vec(a_block(), 1..16),
+        ) {
+            let ranges: Vec<IpRange> = blocks.iter().copied().map(IpRange::of).collect();
+            let merged = Blocks::new(ranges.clone());
+            prop_assert!(merged.records() <= ranges.len());
+            for block in probes {
+                let address = block.first_address();
+                let expected = ranges.iter().any(|range| range.has_address(address));
+                prop_assert_eq!(merged.has_address(address), expected, "{}", address);
+            }
+        }
     }
 }

@@ -186,6 +186,9 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{Job, base, pause_after_refusal, rdap, spacing};
     use crate::http::{AddressError, Ceiling, Host, HttpsAddress};
     use crate::lookups::hostname::Family;
@@ -328,5 +331,31 @@ mod tests {
         assert_eq!(pause(10 * 86_400), Duration::ZERO);
         assert_eq!(pause(10 * 86_400 + 86_399), Duration::from_secs(1));
         assert_eq!(pause(10 * 86_400 + 86_000), Duration::from_secs(400));
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_any_text_as_a_registry_base_or_refuses_it(
+            text in any::<String>(),
+            ipv4 in any::<u32>(),
+            ipv6 in any::<u128>(),
+        ) {
+            if let Ok(base) = base(&text) {
+                prop_assert!(base.text().starts_with("https://"), "{}", base.text());
+                for address in [
+                    IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
+                    IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
+                ] {
+                    let _ = rdap(&base, address);
+                }
+            }
+        }
     }
 }

@@ -23,7 +23,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                         |
 | `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                 |
 | `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it |
-| `sniffer type ADDRESS...`                                                       | Prints each IPv4 address's IP type, and whose list matched                                                          |
+| `sniffer type ADDRESS...`                                                       | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                  |
 | `sniffer types --for N [--adapter ID] [--hide-KIND RULE] [--confirm KIND:RULE]` | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                 |
 
 With no command, Sniffer prints the help.

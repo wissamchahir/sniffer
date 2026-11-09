@@ -107,7 +107,96 @@ fn leaf(scalar: Scalar<'_>) -> Json {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::fmt::Write as _;
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{Json, parse};
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(any::<char>(), 0..8)
+            .prop_map(|characters| characters.into_iter().collect())
+    }
+
+    fn a_tree() -> impl Strategy<Value = Json> {
+        let leaf = prop_oneof![
+            Just(Json::Null),
+            any::<bool>().prop_map(Json::Bool),
+            any::<f64>()
+                .prop_filter("a finite number", |number| number.is_finite())
+                .prop_map(Json::Number),
+            a_text().prop_map(Json::Text),
+        ];
+        leaf.prop_recursive(3, 32, 4, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..4).prop_map(Json::List),
+                prop::collection::vec((a_text(), inner), 0..4)
+                    .prop_map(|members| Json::Object(members.into_iter().collect())),
+            ]
+        })
+    }
+
+    fn printed(json: &Json) -> String {
+        let mut text = String::new();
+        write_json(json, &mut text);
+        text
+    }
+
+    fn write_json(json: &Json, text: &mut String) {
+        match json {
+            Json::Null => text.push_str("null"),
+            Json::Bool(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
+            Json::Number(number) => text.push_str(&number.to_string()),
+            Json::Text(content) => write_text(content, text),
+            Json::List(items) => {
+                text.push('[');
+                for (index, item) in items.iter().enumerate() {
+                    if index > 0 {
+                        text.push(',');
+                    }
+                    write_json(item, text);
+                }
+                text.push(']');
+            }
+            Json::Object(members) => {
+                text.push('{');
+                for (index, (name, member)) in members.iter().enumerate() {
+                    if index > 0 {
+                        text.push(',');
+                    }
+                    write_text(name, text);
+                    text.push(':');
+                    write_json(member, text);
+                }
+                text.push('}');
+            }
+        }
+    }
+
+    fn write_text(content: &str, text: &mut String) {
+        text.push('"');
+        for character in content.chars() {
+            match character {
+                '"' => text.push_str("\\\""),
+                '\\' => text.push_str("\\\\"),
+                character if character.is_control() => {
+                    let _ = write!(text, "\\u{:04x}", u32::from(character));
+                }
+                character => text.push(character),
+            }
+        }
+        text.push('"');
+    }
 
     pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
         Json::Object(
@@ -186,5 +275,20 @@ pub(crate) mod tests {
         assert!(parse(deepest.as_bytes()).is_some());
         assert_eq!(parse(deeper.as_bytes()), None);
         assert_eq!(parse(deeper_then_more.as_bytes()), None);
+    }
+
+    proptest! {
+        #![proptest_config(fixed(128))]
+
+        #[test]
+        fn reads_back_every_tree_it_prints(tree in a_tree()) {
+            let text = printed(&tree);
+            prop_assert_eq!(parse(text.as_bytes()), Some(tree), "{}", text);
+        }
+
+        #[test]
+        fn reads_any_bytes_without_panicking(bytes in prop::collection::vec(any::<u8>(), 0..256)) {
+            let _ = parse(&bytes);
+        }
     }
 }

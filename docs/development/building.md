@@ -42,7 +42,7 @@ The [Npcap SDK](https://npcap.com/#download) is a separate download from Npcap i
 | <https://crates.io/crates/maxminddb>     | Reading the GeoIP `.mmdb` files                             |
 | <https://crates.io/crates/flate2>        | Unpacking downloaded lists, with its Rust backend           |
 | <https://crates.io/crates/windows>       | Every Windows API, on Windows only                          |
-| <https://crates.io/crates/proptest>      | Property tests of the packet readers, in the tests only     |
+| <https://crates.io/crates/proptest>      | Property tests of the parsers, in the tests only            |
 
 Every other crate in `sniffer.exe` comes with these, and [notices.md](../reference/notices.md) lists them all with their licenses.
 

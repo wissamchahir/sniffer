@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::devices::Device;
@@ -68,9 +68,8 @@ impl Sniffer {
     }
 
     #[must_use]
-    pub fn sightings_of(&self, addresses: &[Ipv4Addr]) -> Sightings<'_> {
-        let addresses: Vec<IpAddr> = addresses.iter().copied().map(IpAddr::V4).collect();
-        self.join(None, &addresses, &HashMap::new(), &[])
+    pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings<'_> {
+        self.join(None, addresses, &HashMap::new(), &[])
     }
 
     fn join<'book>(

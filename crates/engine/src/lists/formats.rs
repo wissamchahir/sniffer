@@ -87,8 +87,14 @@ mod tests {
     };
     use crate::json::Part::{Any, Each, Key};
     use crate::json::Step;
+    use crate::lists::csv;
     use crate::lists::index::{Category, Share};
     use crate::location::AsNumber;
+
+    fn cuts(text: &str) -> impl Iterator<Item = &str> {
+        text.char_indices()
+            .map(move |(end, _)| text.get(..end).expect("a character boundary"))
+    }
 
     const PIA: AddressFormat<'_> = AddressFormat::Json {
         paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
@@ -258,6 +264,20 @@ mod tests {
         assert_eq!(shares.of(&AsNumber(2)).copied(), Some(Share::of(124)));
         assert_eq!(shares.of(&AsNumber(3)).copied(), Some(Share::of(100)));
         assert_eq!(shares.of(&AsNumber(4)).copied(), Some(Share::of(4857)));
+    }
+
+    #[test]
+    fn refuses_each_way_a_share_can_overflow_a_u32() {
+        for share in ["4294967296.00", "42949673.00", "42949672.96"] {
+            let report = format!("AS,% of Country\nAS1,{share}\n");
+            assert_eq!(
+                shares(report.as_bytes()),
+                Err(ParseError::NoAsShare { line: 2 }),
+                "{share}"
+            );
+        }
+        let largest = shares(b"AS,% of Country\nAS1,42949672.95\n").expect("the largest share");
+        assert_eq!(largest.of(&AsNumber(1)).copied(), Some(Share::of(u32::MAX)));
     }
 
     #[test]
@@ -542,6 +562,63 @@ mod tests {
         ];
         for (failure, words) in failures {
             assert_eq!(failure.to_string(), words);
+        }
+    }
+
+    #[test]
+    fn reads_every_cut_of_a_real_registry_excerpt() {
+        let registry = "Registry,Assignment,Organization Name,Organization Address\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",\"No.388 Ning Qiao Road,Jin Qiao Pudong Shanghai Shanghai   CN 201206 \"\nMA-L,E80AB9,\"Cisco Systems, Inc\",80 West Tasman Drive San Jose CA US 94568 \n";
+        let whole: Vec<_> = csv::records(registry).collect();
+        for cut in cuts(registry) {
+            let mut read = 0;
+            for (record, expected) in csv::records(cut).zip(&whole) {
+                assert_eq!(record.line, expected.line, "{cut:?}");
+                assert!(record.fields.len() <= expected.fields.len(), "{cut:?}");
+                for (field, expected) in record.fields.iter().zip(&expected.fields) {
+                    assert!(expected.starts_with(field), "{cut:?}");
+                }
+                read += 1;
+            }
+            assert!(read <= whole.len(), "{cut:?}");
+        }
+    }
+
+    #[test]
+    fn reads_every_cut_of_a_real_geofeed_excerpt() {
+        let feed = "# <pre>\n136.23.48.0/25,US,US-NY,New York City,\n2606:40:2950::/54,US,,,\n  9.161.65.0/24 ,CA,CA-NU,Hope Bay,\n# </pre>\n";
+        let whole = addresses(&AddressFormat::Geofeed, feed.as_bytes()).expect("a geofeed");
+        assert_eq!(whole.records(), 3);
+        for cut in cuts(feed) {
+            if let Ok(found) = addresses(&AddressFormat::Geofeed, cut.as_bytes()) {
+                assert!(found.records() <= whole.records(), "{cut:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn reads_every_cut_of_a_real_page_excerpt() {
+        let file = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
+        let page = format!(
+            "{{\"url\":\"{file}\"}}<a href=\"https://download.microsoft.com/setup.zip\"></a>"
+        );
+        let starts = "https://download.microsoft.com/";
+        assert_eq!(link(&page, starts, ".json"), Ok(file));
+        for cut in cuts(&page) {
+            if let Ok(found) = link(cut, starts, ".json") {
+                assert_eq!(found, file, "{cut:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn reads_every_cut_of_a_real_checksum_excerpt() {
+        let digest = "9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc";
+        let published = format!("{digest}  origin-asn.mmdb\n");
+        let whole = checksum(published.as_bytes()).expect("a checksum");
+        for cut in cuts(&published) {
+            if let Ok(found) = checksum(cut.as_bytes()) {
+                assert_eq!(found, whole, "{cut:?}");
+            }
         }
     }
 }

@@ -50,9 +50,12 @@ pub(crate) fn folder_dot_net_reports(name: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::process;
+
     use windows::core::GUID;
 
     use super::{Folders, folder_dot_net_reports, known_folder};
+    use crate::cache::{Durability, FileName, LOOKUPS_SHELF};
 
     #[test]
     fn locates_the_application_data_folders_windows_gives_this_user() {
@@ -65,6 +68,31 @@ mod tests {
             folders.local(),
             folder_dot_net_reports("LocalApplicationData").join("Sniffer")
         );
+    }
+
+    #[test]
+    fn finds_the_lookups_cache_shelf_through_windows() {
+        let folders = Folders::locate().expect("both folders exist for a signed-in user");
+        let shelf = folders
+            .cache(LOOKUPS_SHELF)
+            .expect("the lookups shelf is named");
+        let name =
+            FileName::new(&format!("lookups-shelf-test-{}", process::id())).expect("a plain name");
+        shelf
+            .put(&name, b"held", Durability::Unsynced)
+            .expect("the lookups shelf takes a file");
+        assert_eq!(
+            std::fs::read(
+                folders
+                    .local()
+                    .join("Cache")
+                    .join(LOOKUPS_SHELF)
+                    .join(name.text())
+            )
+            .expect("the file is in the local cache"),
+            b"held"
+        );
+        shelf.remove(&name).expect("the test file is removed");
     }
 
     #[test]

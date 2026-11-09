@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
@@ -37,7 +37,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "type",
         usage: "sniffer type ADDRESS...",
-        summary: "Prints each IPv4 address's IP type and whose list matched",
+        summary: "Prints each IPv4 or IPv6 address's IP type and whose list matched",
         run: classify,
     },
     Subcommand {
@@ -133,14 +133,14 @@ fn classify(
     let addresses = arguments
         .iter()
         .map(|argument| {
-            argument
-                .parse::<Ipv4Addr>()
-                .map_err(|_| CommandFailure::Usage(format!("{argument} is no IPv4 address.")))
+            argument.parse::<IpAddr>().map_err(|_| {
+                CommandFailure::Usage(format!("{argument} is no IPv4 or IPv6 address."))
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {
         return Err(CommandFailure::Usage(
-            "Give at least one IPv4 address.".to_owned(),
+            "Give at least one IPv4 or IPv6 address.".to_owned(),
         ));
     }
     let text = with_engine(host, |sniffer| {
@@ -540,24 +540,32 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant, SystemTime};
     use std::{env, fs, thread};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
+    use sniffer_engine::block::AddressBlock;
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::Folders;
     use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
+    use sniffer_engine::lists::hiding::Target;
+    use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
+    use sniffer_engine::location::AsNumber;
     use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::storage::RuleKey;
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::time::SECONDS_PER_DAY;
 
-    use super::{ListRow, ListWaited, trial_within, wait, wait_loaded};
+    use super::{ListRow, ListWaited, confirmed, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
-    use crate::command::Host;
     use crate::command::tests::{now, run_creating, run_without_engine};
+    use crate::command::{CONFIRM_FLAG, Host};
     use sniffer_engine::test_support::fixtures::CLOUDFLARE;
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -956,18 +964,27 @@ pub(crate) mod tests {
             0
         );
         let outcome = run_creating(
-            &["type", "173.245.48.1", "192.168.1.1", "8.8.8.8"],
+            &[
+                "type",
+                "173.245.48.1",
+                "192.168.1.1",
+                "8.8.8.8",
+                "2001:db8::1",
+            ],
             kept(root, Vec::new(), Vec::new()),
             "",
             crate::recording::create,
         );
         assert_eq!(
             outcome.output,
-            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n"
+            "173.245.48.1     Hosting, Cloudflare\n192.168.1.1      Local, IANA\n8.8.8.8          Unknown (provisional)\n2001:db8::1      Local, IANA\n"
         );
         for (arguments, error) in [
-            (vec!["type"], "Give at least one IPv4 address."),
-            (vec!["type", "nowhere"], "nowhere is no IPv4 address."),
+            (vec!["type"], "Give at least one IPv4 or IPv6 address."),
+            (
+                vec!["type", "nowhere"],
+                "nowhere is no IPv4 or IPv6 address.",
+            ),
             (vec!["types"], "--for is needed, in seconds."),
         ] {
             let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
@@ -2043,5 +2060,61 @@ pub(crate) mod tests {
             .cells()[2],
             "Downloaded, age unknown"
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_rule_key() -> impl Strategy<Value = RuleKey> {
+        prop_oneof![
+            any::<u32>()
+                .prop_map(|bits| RuleKey::of(&Target::Address(Ipv4Addr::from_bits(bits).into()))),
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| RuleKey::of(
+                &Target::Block(
+                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+                )
+            )),
+            any::<u32>().prop_map(|number| RuleKey::of(&Target::Network(AsNumber(number)))),
+            "[a-z][a-z ]{0,10}[a-z]".prop_map(|name| RuleKey::of(&Target::Organization(name))),
+            prop::sample::select(IpType::ALL.to_vec())
+                .prop_map(|ip_type| RuleKey::of(&Target::Type(ip_type))),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_confirmation_it_writes(
+            keys in prop::collection::vec(a_rule_key(), 1..4),
+        ) {
+            let entries: Vec<String> = keys.iter().map(RuleKey::entry).collect();
+            for (key, entry) in keys.iter().zip(&entries) {
+                prop_assert_eq!(RuleKey::from_entry(entry), Some(key.clone()), "{}", entry);
+            }
+            let given = entries.join(",");
+            let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
+            let options =
+                crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            let expected: Vec<&str> = entries.iter().map(String::as_str).collect();
+            prop_assert_eq!(confirmed(&options), expected, "{}", given);
+        }
+
+        #[test]
+        fn splits_every_confirmation_at_its_commas(given in any::<String>()) {
+            prop_assume!(!given.starts_with("--"));
+            let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
+            let options =
+                crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
+            let expected: Vec<&str> = given.split(',').collect();
+            prop_assert_eq!(confirmed(&options), expected, "{}", given);
+            let _ = RuleKey::from_entry(&given);
+        }
     }
 }

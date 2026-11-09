@@ -27,7 +27,19 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{address, milliseconds, time};
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
 
     #[test]
     fn keeps_times_to_the_millisecond_and_refuses_a_time_sniffer_never_saved() {
@@ -55,6 +67,37 @@ mod tests {
                 address(text).err().map(|error| error.to_string()),
                 Some("the storage holds a value that isn't an address".to_owned())
             );
+        }
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_stored_time_and_address(
+            saved in 0_i64..=i64::MAX,
+            ipv4 in any::<u32>(),
+            ipv6 in any::<u128>(),
+        ) {
+            if let Ok(moment) = time(saved) {
+                prop_assert_eq!(milliseconds(moment), saved);
+            }
+            for peer in [
+                IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
+                IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
+            ] {
+                prop_assert_eq!(address(&peer.to_string()), Ok(peer));
+            }
+        }
+
+        #[test]
+        fn refuses_a_negative_time_without_panicking(saved in i64::MIN..0) {
+            prop_assert!(time(saved).is_err());
+        }
+
+        #[test]
+        fn reads_any_text_as_an_address_or_refuses_it(text in any::<String>()) {
+            let _ = address(&text);
         }
     }
 }

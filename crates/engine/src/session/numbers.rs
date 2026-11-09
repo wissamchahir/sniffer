@@ -494,6 +494,9 @@ impl Numbers {
 pub(crate) mod tests {
     use std::time::Duration;
 
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
+
     use super::{Contradiction, HEADING, Measurement, Numbers, RecordingFacts, Refusal};
 
     pub(crate) const REPORT: &str = "\
@@ -875,6 +878,20 @@ Prose the model skips.
             (Measurement::RelayingAbove, false),
         ] {
             assert_eq!(number.is_required(), is_required, "{number}");
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_any_report_without_panicking(report in any::<String>()) {
+            let _ = Numbers::read(&report);
         }
     }
 }

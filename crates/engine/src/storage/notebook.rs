@@ -749,7 +749,10 @@ fn stamped(text: Option<String>) -> Option<Stamped> {
 mod tests {
     use std::collections::BTreeSet;
     use std::fs;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use super::{
         Edit, EditError, HideRule, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped,
@@ -1435,5 +1438,53 @@ mod tests {
                 "the storage holds a hide rule without a number".to_owned()
             ))
         );
+    }
+
+    fn fixed(cases: u32) -> ProptestConfig {
+        ProptestConfig {
+            cases,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        }
+    }
+
+    fn a_target() -> impl Strategy<Value = Target> {
+        prop_oneof![
+            prop_oneof![
+                any::<u32>().prop_map(|bits| IpAddr::V4(Ipv4Addr::from_bits(bits))),
+                any::<u128>().prop_map(|bits| IpAddr::V6(Ipv6Addr::from_bits(bits))),
+            ]
+            .prop_map(Target::Address),
+            prop_oneof![
+                (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
+                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
+                }),
+                (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| {
+                    AddressBlock::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
+                }),
+            ]
+            .prop_map(Target::Block),
+            any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
+            "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
+            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(fixed(256))]
+
+        #[test]
+        fn reads_back_every_rule_it_writes(target in a_target()) {
+            let key = RuleKey::of(&target);
+            prop_assert_eq!(key.target(), Some(target.clone()));
+            prop_assert_eq!(RuleKey::from_entry(&key.entry()), Some(key.clone()));
+        }
+
+        #[test]
+        fn reads_any_rule_text_without_panicking(kind in prop::sample::select(RuleKind::ALL.to_vec()), text in any::<String>()) {
+            let _ = RuleKey::parse(kind, &text);
+            let _ = RuleKey::from_entry(&text);
+        }
     }
 }

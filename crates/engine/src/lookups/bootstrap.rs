@@ -89,12 +89,16 @@ impl Bootstrap {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use proptest::prelude::*;
+    use proptest::test_runner::RngSeed;
 
     use super::Bootstrap;
+    use crate::block::AddressBlock;
     use crate::http::{AddressError, HttpsAddress};
-    use crate::json::Json;
     use crate::json::tests::{object, text};
+    use crate::json::{Json, parse};
 
     pub(crate) fn file(services: &[(&[&str], &[&str])]) -> Json {
         let services = services
@@ -292,5 +296,49 @@ pub(crate) mod tests {
             base(repeated.as_ref(), ipv4([8, 8, 8, 8])),
             Some("https://rdap.arin.net/registry/")
         );
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig {
+            cases: 256,
+            rng_seed: RngSeed::Fixed(0),
+            failure_persistence: None,
+            ..ProptestConfig::default()
+        })]
+
+        #[test]
+        fn reads_any_json_document_without_panicking(document in any::<String>()) {
+            if let Some(file) = parse(document.as_bytes()) {
+                let _ = Bootstrap::read(&file);
+            }
+        }
+
+        #[test]
+        fn finds_a_base_for_every_generated_bootstrap(
+            first in (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
+                AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length)
+                    .expect("a block")
+                    .to_string()
+            }),
+            extra_blocks in prop::collection::vec(any::<String>(), 0..3),
+            extra_bases in prop::collection::vec(any::<String>(), 0..2),
+            ipv4 in any::<u32>(),
+            ipv6 in any::<u128>(),
+        ) {
+            let mut blocks = vec![first];
+            blocks.extend(extra_blocks);
+            let mut bases = vec!["https://rdap.arin.net/registry/".to_owned()];
+            bases.extend(extra_bases);
+            let blocks: Vec<&str> = blocks.iter().map(String::as_str).collect();
+            let bases: Vec<&str> = bases.iter().map(String::as_str).collect();
+            let bootstrap = Bootstrap::read(&file(&[(&blocks, &bases)])).expect("a bootstrap");
+            for address in [
+                IpAddr::V4(Ipv4Addr::from_bits(ipv4)),
+                IpAddr::V6(Ipv6Addr::from_bits(ipv6)),
+            ] {
+                let _ = bootstrap.base(address);
+                let _ = bootstrap.refusal(address);
+            }
+        }
     }
 }
