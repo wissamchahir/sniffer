@@ -578,7 +578,7 @@ mod tests {
     use super::clock::TICK;
     use super::numbers::tests::report_with;
     use super::{Kind, Numbers, Owner, Phase, Session, State};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
 
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
     const RELAY: [u8; 4] = [185, 56, 65, 10];
@@ -609,6 +609,7 @@ mod tests {
         session.record(
             Datagram {
                 remote: Ipv4Addr::from(remote),
+                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 137, 23),
                 hardware: None,
                 ports: Ports {

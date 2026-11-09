@@ -8,9 +8,7 @@ use std::thread;
 use std::time::Instant;
 
 use crate::capture::{STATISTICS_INTERVAL, Statistics};
-use crate::capturing::{
-    self, CaptureService, CaptureState, Capturing, Feed, Run, RunNumber, Subscription,
-};
+use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
 use crate::recording::{Entry, Note, Opening, first_line};
 use crate::service::{
     self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
@@ -277,17 +275,9 @@ impl Recorder {
     }
 
     fn statistics(&mut self, now: Moment) {
-        let latest = self.capture.read(|capturing| match capturing.state() {
-            CaptureState::Capturing {
-                run,
-                statistics: Some(statistics),
-            } => Some((run.number, *statistics)),
-            CaptureState::Stopped
-            | CaptureState::Capturing {
-                statistics: None, ..
-            }
-            | CaptureState::Paused { .. }
-            | CaptureState::Failed { .. } => None,
+        let latest = self.capture.read(|capturing| {
+            let state = capturing.state();
+            Some((state.live_run()?.number, state.statistics()?))
         });
         if let Some((run, statistics)) = latest {
             self.record_statistics(now, run, Some(statistics));
@@ -402,7 +392,7 @@ impl Service for Recorder {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         self.next_save
     }
 
@@ -423,7 +413,7 @@ impl Service for Recorder {
 mod tests {
     use std::fs;
     use std::io::{self, Cursor, Write};
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -431,17 +421,12 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Output, Recording, RecordingError, attach, attach_on, start};
-    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
-    use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
-    use crate::capturing::{CaptureState, CaptureSystem, Command as CaptureCommand, RunNumber};
-    use crate::datagram::{Datagram, Direction, Ports};
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::recording::{Entry, entries, first_line};
-    use crate::service::Sink;
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
-    use crate::special::Registry;
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
@@ -477,90 +462,17 @@ mod tests {
         }
     }
 
-    #[derive(Clone, Default)]
-    struct Pc {
-        adapters: Arc<Mutex<Vec<Adapter>>>,
-        watch: Arc<Mutex<Option<Sink<()>>>>,
-        events: Arc<Mutex<Vec<CaptureEvent>>>,
-        feed: Arc<Mutex<Option<Sink<CaptureEvent>>>>,
-        refusal: Arc<Mutex<Option<String>>>,
-    }
+    type Pc = crate::test_support::TestCapture;
 
-    impl Pc {
-        fn with(events: Vec<CaptureEvent>) -> Self {
-            let pc = Self::default();
-            *lock(&pc.adapters) = vec![Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            }];
-            *lock(&pc.events) = events;
-            pc
-        }
-
-        fn failing(reason: &str) -> Self {
-            let pc = Self::with(Vec::new());
-            *lock(&pc.refusal) = Some(reason.to_owned());
-            pc
-        }
-
-        fn feed(&self, event: CaptureEvent) -> bool {
-            lock(&self.feed)
-                .as_ref()
-                .is_some_and(|sink| sink.deliver(event))
-        }
-
-        fn unplug(&self) {
-            lock(&self.adapters).clear();
-            if let Some(watch) = lock(&self.watch).as_ref() {
-                watch.deliver(());
-            }
-        }
+    fn delivering(events: Vec<CaptureEvent>) -> Pc {
+        Pc::with(
+            vec![crate::test_support::wi_fi()],
+            crate::test_support::Opening::Delivers(events),
+        )
     }
 
     fn lock<T>(shared: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         shared.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    impl CaptureSystem for Pc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            Ok(lock(&self.adapters).clone())
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
-        }
-
-        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
-            *lock(&self.watch) = Some(changes);
-            Some(Box::new(()))
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            if let Some(reason) = lock(&self.refusal).clone() {
-                return Err(reason);
-            }
-            *lock(&self.feed) = Some(events);
-            for event in lock(&self.events).drain(..) {
-                let _ = self.feed(event);
-            }
-            Ok(())
-        }
     }
 
     #[derive(Clone, Default)]
@@ -688,6 +600,7 @@ mod tests {
     fn datagram(bytes: u16) -> Datagram {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             hardware: None,
             ports: Ports {
@@ -760,7 +673,7 @@ mod tests {
 
     #[test]
     fn records_a_run_its_datagrams_and_a_note_in_order() {
-        let pc = Pc::with(vec![
+        let pc = delivering(vec![
             CaptureEvent::Datagram(datagram(48)),
             CaptureEvent::Datagram(datagram(60)),
         ]);
@@ -795,7 +708,7 @@ mod tests {
 
     #[test]
     fn records_a_capture_it_joins_late_and_finishes_its_pause() {
-        let pc = Pc::with(Vec::new());
+        let pc = Pc::opened();
         let sniffer = engine(&pc);
         assert!(sniffer.capture.send(CaptureCommand::start()));
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
@@ -821,7 +734,7 @@ mod tests {
             received: 32,
             dropped: 0,
         };
-        let pc = Pc::with(vec![
+        let pc = delivering(vec![
             CaptureEvent::Statistics(statistics),
             CaptureEvent::Datagram(datagram(48)),
         ]);
@@ -863,7 +776,7 @@ mod tests {
 
     #[test]
     fn publishes_its_progress_and_statistics_once_a_tick_while_datagrams_arrive() {
-        let pc = Pc::with(Vec::new());
+        let pc = Pc::opened();
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
@@ -881,8 +794,8 @@ mod tests {
                 let mut statistics = Statistics::default();
                 while is_feeding.load(Ordering::Acquire) {
                     statistics.received += 1;
-                    assert!(feeder.feed(CaptureEvent::Statistics(statistics)));
-                    assert!(feeder.feed(CaptureEvent::Datagram(datagram(48))));
+                    assert!(feeder.deliver(0, CaptureEvent::Statistics(statistics)));
+                    assert!(feeder.deliver(0, CaptureEvent::Datagram(datagram(48))));
                     sent.fetch_add(1, Ordering::Relaxed);
                     thread::sleep(Duration::from_millis(2));
                 }
@@ -940,7 +853,7 @@ mod tests {
             dropped: 7,
         };
         for is_paused in [true, false] {
-            let pc = Pc::with(Vec::new());
+            let pc = Pc::opened();
             let sniffer = engine(&pc);
             let file = File::default();
             let recording = recording(&sniffer, &file);
@@ -949,7 +862,7 @@ mod tests {
                 |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
             )));
             assert!(until(&sniffer.changes, PATIENCE, || pc
-                .feed(CaptureEvent::Statistics(statistics))));
+                .deliver(0, CaptureEvent::Statistics(statistics))));
             assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
                 |capturing| matches!(
                     capturing.state(),
@@ -992,7 +905,7 @@ mod tests {
 
     #[test]
     fn records_a_capture_that_fails_to_open_as_a_run_that_closed() {
-        let pc = Pc::failing("the adapter is gone");
+        let pc = Pc::with_spawn_failure("the adapter is gone");
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
@@ -1007,7 +920,7 @@ mod tests {
 
     #[test]
     fn pauses_a_run_that_fails_mid_capture_and_closes_it() {
-        let pc = Pc::with(Vec::new());
+        let pc = Pc::opened();
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);
@@ -1015,7 +928,8 @@ mod tests {
         assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
             |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
         )));
-        assert!(until(&sniffer.changes, PATIENCE, || pc.feed(
+        assert!(until(&sniffer.changes, PATIENCE, || pc.deliver(
+            0,
             CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
                 crate::capture::CaptureFailure::Npcap("read error".to_owned())
             ))
@@ -1033,7 +947,7 @@ mod tests {
 
     #[test]
     fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
-        let sniffer = engine(&Pc::with(Vec::new()));
+        let sniffer = engine(&Pc::opened());
         let path = Scratch::new();
         let output = Output::create(path.path(), create).expect("the file is created");
         assert!(path.0.exists());
@@ -1057,7 +971,7 @@ mod tests {
 
     #[test]
     fn refuses_a_recording_when_the_capture_feed_is_gone() {
-        let sniffer = engine(&Pc::with(Vec::new()));
+        let sniffer = engine(&Pc::opened());
         let capture = sniffer.capture.commands();
         let view = sniffer.capture.view();
         assert!(sniffer.capture.stop().is_ok());
@@ -1073,7 +987,7 @@ mod tests {
 
     #[test]
     fn the_first_line_reaches_the_disk_before_the_first_wake() {
-        let sniffer = engine(&Pc::with(Vec::new()));
+        let sniffer = engine(&Pc::opened());
         let path = Scratch::new();
         let Gate {
             writer,
@@ -1100,7 +1014,7 @@ mod tests {
     fn reports_a_recording_it_cannot_write_and_writes_nothing_after() {
         let header = format!("{}\n", first_line());
         for (room, note) in [(0, "friend left"), (header.len(), &*"long ".repeat(2000))] {
-            let sniffer = engine(&Pc::with(Vec::new()));
+            let sniffer = engine(&Pc::opened());
             let full = Full::with_room(room);
             let recording = with_output(&sniffer, Output::new(scratch(), full.clone()));
             if room == 0 {
@@ -1126,7 +1040,7 @@ mod tests {
 
     #[test]
     fn reports_a_recorder_that_panicked_as_a_failure() {
-        let sniffer = engine(&Pc::with(Vec::new()));
+        let sniffer = engine(&Pc::opened());
         let recording = with_output(&sniffer, Output::new(scratch(), Panicking));
         let error = recording.finish().expect_err("the recorder panicked");
         assert!(matches!(error, RecordingError::Stopped(_)));
@@ -1138,7 +1052,7 @@ mod tests {
 
     #[test]
     fn saves_a_note_queued_just_before_it_finishes() {
-        let sniffer = engine(&Pc::with(Vec::new()));
+        let sniffer = engine(&Pc::opened());
         let file = File::default();
         let recording = recording(&sniffer, &file);
         recording.take_notes(Box::new(Cursor::new("friend left\n")));
@@ -1155,7 +1069,7 @@ mod tests {
 
     #[test]
     fn reports_a_note_it_cannot_read_and_still_closes_the_run() {
-        let pc = Pc::with(Vec::new());
+        let pc = Pc::opened();
         let sniffer = engine(&pc);
         let file = File::default();
         let recording = recording(&sniffer, &file);

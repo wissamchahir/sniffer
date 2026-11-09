@@ -71,7 +71,7 @@ The lists service also subscribes to the feed, and uses only a capture's start a
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, and returns a `Handle`.
-- The thread calls `begin`, then takes queued commands first, asks `due()` once for the batch, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came.
+- The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
@@ -103,7 +103,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 ## From a packet to a row
 
 1. Npcap applies the capture filter: IPv4 UDP, a datagram's first fragment only, not port 53 or 123, and only packets that cross the adapter's network boundary, plus every IPv6 UDP packet outside ports 53 and 123.
-2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size.
+2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
 3. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't read, and records the rest in the peer table.
 4. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.
 5. `sniffer watch` reads a snapshot each second, adds each peer's country and network from the data built into the .exe, and prints the frame when its text changes.

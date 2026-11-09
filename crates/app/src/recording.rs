@@ -139,11 +139,11 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::capture::CaptureEvent;
-    use sniffer_engine::datagram::{Datagram, Direction, Ports};
+    use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
     use sniffer_engine::recording::{Entry, entries};
 
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{
         run_creating, run_typing, run_with, run_without_engine, run_without_engine_creating,
     };
@@ -182,6 +182,7 @@ mod tests {
     fn datagram() -> Datagram {
         Datagram {
             remote: std::net::Ipv4Addr::new(74, 125, 250, 129),
+            reading: AddressReading::Ipv4Header,
             local: std::net::Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             ports: Ports {
@@ -273,7 +274,7 @@ mod tests {
         let outcome = run_with(&["record", recording.path(), "--for", "5"], || {
             Pc::with(
                 vec![wi_fi()],
-                Opening::Fails("the adapter is gone".to_owned()),
+                Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
             )
             .parts()
         });
@@ -284,6 +285,7 @@ mod tests {
                 saved.as_slice(),
                 [
                     Entry::Started { .. },
+                    Entry::Paused { .. },
                     Entry::Closed { .. },
                     Entry::Ended { .. }
                 ]

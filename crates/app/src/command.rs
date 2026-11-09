@@ -260,7 +260,7 @@ fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Resu
 pub(crate) mod tests {
     use std::collections::HashSet;
     use std::io::{self, Write};
-    use std::sync::{Mutex, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, SystemTime};
 
@@ -583,15 +583,16 @@ pub(crate) mod tests {
         let parts = move || Parts {
             capture: Box::new(Pc {
                 npcap: None,
-                gate: Some(Mutex::new(
+                should_panic_on_detection: true,
+                gate: Some(Arc::new(Mutex::new(
                     gate.lock().expect("the gate").take().expect("one Sniffer"),
-                )),
+                ))),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }),
             folders: Ok(folders.clone()),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
-            lists: std::sync::Arc::new(crate::lists::tests::Unplugged),
-            network: std::sync::Arc::new(crate::lists::tests::Unplugged),
+            lists: Arc::new(crate::lists::tests::Unplugged),
+            network: Arc::new(crate::lists::tests::Unplugged),
         };
         let host = Host {
             parts: &parts,

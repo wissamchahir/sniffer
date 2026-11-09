@@ -8,7 +8,7 @@ use crate::adapter::{AdapterId, Origin, Sharing};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
-use crate::datagram::{Datagram, Direction, Ports};
+use crate::datagram::{AddressReading, Datagram, Direction, Ports};
 use crate::microseconds::Microseconds;
 
 const TITLE: &str = "sniffer-recording";
@@ -559,6 +559,7 @@ fn datagram(
     );
     Some(Datagram {
         remote: *remote.ip(),
+        reading: AddressReading::Ipv4Header,
         local: *local.ip(),
         hardware,
         ports: Ports {
@@ -780,7 +781,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
 
     fn at(microseconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
@@ -798,6 +799,7 @@ mod tests {
     fn datagram(direction: Direction, remote_port: u16) -> Datagram {
         Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0),
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             ports: Ports {

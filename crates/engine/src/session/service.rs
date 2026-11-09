@@ -110,7 +110,7 @@ impl Service for SessionService {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, _now: Moment) -> Option<Instant> {
         let anchor = self.anchor?;
         self.session
             .read(Session::next_change)
@@ -138,7 +138,7 @@ mod tests {
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureSystem, Command, Feed};
     use crate::database::tests::Scratch;
-    use crate::datagram::{Datagram, Direction, Ports, Unread};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::service::Sink;
@@ -233,6 +233,7 @@ mod tests {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     CaptureEvent::Datagram(Datagram {
                         remote,
+                        reading: AddressReading::Ipv4Header,
                         local: THIS_PC,
                         hardware: None,
                         ports: Ports {
@@ -335,6 +336,7 @@ mod tests {
     fn heard(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
         Datagram {
             remote,
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             ports: Ports {
                 local: 3072,
@@ -661,7 +663,7 @@ mod tests {
         assert!(until(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
-                StorageCommand::History(Query::Peer(PLAYER), reply)
+                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")
             .pop();
@@ -760,7 +762,7 @@ mod tests {
         assert!(until(&sniffer.changes, PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
             *found = ask(&sniffer.storage, |reply| {
-                StorageCommand::History(Query::Peer(PLAYER), reply)
+                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")
             .pop();
@@ -818,6 +820,7 @@ mod tests {
             initial.record(
                 Datagram {
                     remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(host)),
+                    reading: AddressReading::Ipv4Header,
                     local: THIS_PC,
                     hardware: None,
                     ports: Ports {
@@ -848,6 +851,7 @@ mod tests {
         for count in 0..burst {
             let datagram = Datagram {
                 remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)),
+                reading: AddressReading::Ipv4Header,
                 local: THIS_PC,
                 hardware: None,
                 ports: Ports {

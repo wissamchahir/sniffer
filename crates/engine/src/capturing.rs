@@ -68,6 +68,47 @@ pub enum CaptureState {
     },
 }
 
+impl CaptureState {
+    #[must_use]
+    pub fn run(&self) -> Option<&Run> {
+        match self {
+            Self::Stopped => None,
+            Self::Capturing { run, .. } | Self::Paused { run } | Self::Failed { run, .. } => {
+                Some(run)
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn live_run(&self) -> Option<&Run> {
+        match self {
+            Self::Capturing { run, .. } => Some(run),
+            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn statistics(&self) -> Option<Statistics> {
+        match self {
+            Self::Capturing { statistics, .. } => *statistics,
+            Self::Stopped | Self::Paused { .. } | Self::Failed { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn failure(&self) -> Option<&CaptureFailure> {
+        match self {
+            Self::Failed { reason, .. } => Some(reason),
+            Self::Stopped | Self::Capturing { .. } | Self::Paused { .. } => None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_over(&self) -> bool {
+        matches!(self, Self::Stopped | Self::Failed { .. })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
     Unchecked,
@@ -415,15 +456,6 @@ impl Capturing {
             .flatten()
     }
 
-    pub(crate) fn live_run(&self) -> Option<&Run> {
-        match &self.state {
-            CaptureState::Capturing { run, .. } => Some(run),
-            CaptureState::Stopped | CaptureState::Paused { .. } | CaptureState::Failed { .. } => {
-                None
-            }
-        }
-    }
-
     pub(crate) fn choose(&mut self, choice: Choice) {
         self.choice = choice;
     }
@@ -757,7 +789,7 @@ impl CaptureService {
         }
         let live = self
             .capturing
-            .read(|capturing| capturing.live_run().map(|run| run.number));
+            .read(|capturing| capturing.state().live_run().map(|run| run.number));
         if self.open_run.as_ref().map(|open| open.number) != live {
             self.open_run = None;
         }
@@ -793,6 +825,7 @@ impl CaptureService {
         let open = self.open_run.as_ref().map(|open| open.number);
         let unopened = self.capturing.read(|capturing| {
             capturing
+                .state()
                 .live_run()
                 .filter(|run| Some(run.number) != open)
                 .cloned()
@@ -850,7 +883,7 @@ impl CaptureService {
     fn subscribe_feed(&mut self, subscriber: Sink<Feed>) {
         let live = self
             .capturing
-            .read(|capturing| capturing.live_run().cloned());
+            .read(|capturing| capturing.state().live_run().cloned());
         if live.is_none_or(|run| subscriber.deliver(Feed::Resumed(run))) {
             self.subscribers.push(subscriber);
         }
@@ -863,7 +896,7 @@ impl CaptureService {
     fn route_history(&mut self, history: Sink<Feed>) {
         let live = self
             .capturing
-            .read(|capturing| capturing.live_run().cloned());
+            .read(|capturing| capturing.state().live_run().cloned());
         if live.is_none_or(|run| history.deliver(Feed::Resumed(run))) {
             self.history = Some(history);
         }
@@ -950,10 +983,10 @@ mod tests {
     use crate::adapter::{Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
-    use crate::datagram::{Datagram, Direction, Ports, Unread};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::peers::{Admission, PEER_LIMIT};
-    use crate::service::tests::until;
+    use crate::service::tests::{settle, until};
     use crate::service::{Changes, Doorbell, Sink, View, start};
     use crate::special::Registry;
 
@@ -1020,6 +1053,7 @@ mod tests {
     fn datagram(direction: Direction) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
             remote: Ipv4Addr::from(PLAYER),
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: None,
             ports: Ports {
@@ -1034,6 +1068,7 @@ mod tests {
 
     fn running(capturing: &Capturing) -> Option<(RunNumber, String)> {
         capturing
+            .state()
             .live_run()
             .map(|run| (run.number, run.adapter.name.clone()))
     }
@@ -1190,6 +1225,43 @@ mod tests {
     }
 
     #[test]
+    fn answers_which_run_an_open_and_a_finished_capture_hold() {
+        let mut capturing = ready(pc(HOME, SHARED, IDLE));
+        assert!(capturing.state().is_over());
+        assert!(capturing.state().run().is_none());
+
+        capturing.start();
+        let statistics = Statistics {
+            received: 10,
+            dropped: 3,
+        };
+        let number = run_of(&capturing);
+        capturing.captured(number, &CaptureEvent::Statistics(statistics));
+        let state = capturing.state();
+        assert_eq!(state.live_run(), state.run());
+        assert_eq!(state.statistics(), Some(statistics));
+        assert!(state.failure().is_none());
+        assert!(!state.is_over());
+
+        let run = state.run().expect("a run").clone();
+        let paused = CaptureState::Paused { run: run.clone() };
+        assert_eq!(paused.run(), Some(&run));
+        assert!(paused.live_run().is_none());
+        assert!(paused.statistics().is_none());
+        assert!(!paused.is_over());
+
+        let failed = CaptureState::Failed {
+            run: run.clone(),
+            reason: CaptureFailure::Vanished,
+        };
+        assert_eq!(failed.run(), Some(&run));
+        assert!(failed.live_run().is_none());
+        assert!(failed.statistics().is_none());
+        assert_eq!(failed.failure(), Some(&CaptureFailure::Vanished));
+        assert!(failed.is_over());
+    }
+
+    #[test]
     fn says_when_it_is_settled_and_can_start() {
         let mut checking = Capturing::default();
         assert!(!checking.is_settled());
@@ -1270,6 +1342,7 @@ mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: None,
             direction,
@@ -1455,6 +1528,7 @@ mod tests {
                 remote: 3074,
             },
             remote: Ipv4Addr::from(PLAYER),
+            reading: AddressReading::Ipv4Header,
             local,
             hardware: Some(hardware),
             direction,
@@ -2133,7 +2207,7 @@ mod tests {
         }
 
         fn settle(&self, is_done: impl Fn(&Capturing) -> bool) -> bool {
-            settle(&self.changes, &self.handle.view(), is_done)
+            settle(&self.changes, &self.handle, is_done)
         }
 
         fn until(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
@@ -2164,10 +2238,6 @@ mod tests {
                     .is_some_and(|changes| changes.deliver(()))
             });
         }
-    }
-
-    fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
-        until(changes, PATIENCE, || view.read(&is_done))
     }
 
     fn working(adapters: Vec<Adapter>) -> Machine {

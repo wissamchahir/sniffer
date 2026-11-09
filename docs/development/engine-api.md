@@ -53,16 +53,14 @@ Each service handles every command and event already queued in it, runs `end`, a
 
 ## Waiting for changes
 
-`Changes::wait(longest)` returns `Wake::Changed` when any service published, or `Wake::Quiet` after `longest`.
+`Changes::wait(longest)` returns after any service publishes or after `longest`, whichever comes first.
 
 ```rust
 use std::time::Duration;
-use sniffer_engine::service::Wake;
 
 loop {
-    if let Wake::Changed = sniffer.changes.wait(Duration::from_millis(250)) {
-        redraw(&sniffer);
-    }
+    sniffer.changes.wait(Duration::from_millis(250));
+    redraw(&sniffer);
 }
 ```
 
@@ -102,6 +100,9 @@ sniffer.capture.read(|capturing| {
 | `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
 | `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
 | `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                    |
+
+`CaptureState::run()` gives the run of an open, paused or failed capture, and `live_run()` gives only the open one.
+`CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, and `is_over()` is true for `Stopped` and `Failed`.
 
 `Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
 A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.
@@ -181,15 +182,16 @@ A sink returning `false` unsubscribes itself.
 
 ## Peers
 
-| Type                  | Fields                                                                                                                   |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `peers::Peers`        | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                               |
-| `peers::Admission`    | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                               |
-| `peers::Peer`         | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                               |
-| `peers::Traffic`      | `packets`, `bytes`                                                                                                       |
-| `peers::PEER_LIMIT`   | 20,000, the most peers one run keeps                                                                                     |
-| `datagram::Datagram`  | `remote`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
-| `datagram::Direction` | `Sent`, `Received`                                                                                                       |
+| Type                       | Fields                                                                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(Ipv4Addr)`, `count()`, `is_empty()`                                                          |
+| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                          |
+| `peers::Peer`              | `address`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                                                          |
+| `peers::Traffic`           | `packets`, `bytes`                                                                                                                                  |
+| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                |
+| `datagram::Datagram`       | `remote`, `reading: AddressReading`, `local`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IPv4 total length, `time` |
+| `datagram::AddressReading` | `Ipv4Header`, `TeredoAddress`, `OriginIndication`, how `remote` was read                                                                            |
+| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                  |
 
 ```rust
 let rows: Vec<_> = sniffer.capture.read(|capturing| {
@@ -243,6 +245,7 @@ History records itself from the capture feed; a window only reads it.
 | `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
 | `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
 | `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
+| `final_save: Option<Problem>`  | why the last save before the stop failed                                   |
 | `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
 | `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
 
@@ -305,7 +308,7 @@ The peer table admits an address only once a device on the captured adapter send
 | `Capturing::packets_before_console_sent()` | packets from addresses before the console sent to them, with the distinct addresses, counted but never listed |
 | `Capturing::left_out()`                    | packets to new addresses left out once the table is full                                                      |
 | `Capturing::unread_ipv6()`                 | IPv6 UDP packets the reader can't read, counted but never listed                                              |
-| `Capturing::unread_teredo()`               | UDP 3544 packets the reader can't read, counted but never listed                                              |
+| `Capturing::unread_teredo()`               | UDP 3544 packets whose peer the reader can't read, counted but never listed                                   |
 
 ```rust
 let (packets, addresses) = sniffer.capture.read(|capturing| {
@@ -477,10 +480,10 @@ let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden wi
 
 | Type               | Values                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(Ipv4Addr)`, `Block(AddressBlock)`, `Network(u32)`, `Organization(String)`, `Type(IpType)`                                    |
+| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(u32)`, `Organization(String)`, `Type(IpType)`                     |
 | `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                                               |
 | `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, note, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
-| `hiding::Observed` | `address`, `network`, `organization`, `classification`                                                                                |
+| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                        |
 
 ## One read of a peer
 

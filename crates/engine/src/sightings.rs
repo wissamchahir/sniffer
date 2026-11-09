@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::SystemTime;
 
 use crate::devices::Device;
@@ -53,6 +53,13 @@ pub struct Sightings<'book> {
     pub problems: Vec<Problem>,
 }
 
+fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
+    match address {
+        IpAddr::V4(address) => Some(address),
+        IpAddr::V6(_) => None,
+    }
+}
+
 impl Sniffer {
     #[must_use]
     pub fn sightings<'book>(&self, book: &'book RuleBook) -> Sightings<'book> {
@@ -101,23 +108,26 @@ impl Sniffer {
         Sightings {
             rows: rows
                 .into_iter()
-                .map(|(observed, hidden_by)| Sighting {
-                    address: observed.address,
-                    traffic: peers.get(&observed.address).map(|peer| TrafficSighting {
-                        sent: peer.sent,
-                        received: peer.received,
-                        last_packet: peer.last_packet,
-                    }),
-                    place: places.get(&observed.address).cloned(),
-                    classification: observed.classification,
-                    organization: observed.organization,
-                    hostname: hostnames.get(&observed.address).cloned(),
-                    label: labels.get(&observed.address).cloned(),
-                    hidden_by,
-                    session: session
-                        .as_ref()
-                        .and_then(|session| session.get(&observed.address))
-                        .copied(),
+                .filter_map(|(observed, hidden_by)| {
+                    let address = ipv4(observed.address)?;
+                    Some(Sighting {
+                        address,
+                        traffic: peers.get(&address).map(|peer| TrafficSighting {
+                            sent: peer.sent,
+                            received: peer.received,
+                            last_packet: peer.last_packet,
+                        }),
+                        place: places.get(&address).cloned(),
+                        classification: observed.classification,
+                        organization: observed.organization,
+                        hostname: hostnames.get(&address).cloned(),
+                        label: labels.get(&address).cloned(),
+                        hidden_by,
+                        session: session
+                            .as_ref()
+                            .and_then(|session| session.get(&address))
+                            .copied(),
+                    })
                 })
                 .collect(),
             devices,
@@ -173,7 +183,7 @@ impl Sniffer {
             let labels: HashMap<Ipv4Addr, String> = addresses
                 .iter()
                 .filter_map(|address| {
-                    let label = stored.notebook.peer(*address)?.label.as_ref()?;
+                    let label = stored.notebook.peer((*address).into())?.label.as_ref()?;
                     Some((*address, label.text.clone()))
                 })
                 .collect();
@@ -207,5 +217,21 @@ impl Sniffer {
                     .collect()
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::ipv4;
+
+    #[test]
+    fn names_an_ipv4_peer_and_skips_an_ipv6_one_until_the_peer_table_takes_it() {
+        assert_eq!(
+            ipv4("203.0.113.7".parse().expect("an address")),
+            Some(Ipv4Addr::new(203, 0, 113, 7))
+        );
+        assert_eq!(ipv4("2001:db8::1".parse().expect("an address")), None);
     }
 }

@@ -143,7 +143,10 @@ impl Locations {
     }
 
     pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<u32> {
-        let cidr = Ipv4Network::new(block.first_address(), block.prefix_length())
+        let IpAddr::V4(first) = block.first_address() else {
+            return Vec::new();
+        };
+        let cidr = Ipv4Network::new(first, block.prefix_length())
             .ok()
             .map(IpNetwork::V4);
         self.networks

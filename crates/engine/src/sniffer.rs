@@ -332,13 +332,12 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Parts, Sniffer, StopError, StorageOnly, Wiring};
-    use crate::adapter::{Adapter, CaptureAdapter, Choice, InterfaceAddress};
-    use crate::block::AddressBlock;
+    use crate::adapter::Choice;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{CaptureService, CaptureState, CaptureSystem, Capturing, Command};
+    use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
     use crate::connectivity::Reach;
     use crate::database::tests::Scratch;
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{AddressReading, Datagram, Direction};
     use crate::folders::{FolderError, Folders};
     use crate::http::Exchange;
     use crate::lists::Lists;
@@ -349,48 +348,17 @@ mod tests {
     use crate::lookups::service::tests::{Fake, addresses, names};
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, Unplugged};
     use crate::network::Network;
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use crate::peers::Traffic;
     use crate::service::Sink;
-    use crate::service::tests::until;
+    use crate::service::tests::{settle_within, until};
     use crate::service::{Changes, StartError, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, ask};
+    use crate::test_support::{Opening, TestCapture};
 
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
-
-    struct PanickingPc(OnePc);
-
-    impl CaptureSystem for PanickingPc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            self.0.detect_npcap()
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            self.0.list_adapters()
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            self.0.internet_address()
-        }
-
-        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
-            self.0.watch_addresses(changes)
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            _events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            panic!("the capture service gave up");
-        }
-    }
-
-    struct OnePc;
 
     fn datagram(remote: Ipv4Addr) -> Datagram {
         Datagram {
@@ -399,6 +367,7 @@ mod tests {
                 remote: 3074,
             },
             remote,
+            reading: AddressReading::Ipv4Header,
             local: THIS_PC,
             hardware: None,
             direction: Direction::Sent,
@@ -407,72 +376,27 @@ mod tests {
         }
     }
 
-    impl CaptureSystem for OnePc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            Ok(vec![Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            }])
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
-        }
-
-        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
-            None
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
-            Ok(())
-        }
+    fn one_pc() -> TestCapture {
+        TestCapture::with(
+            vec![crate::test_support::wi_fi()],
+            Opening::Delivers(vec![CaptureEvent::Datagram(datagram(GOOGLE))]),
+        )
     }
 
-    struct TwoPcs;
+    fn two_pcs() -> TestCapture {
+        TestCapture::with(
+            vec![crate::test_support::wi_fi()],
+            Opening::Delivers(vec![
+                CaptureEvent::Datagram(datagram(GOOGLE)),
+                CaptureEvent::Datagram(datagram(CLOUDFLARE)),
+            ]),
+        )
+    }
 
-    impl CaptureSystem for TwoPcs {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            OnePc.detect_npcap()
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            OnePc.list_adapters()
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            OnePc.internet_address()
-        }
-
-        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
-            OnePc.watch_addresses(changes)
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            events.deliver(CaptureEvent::Datagram(datagram(GOOGLE)));
-            events.deliver(CaptureEvent::Datagram(datagram(CLOUDFLARE)));
-            Ok(())
+    fn panicking_pc() -> TestCapture {
+        TestCapture {
+            opening: Opening::Panics,
+            ..TestCapture::opened()
         }
     }
 
@@ -551,9 +475,12 @@ mod tests {
     }
 
     fn settle(sniffer: &Sniffer, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        until(&sniffer.changes, Duration::from_secs(1), || {
-            sniffer.capture.read(&is_done)
-        })
+        settle_within(
+            &sniffer.changes,
+            &sniffer.capture,
+            Duration::from_secs(1),
+            is_done,
+        )
     }
 
     #[test]
@@ -581,7 +508,7 @@ mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::Unplugged),
-                capture: Box::new(TwoPcs),
+                capture: Box::new(two_pcs()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(pc),
@@ -616,7 +543,7 @@ mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::Unplugged),
-                capture: Box::new(PanickingPc(OnePc)),
+                capture: Box::new(panicking_pc()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(pc),
@@ -631,11 +558,11 @@ mod tests {
         }));
         let died = sniffer.died().expect("the capture service died");
         assert_eq!(died.thread, "capturing");
-        assert_eq!(died.cause, "the capture service gave up");
+        assert_eq!(died.cause, "the capture can't open");
         let stopped = sniffer.stop().expect_err("a service died");
         assert_eq!(
             stopped.to_string(),
-            "Sniffer's capturing service stopped: the capture service gave up"
+            "Sniffer's capturing service stopped: the capture can't open"
         );
     }
 
@@ -653,7 +580,7 @@ mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::Unplugged),
-                capture: Box::new(OnePc),
+                capture: Box::new(one_pc()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
                 lookups: Box::new(Unplugged),
                 lists: Arc::new(pc),
@@ -694,7 +621,7 @@ mod tests {
         ));
         book.add(warned).expect("the warned rule is added");
         let approved = confirm(RuleBook::propose(
-            Target::Address(GOOGLE),
+            Target::Address(GOOGLE.into()),
             None,
             &Locations::built_in(),
         ));
@@ -720,7 +647,7 @@ mod tests {
             |publisher, mailbox| {
                 CaptureService::new(
                     publisher,
-                    Box::new(OnePc),
+                    Box::new(one_pc()),
                     mailbox,
                     Arc::new(Registry::built_in()),
                 )
@@ -760,14 +687,14 @@ mod tests {
             storage.storage.read(|stored| {
                 stored
                     .notebook
-                    .peer(friend)
+                    .peer(friend.into())
                     .and_then(|notes| notes.label.as_ref())
                     .map(|label| label.text.clone())
             })
         };
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
         let edit = Edit::Label {
-            peer: friend,
+            peer: friend.into(),
             text: Some("Friend".to_owned()),
         };
         assert_eq!(
@@ -787,7 +714,7 @@ mod tests {
         let watching = Watching::new(&pc);
         let sniffer = Sniffer::assemble(
             Parts {
-                capture: Box::new(OnePc),
+                capture: Box::new(one_pc()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
                 network: Arc::new(watching.clone()),
                 lookups: Box::new(Fake::default()),
@@ -829,7 +756,7 @@ mod tests {
             ("dns.google", addresses(&[GOOGLE])),
         ]);
         let parts = || Parts {
-            capture: Box::new(OnePc),
+            capture: Box::new(one_pc()),
             folders: Ok(folders.clone()),
             network: Arc::new(OneList(pc.clone())),
             lookups: Box::new(fake.clone()),
@@ -839,7 +766,7 @@ mod tests {
             sniffer.storage.read(|stored| {
                 stored
                     .notebook
-                    .peer(GOOGLE)
+                    .peer(GOOGLE.into())
                     .and_then(|notes| notes.label.as_ref())
                     .map(|label| label.text.clone())
             })
@@ -847,7 +774,7 @@ mod tests {
         let found = crate::lookups::Hostname::Verified("dns.google".to_owned());
         let sniffer = Sniffer::assemble(parts(), None).expect("the services start");
         let edit = Edit::Label {
-            peer: GOOGLE,
+            peer: GOOGLE.into(),
             text: Some("Friend".to_owned()),
         };
         assert_eq!(
@@ -882,10 +809,14 @@ mod tests {
         let again = Sniffer::assemble(parts(), None).expect("the services start again");
         assert_eq!(friend(&again), Some("Friend".to_owned()));
         let history = ask(&again.storage, |reply| {
-            StorageCommand::History(crate::storage::Query::Peer(GOOGLE), reply)
+            StorageCommand::History(crate::storage::Query::Peer(GOOGLE.into()), reply)
         })
         .expect("the history reads");
-        assert!(history.iter().any(|peer| peer.address == GOOGLE));
+        assert!(
+            history
+                .iter()
+                .any(|peer| peer.address == IpAddr::from(GOOGLE))
+        );
         assert!(until(&again.changes, Duration::from_secs(10), || {
             again.lists.read(|lists| {
                 lists

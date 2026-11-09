@@ -455,7 +455,7 @@ mod tests {
     fn describes_each_rule_it_names() {
         for (target, text) in [
             (
-                Target::Address(Ipv4Addr::new(1, 1, 1, 1)),
+                Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
                 "address 1.1.1.1",
             ),
             (Target::Network(16_509), "network AS16509"),
@@ -540,7 +540,7 @@ mod tests {
         shown.label = Some("Friend".to_owned());
         let rule = Rule {
             id: RuleId(1),
-            target: Target::Address(Ipv4Addr::new(198, 51, 100, 7)),
+            target: Target::Address(Ipv4Addr::new(198, 51, 100, 7).into()),
             note: None,
             is_on: true,
         };

@@ -690,7 +690,7 @@ mod tests {
                 .iter()
                 .map(|(peer, hiding)| (peer.address, hiding.id))
                 .collect::<Vec<_>>(),
-            [(MOBILE, rule)]
+            [(MOBILE.into(), rule)]
         );
     }
 

@@ -201,7 +201,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Admission, Peer, Roster, Traffic};
-    use crate::datagram::{Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
@@ -210,6 +210,7 @@ mod tests {
     fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> Datagram {
         Datagram {
             remote: Ipv4Addr::from(remote),
+            reading: AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: None,
             ports: Ports {

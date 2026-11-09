@@ -866,10 +866,9 @@ impl Service for ListsService {
         }
     }
 
-    fn due(&self) -> Option<Instant> {
+    fn due(&self, now: Moment) -> Option<Instant> {
         let is_waiting = self.running.is_none() && self.can_download();
         let is_capturing = self.is_capturing;
-        let now = Moment::now();
         let wake = self.lists.read(|lists| {
             next_wake(
                 CATALOGUE
@@ -959,7 +958,7 @@ fn install_special(special: &Registry, index: &Index) {
 pub(crate) mod tests {
     use std::fmt::Write;
     use std::io::{self, Read};
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::Ipv4Addr;
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
     use std::thread;
@@ -970,21 +969,19 @@ pub(crate) mod tests {
         Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
         SHA_256_BYTES, Settings, Sources, Trial, TrialAnswer, credits, ledger, retiring,
     };
-    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
-    use crate::block::AddressBlock;
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
-    use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Feed, Subscription};
+    use crate::capturing::{CaptureService, Capturing, Command, Feed, Subscription};
     use crate::connectivity::Reach;
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
     use crate::http::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators};
     use crate::lists::upkeep::{Memory, Stamp};
     use crate::network::Network;
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-    use crate::service::tests::until;
-    use crate::service::{Changes, Handle, Reply, Sink, Wake, start};
+    use crate::service::tests::{settle_within, until};
+    use crate::service::{Changes, Handle, Reply, Sink, start};
     use crate::special::Registry;
+    use crate::test_support::Opening;
 
     #[test]
     fn credits_exactly_the_lists_whose_license_asks_for_it() {
@@ -1264,7 +1261,7 @@ pub(crate) mod tests {
         }
 
         fn settle(&self, is_done: impl Fn(&Lists) -> bool) -> bool {
-            until(&self.changes, PATIENCE, || self.handle.read(&is_done))
+            settle_within(&self.changes, &self.handle, PATIENCE, is_done)
         }
 
         fn status(&self, key: &str) -> ListStatus<'static> {
@@ -1386,10 +1383,10 @@ pub(crate) mod tests {
         let refresher = Refresher::start_with(&pc, unsubscribed(), None, Duration::from_hours(1));
         assert!(refresher.settle(Lists::is_idle));
         assert!(refresher.handle.flush());
-        while refresher.changes.wait(Duration::ZERO) == Wake::Changed {}
+        while refresher.changes.wait_for_wake(Duration::ZERO) {}
         assert!(pc.ring(Reach::Internet));
         assert!(refresher.handle.flush());
-        assert_eq!(refresher.changes.wait(Duration::ZERO), Wake::Quiet);
+        assert!(!refresher.changes.wait_for_wake(Duration::ZERO));
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }
@@ -1656,67 +1653,32 @@ pub(crate) mod tests {
         let _ = fs::remove_dir_all(&pc.root);
     }
 
-    struct OnePc;
-
-    impl CaptureSystem for OnePc {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            Ok(vec![Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            }])
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_PC))
-        }
-
-        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
-            None
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), String> {
-            events.deliver(CaptureEvent::Datagram(Datagram {
+    #[test]
+    fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
+        let changes = Changes::default();
+        let pc = crate::test_support::TestCapture::with(
+            vec![crate::test_support::wi_fi()],
+            Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
                 ports: crate::datagram::Ports {
                     local: 3074,
                     remote: 3074,
                 },
                 remote: Ipv4Addr::new(185, 56, 65, 22),
+                reading: crate::datagram::AddressReading::Ipv4Header,
                 local: THIS_PC,
                 hardware: None,
                 direction: Direction::Received,
                 bytes: 120,
                 time: SystemTime::now(),
-            }));
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
-        let changes = Changes::default();
+            })]),
+        );
         let capture = start(
             Capturing::default(),
             &changes.doorbell(),
-            |publisher, mailbox| {
+            move |publisher, mailbox| {
                 CaptureService::new(
                     publisher,
-                    Box::new(OnePc),
+                    Box::new(pc),
                     mailbox,
                     Arc::new(Registry::built_in()),
                 )

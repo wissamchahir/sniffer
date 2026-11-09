@@ -5,19 +5,19 @@ Where each number comes from is in [measurements.md](measurements.md).
 
 ## What Sniffer sees
 
-| Limit                            | Because                                                                        |
-| -------------------------------- | ------------------------------------------------------------------------------ |
-| IPv4 peers only                  | Sniffer lists IPv4 UDP peers, and counts the IPv6 UDP packets it can't read    |
-| Teredo only counted              | UDP port 3544 carries IPv6 in an IPv4 tunnel, whose endpoint is not a player   |
-| UDP only                         | TCP carries the store, logins and updates, not the game's peers                |
-| No ports 53 and 123              | They carry DNS and NTP                                                         |
-| A datagram's first fragment only | It carries the ports, so a fragmented datagram counts once                     |
-| No VLAN-tagged frames            | The reader refuses them                                                        |
-| One adapter at a time            | A capture runs on one adapter                                                  |
-| Ethernet and raw IP links only   | Any other link type, like Npcap's loopback adapter, stops the capture          |
-| No packet contents               | Sniffer reads each packet's addresses, ports, size and time, and nothing else  |
+| Limit                            | Because                                                                                                                                                           |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| IPv4 addresses only              | Sniffer names each peer by an IPv4 address, a Teredo peer's encoded one included, and counts the IPv6 UDP packets it can't read                                   |
+| Some Teredo packets only counted | UDP port 3544 carries IPv6 in an IPv4 tunnel; Sniffer reads the peer from its Teredo address or a received origin indication, and counts the packets with neither |
+| UDP only                         | TCP carries the store, logins and updates, not the game's peers                                                                                                   |
+| No ports 53 and 123              | They carry DNS and NTP                                                                                                                                            |
+| A datagram's first fragment only | It carries the ports, so a fragmented datagram counts once                                                                                                        |
+| No VLAN-tagged frames            | The reader refuses them                                                                                                                                           |
+| One adapter at a time            | A capture runs on one adapter                                                                                                                                     |
+| Ethernet and raw IP links only   | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                             |
+| No packet contents               | Sniffer reads each packet's addresses, ports, size and time, and nothing else                                                                                     |
 
-A session carried over IPv6 shows none of its players, and a relayed session shows the relay as one row and none of its players behind it.
+A session carried over native IPv6 shows none of its players, a Teredo session shows only the peers whose inner packets name an address Sniffer can read, and a relayed session shows the relay as one row and none of its players behind it.
 
 ## Peers
 

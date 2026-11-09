@@ -1,5 +1,11 @@
 # Peer details
 
+## Address
+
+| Detail       | Source                                                                    |
+| ------------ | ------------------------------------------------------------------------- |
+| Peer address | The IPv4 header, or a Teredo packet's Teredo address or origin indication |
+
 ## Location
 
 | Detail          | Source                        |

@@ -2,11 +2,13 @@ use std::net::Ipv4Addr;
 use std::time::SystemTime;
 
 use etherparse::{
-    IpNumber, Ipv4HeaderSlice, LinkSlice, NetSlice, SlicedPacket, TransportSlice, UdpHeaderSlice,
+    IpNumber, Ipv4HeaderSlice, Ipv4Slice, LinkSlice, NetSlice, SlicedPacket, TransportSlice,
+    UdpHeader, UdpHeaderSlice,
 };
 
 use crate::block::AddressBlock;
 use crate::special::Registry;
+use crate::teredo;
 
 const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
@@ -35,6 +37,13 @@ impl Link {
 pub enum Direction {
     Sent,
     Received,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AddressReading {
+    Ipv4Header,
+    TeredoAddress,
+    OriginIndication,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,11 +94,14 @@ impl Unread {
                     return None;
                 }
                 let (source, destination) = (header.source_addr(), header.destination_addr());
-                matches!(
-                    (network.contains(source), network.contains(destination)),
-                    (true, false) | (false, true)
-                )
-                .then_some(Self::Teredo)
+                let direction = match (network.contains(source), network.contains(destination)) {
+                    (true, false) => Direction::Sent,
+                    (false, true) => Direction::Received,
+                    (true, true) | (false, false) => return None,
+                };
+                teredo::peer(udp_payload(&packet, ipv4)?, direction)
+                    .is_none_or(|peer| peer.endpoint.is_none())
+                    .then_some(Self::Teredo)
             }
             Some(NetSlice::Arp(_)) | None => None,
         }
@@ -105,6 +117,7 @@ fn is_kept_port(source: u16, destination: u16) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Datagram {
     pub remote: Ipv4Addr,
+    pub reading: AddressReading,
     pub local: Ipv4Addr,
     pub hardware: Option<[u8; 6]>,
     pub ports: Ports,
@@ -146,34 +159,54 @@ impl Datagram {
             _ => first_fragment(&header, ipv4.payload().payload)?,
         };
         let [source_port, destination_port] = ports;
-        if !is_kept_port(source_port, destination_port) || ports.contains(&TEREDO_PORT) {
+        if !is_kept_port(source_port, destination_port) {
             return None;
         }
         let (source, destination) = (header.source_addr(), header.destination_addr());
-        let (remote, local, direction) =
-            match (network.contains(source), network.contains(destination)) {
-                (true, false) => (destination, source, Direction::Sent),
-                (false, true) => (source, destination, Direction::Received),
-                (true, true) | (false, false) => return None,
+        let (local, direction) = match (network.contains(source), network.contains(destination)) {
+            (true, false) => (source, Direction::Sent),
+            (false, true) => (destination, Direction::Received),
+            (true, true) | (false, false) => return None,
+        };
+        let (remote, remote_port, reading) = if ports.contains(&TEREDO_PORT) {
+            let endpoint = teredo::peer(udp_payload(&packet, ipv4)?, direction)?.endpoint?;
+            if !special.is_public(endpoint.address) {
+                return None;
+            }
+            (endpoint.address, endpoint.port, endpoint.reading)
+        } else {
+            let (remote, remote_port) = match direction {
+                Direction::Sent => (destination, destination_port),
+                Direction::Received => (source, source_port),
             };
-        special.is_public(remote).then_some(Self {
+            if !special.is_public(remote) {
+                return None;
+            }
+            (remote, remote_port, AddressReading::Ipv4Header)
+        };
+        Some(Self {
             remote,
+            reading,
             local,
             hardware,
-            ports: match direction {
-                Direction::Sent => Ports {
-                    local: source_port,
-                    remote: destination_port,
+            ports: Ports {
+                local: match direction {
+                    Direction::Sent => source_port,
+                    Direction::Received => destination_port,
                 },
-                Direction::Received => Ports {
-                    local: destination_port,
-                    remote: source_port,
-                },
+                remote: remote_port,
             },
             direction,
             bytes: header.total_len(),
             time,
         })
+    }
+}
+
+fn udp_payload<'a>(packet: &SlicedPacket<'a>, ipv4: &Ipv4Slice<'a>) -> Option<&'a [u8]> {
+    match &packet.transport {
+        Some(TransportSlice::Udp(udp)) => Some(udp.payload()),
+        _ => ipv4.payload().payload.get(UdpHeader::LEN..),
     }
 }
 
@@ -195,7 +228,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Datagram, Direction, Link, Ports, Unread};
+    use super::{AddressReading, Datagram, Direction, Link, Ports, Unread};
     use crate::block::AddressBlock;
     use crate::special::{self, Registry};
 
@@ -532,12 +565,143 @@ pub(crate) mod tests {
         assert_eq!(Unread::of(&tcp4, Link::Ethernet, network()), None);
     }
 
+    const SERVER: [u8; 4] = [65, 54, 227, 120];
+
+    fn teredo_address(server: [u8; 4], client: [u8; 4], port: u16) -> [u8; 16] {
+        let mut address = [0; 16];
+        address[..4].copy_from_slice(&[0x20, 0x01, 0, 0]);
+        address[4..8].copy_from_slice(&server);
+        address[8..10].copy_from_slice(&0x8000_u16.to_be_bytes());
+        address[10..12].copy_from_slice(&(port ^ u16::MAX).to_be_bytes());
+        address[12..].copy_from_slice(&(u32::from_be_bytes(client) ^ u32::MAX).to_be_bytes());
+        address
+    }
+
+    fn ipv6_packet(
+        source: [u8; 16],
+        destination: [u8; 16],
+        ports: (u16, u16),
+        payload: usize,
+    ) -> Vec<u8> {
+        let mut packet = Vec::new();
+        PacketBuilder::ipv6(source, destination, 64)
+            .udp(ports.0, ports.1)
+            .write(&mut packet, &vec![0; payload])
+            .expect("the packet is built");
+        packet
+    }
+
+    fn teredo(source: [u8; 4], destination: [u8; 4], ports: (u16, u16), payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv4(source, destination, 64)
+            .udp(ports.0, ports.1)
+            .write(&mut frame, payload)
+            .expect("the frame is built");
+        frame
+    }
+
     #[test]
-    fn counts_a_teredo_tunnel_instead_of_the_endpoint_as_a_peer() {
-        let tunnel = udp(CONSOLE, PLAYER, (50_000, 3544), 100);
-        assert_eq!(read(&tunnel), None);
+    fn reads_the_peer_a_teredo_packet_carries() {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let player = teredo_address(SERVER, PLAYER, 40_000);
+        let packet = ipv6_packet(console, player, (6672, 6672), 16);
+        let sent = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
         assert_eq!(
-            Unread::of(&tunnel, Link::Ethernet, network()),
+            read(&sent).map(|datagram| (
+                datagram.remote,
+                datagram.reading,
+                datagram.local,
+                datagram.ports,
+                datagram.direction
+            )),
+            Some((
+                Ipv4Addr::from(PLAYER),
+                AddressReading::TeredoAddress,
+                Ipv4Addr::from(CONSOLE),
+                Ports {
+                    local: 50_000,
+                    remote: 40_000
+                },
+                Direction::Sent
+            ))
+        );
+        let packet = ipv6_packet(player, console, (6672, 6672), 16);
+        let received = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
+        assert_eq!(
+            read(&received).map(|datagram| (
+                datagram.remote,
+                datagram.reading,
+                datagram.local,
+                datagram.ports,
+                datagram.direction
+            )),
+            Some((
+                Ipv4Addr::from(PLAYER),
+                AddressReading::TeredoAddress,
+                Ipv4Addr::from(CONSOLE),
+                Ports {
+                    local: 50_001,
+                    remote: 40_000
+                },
+                Direction::Received
+            ))
+        );
+    }
+
+    #[test]
+    fn reads_the_origin_of_a_received_teredo_packet() {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
+        payload.extend(ipv6_packet(PLAYER_V6, console, (6672, 6672), 16));
+        let received = teredo(SERVER, CONSOLE, (3544, 50_001), &payload);
+        assert_eq!(
+            read(&received).map(|datagram| (
+                datagram.remote,
+                datagram.reading,
+                datagram.ports,
+                datagram.direction
+            )),
+            Some((
+                Ipv4Addr::new(1, 2, 3, 4),
+                AddressReading::OriginIndication,
+                Ports {
+                    local: 50_001,
+                    remote: 337
+                },
+                Direction::Received
+            ))
+        );
+        assert_eq!(Unread::of(&received, Link::Ethernet, network()), None);
+    }
+
+    #[test]
+    fn counts_only_the_teredo_packets_it_cannot_read() {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let player = teredo_address(SERVER, PLAYER, 40_000);
+        let packet = ipv6_packet(console, player, (6672, 6672), 3000);
+        let envelope = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
+        assert_eq!(
+            read(&fragment(&envelope, 0, true, 1480)).map(|datagram| datagram.remote),
+            Some(Ipv4Addr::from(PLAYER))
+        );
+        assert_eq!(Unread::of(&envelope, Link::Ethernet, network()), None);
+        let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
+        let packet = ipv6_packet(console, private, (6672, 6672), 16);
+        let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
+        assert_eq!(read(&dropped), None);
+        assert_eq!(Unread::of(&dropped, Link::Ethernet, network()), None);
+        let packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
+        let native = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
+        assert_eq!(read(&native), None);
+        assert_eq!(
+            Unread::of(&native, Link::Ethernet, network()),
+            Some(Unread::Teredo)
+        );
+        let opaque = udp(CONSOLE, PLAYER, (50_000, 3544), 100);
+        assert_eq!(read(&opaque), None);
+        assert_eq!(
+            Unread::of(&opaque, Link::Ethernet, network()),
             Some(Unread::Teredo)
         );
         let answer = udp(PLAYER, CONSOLE, (3544, 50_001), 100);
@@ -568,6 +732,7 @@ pub(crate) mod tests {
             read(&udp(CONSOLE, PLAYER, (6672, 6672), 100)),
             Some(Datagram {
                 remote: Ipv4Addr::from(PLAYER),
+                reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::from(CONSOLE),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {

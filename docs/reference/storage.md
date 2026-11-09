@@ -57,6 +57,7 @@ A corrupt file, or one that isn't a SQLite database, is kept beside it with `.co
 | `Sniffer.sqlite` | WAL, full sync   | A crash or a power cut, for every change                                              |
 | `History.sqlite` | WAL, normal sync | A crash loses at most the last 5 seconds, and a power cut can lose the last saves too |
 
+An address is saved as its text, so a label, a list entry or a history row can name an IPv4 or IPv6 address, and an older file's numbers become that text at the first open.
 A label, list or note is saved the moment you change it.
 History is counted in memory, and saved within 5 seconds of a change, when a capture starts, pauses or closes, and when Sniffer stops.
 A save that fails is retried in 5 seconds, and its problem stays on screen until a save succeeds.

@@ -26,14 +26,11 @@ impl Frame {
     }
 
     pub(crate) fn is_over(&self) -> bool {
-        match &self.snapshot.state {
-            CaptureState::Failed { .. } => true,
-            CaptureState::Stopped => {
-                !matches!(self.snapshot.npcap, Some(Ok(_)))
-                    || !matches!(self.snapshot.source, Source::Found(_))
-            }
-            CaptureState::Capturing { .. } | CaptureState::Paused { .. } => false,
-        }
+        let state = &self.snapshot.state;
+        state.is_over()
+            && (state.failure().is_some()
+                || !self.is_npcap_ready()
+                || !matches!(self.snapshot.source, Source::Found(_)))
     }
 
     pub(crate) fn render(&self, peers: usize) -> String {
@@ -138,15 +135,12 @@ impl Frame {
     }
 
     fn adapter(&self) -> Result<&CaptureAdapter, String> {
-        match (&self.snapshot.state, &self.snapshot.source) {
-            (
-                CaptureState::Capturing { run, .. }
-                | CaptureState::Paused { run }
-                | CaptureState::Failed { run, .. },
-                _,
-            ) => Ok(&run.adapter),
-            (CaptureState::Stopped, Source::Found(adapter)) => Ok(adapter),
-            (CaptureState::Stopped, Source::Absent(absence)) => Err(match absence {
+        if let Some(run) = self.snapshot.state.run() {
+            return Ok(&run.adapter);
+        }
+        match &self.snapshot.source {
+            Source::Found(adapter) => Ok(adapter),
+            Source::Absent(absence) => Err(match absence {
                 Absence::NoAdapter => format!(
                     "{} Turn on Mobile Hotspot or Internet Connection Sharing in Windows.",
                     wording::NO_ADAPTER
@@ -160,12 +154,10 @@ impl Frame {
                     )
                 }
             }),
-            (CaptureState::Stopped, Source::Unlisted(reason)) => Err(format!(
+            Source::Unlisted(reason) => Err(format!(
                 "Sniffer couldn't list the network adapters: {reason}"
             )),
-            (CaptureState::Stopped, Source::Unchecked) => {
-                Err("Sniffer is listing the network adapters.".to_owned())
-            }
+            Source::Unchecked => Err("Sniffer is listing the network adapters.".to_owned()),
         }
     }
 }
@@ -197,27 +189,25 @@ fn name(adapter: &CaptureAdapter) -> String {
 }
 
 fn state(state: &CaptureState) -> String {
-    match state {
-        CaptureState::Stopped => "Stopped".to_owned(),
-        CaptureState::Capturing {
-            run,
-            statistics: Some(statistics),
-        } => format!(
-            "Capturing, run {}, kernel drops {}",
-            run.number, statistics.dropped
-        ),
-        CaptureState::Capturing {
-            run,
-            statistics: None,
-        } => format!("Capturing, run {}", run.number),
-        CaptureState::Paused { run } => format!(
+    if let Some(run) = state.live_run() {
+        return match state.statistics() {
+            Some(statistics) => format!(
+                "Capturing, run {}, kernel drops {}",
+                run.number, statistics.dropped
+            ),
+            None => format!("Capturing, run {}", run.number),
+        };
+    }
+    if let (Some(run), Some(reason)) = (state.run(), state.failure()) {
+        return format!("Stopped, run {}: {reason}", run.number);
+    }
+    if let Some(run) = state.run() {
+        return format!(
             "Paused, run {}: the adapter went away, and Sniffer goes on when it comes back",
             run.number
-        ),
-        CaptureState::Failed { run, reason } => {
-            format!("Stopped, run {}: {reason}", run.number)
-        }
+        );
     }
+    "Stopped".to_owned()
 }
 
 pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -> String {

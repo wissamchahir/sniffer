@@ -6,7 +6,6 @@ use std::net::Ipv4Addr;
 use std::time::{Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capturing::CaptureState;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
 use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
@@ -163,17 +162,14 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
         let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
-        if !matches!(
-            started.snapshot.state,
-            CaptureState::Stopped | CaptureState::Failed { .. }
-        ) {
+        if !started.snapshot.state.is_over() {
             let deadline = Some(deadline_after(longest)?);
             let _ = waiting::until(
                 &sniffer.changes,
                 &sniffer.capture,
                 deadline,
                 host.is_interrupted,
-                |capturing| matches!(capturing.state(), CaptureState::Failed { .. }).then_some(()),
+                |capturing| capturing.state().failure().is_some().then_some(()),
             );
         }
         stopped(sniffer)?;
@@ -187,10 +183,7 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             Layout::Types,
         );
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
-        if matches!(
-            frame.snapshot.state,
-            CaptureState::Stopped | CaptureState::Failed { .. }
-        ) {
+        if frame.snapshot.state.is_over() {
             Err(Failure::Reported)
         } else {
             Ok(())
@@ -491,7 +484,7 @@ pub(crate) mod tests {
     use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{Waited, row, trial_within, wait, wait_loaded};
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
 
@@ -730,7 +723,7 @@ pub(crate) mod tests {
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
             lists: lists.clone(),
@@ -761,6 +754,7 @@ pub(crate) mod tests {
                 remote: 6672,
             },
             remote: Ipv4Addr::new(1, 2, 3, 4),
+            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 137, 23),
             hardware: Some([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]),
             direction: Direction::Sent,
@@ -794,7 +788,7 @@ pub(crate) mod tests {
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::Unplugged),
             capture: Box::new(Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
             lists: lists.clone(),
@@ -906,6 +900,7 @@ pub(crate) mod tests {
                     remote: 6672,
                 },
                 remote: Ipv4Addr::from(remote),
+                reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
                 local: Ipv4Addr::from(local),
                 hardware: Some(hardware),
                 direction: Direction::Sent,
@@ -956,6 +951,7 @@ pub(crate) mod tests {
                 remote: 3074,
             },
             remote: Ipv4Addr::new(173, 245, 48, 1),
+            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             direction: Direction::Sent,
@@ -1010,7 +1006,7 @@ pub(crate) mod tests {
         let (opened_sender, opened) = mpsc::channel();
         let parts = move || {
             Pc {
-                opening_reporter: Some(Mutex::new(opened_sender.clone())),
+                opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 opening_gate: Some(Arc::clone(&gate)),
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }
@@ -1038,6 +1034,7 @@ pub(crate) mod tests {
                 remote: 3074,
             },
             remote: Ipv4Addr::from(remote),
+            reading: sniffer_engine::datagram::AddressReading::Ipv4Header,
             local: Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
             direction: Direction::Sent,
@@ -1122,6 +1119,30 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn saves_and_removes_an_ipv6_address_and_block_rule() {
+        let root = fresh("ipv6-rules");
+        let run =
+            |arguments: &[&str]| run_with(arguments, kept(root.clone(), vec![wi_fi()], Vec::new()));
+        for (option, kind, given) in [
+            ("--hide-address", "address", "2001:4860:4860::8888"),
+            ("--hide-block", "block", "2001:4860::/32"),
+        ] {
+            let added = run(&["types", "--for", "1", option, given]);
+            assert_eq!(added.code, 0, "{}", added.errors);
+            let removed = run(&["unhide", kind, given]);
+            assert_eq!(removed.code, 0, "{}", removed.errors);
+            assert!(
+                removed
+                    .output
+                    .contains(&format!("The rule for {kind} {given} hides no peer")),
+                "{}",
+                removed.output
+            );
+            assert_eq!(run(&["unhide", kind, given]).code, 1);
+        }
+    }
+
+    #[test]
     fn warns_before_hiding_a_game_server_network_until_confirmed() {
         for (case, (rule, confirmation, warning)) in [
             (
@@ -1193,11 +1214,11 @@ pub(crate) mod tests {
         for (rule, error) in [
             (
                 ["--hide-address", "nowhere"],
-                "--hide-address takes an IPv4 address, not nowhere.",
+                "--hide-address takes an IP address, not nowhere.",
             ),
             (
                 ["--hide-block", "1.2.3.4/40"],
-                "--hide-block takes an IPv4 block like 203.0.113.0/24, not 1.2.3.4/40.",
+                "--hide-block takes an IP block like 203.0.113.0/24 or 2001:db8::/32, not 1.2.3.4/40.",
             ),
             (
                 ["--hide-network", "ASX"],
@@ -1257,7 +1278,7 @@ pub(crate) mod tests {
         assert!(
             refused
                 .errors
-                .starts_with("unhide address takes an IPv4 address, not nowhere."),
+                .starts_with("unhide address takes an IP address, not nowhere."),
             "{}",
             refused.errors
         );
@@ -1737,7 +1758,7 @@ pub(crate) mod tests {
     fn types_stops_with_the_reason_its_capture_service_stopped() {
         let outcome = run_with(&["types", "--for", "3"], || {
             Pc {
-                panics_on_list: Some(1),
+                panics_on_list: Some(2),
                 ..Pc::with(
                     vec![wi_fi()],
                     Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),

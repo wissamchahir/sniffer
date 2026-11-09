@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::{AdapterId, Choice};
@@ -9,7 +9,7 @@ use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
-use crate::storage::columns::{address, millis, number, time};
+use crate::storage::columns::{address, millis, time};
 
 const ADAPTER: &str = "adapter";
 const DEVICE: &str = "\\DEVICE\\NPF_";
@@ -68,7 +68,30 @@ const LAYOUT_2: &str = "
 
 const LAYOUT_3: &str = "ALTER TABLE rules DROP COLUMN changed;";
 
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3];
+const LAYOUT_4: &str = "
+    CREATE TABLE peers_by_text(
+        address TEXT PRIMARY KEY,
+        label TEXT,
+        label_changed INTEGER,
+        note TEXT,
+        note_changed INTEGER
+    ) STRICT;
+    INSERT INTO peers_by_text(address, label, label_changed, note, note_changed)
+        SELECT printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), label, label_changed, note, note_changed FROM peers;
+    DROP TABLE peers;
+    ALTER TABLE peers_by_text RENAME TO peers;
+    CREATE TABLE members_by_text(
+        list TEXT NOT NULL REFERENCES lists(name) ON DELETE CASCADE,
+        address TEXT NOT NULL,
+        PRIMARY KEY(list, address)
+    ) STRICT;
+    INSERT INTO members_by_text(list, address)
+        SELECT list, printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255) FROM members;
+    DROP TABLE members;
+    ALTER TABLE members_by_text RENAME TO members;
+";
+
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamped {
@@ -107,27 +130,13 @@ pub struct HideRule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
-    Label {
-        peer: Ipv4Addr,
-        text: Option<String>,
-    },
-    Note {
-        peer: Ipv4Addr,
-        text: Option<String>,
-    },
-    AddToList {
-        list: String,
-        peer: Ipv4Addr,
-    },
-    RemoveFromList {
-        list: String,
-        peer: Ipv4Addr,
-    },
+    Label { peer: IpAddr, text: Option<String> },
+    Note { peer: IpAddr, text: Option<String> },
+    AddToList { list: String, peer: IpAddr },
+    RemoveFromList { list: String, peer: IpAddr },
     AddRule(HideRule),
     ChangeRule(HideRule),
-    DeleteRule {
-        key: RuleKey,
-    },
+    DeleteRule { key: RuleKey },
     Choose(Choice),
 }
 
@@ -162,22 +171,10 @@ impl From<DatabaseError> for EditError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
-    Label {
-        peer: Ipv4Addr,
-        text: Option<Stamped>,
-    },
-    Note {
-        peer: Ipv4Addr,
-        text: Option<Stamped>,
-    },
-    AddedToList {
-        list: String,
-        peer: Ipv4Addr,
-    },
-    RemovedFromList {
-        list: String,
-        peer: Ipv4Addr,
-    },
+    Label { peer: IpAddr, text: Option<Stamped> },
+    Note { peer: IpAddr, text: Option<Stamped> },
+    AddedToList { list: String, peer: IpAddr },
+    RemovedFromList { list: String, peer: IpAddr },
     AddedRule(Rule),
     ChangedRule(Rule),
     RemovedRule(RuleId),
@@ -196,7 +193,7 @@ pub fn has_words(text: &str) -> bool {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Notebook {
-    peers: BTreeMap<Ipv4Addr, PeerNotes>,
+    peers: BTreeMap<IpAddr, PeerNotes>,
     lists: BTreeSet<String>,
     rules: Vec<Rule>,
     choice: Choice,
@@ -248,8 +245,8 @@ impl RuleKind {
     #[must_use]
     pub fn expects(self) -> String {
         match self {
-            Self::Address => "an IPv4 address".to_owned(),
-            Self::Block => "an IPv4 block like 203.0.113.0/24".to_owned(),
+            Self::Address => "an IP address".to_owned(),
+            Self::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
             Self::Network => "an AS number like AS46555".to_owned(),
             Self::Organization => "an organization's name".to_owned(),
             Self::Type => format!(
@@ -337,11 +334,11 @@ impl fmt::Display for RuleKey {
 
 impl Notebook {
     #[must_use]
-    pub fn peer(&self, peer: Ipv4Addr) -> Option<&PeerNotes> {
+    pub fn peer(&self, peer: IpAddr) -> Option<&PeerNotes> {
         self.peers.get(&peer)
     }
 
-    pub fn peers(&self) -> impl Iterator<Item = (Ipv4Addr, &PeerNotes)> {
+    pub fn peers(&self) -> impl Iterator<Item = (IpAddr, &PeerNotes)> {
         self.peers.iter().map(|(address, notes)| (*address, notes))
     }
 
@@ -368,7 +365,7 @@ impl Notebook {
             &[],
             |row| {
                 Ok((
-                    address(row.required_integer(0)?)?,
+                    address(&row.required_text(0)?)?,
                     PeerNotes {
                         label: stamped(row.text(1)?, row.integer(2)?)?,
                         note: stamped(row.text(3)?, row.integer(4)?)?,
@@ -387,7 +384,7 @@ impl Notebook {
         skipped += lists.skipped;
         notebook.lists.extend(lists.rows);
         let members = read(database, "SELECT list, address FROM members", &[], |row| {
-            Ok((row.required_text(0)?, address(row.required_integer(1)?)?))
+            Ok((row.required_text(0)?, address(&row.required_text(1)?)?))
         })?;
         skipped += members.skipped;
         for (list, peer) in members.rows {
@@ -450,11 +447,11 @@ impl Notebook {
         }
     }
 
-    fn notes(&mut self, peer: Ipv4Addr) -> &mut PeerNotes {
+    fn notes(&mut self, peer: IpAddr) -> &mut PeerNotes {
         self.peers.entry(peer).or_default()
     }
 
-    fn forget_empty(&mut self, peer: Ipv4Addr) {
+    fn forget_empty(&mut self, peer: IpAddr) {
         let is_empty = self.peers.get(&peer).is_some_and(|notes| {
             notes.label.is_none() && notes.note.is_none() && notes.lists.is_empty()
         });
@@ -536,7 +533,7 @@ pub(crate) fn apply(
 
 fn label(
     database: &Database,
-    peer: Ipv4Addr,
+    peer: IpAddr,
     text: Option<&str>,
     now: SystemTime,
     changed: Value<'_>,
@@ -548,7 +545,7 @@ fn label(
 
 fn note(
     database: &Database,
-    peer: Ipv4Addr,
+    peer: IpAddr,
     text: Option<&str>,
     now: SystemTime,
     changed: Value<'_>,
@@ -561,7 +558,7 @@ fn note(
 fn save_text(
     database: &Database,
     sql: &str,
-    peer: Ipv4Addr,
+    peer: IpAddr,
     text: Option<&Stamped>,
     changed: Value<'_>,
 ) -> Result<(), EditError> {
@@ -575,7 +572,7 @@ fn save_text(
     Ok(())
 }
 
-fn add_to_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<Change, EditError> {
+fn add_to_list(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
     if !has_words(list) {
         return Err(EditError::EmptyListName);
     }
@@ -584,20 +581,20 @@ fn add_to_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<Change
         .run(&[Value::Text(list)])?;
     database
         .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
-        .run(&[Value::Text(list), Value::Integer(number(peer))])?;
+        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
     Ok(Change::AddedToList {
         list: list.to_owned(),
         peer,
     })
 }
 
-fn remove_from_list(database: &Database, list: &str, peer: Ipv4Addr) -> Result<Change, EditError> {
+fn remove_from_list(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
     if !has_words(list) {
         return Err(EditError::EmptyListName);
     }
     let count = database
         .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
-        .run(&[Value::Text(list), Value::Integer(number(peer))])?;
+        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
     if count == 0 {
         Err(EditError::NotOnList)
     } else {
@@ -681,12 +678,12 @@ fn written(text: Option<&str>, changed: SystemTime) -> Option<Stamped> {
 fn set(
     database: &Database,
     sql: &str,
-    peer: Ipv4Addr,
+    peer: IpAddr,
     text: Option<&str>,
     changed: Value<'_>,
 ) -> Result<(), DatabaseError> {
     database.prepare(sql)?.run(&[
-        Value::Integer(number(peer)),
+        Value::Text(&peer.to_string()),
         text.map_or(Value::Null, Value::Text),
         changed,
     ])?;
@@ -718,7 +715,7 @@ fn stamped(text: Option<String>, changed: Option<i64>) -> Result<Option<Stamped>
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
     use super::{
@@ -732,8 +729,8 @@ mod tests {
     use crate::lists::ip_types::IpType;
     use crate::storage::files::{File, number};
 
-    const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
-    const STRANGER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
+    const FRIEND: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
+    const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
 
     fn at(seconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + seconds)
@@ -947,7 +944,7 @@ mod tests {
             kept(&loaded(&database)),
             [(
                 RuleId(1),
-                Target::Address(Ipv4Addr::new(203, 0, 113, 7)),
+                Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
                 Some("A server".to_owned()),
                 false
             )]
@@ -1033,7 +1030,7 @@ mod tests {
     #[test]
     fn reads_and_prints_every_rule_it_saves() {
         let targets = [
-            Target::Address(Ipv4Addr::new(203, 0, 113, 7)),
+            Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
             Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
             Target::Network(46_555),
             Target::Organization("Example Hosting".to_owned()),
@@ -1101,7 +1098,7 @@ mod tests {
             .expect("old rules");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
         assert_eq!(
             number(&database, "PRAGMA application_id"),
             Ok(File::Notebook.application())
@@ -1167,7 +1164,7 @@ mod tests {
             .expect("a layout two rule");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(3));
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
         assert_eq!(
             number(
                 &database,
@@ -1204,23 +1201,55 @@ mod tests {
     }
 
     #[test]
+    fn moves_a_saved_layout_three_address_to_text_and_keeps_its_label_and_list() {
+        let scratch = Scratch::new("notebook-address-text");
+        let database = Database::open(&scratch.path().join("Sniffer.sqlite")).expect("a file");
+        for layout in [super::LAYOUT_1, super::LAYOUT_2, super::LAYOUT_3] {
+            database.execute(layout).expect("an older layout");
+        }
+        database
+            .execute(
+                "PRAGMA user_version = 3; \
+                 INSERT INTO lists(name) VALUES ('Friends'); \
+                 INSERT INTO peers(address, label, label_changed) VALUES (3405803783, 'Friend', 5); \
+                 INSERT INTO members(list, address) VALUES ('Friends', 3405803783);",
+            )
+            .expect("a layout three notebook");
+        drop(database);
+        let database = File::Notebook.open(scratch.path()).expect("it upgrades");
+        assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
+        let loaded = Notebook::load(&database).expect("it reads back");
+        assert_eq!(
+            loaded.notebook.peer(FRIEND),
+            Some(&PeerNotes {
+                label: Some(Stamped {
+                    text: "Friend".to_owned(),
+                    changed: SystemTime::UNIX_EPOCH + Duration::from_millis(5),
+                }),
+                note: None,
+                lists: BTreeSet::from(["Friends".to_owned()]),
+            })
+        );
+    }
+
+    #[test]
     fn skips_and_counts_a_bad_row_in_every_table() {
         let scratch = Scratch::new("notebook-bad-rows");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .execute(&format!(
-                "INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Friend', 0); \
-                 INSERT INTO peers(address, label, label_changed) VALUES ({}, 'Bad', 0); \
+                "INSERT INTO peers(address, label, label_changed) VALUES ('{}', 'Friend', 0); \
+                 INSERT INTO peers(address, label, label_changed) VALUES ('{}', 'Bad', 0); \
                  INSERT INTO lists(name) VALUES ('Friends'); \
                  INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
-                 INSERT INTO members(list, address) VALUES ('Friends', {}); \
+                 INSERT INTO members(list, address) VALUES ('Friends', '{}'); \
                  INSERT INTO members(list, address) VALUES ('Friends', -1); \
                  INSERT INTO rules(kind, value, note, is_on) VALUES ('address', '203.0.113.7', NULL, 1); \
                  INSERT INTO rules(kind, value, note, is_on) VALUES ('colour', 'red', NULL, 1); \
                  INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'ff' AS TEXT));",
-                u32::from(FRIEND),
-                1_i64 << 33,
-                u32::from(FRIEND),
+                "203.0.113.7",
+                "not an address",
+                "203.0.113.7",
             ))
             .expect("the rows");
         let loaded = Notebook::load(&database).expect("it reads the good rows");
@@ -1283,7 +1312,7 @@ mod tests {
         database
             .prepare("INSERT INTO peers(address, label, label_changed) VALUES (?, 'x', NULL)")
             .expect("an insert")
-            .run(&[Value::Integer(i64::from(u32::from(FRIEND)))])
+            .run(&[Value::Text(&FRIEND.to_string())])
             .expect("SQLite stores a label without a time");
         let loaded = Notebook::load(&database).expect("it skips the row");
         assert_eq!(loaded.skipped, 1);
@@ -1291,14 +1320,14 @@ mod tests {
     }
 
     #[test]
-    fn skips_a_stored_number_that_is_not_an_address() {
+    fn skips_a_stored_value_that_is_not_an_address() {
         let scratch = Scratch::new("notebook-address");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         database
             .prepare("INSERT INTO peers(address, label, label_changed) VALUES (?, 'x', 0)")
             .expect("an insert")
-            .run(&[Value::Integer(1 << 33)])
-            .expect("SQLite stores any number");
+            .run(&[Value::Text("203.0.113.7.8")])
+            .expect("SQLite stores any text");
         let loaded = Notebook::load(&database).expect("it skips the row");
         assert_eq!(loaded.skipped, 1);
         assert_eq!(loaded.notebook.peers().count(), 0);

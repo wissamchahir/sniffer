@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::io::Write;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use sniffer_engine::adapter::{AdapterId, Choice};
 use sniffer_engine::sniffer::StorageOnly;
@@ -53,13 +53,13 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn address(options: &HashMap<&str, &str>) -> Result<Ipv4Addr, Failure> {
+fn address(options: &HashMap<&str, &str>) -> Result<IpAddr, Failure> {
     let given = options
         .get(PEER_FLAG)
         .ok_or_else(|| Failure::Usage(format!("{PEER_FLAG} is needed.")))?;
     given
         .parse()
-        .map_err(|_| Failure::Usage(format!("{PEER_FLAG} takes an IPv4 address, not {given}.")))
+        .map_err(|_| Failure::Usage(format!("{PEER_FLAG} takes an IP address, not {given}.")))
 }
 
 fn save(host: &Host<'_>, edit: Edit, output: &mut dyn Write, done: &str) -> Result<(), Failure> {
@@ -82,14 +82,14 @@ enum TextKind {
 }
 
 impl TextKind {
-    fn edit(self, peer: Ipv4Addr, text: Option<String>) -> Edit {
+    fn edit(self, peer: IpAddr, text: Option<String>) -> Edit {
         match self {
             Self::Label => Edit::Label { peer, text },
             Self::Note => Edit::Note { peer, text },
         }
     }
 
-    fn done(self, peer: Ipv4Addr, text: Option<&str>) -> String {
+    fn done(self, peer: IpAddr, text: Option<&str>) -> String {
         match (self, text) {
             (Self::Label, Some(text)) => {
                 format!("Saved {peer}'s label, {}.", wording::shown(text))
@@ -272,14 +272,14 @@ mod tests {
     use std::{env, fs, process};
 
     use sniffer_engine::capture::CaptureEvent;
-    use sniffer_engine::datagram::{Datagram, Direction};
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, Reply, StoredRules};
 
-    use crate::capture::tests::{Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
     use crate::command::{Failure, Host, with_engine};
 
@@ -407,6 +407,28 @@ mod tests {
     }
 
     #[test]
+    fn saves_an_ipv6_peers_label_and_lists() {
+        let scratch = Scratch::new("ipv6-notes");
+        let peer = "2001:4860:4860::8888";
+        assert_eq!(
+            said(&scratch.run(&["label", "--peer", peer, "--text", "Friend"])),
+            (0, "Saved 2001:4860:4860::8888's label, Friend.\n", "")
+        );
+        assert_eq!(
+            said(&scratch.run(&["list", "--peer", peer, "--add", "Friends"])),
+            (0, "Added 2001:4860:4860::8888 to Friends.\n", "")
+        );
+        assert_eq!(
+            said(&scratch.run(&["peer", "--peer", peer])),
+            (
+                0,
+                "2001:4860:4860::8888\nLabel: Friend\nNote: none\nLists: Friends\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    #[test]
     fn refuses_a_missing_or_wrong_peer_and_a_list_without_one_action() {
         let scratch = Scratch::new("refusals");
         assert_eq!(
@@ -422,7 +444,7 @@ mod tests {
             (
                 2,
                 "",
-                "--peer takes an IPv4 address, not example.com.\nUsage: sniffer note --peer ADDRESS [--text TEXT]\n"
+                "--peer takes an IP address, not example.com.\nUsage: sniffer note --peer ADDRESS [--text TEXT]\n"
             )
         );
         assert_eq!(
@@ -505,6 +527,7 @@ mod tests {
                     remote: 3074,
                 },
                 remote: "74.125.250.129".parse().expect("an address"),
+                reading: AddressReading::Ipv4Header,
                 local: "192.168.1.17".parse().expect("an address"),
                 hardware: None,
                 direction,
@@ -564,6 +587,7 @@ mod tests {
                     remote: 3074,
                 },
                 remote: remote.parse().expect("an address"),
+                reading: AddressReading::Ipv4Header,
                 local: "192.168.1.17".parse().expect("an address"),
                 hardware: None,
                 direction: Direction::Sent,
@@ -684,7 +708,7 @@ mod tests {
             Err::<(), Failure>(Failure::Unable("the work failed.".to_owned()))
         });
         let view = view.into_inner().expect("the engine opened");
-        assert!(!view.is_live());
+        assert!(!view.is_running());
         assert_eq!(outcome, Err(Failure::Unable("the work failed.".to_owned())));
     }
 
@@ -722,6 +746,7 @@ mod tests {
                 remote: 3074,
             },
             remote: hidden.parse().expect("an address"),
+            reading: AddressReading::Ipv4Header,
             local: "192.168.1.17".parse().expect("an address"),
             hardware: None,
             direction: Direction::Sent,

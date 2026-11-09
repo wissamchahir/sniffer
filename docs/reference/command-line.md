@@ -37,7 +37,7 @@ With no command, Sniffer prints the help.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix.
 - Without `--adapter`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
-- `--peer ADDRESS` takes an IPv4 address.
+- `--peer ADDRESS` takes an IPv4 or IPv6 address.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
 
 ## Exit codes
