@@ -116,8 +116,8 @@ impl Locations {
     }
 
     #[must_use]
-    pub fn locate(&self, address: Ipv4Addr) -> Location {
-        let address = IpAddr::V4(address);
+    pub fn locate(&self, address: impl Into<IpAddr>) -> Location {
+        let address = address.into();
         Location {
             country: self
                 .countries
@@ -131,8 +131,8 @@ impl Locations {
     }
 
     #[must_use]
-    pub fn place(&self, address: Ipv4Addr) -> Option<Place> {
-        self.cities.as_ref()?.place(address)
+    pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
+        self.cities.as_ref()?.place(address.into())
     }
 
     #[must_use]
@@ -156,9 +156,9 @@ impl Locations {
             .unwrap_or_default()
     }
 
-    pub(crate) fn network_number(&self, address: Ipv4Addr) -> Option<u32> {
+    pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<u32> {
         let database = self.networks.as_ref()?;
-        autonomous_system(&database.reader, IpAddr::V4(address))?.autonomous_system_number
+        autonomous_system(&database.reader, address.into())?.autonomous_system_number
     }
 }
 
@@ -189,18 +189,11 @@ impl Database {
         let reader = Reader::from_source(Cow::Owned(download))
             .map_err(|error| format!("the file isn't a GeoIP database: {error}"))?;
         let expected = Self::built_in(layout)
-            .map(|database| {
-                let metadata = database.reader.metadata();
-                (metadata.database_type.clone(), metadata.ip_version)
-            })
+            .map(|database| database.reader.metadata().database_type.clone())
             .unwrap_or_default();
-        let metadata = reader.metadata();
-        let found = (metadata.database_type.clone(), metadata.ip_version);
+        let found = reader.metadata().database_type.clone();
         if found != expected {
-            return Err(format!(
-                "the database is {} for IPv{}, not {} for IPv{}",
-                found.0, found.1, expected.0, expected.1
-            ));
+            return Err(format!("the database is {found}, not {expected}"));
         }
         Ok(Self {
             reader,
@@ -260,10 +253,10 @@ impl Cities {
         *self.records.get_or_init(|| count(&self.reader))
     }
 
-    fn place(&self, address: Ipv4Addr) -> Option<Place> {
+    fn place(&self, address: IpAddr) -> Option<Place> {
         let record = self
             .reader
-            .lookup(IpAddr::V4(address))
+            .lookup(address)
             .ok()?
             .decode::<geoip2::City<'_>>()
             .ok()??;
@@ -349,7 +342,7 @@ fn continents(table: &str) -> HashMap<String, Continent> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
 
     use super::{
@@ -361,6 +354,9 @@ mod tests {
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
     const FIXTURE_NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
     const FIXTURE_CITIES: &[u8] = include_bytes!("lists/test-cities.mmdb");
+    const FIXTURE_COUNTRIES_V6: &[u8] = include_bytes!("location/test-countries-v6.mmdb");
+    const FIXTURE_NETWORKS_V6: &[u8] = include_bytes!("location/test-networks-v6.mmdb");
+    const FIXTURE_CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
 
     fn located(
         locations: &Locations,
@@ -526,6 +522,48 @@ mod tests {
     }
 
     #[test]
+    fn locates_the_country_network_and_city_of_an_ipv6_address() {
+        let mut locations = Locations::built_in();
+        locations.set_countries(Arc::new(
+            Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+                .expect("the fixture is a country database"),
+        ));
+        locations.set_networks(Arc::new(
+            Database::open(FIXTURE_NETWORKS_V6.to_vec(), Layout::Networks)
+                .expect("the fixture is an ASN database"),
+        ));
+        locations.set_cities(Arc::new(
+            Cities::open(FIXTURE_CITIES_V6.to_vec()).expect("the fixture is a city database"),
+        ));
+        let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+        assert_eq!(
+            locations.locate(address),
+            Location {
+                country: Some(Country {
+                    code: "IE".to_owned(),
+                    continent: Some(Continent::Europe),
+                }),
+                network: Some(Network {
+                    number: 15_169,
+                    name: "Google LLC".to_owned(),
+                }),
+            }
+        );
+        assert_eq!(
+            locations.place(address),
+            Some(Place {
+                region: Some("Hesse".to_owned()),
+                city: Some("Frankfurt am Main".to_owned()),
+            })
+        );
+        assert_eq!(locations.network_number(address), Some(15_169));
+        assert_eq!(
+            locations.locate(Ipv4Addr::new(1, 2, 3, 4)),
+            Location::default()
+        );
+    }
+
+    #[test]
     fn refuses_a_download_that_is_not_the_same_kind_of_database() {
         for (download, layout) in [
             (FIXTURE_NETWORKS, Layout::Countries),
@@ -534,20 +572,10 @@ mod tests {
         ] {
             assert!(Database::open(download.to_vec(), layout).is_err());
         }
-        let mut for_ipv6 = FIXTURE_COUNTRIES.to_vec();
-        let version = for_ipv6
-            .windows(12)
-            .position(|bytes| bytes == b"ip_version\xa1\x04")
-            .expect("the fixture names its IP version")
-            + 11;
-        for_ipv6[version] = 6;
-        assert_eq!(
-            Database::open(for_ipv6, Layout::Countries).err(),
-            Some(
-                "the database is Country (compat=GeoLite2-Country) for IPv6, not Country (compat=GeoLite2-Country) for IPv4"
-                    .to_owned()
-            )
-        );
+        let version_six = Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+            .expect("a version 6 country database is the same kind of database");
+        assert_eq!(version_six.built(), 1_794_052_800);
+        assert_eq!(version_six.records(), 1);
         let refreshed = Database::open(BUILT_IN_NETWORKS.to_vec(), Layout::Networks)
             .expect("the built-in copy is an ASN database");
         assert_eq!(refreshed.built(), 1_793_930_746);

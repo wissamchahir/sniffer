@@ -121,7 +121,7 @@ impl Lists {
         Observed {
             address: address.into(),
             network,
-            organization: match lookups.registered(address) {
+            organization: match lookups.registered(IpAddr::V4(address)) {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },
@@ -261,11 +261,11 @@ mod tests {
     struct Registry(Answer<Registered>);
 
     impl Lookups for Registry {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
+        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
             Answer::Nothing
         }
 
-        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+        fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
             match &self.0 {
                 Answer::Found(registered) => Answer::Found(registered),
                 _ => Answer::Waiting,

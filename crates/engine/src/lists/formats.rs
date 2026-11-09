@@ -1,12 +1,11 @@
 use std::fmt::Write;
-use std::net::Ipv6Addr;
 use std::str;
 
 use super::AS_PREFIX;
 use super::SHA_256_BYTES;
 use super::catalogue::deepest_path;
 use super::csv::records;
-use super::index::{Blocks, Categories, Category, Makers, Networks, Shares, range};
+use super::index::{Blocks, Categories, Category, Makers, Networks, Range, Shares, range};
 use crate::json::{Part, Scalar, Step, texts_at, visit};
 
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -50,10 +49,9 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
             texts_at(document, deepest_path(), paths)
                 .map_err(|error| ParseError(error.to_string()))?
                 .iter()
-                .filter(|address| !is_ipv6(address))
                 .map(|address| {
                     range(address)
-                        .ok_or_else(|| ParseError(format!("{address} is no IPv4 address or block")))
+                        .ok_or_else(|| ParseError(format!("{address} is no IP address or block")))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
@@ -69,7 +67,7 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
 fn lines<'text>(
     text: &'text str,
     block: impl Fn(&'text str) -> Option<&'text str>,
-) -> Result<Vec<(u32, u32)>, ParseError> {
+) -> Result<Vec<Range>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -78,20 +76,9 @@ fn lines<'text>(
         }
         let refusal = || ParseError(format!("line {} holds no address block", index + 1));
         let block = block(line).ok_or_else(refusal)?;
-        if !is_ipv6(block) {
-            found.push(range(block).ok_or_else(refusal)?);
-        }
+        found.push(range(block).ok_or_else(refusal)?);
     }
     Ok(found)
-}
-
-fn is_ipv6(text: &str) -> bool {
-    let (address, prefix_length) = text.split_once('/').unwrap_or((text, "128"));
-    address.parse::<Ipv6Addr>().is_ok()
-        && prefix_length.bytes().all(|byte| byte.is_ascii_digit())
-        && prefix_length
-            .parse::<u8>()
-            .is_ok_and(|prefix_length| prefix_length <= 128)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -324,7 +311,7 @@ pub(crate) fn checksum(download: &[u8]) -> Result<[u8; SHA_256_BYTES], ParseErro
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     use super::{
         AddressFormat, After, Field, ParseError, addresses, categories, checksum, field,
@@ -358,6 +345,20 @@ mod tests {
         let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
         assert!(blocks.contains(Ipv4Addr::from(inside)), "{inside:?}");
         assert!(!blocks.contains(Ipv4Addr::from(outside)), "{outside:?}");
+        blocks.records()
+    }
+
+    fn holds_ipv6(
+        format: &AddressFormat<'_>,
+        download: &str,
+        inside: &str,
+        outside: &str,
+    ) -> usize {
+        let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
+        let inside: Ipv6Addr = inside.parse().expect("an IPv6 address");
+        let outside: Ipv6Addr = outside.parse().expect("an IPv6 address");
+        assert!(blocks.contains(inside), "{inside}");
+        assert!(!blocks.contains(outside), "{outside}");
         blocks.records()
     }
 
@@ -509,8 +510,8 @@ mod tests {
     #[test]
     fn reads_a_published_sha256() {
         let digest = "9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc";
-        let published = checksum(format!("{digest}  origin-asn-ipv4.mmdb\n").as_bytes())
-            .expect("a checksum file");
+        let published =
+            checksum(format!("{digest}  origin-asn.mmdb\n").as_bytes()).expect("a checksum file");
         assert_eq!(published.first(), Some(&0x9e));
         assert_eq!(published.last(), Some(&0xcc));
         for text in ["", "9eaee397", &digest.replace('9', "g"), "\u{feff}"] {
@@ -526,7 +527,11 @@ mod tests {
             2
         );
         let tags = r#"{"changeNumber":425,"values":[{"name":"ActionGroup","properties":{"addressPrefixes":["4.145.74.52/30","2603:1000:4::40/122","4.149.254.68/30"]}}]}"#;
-        assert_eq!(holds(&AZURE, tags, [4, 145, 74, 55], [4, 145, 74, 56]), 2);
+        assert_eq!(holds(&AZURE, tags, [4, 145, 74, 55], [4, 145, 74, 56]), 3);
+        assert_eq!(
+            holds_ipv6(&AZURE, tags, "2603:1000:4::41", "2603:1000:4::80"),
+            3
+        );
     }
 
     #[test]
@@ -547,7 +552,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_block_that_starts_each_geofeed_line() {
+    fn reads_the_block_that_starts_each_geofeed_line_of_either_family() {
         let feed = "# <pre>\n# VPN by Google Geofeed\n136.23.48.0/25,US,US-NY,New York City,\r\n2606:40:2950::/54,US,,,\n\n  9.161.65.0/24 ,CA,CA-NU,Hope Bay,\n# </pre>\n";
         assert_eq!(
             holds(
@@ -556,12 +561,21 @@ mod tests {
                 [136, 23, 48, 127],
                 [136, 23, 48, 128]
             ),
-            2
+            3
+        );
+        assert_eq!(
+            holds_ipv6(
+                &AddressFormat::Geofeed,
+                feed,
+                "2606:40:2950::1",
+                "2606:40:2951::1"
+            ),
+            3
         );
     }
 
     #[test]
-    fn reads_one_block_a_line() {
+    fn reads_one_block_a_line_of_either_family() {
         let ranges = "\u{feff}173.245.48.0/20\n2400:cb00::/32\n103.21.244.0/22";
         assert_eq!(
             holds(
@@ -570,18 +584,28 @@ mod tests {
                 [173, 245, 63, 255],
                 [173, 245, 64, 0]
             ),
-            2
+            3
+        );
+        assert_eq!(
+            holds_ipv6(
+                &AddressFormat::Lines,
+                ranges,
+                "2400:cb00::1",
+                "2400:cb01::1"
+            ),
+            3
         );
     }
 
     #[test]
-    fn holds_a_built_in_block() {
-        let warp = AddressFormat::Fixed(&["104.28.0.0/14"]);
-        assert_eq!(holds(&warp, "", [104, 31, 255, 255], [104, 32, 0, 0]), 1);
+    fn holds_a_built_in_block_of_either_family() {
+        let warp = AddressFormat::Fixed(&["104.28.0.0/14", "2a04:4e40::/32"]);
+        assert_eq!(holds(&warp, "", [104, 31, 255, 255], [104, 32, 0, 0]), 2);
+        assert_eq!(holds_ipv6(&warp, "", "2a04:4e40::1", "2a04:4e41::1"), 2);
     }
 
     #[test]
-    fn refuses_a_list_with_a_record_that_is_no_ipv4_block() {
+    fn refuses_a_list_with_a_record_that_is_no_ip_block() {
         for (format, list, line) in [
             (&AddressFormat::Lines, "10.0.0.0/8\n<html>\n", 2),
             (&AddressFormat::Lines, "error code: 1015", 1),
@@ -610,7 +634,7 @@ mod tests {
                 format!(r#"{{"values":[{{"properties":{{"addressPrefixes":["{prefix}"]}}}}]}}"#);
             assert_eq!(
                 addresses(&AZURE, tags.as_bytes()),
-                Err(ParseError(format!("{prefix} is no IPv4 address or block")))
+                Err(ParseError(format!("{prefix} is no IP address or block")))
             );
         }
         assert_eq!(

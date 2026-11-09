@@ -476,7 +476,7 @@ mod tests {
     use crate::lists::catalogue::{CATALOGUE, Entry, Kind};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
-    use crate::lists::index::Blocks;
+    use crate::lists::index::{Blocks, Range};
     use crate::lists::upkeep::{Month, Stamp};
     use crate::location::{Cities, Database, Layout};
 
@@ -681,7 +681,7 @@ mod tests {
                 .map(|index| {
                     let address = u32::try_from(index).expect("a small index");
                     let address = address.saturating_mul(2);
-                    (address, address)
+                    Range::Ipv4(address, address)
                 })
                 .collect();
             Index::Blocks(Blocks::new(ranges))

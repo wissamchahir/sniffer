@@ -999,6 +999,7 @@ pub(crate) mod tests {
     }
 
     const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
+    const CLOUDFLARE_V6: &[u8] = b"2400:cb00::/32\n2606:4700::/32\n";
     const PATIENCE: Duration = Duration::from_secs(10);
     const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 
@@ -1177,6 +1178,7 @@ pub(crate) mod tests {
                     (200, Box::new(Trickle))
                 }
                 _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
+                _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
                 _ if address.contains("example.com/one") => {
                     (200, Box::new(b"10.0.0.0/8\n".as_slice()))
                 }
@@ -1190,11 +1192,11 @@ pub(crate) mod tests {
                 }
                 _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
                 _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
-                _ if address.contains("user-country-ipv4.mmdb.sha256") => {
+                _ if address.contains("checksum/user-country.mmdb.sha256") => {
                     (200, Box::new(io::Cursor::new(published(COUNTRIES))))
                 }
                 _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
-                _ if address.contains("origin-asn-ipv4.mmdb.sha256") => {
+                _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
                     (200, Box::new(io::Cursor::new(published(NETWORKS))))
                 }
                 _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
@@ -2049,7 +2051,7 @@ pub(crate) mod tests {
         assert_eq!(
             tried(&refresher, "nordvpn", "https://example.com/hostile"),
             Err(
-                "the download isn't the list: 1.2.3.4\\nfake\\u{1b}[31m is no IPv4 address or block"
+                "the download isn't the list: 1.2.3.4\\nfake\\u{1b}[31m is no IP address or block"
                     .to_owned()
             )
         );

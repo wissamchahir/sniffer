@@ -239,7 +239,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
-                paths: &[&[Each, Key("ipv4_addr_in")], &[Each, Key("ipv4_v2ray")]],
+                paths: &[
+                    &[Each, Key("ipv4_addr_in")],
+                    &[Each, Key("ipv4_v2ray")],
+                    &[Each, Key("ipv6_addr_in")],
+                ],
                 after: After::Nothing,
             },
         },
@@ -355,7 +359,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
-                paths: &[&[Key("prefixes"), Each, Key("ip_prefix")]],
+                paths: &[
+                    &[Key("prefixes"), Each, Key("ip_prefix")],
+                    &[Key("ipv6_prefixes"), Each, Key("ipv6_prefix")],
+                ],
                 after: After::Nothing,
             },
         },
@@ -375,7 +382,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
-                paths: &[&[Key("prefixes"), Each, Key("ipv4Prefix")]],
+                paths: &[
+                    &[Key("prefixes"), Each, Key("ipv4Prefix")],
+                    &[Key("prefixes"), Each, Key("ipv6Prefix")],
+                ],
                 after: After::Nothing,
             },
         },
@@ -431,7 +441,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
-                paths: &[&[Key("regions"), Each, Key("cidrs"), Each, Key("cidr")]],
+                paths: &[
+                    &[Key("regions"), Each, Key("cidrs"), Each, Key("cidr")],
+                    &[Key("regions"), Each, Key("ipv6_cidrs"), Each, Key("cidr")],
+                ],
                 after: After::Nothing,
             },
         },
@@ -514,12 +527,29 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         credit: None,
     },
     Entry {
+        key: "cloudflare-v6",
+        owner: "Cloudflare",
+        kind: Kind::Addresses {
+            role: Hosting,
+            format: AddressFormat::Lines,
+        },
+        source: Source::Feed(Download {
+            address: "https://www.cloudflare.com/ips-v6",
+            expected: Expected {
+                measured: 104,
+                conditional: Unconditional,
+            },
+        }),
+        every: MONTHLY,
+        credit: None,
+    },
+    Entry {
         key: "fastly",
         owner: "Fastly",
         kind: Kind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
-                paths: &[&[Key("addresses"), Each]],
+                paths: &[&[Key("addresses"), Each], &[Key("ipv6_addresses"), Each]],
                 after: After::Nothing,
             },
         },
@@ -600,16 +630,16 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Countries,
         source: Source::Checksummed {
             file: Download {
-                address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb",
+                address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
                 expected: Expected {
-                    measured: 2_601_056,
+                    measured: 7_844_864,
                     conditional: Unconditional,
                 },
             },
             checksum: Download {
-                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country-ipv4.mmdb.sha256",
+                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
                 expected: Expected {
-                    measured: 89,
+                    measured: 84,
                     conditional: IfChanged,
                 },
             },
@@ -623,16 +653,16 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         kind: Kind::Networks,
         source: Source::Checksummed {
             file: Download {
-                address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn-ipv4.mmdb",
+                address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
                 expected: Expected {
-                    measured: 7_131_162,
+                    measured: 10_604_740,
                     conditional: Unconditional,
                 },
             },
             checksum: Download {
-                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn-ipv4.mmdb.sha256",
+                address: "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
                 expected: Expected {
-                    measured: 87,
+                    measured: 82,
                     conditional: IfChanged,
                 },
             },
@@ -677,99 +707,163 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
 #[cfg(test)]
 mod tests {
     use std::collections::HashSet;
-    use std::net::Ipv4Addr;
+    use std::net::IpAddr;
 
     use super::{CATALOGUE, Kind, Source};
     use crate::cache::FileName;
     use crate::http::HttpsAddress;
     use crate::lists::formats::addresses;
 
-    const EXCERPTS: &[(&str, &str, [u8; 4])] = &[
+    const EXCERPTS: &[(&str, &str, &str)] = &[
         (
             "steam",
             r#"{"revision":1793736599,"pops":{"ams":{"desc":"Amsterdam (Netherlands)","geo":[4.9,52.37],"relays":[{"ipv4":"155.133.248.36","port_range":[27015,27060]}]}}}"#,
-            [155, 133, 248, 36],
+            "155.133.248.36",
         ),
         (
             "nordvpn",
             r#"[{"ipv6_station":"","station":"89.35.28.131"}]"#,
-            [89, 35, 28, 131],
+            "89.35.28.131",
         ),
         (
             "mullvad",
             r#"[{"hostname":"al-tia-wg-001","ipv4_addr_in":"45.142.26.2","ipv6_addr_in":"2a04:27c0:0:e::f001"},{"ipv4_addr_in":"146.70.141.154","ipv4_v2ray":"146.70.141.155"}]"#,
-            [146, 70, 141, 155],
+            "146.70.141.155",
         ),
         (
             "pia",
             "{\"regions\":[{\"servers\":{\"wg\":[{\"ip\":\"158.173.25.24\",\"cn\":\"newyork434\"}]}}]}\n\nZXdPoNfGmU\n",
-            [158, 173, 25, 24],
+            "158.173.25.24",
         ),
         (
             "ivpn",
             r#"{"wireguard":[{"hosts":[{"host":"149.22.83.100","local_ip":"172.16.0.1/12","v2ray":"149.22.83.102"}]}],"openvpn":[{"hosts":[{"host":"149.22.83.97"}]}],"config":{"api":{"ips":["198.50.177.220"]}}}"#,
-            [149, 22, 83, 97],
+            "149.22.83.97",
         ),
         (
             "windscribe",
             r#"{"data":[{"name":"US Central","nodes":[{"ip":"198.44.138.19","ip2":"198.44.138.20","ip3":"198.44.138.21"}]}]}"#,
-            [198, 44, 138, 21],
+            "198.44.138.21",
         ),
         (
             "google-vpn",
-            "# <pre>\n136.23.48.0/25,US,US-NY,New York City,\n# </pre>\n",
-            [136, 23, 48, 1],
+            "# <pre>\n136.23.48.0/25,US,US-NY,New York City,\n2606:40:2950::/54,US,,,\n# </pre>\n",
+            "136.23.48.1",
         ),
-        ("cloudflare-warp", "", [104, 31, 255, 255]),
+        ("cloudflare-warp", "", "104.31.255.255"),
         (
             "aws",
             r#"{"syncToken":"1794052025","prefixes":[{"ip_prefix":"3.5.140.0/22","region":"ap-northeast-2"}],"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
-            [3, 5, 143, 255],
+            "3.5.143.255",
         ),
         (
             "google-cloud",
             r#"{"prefixes":[{"ipv4Prefix":"34.1.208.0/20","scope":"africa-south1"},{"ipv6Prefix":"2600:1900:8000::/44"}]}"#,
-            [34, 1, 223, 255],
+            "34.1.223.255",
         ),
         (
             "azure",
             r#"{"values":[{"name":"ActionGroup","properties":{"addressPrefixes":["4.145.74.52/30","2603:1000:4::40/122"]}}]}"#,
-            [4, 145, 74, 53],
+            "4.145.74.53",
         ),
         (
             "oracle",
             r#"{"regions":[{"region":"mx-monterrey-1","cidrs":[{"cidr":"40.233.0.0/19","tags":["OCI"]}],"ipv6_cidrs":[{"cidr":"2603:c028:8000::/35"}]}]}"#,
-            [40, 233, 31, 255],
+            "40.233.31.255",
         ),
         (
             "digitalocean",
             "5.101.96.0/21,NL,NL-NH,Amsterdam,1098 XH\n",
-            [5, 101, 103, 255],
+            "5.101.103.255",
         ),
         (
             "linode",
             "# ip_prefix, alpha2code, region, city, postal_code\n2600:3c00::/32,US,US-TX,Richardson,\n72.14.177.0/24,US,US-TX,Richardson,\n",
-            [72, 14, 177, 9],
+            "72.14.177.9",
         ),
         (
             "vultr",
             "# Last Updated: 2026-11-06 21:36:17\n43.224.32.0/22,JP,JP-13,Shinagawa-ku,142-0002\n",
-            [43, 224, 35, 255],
+            "43.224.35.255",
         ),
         (
             "cloudflare",
             "173.245.48.0/20\n103.21.244.0/22",
-            [103, 21, 247, 255],
+            "103.21.247.255",
+        ),
+        (
+            "cloudflare-v6",
+            "2400:cb00::/32\n2606:4700::/32\n",
+            "2400:cb00::1",
         ),
         (
             "fastly",
             r#"{"addresses":["23.235.32.0/20"],"ipv6_addresses":["2a04:4e40::/32"]}"#,
-            [23, 235, 47, 255],
+            "23.235.47.255",
         ),
         (
             "starlink",
             "9.161.65.0/24,CA,CA-NU,Hope Bay,\n",
-            [9, 161, 65, 9],
+            "9.161.65.9",
+        ),
+    ];
+
+    const IPV6_EXCERPTS: &[(&str, &str, &str)] = &[
+        (
+            "mullvad",
+            r#"[{"ipv6_addr_in":"2a04:27c0:0:e::f001"}]"#,
+            "2a04:27c0:0:e::f001",
+        ),
+        ("google-vpn", "2606:40:2950::/54,US,,,\n", "2606:40:2950::1"),
+        (
+            "aws",
+            r#"{"ipv6_prefixes":[{"ipv6_prefix":"2406:daba:f000::/40"}]}"#,
+            "2406:daba:f000::1",
+        ),
+        (
+            "google-cloud",
+            r#"{"prefixes":[{"ipv6Prefix":"2600:1900:8000::/44"}]}"#,
+            "2600:1900:8000::1",
+        ),
+        (
+            "azure",
+            r#"{"values":[{"properties":{"addressPrefixes":["2603:1000:4::40/122"]}}]}"#,
+            "2603:1000:4::41",
+        ),
+        (
+            "oracle",
+            r#"{"regions":[{"ipv6_cidrs":[{"cidr":"2603:c028:8000::/35"}]}]}"#,
+            "2603:c028:8000::1",
+        ),
+        (
+            "digitalocean",
+            "2400:6180:0:d0::/64,SG,SG-05,Singapore,627753\n",
+            "2400:6180:0:d0::1",
+        ),
+        (
+            "linode",
+            "2600:3c00::/32,US,US-TX,Richardson,\n",
+            "2600:3c00::1",
+        ),
+        (
+            "vultr",
+            "2001:19f0:8000::/38,US,US-WA,Kent,98032\n",
+            "2001:19f0:8000::1",
+        ),
+        (
+            "cloudflare-v6",
+            "2400:cb00::/32\n2606:4700::/32\n",
+            "2606:4700::1",
+        ),
+        (
+            "fastly",
+            r#"{"ipv6_addresses":["2a04:4e40::/32"]}"#,
+            "2a04:4e40::1",
+        ),
+        (
+            "starlink",
+            "2401:e320::/38,ID,ID-KR,Batam,\n",
+            "2401:e320::1",
         ),
     ];
 
@@ -784,7 +878,25 @@ mod tests {
                 .find(|(key, _, _)| *key == entry.key)
                 .unwrap_or_else(|| panic!("{} has an excerpt", entry.key));
             let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
-            assert!(blocks.contains(Ipv4Addr::from(*inside)), "{}", entry.key);
+            let inside: IpAddr = inside.parse().expect("an address");
+            assert!(blocks.contains(inside), "{}", entry.key);
+        }
+    }
+
+    #[test]
+    fn reads_the_ipv6_ranges_of_each_feed_that_publishes_them() {
+        for entry in CATALOGUE {
+            let Kind::Addresses { format, .. } = &entry.kind else {
+                continue;
+            };
+            let Some((_, excerpt, inside)) =
+                IPV6_EXCERPTS.iter().find(|(key, _, _)| *key == entry.key)
+            else {
+                continue;
+            };
+            let blocks = addresses(format, excerpt.as_bytes()).expect("the excerpt reads");
+            let inside: IpAddr = inside.parse().expect("an address");
+            assert!(blocks.contains(inside), "{}", entry.key);
         }
     }
 

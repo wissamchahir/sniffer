@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use super::catalogue::{CATALOGUE, Entry, Kind, Role};
 use super::index::Category;
@@ -174,22 +174,23 @@ impl Registered {
 }
 
 pub trait Lookups {
-    fn host_name(&self, address: Ipv4Addr) -> Answer<HostName<'_>>;
+    fn host_name(&self, address: IpAddr) -> Answer<HostName<'_>>;
 
-    fn registered(&self, address: Ipv4Addr) -> Answer<&Registered>;
+    fn registered(&self, address: IpAddr) -> Answer<&Registered>;
 }
 
 impl Lists {
-    pub(crate) fn network(&self, address: Ipv4Addr) -> Option<u32> {
+    pub(crate) fn network(&self, address: impl Into<IpAddr>) -> Option<u32> {
         self.locations().network_number(address)
     }
 
     pub(crate) fn classify_on(
         &self,
-        address: Ipv4Addr,
+        address: impl Into<IpAddr>,
         network: Option<u32>,
         lookups: &dyn Lookups,
     ) -> Classification<'static> {
+        let address = address.into();
         let listed = |role| self.listed(address, role);
         let company = |companies, ip_type| self.company(network, companies, ip_type);
         let settled = self
@@ -250,7 +251,10 @@ impl Lists {
             .find(|(entry, _)| is_wanted(&entry.kind))
     }
 
-    fn local(&self, address: Ipv4Addr) -> Option<Typing<'static>> {
+    fn local(&self, address: IpAddr) -> Option<Typing<'static>> {
+        let IpAddr::V4(address) = address else {
+            return None;
+        };
         (!self.locations().is_public(address)).then(|| {
             let held = self.held(|kind| matches!(kind, Kind::Special));
             Typing {
@@ -261,7 +265,7 @@ impl Lists {
         })
     }
 
-    fn listed(&self, address: Ipv4Addr, wanted: Role) -> Option<Typing<'static>> {
+    fn listed(&self, address: IpAddr, wanted: Role) -> Option<Typing<'static>> {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
@@ -445,7 +449,7 @@ fn registers_a_mobile_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ops::Deref;
     use std::sync::Arc;
 
@@ -457,11 +461,14 @@ mod tests {
     use crate::lists::index::{self, Blocks, Categories, Category, Networks, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
-    use crate::location::{Database, Layout};
+    use crate::location::{Cities, Database, Layout, Place};
     use crate::special::SpecialBlocks;
 
     const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
     const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
+    const FIXTURE_NETWORKS_V6: &[u8] = include_bytes!("../location/test-networks-v6.mmdb");
+    const FIXTURE_COUNTRIES_V6: &[u8] = include_bytes!("../location/test-countries-v6.mmdb");
+    const FIXTURE_CITIES_V6: &[u8] = include_bytes!("test-cities-v6.mmdb");
     const SOME_HOSTING: u32 = 3_000;
     const HOSTING_UNDER_THE_CAP: u32 = 3_001;
     const HOSTING_AT_THE_CAP: u32 = 3_002;
@@ -477,11 +484,11 @@ mod tests {
     }
 
     impl Lookups for Heard {
-        fn host_name(&self, _address: Ipv4Addr) -> Answer<HostName<'_>> {
+        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
             self.host_name
         }
 
-        fn registered(&self, _address: Ipv4Addr) -> Answer<&Registered> {
+        fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
             lent(&self.registered)
         }
     }
@@ -965,6 +972,68 @@ mod tests {
                 .country
                 .map(|country| country.code),
             Some("FI".to_owned())
+        );
+    }
+
+    #[test]
+    fn shows_the_country_network_city_and_type_of_an_ipv6_address() {
+        let countries = Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+            .expect("the fixture is a country database");
+        let networks = Database::open(FIXTURE_NETWORKS_V6.to_vec(), Layout::Networks)
+            .expect("the fixture is an ASN database");
+        let cities =
+            Cities::open(FIXTURE_CITIES_V6.to_vec()).expect("the fixture is a city database");
+        let lists = shelves(
+            vec![
+                ("user-country", Index::Database(Arc::new(countries))),
+                ("origin-asn", Index::Database(Arc::new(networks))),
+                ("dbip-city-lite", Index::Cities(Arc::new(cities))),
+                ("cloudflare", blocks(&["2606:4700::/32"])),
+                (
+                    "ipverse",
+                    Index::Categories(Categories::keeping_the_first(vec![(
+                        15_169,
+                        Category::Hosting,
+                    )])),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(Shares::keeping_the_highest(vec![(15_169, 50)])),
+                ),
+            ],
+            &[],
+        );
+        let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+        let locations = lists.locations();
+        assert_eq!(
+            locations
+                .locate(address)
+                .country
+                .map(|country| country.code),
+            Some("IE".to_owned())
+        );
+        assert_eq!(
+            locations
+                .locate(address)
+                .network
+                .map(|network| network.number),
+            Some(15_169)
+        );
+        assert_eq!(
+            locations.place(address),
+            Some(Place {
+                region: Some("Hesse".to_owned()),
+                city: Some("Frankfurt am Main".to_owned()),
+            })
+        );
+        assert_eq!(
+            lists.classify_on(address, lists.network(address), &SILENT),
+            known(IpType::Hosting, by("ipverse", 15_169))
+        );
+        let cloudflare = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
+        assert_eq!(
+            lists.classify_on(cloudflare, lists.network(cloudflare), &SILENT),
+            known(IpType::Hosting, Matched::List("Cloudflare"))
         );
     }
 

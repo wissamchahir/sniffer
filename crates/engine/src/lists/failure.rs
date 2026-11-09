@@ -188,11 +188,11 @@ mod tests {
             "the server can't be reached: line 1\\nfake\\u{1b}[31m"
         );
         let parsed = Failure::Unparsed(ParseError(
-            "line 1\nfake\u{1b}[31m is no IPv4 address or block".to_owned(),
+            "line 1\nfake\u{1b}[31m is no IP address or block".to_owned(),
         ));
         assert_eq!(
             parsed.to_string(),
-            "the download isn't the list: line 1\\nfake\\u{1b}[31m is no IPv4 address or block"
+            "the download isn't the list: line 1\\nfake\\u{1b}[31m is no IP address or block"
         );
     }
 }
