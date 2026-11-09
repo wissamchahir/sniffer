@@ -781,7 +781,7 @@ mod tests {
             StoredRules::open(&sniffer.storage).expect("a notebook"),
         ))
         .expect("a book");
-        book.switch(RuleId(1), false).expect("the rule exists");
+        book.turn_off(RuleId(1)).expect("the rule exists");
         assert!(sniffer.stop().is_ok());
         let event = CaptureEvent::Datagram(Datagram {
             ports: sniffer_engine::datagram::Ports {

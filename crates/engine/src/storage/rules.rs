@@ -42,6 +42,15 @@ impl StoredRules {
             .find(|rule| rule.id == id)
             .ok_or_else(|| format!("no rule has the ID {}", id.0))
     }
+
+    fn change(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        let rule = self.found(id)?;
+        self.save(Edit::ChangeRule(HideRule {
+            key: RuleKey::of(&rule.target),
+            note: rule.note,
+            is_on,
+        }))
+    }
 }
 
 impl RuleStore for StoredRules {
@@ -62,13 +71,12 @@ impl RuleStore for StoredRules {
             .ok_or_else(|| format!("the saved rule for {key} isn't published"))
     }
 
-    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
-        let rule = self.found(id)?;
-        self.save(Edit::ChangeRule(HideRule {
-            key: RuleKey::of(&rule.target),
-            note: rule.note,
-            is_on,
-        }))
+    fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+        self.change(id, true)
+    }
+
+    fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+        self.change(id, false)
     }
 
     fn remove(&mut self, id: RuleId) -> Result<(), String> {

@@ -743,11 +743,18 @@ mod tests {
         Notebook::load(database).expect("it reads back").notebook
     }
 
-    fn rule(kind: RuleKind, pattern: &str, note: Option<&str>, is_on: bool) -> HideRule {
+    fn on_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
         HideRule {
             key: RuleKey::parse(kind, pattern).expect("a rule").0,
             note: note.map(str::to_owned),
-            is_on,
+            is_on: true,
+        }
+    }
+
+    fn off_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
+        HideRule {
+            is_on: false,
+            ..on_rule(kind, pattern, note)
         }
     }
 
@@ -780,8 +787,8 @@ mod tests {
                 list: "Watch".to_owned(),
                 peer: STRANGER,
             },
-            Edit::AddRule(rule(RuleKind::Network, "AS13335", Some("Cloudflare"), true)),
-            Edit::AddRule(rule(RuleKind::Type, "Hosting", None, false)),
+            Edit::AddRule(on_rule(RuleKind::Network, "AS13335", Some("Cloudflare"))),
+            Edit::AddRule(off_rule(RuleKind::Type, "Hosting", None)),
             Edit::Choose(Choice::Named(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
@@ -916,7 +923,7 @@ mod tests {
             .expect("a broken file");
         let added = apply(
             &database,
-            &Edit::AddRule(rule(RuleKind::Type, "Hosting", None, true)),
+            &Edit::AddRule(on_rule(RuleKind::Type, "Hosting", None)),
             at(1),
         );
         assert_eq!(
@@ -929,13 +936,13 @@ mod tests {
     fn changes_and_deletes_only_rules_that_exist() {
         let scratch = Scratch::new("notebook-rules");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        let address = rule(RuleKind::Address, "203.0.113.7", None, true);
+        let address = on_rule(RuleKind::Address, "203.0.113.7", None);
         assert_eq!(edit(&database, &Edit::AddRule(address.clone()), 1), Ok(()));
         assert_eq!(
             edit(&database, &Edit::AddRule(address), 2),
             Err(EditError::DuplicateRule)
         );
-        let quiet = rule(RuleKind::Address, "203.0.113.7", Some("A server"), false);
+        let quiet = off_rule(RuleKind::Address, "203.0.113.7", Some("A server"));
         assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
         assert_eq!(
             kept(&loaded(&database)),
@@ -946,7 +953,7 @@ mod tests {
                 false
             )]
         );
-        let missing = rule(RuleKind::Block, "203.0.113.0/24", None, true);
+        let missing = on_rule(RuleKind::Block, "203.0.113.0/24", None);
         assert_eq!(
             edit(&database, &Edit::ChangeRule(missing), 4),
             Err(EditError::NoSuchRule)
@@ -1000,11 +1007,7 @@ mod tests {
             (RuleKind::Organization, "x"),
         ] {
             assert_eq!(
-                edit(
-                    &database,
-                    &Edit::AddRule(rule(kind, pattern, None, true)),
-                    8
-                ),
+                edit(&database, &Edit::AddRule(on_rule(kind, pattern, None)), 8),
                 Ok(())
             );
         }

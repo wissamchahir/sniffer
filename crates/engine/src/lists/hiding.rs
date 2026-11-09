@@ -33,7 +33,9 @@ pub trait RuleStore: Send {
 
     fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String>;
 
-    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String>;
+    fn turn_on(&mut self, id: RuleId) -> Result<(), String>;
+
+    fn turn_off(&mut self, id: RuleId) -> Result<(), String>;
 
     fn remove(&mut self, id: RuleId) -> Result<(), String>;
 }
@@ -63,14 +65,12 @@ impl RuleStore for MemoryRules {
         Ok(rule)
     }
 
-    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
-        let rule = self
-            .rules
-            .iter_mut()
-            .find(|rule| rule.id == id)
-            .ok_or_else(|| format!("no rule has the ID {}", id.0))?;
-        rule.is_on = is_on;
-        Ok(())
+    fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+        self.set(id, true)
+    }
+
+    fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+        self.set(id, false)
     }
 
     fn remove(&mut self, id: RuleId) -> Result<(), String> {
@@ -81,6 +81,19 @@ impl RuleStore for MemoryRules {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+impl MemoryRules {
+    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        let rule = self
+            .rules
+            .iter_mut()
+            .find(|rule| rule.id == id)
+            .ok_or_else(|| format!("no rule has the ID {}", id.0))?;
+        rule.is_on = is_on;
+        Ok(())
     }
 }
 
@@ -162,8 +175,20 @@ impl RuleBook {
         Ok(id)
     }
 
-    pub fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
-        self.store.switch(id, is_on)?;
+    pub fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+        self.set(id, true)
+    }
+
+    pub fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+        self.set(id, false)
+    }
+
+    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
+        if is_on {
+            self.store.turn_on(id)?;
+        } else {
+            self.store.turn_off(id)?;
+        }
         for rule in self.rules.iter_mut().filter(|rule| rule.id == id) {
             rule.is_on = is_on;
         }
@@ -221,7 +246,15 @@ mod tests {
         }
     }
 
-    fn peer(
+    fn known_peer(address: [u8; 4], network: Option<AsNumber>, ip_type: IpType) -> Observed {
+        classified_peer(address, network, ip_type, true)
+    }
+
+    fn provisional_peer(address: [u8; 4], network: Option<AsNumber>, ip_type: IpType) -> Observed {
+        classified_peer(address, network, ip_type, false)
+    }
+
+    fn classified_peer(
         address: [u8; 4],
         network: Option<AsNumber>,
         ip_type: IpType,
@@ -286,16 +319,16 @@ mod tests {
             Target::Address(Ipv4Addr::new(203, 0, 113, 9).into()),
             Target::Network(AsNumber(46_555)),
         ]);
-        let mut organized = peer([9, 9, 9, 9], None, IpType::Unknown, true);
+        let mut organized = known_peer([9, 9, 9, 9], None, IpType::Unknown);
         organized.organization = Some("Example Hosting".to_owned());
         let peers = vec![
-            peer([1, 1, 1, 1], None, IpType::Isp, true),
-            peer([203, 0, 113, 9], None, IpType::Isp, true),
-            peer([3, 5, 140, 1], Some(AsNumber(16_509)), IpType::Isp, true),
+            known_peer([1, 1, 1, 1], None, IpType::Isp),
+            known_peer([203, 0, 113, 9], None, IpType::Isp),
+            known_peer([3, 5, 140, 1], Some(AsNumber(16_509)), IpType::Isp),
             organized,
-            peer([8, 8, 8, 8], None, IpType::Hosting, true),
-            peer([8, 8, 4, 4], None, IpType::Hosting, false),
-            peer([2, 58, 100, 1], Some(AsNumber(3_320)), IpType::Isp, true),
+            known_peer([8, 8, 8, 8], None, IpType::Hosting),
+            provisional_peer([8, 8, 4, 4], None, IpType::Hosting),
+            known_peer([2, 58, 100, 1], Some(AsNumber(3_320)), IpType::Isp),
         ];
         assert_eq!(
             hidden_by(&book, peers),
@@ -317,11 +350,11 @@ mod tests {
             Target::Block(block("2001:4860::/32")),
             Target::Address("2001:db9::7".parse().expect("an address")),
         ]);
-        let mut inside = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        let mut inside = known_peer([0, 0, 0, 0], None, IpType::Isp);
         inside.address = "2001:4860:4860::8888".parse().expect("an address");
-        let mut elsewhere = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        let mut elsewhere = known_peer([0, 0, 0, 0], None, IpType::Isp);
         elsewhere.address = "2001:4861::1".parse().expect("an address");
-        let mut exact = peer([0, 0, 0, 0], None, IpType::Isp, true);
+        let mut exact = known_peer([0, 0, 0, 0], None, IpType::Isp);
         exact.address = "2001:db9::7".parse().expect("an address");
         assert_eq!(
             hidden_by(&book, vec![inside, elsewhere, exact]),
@@ -339,14 +372,14 @@ mod tests {
     #[test]
     fn keeps_a_rule_that_is_off_without_using_it() {
         let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1).into())]);
-        let peers = || vec![peer([1, 1, 1, 1], None, IpType::Isp, true)];
-        book.switch(RuleId(1), false).expect("the rule exists");
+        let peers = || vec![known_peer([1, 1, 1, 1], None, IpType::Isp)];
+        book.turn_off(RuleId(1)).expect("the rule exists");
         assert_eq!(
             hidden_by(&book, peers()),
             vec![(Ipv4Addr::new(1, 1, 1, 1).into(), None)]
         );
         assert!(book.rules().iter().all(|rule| !rule.is_on));
-        book.switch(RuleId(1), true).expect("the rule exists");
+        book.turn_on(RuleId(1)).expect("the rule exists");
         assert_eq!(
             hidden_by(&book, peers()),
             vec![(Ipv4Addr::new(1, 1, 1, 1).into(), Some(RuleId(1)))]
@@ -354,7 +387,7 @@ mod tests {
         book.remove(RuleId(1)).expect("the rule exists");
         assert_eq!(book.rules(), []);
         assert_eq!(
-            book.switch(RuleId(1), true),
+            book.turn_on(RuleId(1)),
             Err("no rule has the ID 1".to_owned())
         );
         assert_eq!(
@@ -374,8 +407,12 @@ mod tests {
             self.0.add(target, note)
         }
 
-        fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
-            self.0.switch(id, is_on)
+        fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
+            self.0.turn_on(id)
+        }
+
+        fn turn_off(&mut self, id: RuleId) -> Result<(), String> {
+            self.0.turn_off(id)
         }
 
         fn remove(&mut self, id: RuleId) -> Result<(), String> {
@@ -393,16 +430,21 @@ mod tests {
             store: Box::new(Forgetful(MemoryRules::default())),
             rules: Vec::new(),
         };
-        let relay = || vec![peer([185, 56, 64, 1], None, IpType::Isp, true)];
+        let relay = || vec![known_peer([185, 56, 64, 1], None, IpType::Isp)];
         let id = book
             .add(approved(Target::Address(
                 Ipv4Addr::new(185, 56, 64, 1).into(),
             )))
             .expect("the store writes");
-        book.switch(id, false).expect("the store writes");
+        book.turn_off(id).expect("the store writes");
         assert_eq!(
             hidden_by(&book, relay()).first().map(|(_, rule)| *rule),
             Some(None)
+        );
+        book.turn_on(id).expect("the store writes");
+        assert_eq!(
+            hidden_by(&book, relay()).first().map(|(_, rule)| *rule),
+            Some(Some(id))
         );
         book.remove(id).expect("the store writes");
         assert_eq!(book.rules(), []);
@@ -521,11 +563,10 @@ mod tests {
     #[test]
     fn hides_the_organization_the_warning_names_whatever_its_case() {
         let book = book(vec![Target::Organization("Rockstar".to_owned())]);
-        let mut relay = peer(
+        let mut relay = known_peer(
             [104, 255, 104, 10],
             Some(AsNumber(46_555)),
             IpType::GameServer,
-            true,
         );
         relay.organization = Some("rockstar".to_owned());
         assert_eq!(

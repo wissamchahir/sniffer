@@ -340,7 +340,7 @@ fn approve(
             Some(kept) if kept.is_on => {}
             Some(kept) => {
                 let id = kept.id;
-                book.switch(id, true).map_err(CommandFailure::Unable)?;
+                book.turn_on(id).map_err(CommandFailure::Unable)?;
             }
             None => {
                 book.add(approved).map_err(CommandFailure::Unable)?;

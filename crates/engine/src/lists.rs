@@ -32,7 +32,7 @@ use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind, ListSou
 use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
-use self::upkeep::{Memory, Stamp, file_name, next_to_start, next_wake};
+use self::upkeep::{DownloadState, Memory, Stamp, file_name, next_to_start, next_wake};
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::capturing::Feed;
 use crate::connectivity::Link;
@@ -80,7 +80,8 @@ enum Happening {
         result: Result<Refreshed, Failure>,
     },
     Link(Link),
-    Capture(bool),
+    CaptureStarted,
+    CaptureStopped,
     Tried(u64, Trial),
 }
 
@@ -422,10 +423,10 @@ impl ListsService {
             network,
             folders,
         } = sources;
-        let capture = mailbox.sink(|is_capturing| Event(Happening::Capture(is_capturing)));
+        let capture = mailbox.sink(Event);
         subscribe(Sink::new(move |feed| match feed {
-            Feed::Started(_) | Feed::Resumed(_) => capture.deliver(true),
-            Feed::Paused(_) | Feed::Closed(_) => capture.deliver(false),
+            Feed::Started(_) | Feed::Resumed(_) => capture.deliver(Happening::CaptureStarted),
+            Feed::Paused(_) | Feed::Closed(_) => capture.deliver(Happening::CaptureStopped),
             Feed::Datagram(_) => true,
         }));
         Self {
@@ -548,6 +549,16 @@ impl ListsService {
         self.link.can_download()
     }
 
+    fn download_state(&self) -> DownloadState {
+        if self.running.is_some() || !self.can_download() {
+            DownloadState::Unavailable
+        } else if self.is_capturing {
+            DownloadState::Capturing
+        } else {
+            DownloadState::Ready
+        }
+    }
+
     fn pump(&mut self, now: Moment) {
         if self.running.is_some() || self.link == Link::Unsure {
             return;
@@ -563,14 +574,14 @@ impl ListsService {
                 .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
             return;
         };
-        let is_capturing = self.is_capturing;
+        let state = self.download_state();
         let due = self.lists.read(|lists| {
             next_to_start(
                 CATALOGUE
                     .iter()
                     .zip(&lists.shelved)
                     .map(|(entry, shelved)| (entry, shelved.memory())),
-                is_capturing,
+                state,
                 now.wall,
             )
         });
@@ -858,10 +869,9 @@ impl Service for ListsService {
                     reply.send(TrialAnswer::Tried(trial));
                 }
             }
-            Happening::Capture(is_capturing) => {
-                self.is_capturing = is_capturing;
+            Happening::CaptureStarted => {
+                self.is_capturing = true;
                 if let Some(running) = &self.running
-                    && is_capturing
                     && CATALOGUE
                         .get(running.list)
                         .is_some_and(CatalogueEntry::is_large)
@@ -870,20 +880,22 @@ impl Service for ListsService {
                 }
                 self.pump(now);
             }
+            Happening::CaptureStopped => {
+                self.is_capturing = false;
+                self.pump(now);
+            }
         }
     }
 
     fn due(&self, now: Moment) -> Option<Instant> {
-        let is_waiting = self.running.is_none() && self.can_download();
-        let is_capturing = self.is_capturing;
+        let state = self.download_state();
         let wake = self.lists.read(|lists| {
             next_wake(
                 CATALOGUE
                     .iter()
                     .zip(&lists.shelved)
                     .map(|(entry, shelved)| (entry, shelved.memory())),
-                is_waiting,
-                is_capturing,
+                state,
                 now.wall,
             )
         });

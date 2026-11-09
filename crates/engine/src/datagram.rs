@@ -395,8 +395,8 @@ pub(crate) mod tests {
         match (spec.piece, spec.has_tag) {
             (_, true) => frame,
             (Piece::Whole, false) => with_trailing_bytes(frame, spec.trailing),
-            (Piece::First, false) => fragment(&frame, 0, true, 8 + spec.payload / 2),
-            (Piece::Later, false) => fragment(&frame, 1, false, spec.payload / 2),
+            (Piece::First, false) => first_piece(&frame, 8 + spec.payload / 2),
+            (Piece::Later, false) => last_piece(&frame, 1, spec.payload / 2),
         }
     }
 
@@ -848,7 +848,7 @@ pub(crate) mod tests {
         let packet = ipv6_packet(console, player, (6672, 6672), 3000);
         let envelope = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
         assert_eq!(
-            read(&fragment(&envelope, 0, true, 1480)).map(|datagram| datagram.remote),
+            read(&first_piece(&envelope, 1480)).map(|datagram| datagram.remote),
             Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
         );
         assert_eq!(Unread::of(&envelope, LinkLayer::Ethernet, network()), None);
@@ -879,16 +879,12 @@ pub(crate) mod tests {
         assert_eq!(Unread::of(&inside, LinkLayer::Ethernet, network()), None);
         let whole = udp(CONSOLE, PLAYER, (50_000, 3544), 3000);
         assert_eq!(
-            Unread::of(
-                &fragment(&whole, 0, true, 1480),
-                LinkLayer::Ethernet,
-                network()
-            ),
+            Unread::of(&first_piece(&whole, 1480), LinkLayer::Ethernet, network()),
             Some(Unread::Teredo)
         );
         assert_eq!(
             Unread::of(
-                &fragment(&whole, 185, true, 1480),
+                &middle_piece(&whole, 185, 1480),
                 LinkLayer::Ethernet,
                 network()
             ),
@@ -1039,6 +1035,18 @@ pub(crate) mod tests {
     const ETHERNET_BYTES: usize = 14;
     const IP_HEADER_BYTES: usize = 20;
 
+    fn first_piece(whole: &[u8], kept: usize) -> Vec<u8> {
+        fragment(whole, 0, true, kept)
+    }
+
+    fn middle_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> {
+        fragment(whole, offset_in_eight_bytes, true, kept)
+    }
+
+    fn last_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> {
+        fragment(whole, offset_in_eight_bytes, false, kept)
+    }
+
     fn fragment(whole: &[u8], offset_in_eight_bytes: u16, has_more: bool, kept: usize) -> Vec<u8> {
         let ip_bytes = IP_HEADER_BYTES + kept;
         let mut frame = whole[..ETHERNET_BYTES + ip_bytes].to_vec();
@@ -1056,26 +1064,26 @@ pub(crate) mod tests {
     #[test]
     fn counts_a_fragmented_datagram_once_by_the_bytes_of_its_first_fragment() {
         let whole = udp(CONSOLE, PLAYER, (6672, 6672), 3000);
-        let first = read(&fragment(&whole, 0, true, 1480)).expect("the first fragment counts");
+        let first = read(&first_piece(&whole, 1480)).expect("the first fragment counts");
         assert_eq!((first.direction, first.bytes), (Direction::Sent, 1500));
-        assert_eq!(read(&fragment(&whole, 185, true, 1480)), None);
-        assert_eq!(read(&fragment(&whole, 370, false, 48)), None);
+        assert_eq!(read(&middle_piece(&whole, 185, 1480)), None);
+        assert_eq!(read(&last_piece(&whole, 370, 48)), None);
     }
 
     #[test]
     fn drops_the_first_fragment_of_domain_name_traffic() {
         let answer = udp([1, 1, 1, 1], CONSOLE, (53, 60795), 3000);
-        assert_eq!(read(&fragment(&answer, 0, true, 1480)), None);
+        assert_eq!(read(&first_piece(&answer, 1480)), None);
     }
 
     #[test]
     fn drops_a_first_fragment_too_short_for_its_header_or_its_own_bytes() {
         let whole = udp(CONSOLE, PLAYER, (6672, 6672), 3000);
-        assert_eq!(read(&fragment(&whole, 0, true, 7)), None);
-        let mut claims_less = fragment(&whole, 0, true, 1480);
+        assert_eq!(read(&first_piece(&whole, 7)), None);
+        let mut claims_less = first_piece(&whole, 1480);
         claims_less[38..40].copy_from_slice(&1000_u16.to_be_bytes());
         assert_eq!(read(&claims_less), None);
-        let mut claims_most = fragment(&whole, 0, true, 8);
+        let mut claims_most = first_piece(&whole, 8);
         claims_most[38..40].copy_from_slice(&65_515_u16.to_be_bytes());
         assert_eq!(read(&claims_most).map(|datagram| datagram.bytes), Some(28));
     }

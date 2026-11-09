@@ -139,33 +139,42 @@ impl Memory {
     }
 }
 
-pub(crate) fn can_start(entry: &CatalogueEntry<'_>, is_capturing: bool) -> bool {
-    !is_capturing || !entry.is_large()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DownloadState {
+    Unavailable,
+    Ready,
+    Capturing,
+}
+
+impl DownloadState {
+    pub(crate) fn can_start(self, entry: &CatalogueEntry<'_>) -> bool {
+        match self {
+            Self::Unavailable => false,
+            Self::Ready => true,
+            Self::Capturing => !entry.is_large(),
+        }
+    }
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
     lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
-    is_capturing: bool,
+    state: DownloadState,
     now: SystemTime,
 ) -> Option<(usize, &'list CatalogueEntry<'list>, Downloadable<'list>)> {
     lists.enumerate().find_map(|(position, (entry, memory))| {
         let download = entry.downloadable()?;
-        (can_start(entry, is_capturing) && memory.is_due(entry.every, now))
+        (state.can_start(entry) && memory.is_due(entry.every, now))
             .then_some((position, entry, download))
     })
 }
 
 pub(crate) fn next_wake<'list, 'memory>(
     lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
-    is_waiting: bool,
-    is_capturing: bool,
+    state: DownloadState,
     now: SystemTime,
 ) -> Option<SystemTime> {
-    if !is_waiting {
-        return None;
-    }
     lists
-        .filter(|(entry, _)| can_start(entry, is_capturing))
+        .filter(|(entry, _)| state.can_start(entry))
         .filter_map(|(_, memory)| memory.retry)
         .map(|retry| retry.not_before)
         .filter(|not_before| *not_before >= now)
@@ -205,7 +214,7 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Memory, Retry, Stamp, can_start, file_name, is_day, next_to_start, next_wake, retry,
+        DownloadState, Memory, Retry, Stamp, file_name, is_day, next_to_start, next_wake, retry,
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
@@ -518,16 +527,33 @@ mod tests {
     fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
         let now = at(NOW);
         let due = Memory::default();
-        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, is_capturing| {
-            next_to_start([(entry, memory)].into_iter(), is_capturing, now)
-                .map(|(_, entry, _)| entry.key)
+        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, state| {
+            next_to_start([(entry, memory)].into_iter(), state, now).map(|(_, entry, _)| entry.key)
         };
-        assert_eq!(start(entry("cloudflare"), &due, false), Some("cloudflare"));
-        assert_eq!(start(entry("cloudflare"), &due, true), Some("cloudflare"));
-        assert_eq!(start(entry("ipverse"), &due, false), Some("ipverse"));
-        assert_eq!(start(entry("ipverse"), &due, true), None);
-        assert_eq!(start(entry("cloudflare-warp"), &due, false), None);
-        assert_eq!(start(entry("cloudflare"), &confirmed(NOW), false), None);
+        assert_eq!(
+            start(entry("cloudflare"), &due, DownloadState::Ready),
+            Some("cloudflare")
+        );
+        assert_eq!(
+            start(entry("cloudflare"), &due, DownloadState::Capturing),
+            Some("cloudflare")
+        );
+        assert_eq!(
+            start(entry("ipverse"), &due, DownloadState::Ready),
+            Some("ipverse")
+        );
+        assert_eq!(
+            start(entry("ipverse"), &due, DownloadState::Capturing),
+            None
+        );
+        assert_eq!(
+            start(entry("cloudflare-warp"), &due, DownloadState::Ready),
+            None
+        );
+        assert_eq!(
+            start(entry("cloudflare"), &confirmed(NOW), DownloadState::Ready),
+            None
+        );
         assert_eq!(
             start(
                 entry("cloudflare"),
@@ -535,13 +561,14 @@ mod tests {
                     retry: Some(waiting(NOW + 60)),
                     ..Memory::default()
                 },
-                false
+                DownloadState::Ready
             ),
             None
         );
-        assert!(can_start(entry("cloudflare"), true));
-        assert!(!can_start(entry("ipverse"), true));
-        assert!(can_start(entry("ipverse"), false));
+        assert!(DownloadState::Ready.can_start(entry("cloudflare")));
+        assert!(DownloadState::Capturing.can_start(entry("cloudflare")));
+        assert!(!DownloadState::Capturing.can_start(entry("ipverse")));
+        assert!(!DownloadState::Unavailable.can_start(entry("cloudflare")));
     }
 
     #[test]
@@ -558,8 +585,14 @@ mod tests {
         memories[position("nordvpn")].retry = Some(waiting(NOW + 120));
         memories[position("mullvad")].retry = Some(waiting(NOW - 1));
         let lists = || CATALOGUE.iter().zip(&memories);
-        assert_eq!(next_wake(lists(), true, false, now), Some(at(NOW + 60)));
-        assert_eq!(next_wake(lists(), true, true, now), Some(at(NOW + 120)));
-        assert_eq!(next_wake(lists(), false, false, now), None);
+        assert_eq!(
+            next_wake(lists(), DownloadState::Ready, now),
+            Some(at(NOW + 60))
+        );
+        assert_eq!(
+            next_wake(lists(), DownloadState::Capturing, now),
+            Some(at(NOW + 120))
+        );
+        assert_eq!(next_wake(lists(), DownloadState::Unavailable, now), None);
     }
 }

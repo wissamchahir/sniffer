@@ -168,7 +168,15 @@ mod tests {
     }
 
     impl Pc {
-        fn plug(&self, is_present: bool) {
+        fn plug(&self) {
+            self.set_presence(true);
+        }
+
+        fn unplug(&self) {
+            self.set_presence(false);
+        }
+
+        fn set_presence(&self, is_present: bool) {
             self.is_present.store(is_present, Ordering::Release);
             if let Some(changes) = self
                 .changes
@@ -481,10 +489,10 @@ mod tests {
             == Some((Kind::Player, State::Quiet))));
         assert!(seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
-        pc.plug(false);
+        pc.unplug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused
             && state_of(session, OTHER) == Some(State::Left)));
-        pc.plug(true);
+        pc.plug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
             && state_of(session, PLAYER) == Some(State::Active)));
         assert!(seen(&sniffer, |session| state_of(session, OTHER)
@@ -503,9 +511,9 @@ mod tests {
         let sniffer = assembled(&ahead, Numbers::read(report).expect("the report reads"));
         assert!(seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Active)));
-        ahead.plug(false);
+        ahead.unplug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
-        ahead.plug(true);
+        ahead.plug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
             && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest
@@ -545,9 +553,9 @@ mod tests {
         let sniffer = assembled(&resynced, Numbers::read(report).expect("the report reads"));
         assert!(seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Active)));
-        resynced.plug(false);
+        resynced.unplug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
-        resynced.plug(true);
+        resynced.plug();
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
             && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest

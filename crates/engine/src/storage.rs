@@ -127,11 +127,11 @@ mod tests {
             Err("That hide rule already exists.".to_owned())
         );
         assert_eq!(
-            book.switch(RuleId(99), false),
+            book.turn_off(RuleId(99)),
             Err("no rule has the ID 99".to_owned())
         );
         std::thread::sleep(Duration::from_millis(20));
-        book.switch(ids[1], false).expect("a switched rule");
+        book.turn_off(ids[1]).expect("a switched rule");
         book.remove(ids[0]).expect("a removed rule");
         let kept = |book: &RuleBook| {
             book.rules()
