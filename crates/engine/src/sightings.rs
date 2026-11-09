@@ -6,7 +6,7 @@ use crate::devices::Device;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::Place;
-use crate::lookups::{AnswerSet, Hostname, Lookup};
+use crate::lookups::{AnswerSet, Lookup, ResolvedHostname};
 use crate::peers::{Peer, Traffic};
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
@@ -33,7 +33,7 @@ pub struct Sighting<'book> {
     pub place: Option<Place>,
     pub classification: Classification<'static>,
     pub organization: Option<String>,
-    pub hostname: Option<Hostname>,
+    pub hostname: Option<ResolvedHostname>,
     pub label: Option<String>,
     pub hidden_by: Option<&'book Rule>,
     pub session: Option<SessionSighting>,
@@ -128,10 +128,10 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, Hostname>) {
+    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, ResolvedHostname>) {
         self.lookups.read(|lookups| {
             let answered = lookups.answered(addresses.iter().copied());
-            let hostnames: HashMap<IpAddr, Hostname> = addresses
+            let hostnames: HashMap<IpAddr, ResolvedHostname> = addresses
                 .iter()
                 .filter_map(|address| match lookups.answers(*address)?.hostname {
                     Lookup::Found(hostname) => Some((*address, hostname)),

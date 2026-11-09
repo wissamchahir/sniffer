@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use sniffer_engine::lists::hiding::{Rule, Target};
 use sniffer_engine::lists::ip_types::{Classification, Matched};
 use sniffer_engine::location::{Locations, NetworkName};
-use sniffer_engine::lookups::Hostname;
+use sniffer_engine::lookups::ResolvedHostname;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -58,21 +58,21 @@ pub(crate) fn render(
             lines.extend(lookups(sightings));
         }
         SightingsLayout::Types => {
-            lines.extend(shown.iter().map(|sighting| typed_row(sighting)));
+            lines.extend(shown.iter().map(|sighting| classification_row(sighting)));
             lines.extend(hidden_lines(sightings));
         }
     }
     format!("{}\n", lines.join("\n"))
 }
 
-pub(crate) fn typed_rows(sightings: &Sightings<'_>) -> String {
+pub(crate) fn classification_rows(sightings: &Sightings<'_>) -> String {
     if sightings.rows.is_empty() {
         return String::new();
     }
     let rows: Vec<String> = sightings
         .rows
         .iter()
-        .map(|sighting| typed_row(sighting))
+        .map(|sighting| classification_row(sighting))
         .collect();
     format!("{}\n", rows.join("\n"))
 }
@@ -116,7 +116,7 @@ fn row(
         since(sighting.traffic.map(|traffic| traffic.last_packet), now),
     ]);
     if layout == SightingsLayout::Watch {
-        cells.push(typed(sighting.classification));
+        cells.push(classification_text(sighting.classification));
         cells.push(
             sighting
                 .organization
@@ -147,7 +147,7 @@ fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
     lines.extend(hidden.into_iter().map(|(sighting, rule)| {
         format!(
             "{}, hidden by rule {}: {}",
-            typed_row(sighting),
+            classification_row(sighting),
             rule.id.0,
             wording::shown(&describe(&rule.target))
         )
@@ -191,11 +191,11 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
     lines
 }
 
-fn typed_row(sighting: &Sighting<'_>) -> String {
+fn classification_row(sighting: &Sighting<'_>) -> String {
     format!(
         "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
-        typed(sighting.classification)
+        classification_text(sighting.classification)
     )
 }
 
@@ -204,12 +204,12 @@ fn session_column(sighting: &Sighting<'_>, is_measured: bool) -> String {
         return "Unmeasured".to_owned();
     }
     match sighting.session {
-        Some(session) => label(session.kind, session.state, session.rejoins),
+        Some(session) => session_text(session.kind, session.state, session.rejoins),
         None => "New".to_owned(),
     }
 }
 
-fn label(kind: Kind, state: State, rejoins: u32) -> String {
+fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
     let rejoins = match rejoins {
         0 => String::new(),
         rejoins => format!(
@@ -220,7 +220,7 @@ fn label(kind: Kind, state: State, rejoins: u32) -> String {
     format!("{kind}, {state}{rejoins}")
 }
 
-fn typed(classification: Classification<'_>) -> String {
+fn classification_text(classification: Classification<'_>) -> String {
     let typing = classification.typing();
     let name = typing.ip_type.name();
     let matched = match typing.matched {
@@ -235,7 +235,7 @@ fn typed(classification: Classification<'_>) -> String {
                 wording::as_number(network)
             )
         }
-        Matched::HostName => ", reverse DNS".to_owned(),
+        Matched::Hostname => ", reverse DNS".to_owned(),
         Matched::Registration => ", RDAP".to_owned(),
         Matched::Nothing => String::new(),
     };
@@ -260,10 +260,10 @@ fn describe(target: &Target) -> String {
     RuleKey::of(target).to_string()
 }
 
-pub(crate) fn hostname_text(hostname: &Hostname) -> String {
+pub(crate) fn hostname_text(hostname: &ResolvedHostname) -> String {
     match hostname {
-        Hostname::Verified(name) => format!("{}, verified", wording::shown(name)),
-        Hostname::Unverified(name) => format!("{}, not verified", wording::shown(name)),
+        ResolvedHostname::Verified(name) => format!("{}, verified", wording::shown(name)),
+        ResolvedHostname::Unverified(name) => format!("{}, not verified", wording::shown(name)),
     }
 }
 
@@ -302,7 +302,7 @@ mod tests {
     use sniffer_engine::location::AsNumber;
     use sniffer_engine::location::Place;
     use sniffer_engine::location::{Locations, NetworkName};
-    use sniffer_engine::lookups::Hostname;
+    use sniffer_engine::lookups::ResolvedHostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::session::{Kind, State};
@@ -310,7 +310,8 @@ mod tests {
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{
-        SightingsLayout, describe, label, network, render, since, traffic, typed, typed_rows,
+        SightingsLayout, classification_rows, classification_text, describe, network, render,
+        session_text, since, traffic,
     };
     use crate::frame::Frame;
 
@@ -346,7 +347,7 @@ mod tests {
                 is_stale: false,
             }),
             organization: organization.map(str::to_owned),
-            hostname: Some(Hostname::Verified("dns.google".to_owned())),
+            hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
             label: None,
             hidden_by: None,
             session: None,
@@ -413,7 +414,7 @@ mod tests {
                 "ISP, APNIC AS3320 (stale)",
             ),
             (
-                Classification::Known(typing(IpType::Mobile, Matched::HostName)),
+                Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
                 "Mobile, reverse DNS",
             ),
             (
@@ -437,7 +438,7 @@ mod tests {
                 "Unknown (provisional)",
             ),
         ] {
-            assert_eq!(typed(classification), text);
+            assert_eq!(classification_text(classification), text);
         }
     }
 
@@ -510,10 +511,10 @@ mod tests {
         let relay = Ipv4Addr::new(185, 56, 65, 10);
         assert_eq!(
             [
-                label(Kind::Relay, State::Quiet, 0),
-                label(Kind::Service, State::Left, 1),
-                label(Kind::Player, State::BehindRelay(IpAddr::V4(relay)), 2),
-                label(Kind::Unconfirmed, State::Paused, 0),
+                session_text(Kind::Relay, State::Quiet, 0),
+                session_text(Kind::Service, State::Left, 1),
+                session_text(Kind::Player, State::BehindRelay(IpAddr::V4(relay)), 2),
+                session_text(Kind::Unconfirmed, State::Paused, 0),
             ],
             [
                 "Relay, quiet",
@@ -578,7 +579,7 @@ mod tests {
 
     #[test]
     fn says_nothing_when_there_are_no_typed_rows() {
-        assert_eq!(typed_rows(&Sightings::default()), "");
+        assert_eq!(classification_rows(&Sightings::default()), "");
     }
 
     #[test]
@@ -609,7 +610,9 @@ mod tests {
     #[test]
     fn keeps_a_registry_text_on_one_line_in_the_row_and_the_block() {
         let mut row = sighting([8, 8, 8, 8], Some("GOGL\nStorage: fake"));
-        row.hostname = Some(Hostname::Verified("dns.google\nStorage: fake".to_owned()));
+        row.hostname = Some(ResolvedHostname::Verified(
+            "dns.google\nStorage: fake".to_owned(),
+        ));
         let sightings = Sightings {
             rows: vec![row],
             ..Sightings::default()

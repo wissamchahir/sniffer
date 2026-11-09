@@ -39,20 +39,20 @@ pub(super) const FIXED_WORDS: [&str; 7] = [
 pub(super) const REGISTRY_WORDS: [&str; 6] = ["MOBILE", "H3G", "HI3G", "UMTS", "MBB", "GPRS"];
 pub(super) const REGISTRY_WHOLE_WORDS: [&str; 3] = ["3G", "4G", "5G"];
 
-pub(super) fn is_a_fixed_line_name(host_name: &str) -> bool {
-    let host_name = host_name.to_ascii_lowercase();
-    FIXED_WORDS.iter().any(|word| host_name.contains(word))
+pub(super) fn is_a_fixed_line_name(hostname: &str) -> bool {
+    let hostname = hostname.to_ascii_lowercase();
+    FIXED_WORDS.iter().any(|word| hostname.contains(word))
 }
 
-pub(super) fn is_a_mobile_line_name(host_name: &str) -> bool {
-    let host_name = host_name.to_ascii_lowercase();
-    let host_name = host_name.trim_end_matches('.');
-    let has_a_mobile_part = host_name
+pub(super) fn is_a_mobile_line_name(hostname: &str) -> bool {
+    let hostname = hostname.to_ascii_lowercase();
+    let hostname = hostname.trim_end_matches('.');
+    let has_a_mobile_part = hostname
         .split(|character: char| matches!(character, '.' | '-' | '_') || character.is_ascii_digit())
         .any(|part| MOBILE_PARTS.contains(&part));
     let is_in_a_mobile_domain = MOBILE_DOMAINS.iter().any(|domain| {
-        host_name == *domain
-            || host_name
+        hostname == *domain
+            || hostname
                 .strip_suffix(domain)
                 .is_some_and(|rest| rest.ends_with('.'))
     });

@@ -688,8 +688,8 @@ pub(crate) mod tests {
     use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
-        Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending,
-        Question, Registration, UnpluggedLookups,
+        Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
+        Registration, ResolvedHostname, UnpluggedLookups,
     };
     use crate::network::Network;
     use crate::retry;
@@ -966,10 +966,12 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.has_delivered(GOOGLE);
+        assert!(running.peers.has_delivered(GOOGLE));
         running.peers.has_delivered(GOOGLE);
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
@@ -1001,7 +1003,9 @@ pub(crate) mod tests {
             "Google LLC"
         ) && answers
             .hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         assert_eq!(
             running
                 .handle
@@ -1063,7 +1067,7 @@ pub(crate) mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(elsewhere)));
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Unverified(
+            == Lookup::Found(ResolvedHostname::Unverified(
                 "spoofed.example".to_owned()
             ))));
         assert!(has_settled(&running, elsewhere, |answers| answers.hostname
@@ -1603,7 +1607,7 @@ pub(crate) mod tests {
             .registration
             == Lookup::Nothing
             && answers.hostname
-                == Lookup::Found(Hostname::Verified(
+                == Lookup::Found(ResolvedHostname::Verified(
                     "dns.google".to_owned()
                 ))));
         let again = Fake {
@@ -1617,7 +1621,7 @@ pub(crate) mod tests {
             .registration
             == Lookup::Nothing
             && answers.hostname
-                == Lookup::Found(Hostname::Verified(
+                == Lookup::Found(ResolvedHostname::Verified(
                     "dns.google".to_owned()
                 ))));
         assert_eq!(again.asked(), Vec::<String>::new());
@@ -1646,7 +1650,9 @@ pub(crate) mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         let problem = running
             .handle
             .read(|lookups| lookups.problem().map(str::to_owned));
@@ -1718,7 +1724,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
         }
@@ -1742,7 +1750,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
         }
@@ -1764,7 +1774,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
             assert_eq!(
@@ -1790,7 +1802,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Unverified("a.example".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Unverified(
+                        "a.example".to_owned()
+                    ))),
                 "{order:?}"
             );
         }

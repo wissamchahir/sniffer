@@ -144,7 +144,7 @@ pub enum Matched<'list> {
         owner: &'list str,
         network: AsNumber,
     },
-    HostName,
+    Hostname,
     Registration,
     Nothing,
 }
@@ -191,7 +191,7 @@ pub enum Answer<T> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HostName<'list> {
+pub struct Hostname<'list> {
     pub name: &'list str,
     pub is_verified: bool,
 }
@@ -219,7 +219,7 @@ impl Registered {
 }
 
 pub trait LookupAnswers {
-    fn host_name(&self, address: IpAddr) -> Answer<HostName<'_>>;
+    fn hostname(&self, address: IpAddr) -> Answer<Hostname<'_>>;
 
     fn registered(&self, address: IpAddr) -> Answer<&Registered>;
 }
@@ -266,7 +266,7 @@ impl Lists {
                     let typing = Typing {
                         ip_type: IpType::Mobile,
                         matched: if heard.named_mobile == Evidence::Yes {
-                            Matched::HostName
+                            Matched::Hostname
                         } else {
                             Matched::Registration
                         },
@@ -306,10 +306,10 @@ impl Lists {
     }
 
     fn names(address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
-        let host_name = lookups.host_name(address);
+        let hostname = lookups.hostname(address);
         let named = |says: fn(&str) -> bool| {
-            reading(host_name, |host_name| {
-                host_name.is_verified && says(host_name.name)
+            reading(hostname, |hostname| {
+                hostname.is_verified && says(hostname.name)
             })
         };
         let fixed = named(is_a_fixed_line_name);
@@ -559,7 +559,7 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Answer, Classification, Evidence, HostName, IpType, LookupAnswers, Matched, PRECEDENCE,
+        Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
         Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
     };
     use crate::block::IpRange;
@@ -585,13 +585,13 @@ mod tests {
     const COUNTED_BY_APNIC: AsNumber = AsNumber(3_007);
 
     struct Heard {
-        host_name: Answer<HostName<'static>>,
+        hostname: Answer<Hostname<'static>>,
         registered: Answer<Box<Registered>>,
     }
 
     impl LookupAnswers for Heard {
-        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
-            self.host_name
+        fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
+            self.hostname
         }
 
         fn registered(&self, _address: IpAddr) -> Answer<&Registered> {
@@ -608,12 +608,12 @@ mod tests {
         }
     }
 
-    fn named(name: &str, is_verified: bool) -> Answer<HostName<'_>> {
-        Answer::Found(HostName { name, is_verified })
+    fn named(name: &str, is_verified: bool) -> Answer<Hostname<'_>> {
+        Answer::Found(Hostname { name, is_verified })
     }
 
     const SILENT: Heard = Heard {
-        host_name: Answer::Nothing,
+        hostname: Answer::Nothing,
         registered: Answer::Nothing,
     };
 
@@ -904,7 +904,7 @@ mod tests {
         };
         let by_name = Typing {
             ip_type: IpType::Mobile,
-            matched: Matched::HostName,
+            matched: Matched::Hostname,
             is_stale: false,
         };
         let by_registration = Typing {
@@ -917,7 +917,7 @@ mod tests {
                 ..Registered::default()
             }))
         };
-        for (host_name, answer, expected) in [
+        for (hostname, answer, expected) in [
             (
                 named("109.56.0.1.mobile.3.dk", true),
                 Answer::Nothing,
@@ -973,7 +973,7 @@ mod tests {
             ),
         ] {
             let heard = Heard {
-                host_name,
+                hostname,
                 registered: answer,
             };
             assert_eq!(
@@ -991,7 +991,7 @@ mod tests {
                 Ipv4Addr::new(6, 6, 6, 6),
                 None,
                 &Heard {
-                    host_name: named("109.56.0.1.mobile.3.dk", true),
+                    hostname: named("109.56.0.1.mobile.3.dk", true),
                     registered: Answer::Nothing,
                 }
             ),

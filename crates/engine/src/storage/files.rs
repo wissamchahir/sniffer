@@ -116,7 +116,7 @@ impl File {
         fs::create_dir_all(folder).map_err(|error| Unopened::File(error.into()))?;
         let database = Database::open(&folder.join(self.name()))?;
         database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
-        let found = number(&database, "PRAGMA user_version")?;
+        let found = read_integer(&database, "PRAGMA user_version")?;
         let layouts = self.layouts();
         let known = i64::try_from(layouts.len()).unwrap_or(i64::MAX);
         if found > known {
@@ -132,14 +132,14 @@ impl File {
     }
 
     fn check(self, database: &Database, version: i64) -> Result<bool, Unopened> {
-        let application = number(database, "PRAGMA application_id")?;
+        let application = read_integer(database, "PRAGMA application_id")?;
         if application == self.application() {
             return Ok(true);
         }
         if application != 0 {
             return Err(self.other_programs_file());
         }
-        let tables = number(database, "SELECT count(*) FROM sqlite_schema")?;
+        let tables = read_integer(database, "SELECT count(*) FROM sqlite_schema")?;
         if tables != 0 && version == 0 {
             return Err(self.other_programs_file());
         }
@@ -218,7 +218,7 @@ pub(crate) fn migrate(
     })
 }
 
-pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
+pub(crate) fn read_integer(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
     let mut found = 0;
     database.prepare(sql)?.rows(&[], |row| {
         found = row.required_integer(0)?;
@@ -229,7 +229,7 @@ pub(crate) fn number(database: &Database, sql: &str) -> Result<i64, DatabaseErro
 
 #[cfg(test)]
 mod tests {
-    use super::{File, FileFailure, Unopened, migrate, number};
+    use super::{File, FileFailure, Unopened, migrate, read_integer};
     use crate::database::Database;
     use crate::database::tests::Scratch;
 
@@ -256,18 +256,18 @@ mod tests {
             text(&notebook, "PRAGMA journal_mode"),
             Some("wal".to_owned())
         );
-        assert_eq!(number(&notebook, "PRAGMA synchronous"), Ok(2));
-        assert_eq!(number(&notebook, "PRAGMA user_version"), Ok(5));
-        assert_eq!(number(&notebook, "PRAGMA foreign_keys"), Ok(1));
+        assert_eq!(read_integer(&notebook, "PRAGMA synchronous"), Ok(2));
+        assert_eq!(read_integer(&notebook, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&notebook, "PRAGMA foreign_keys"), Ok(1));
         let history = File::History.open(&folder).expect("History.sqlite opens");
         assert!(folder.join("History.sqlite").is_file());
         assert_eq!(
             text(&history, "PRAGMA journal_mode"),
             Some("wal".to_owned())
         );
-        assert_eq!(number(&history, "PRAGMA synchronous"), Ok(1));
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
-        assert_eq!(number(&history, "PRAGMA auto_vacuum"), Ok(0));
+        assert_eq!(read_integer(&history, "PRAGMA synchronous"), Ok(1));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA auto_vacuum"), Ok(0));
     }
 
     #[test]
@@ -277,7 +277,7 @@ mod tests {
             .open(scratch.path())
             .expect("the notebook opens");
         assert_eq!(
-            number(&notebook, "PRAGMA application_id"),
+            read_integer(&notebook, "PRAGMA application_id"),
             Ok(File::Notebook.application())
         );
         assert_ne!(File::Notebook.application(), File::History.application());
@@ -286,7 +286,7 @@ mod tests {
             .open(scratch.path())
             .expect("the history opens");
         assert_eq!(
-            number(&history, "PRAGMA application_id"),
+            read_integer(&history, "PRAGMA application_id"),
             Ok(File::History.application())
         );
         drop(history);
@@ -329,7 +329,7 @@ mod tests {
         let again = File::Notebook
             .open(scratch.path())
             .expect("it opens once the first lets go");
-        assert_eq!(number(&again, "SELECT count(*) FROM peers"), Ok(0));
+        assert_eq!(read_integer(&again, "SELECT count(*) FROM peers"), Ok(0));
     }
 
     #[test]
@@ -406,10 +406,10 @@ mod tests {
              ALTER TABLE words ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;";
         let database = Database::open(&scratch.path().join("words.sqlite")).expect("a file");
         migrate(&database, &[first, second], 0).expect("it migrates");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(2));
-        assert_eq!(number(&database, "SELECT count(*) FROM words"), Ok(1));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
+        assert_eq!(read_integer(&database, "SELECT count(*) FROM words"), Ok(1));
         migrate(&database, &[first, second], 2).expect("nothing to do");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(2));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
 
         let broken = Database::open(&scratch.path().join("broken.sqlite")).expect("a file");
         migrate(&broken, &[first], 0).expect("the first layout");
@@ -420,12 +420,12 @@ mod tests {
              INSERT INTO later VALUES (1); \
              LOOK AT nothing;";
         assert!(migrate(&broken, &[first, failing], 1).is_err());
-        assert_eq!(number(&broken, "PRAGMA user_version"), Ok(1));
-        assert_eq!(number(&broken, "SELECT count(*) FROM words"), Ok(1));
+        assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(1));
+        assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(1));
         assert!(broken.prepare("SELECT count(*) FROM later").is_err());
         migrate(&broken, &[first, second], 1).expect("it migrates once the layout works");
-        assert_eq!(number(&broken, "PRAGMA user_version"), Ok(2));
-        assert_eq!(number(&broken, "SELECT count(*) FROM words"), Ok(2));
+        assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(2));
+        assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(2));
     }
 
     #[test]
@@ -499,7 +499,7 @@ mod tests {
             Ok("Sniffer.sqlite.corrupt2".to_owned())
         );
         let database = File::Notebook.open(&folder).expect("a fresh notebook");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
     }
 
     #[test]

@@ -22,7 +22,7 @@ use crate::special::PublicAddress;
 use ranges::Ranges;
 
 pub use bootstrap::Bootstrap;
-pub use hostname::{DnsReply, Family, Hostname, Question};
+pub use hostname::{DnsReply, Family, Question, ResolvedHostname};
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
@@ -165,7 +165,7 @@ impl<T> Lookup<T> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Answers {
     pub registration: Lookup<Registration>,
-    pub hostname: Lookup<Hostname>,
+    pub hostname: Lookup<ResolvedHostname>,
 }
 
 impl Answers {
@@ -178,7 +178,7 @@ impl Answers {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct StoredAnswers {
     registration: StoredAnswer<Registration>,
-    hostname: StoredAnswer<Hostname>,
+    hostname: StoredAnswer<ResolvedHostname>,
 }
 
 impl StoredAnswers {
@@ -193,7 +193,7 @@ impl StoredAnswers {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptAnswers {
     pub(crate) registration: Option<Settled<Registration>>,
-    pub(crate) hostname: Option<Settled<Hostname>>,
+    pub(crate) hostname: Option<Settled<ResolvedHostname>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -348,7 +348,7 @@ impl Lookups {
     pub(crate) fn settle_hostname(
         &mut self,
         address: impl Into<IpAddr>,
-        settled: Settled<Hostname>,
+        settled: Settled<ResolvedHostname>,
     ) {
         self.found
             .entry(address.into())
@@ -376,12 +376,12 @@ impl Lookups {
                 .filter_map(|address| {
                     let address = address.into();
                     let answers = self.answers(address)?;
-                    let host_name = answer(answers.hostname, |hostname| match hostname {
-                        Hostname::Verified(name) => Named {
+                    let hostname = answer(answers.hostname, |hostname| match hostname {
+                        ResolvedHostname::Verified(name) => Named {
                             name,
                             is_verified: true,
                         },
-                        Hostname::Unverified(name) => Named {
+                        ResolvedHostname::Unverified(name) => Named {
                             name,
                             is_verified: false,
                         },
@@ -391,7 +391,7 @@ impl Lookups {
                         remarks: registration.remarks,
                         organization: registration.organization,
                     });
-                    Some((address, (host_name, registered)))
+                    Some((address, (hostname, registered)))
                 })
                 .collect(),
         )
@@ -408,9 +408,9 @@ struct Named {
 pub struct AnswerSet(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
 
 impl ip_types::LookupAnswers for AnswerSet {
-    fn host_name(&self, address: IpAddr) -> Answer<ip_types::HostName<'_>> {
-        match self.0.get(&address).map(|(host_name, _)| host_name) {
-            Some(Answer::Found(named)) => Answer::Found(ip_types::HostName {
+    fn hostname(&self, address: IpAddr) -> Answer<ip_types::Hostname<'_>> {
+        match self.0.get(&address).map(|(hostname, _)| hostname) {
+            Some(Answer::Found(named)) => Answer::Found(ip_types::Hostname {
                 name: &named.name,
                 is_verified: named.is_verified,
             }),
@@ -450,15 +450,15 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        AnswerSet, Answers, DnsReply, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem,
-        Lookups, Pending, Question, Registration, Settled, UNPLUGGED, UnpluggedLookups,
+        AnswerSet, Answers, DnsReply, KeptAnswers, Lookup, LookupFailure, LookupSystem, Lookups,
+        Pending, Question, Registration, ResolvedHostname, Settled, UNPLUGGED, UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, RuleBook, Target};
     use crate::lists::ip_types::{
-        Answer, Classification, HostName, IpType, LookupAnswers as _, Matched, Registered, Typing,
+        Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
     };
     use crate::network::Network;
     use crate::service::Sink;
@@ -601,8 +601,8 @@ mod tests {
             abuse: None,
             remarks: vec!["Customer lines".to_owned()],
         };
-        let mobile_name = Hostname::Verified("host-7.mobile.example.net".to_owned());
-        let fixed_name = Hostname::Unverified("host-8.ftth.example.net".to_owned());
+        let mobile_name = ResolvedHostname::Verified("host-7.mobile.example.net".to_owned());
+        let fixed_name = ResolvedHostname::Unverified("host-8.ftth.example.net".to_owned());
         let mut lookups = Lookups::default();
         for address in [MOBILE, FIXED, FAILED, REJECTED, NO_NAME] {
             lookups.admit(public(address), KeptAnswers::default());
@@ -631,13 +631,13 @@ mod tests {
         let answered = heard();
         assert_eq!(
             [MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED]
-                .map(|address| answered.host_name(IpAddr::V4(address))),
+                .map(|address| answered.hostname(IpAddr::V4(address))),
             [
-                Answer::Found(HostName {
+                Answer::Found(Hostname {
                     name: "host-7.mobile.example.net",
                     is_verified: true,
                 }),
-                Answer::Found(HostName {
+                Answer::Found(Hostname {
                     name: "host-8.ftth.example.net",
                     is_verified: false,
                 }),
@@ -670,7 +670,7 @@ mod tests {
         let offline = offline.answered([FAILED]);
         assert_eq!(
             (
-                offline.host_name(IpAddr::V4(FAILED)),
+                offline.hostname(IpAddr::V4(FAILED)),
                 offline.registered(IpAddr::V4(FAILED)),
             ),
             (Answer::Offline, Answer::Offline)
@@ -701,7 +701,7 @@ mod tests {
         let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
         assert_eq!(
             (
-                answered.host_name(IpAddr::V6(address)),
+                answered.hostname(IpAddr::V6(address)),
                 answered.registered(IpAddr::V6(address)),
             ),
             (Answer::Waiting, Answer::Waiting)
@@ -730,12 +730,12 @@ mod tests {
         lookups.settle_registration(address, Settled::Found(registration));
         lookups.settle_hostname(
             address,
-            Settled::Found(Hostname::Verified("host.example.net".to_owned())),
+            Settled::Found(ResolvedHostname::Verified("host.example.net".to_owned())),
         );
         let answered = lookups.answered([address]);
         assert_eq!(
-            answered.host_name(IpAddr::V6(address)),
-            Answer::Found(HostName {
+            answered.hostname(IpAddr::V6(address)),
+            Answer::Found(Hostname {
                 name: "host.example.net",
                 is_verified: true,
             })
@@ -767,7 +767,7 @@ mod tests {
             typed.classification,
             Classification::Known(Typing {
                 ip_type: IpType::Mobile,
-                matched: Matched::HostName,
+                matched: Matched::Hostname,
                 is_stale: false,
             })
         );
@@ -812,7 +812,7 @@ mod tests {
             public(address),
             KeptAnswers {
                 registration: Some(Settled::Nothing),
-                hostname: Some(Settled::Found(Hostname::Unverified(
+                hostname: Some(Settled::Found(ResolvedHostname::Unverified(
                     "host-9.mobile.example.net".to_owned(),
                 ))),
             },
@@ -914,10 +914,10 @@ mod tests {
     #[test]
     fn an_answer_reaches_an_address_no_lookup_asked_for() {
         let address = Ipv4Addr::new(81, 2, 69, 169);
-        let hostname = Hostname::Verified("dns.google".to_owned());
+        let hostname = ResolvedHostname::Verified("dns.google".to_owned());
         let registration = Registration {
-            first: IpAddr::V4(address),
-            last: IpAddr::V4(address),
+            first_address: IpAddr::V4(address),
+            last_address: IpAddr::V4(address),
             name: Some("EXAMPLE-NET".to_owned()),
             organization: Some("Example Mobile".to_owned()),
             country: None,
@@ -978,14 +978,16 @@ mod tests {
             public(address),
             KeptAnswers {
                 registration: Some(Settled::Nothing),
-                hostname: Some(Settled::Found(Hostname::Verified("dns.google".to_owned()))),
+                hostname: Some(Settled::Found(ResolvedHostname::Verified(
+                    "dns.google".to_owned(),
+                ))),
             },
         );
         assert_eq!(
             lookups.answers(address),
             Some(Answers {
                 registration: Lookup::Nothing,
-                hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
+                hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
             })
         );
     }

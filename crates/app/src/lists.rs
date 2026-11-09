@@ -38,13 +38,13 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "type",
         usage: "sniffer type ADDRESS...",
         summary: "Prints each IPv4 address's IP type and whose list matched",
-        run: type_of,
+        run: classify,
     },
     Subcommand {
         name: "types",
         usage: "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]",
         summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type",
-        run: types,
+        run: capture_types,
     },
     Subcommand {
         name: "unhide",
@@ -125,7 +125,7 @@ fn trial_within(
     }
 }
 
-fn type_of(
+fn classify(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
@@ -147,7 +147,7 @@ fn type_of(
         wait_loaded(sniffer, host)?;
         settle(sniffer, host, addresses.iter().copied())?;
         let sightings = sniffer.sightings_of(&addresses);
-        Ok(sightings::typed_rows(&sightings))
+        Ok(sightings::classification_rows(&sightings))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -192,7 +192,7 @@ fn report(
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn types(
+fn capture_types(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,

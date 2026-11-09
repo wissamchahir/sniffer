@@ -759,7 +759,7 @@ mod tests {
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
-    use crate::storage::files::{File, number};
+    use crate::storage::files::{File, read_integer};
     use crate::test_support::FRIEND;
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
@@ -1127,13 +1127,13 @@ mod tests {
             .expect("old rules");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
-            number(&database, "PRAGMA application_id"),
+            read_integer(&database, "PRAGMA application_id"),
             Ok(File::Notebook.application())
         );
         assert_eq!(
-            number(
+            read_integer(
                 &database,
                 "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
             ),
@@ -1173,7 +1173,7 @@ mod tests {
                  VALUES ('address', '203.0.113.7', NULL, 1);",
             )
             .expect("a new rule");
-        assert_eq!(number(&database, "SELECT max(id) FROM rules"), Ok(3));
+        assert_eq!(read_integer(&database, "SELECT max(id) FROM rules"), Ok(3));
     }
 
     #[test]
@@ -1193,15 +1193,15 @@ mod tests {
             .expect("a layout two rule");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
-            number(
+            read_integer(
                 &database,
                 "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
             ),
             Ok(0)
         );
-        assert_eq!(number(&database, "SELECT count(*) FROM rules"), Ok(1));
+        assert_eq!(read_integer(&database, "SELECT count(*) FROM rules"), Ok(1));
         let mut rule = None;
         database
             .prepare("SELECT id, kind, value, note, is_on FROM rules")
@@ -1246,10 +1246,10 @@ mod tests {
             .expect("a layout three notebook");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         for column in ["label_changed", "note_changed"] {
             assert_eq!(
-                number(
+                read_integer(
                     &database,
                     &format!(
                         "SELECT count(*) FROM pragma_table_info('peers') WHERE name = '{column}'"

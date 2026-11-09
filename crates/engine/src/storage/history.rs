@@ -331,7 +331,7 @@ pub(crate) mod tests {
     use crate::service::tests::is_done_within;
     use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
-    use crate::storage::files::{File, number};
+    use crate::storage::files::{File, read_integer};
     use crate::test_support::{FRIEND, THIS_COMPUTER, TestCapture};
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
@@ -425,7 +425,7 @@ pub(crate) mod tests {
     }
 
     fn joins(history: &Database) -> i64 {
-        number(history, "SELECT count(*) FROM joins").expect("a count")
+        read_integer(history, "SELECT count(*) FROM joins").expect("a count")
     }
 
     fn feed(recorder: &mut HistoryRecorder, history: &Database, heard: &Feed, moment: Moment) {
@@ -1304,7 +1304,7 @@ pub(crate) mod tests {
             .expect("a layout three history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
             .expect("a query")
             .expect("the peer");
@@ -1344,13 +1344,13 @@ pub(crate) mod tests {
             .expect("an old join");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
         assert_eq!(
-            number(&history, "PRAGMA application_id"),
+            read_integer(&history, "PRAGMA application_id"),
             Ok(File::History.application())
         );
         assert_eq!(
-            number(
+            read_integer(
                 &history,
                 "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
             ),
@@ -1385,7 +1385,7 @@ pub(crate) mod tests {
                  VALUES (1, '203.0.113.7', 2000, 4000, 1, 10, 1, 10);",
             )
             .expect("a second join at the same first");
-        assert_eq!(number(&history, "SELECT count(*) FROM joins"), Ok(2));
+        assert_eq!(read_integer(&history, "SELECT count(*) FROM joins"), Ok(2));
     }
 
     #[test]
@@ -1402,15 +1402,15 @@ pub(crate) mod tests {
             .expect("a layout two sniff");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
         assert_eq!(
-            number(
+            read_integer(
                 &history,
                 "SELECT count(*) FROM pragma_table_info('sniffs') WHERE name = 'started'"
             ),
             Ok(0)
         );
-        assert_eq!(number(&history, "SELECT number FROM sniffs"), Ok(7));
+        assert_eq!(read_integer(&history, "SELECT number FROM sniffs"), Ok(7));
     }
 
     #[test]

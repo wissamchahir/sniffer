@@ -409,7 +409,7 @@ mod tests {
     }
 
     fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
-        let found = crate::lookups::Hostname::Verified(hostname.to_owned());
+        let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
         is_done_within(&sniffer.changes, Duration::from_secs(10), || {
             sniffer.lookups.read(|lookups| {
                 lookups

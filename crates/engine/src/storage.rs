@@ -183,7 +183,7 @@ mod tests {
             organization: organization.map(str::to_owned),
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
-                matched: Matched::HostName,
+                matched: Matched::Hostname,
                 is_stale: false,
             }),
         };
@@ -310,7 +310,7 @@ mod tests {
             organization: None,
             classification: Classification::Known(Typing {
                 ip_type: IpType::Isp,
-                matched: Matched::HostName,
+                matched: Matched::Hostname,
                 is_stale: false,
             }),
         }]);

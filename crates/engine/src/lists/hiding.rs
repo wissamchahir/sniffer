@@ -289,7 +289,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
-        Answer, Classification, CompanyNetwork, HostName, IpType, LookupAnswers, Matched,
+        Answer, Classification, CompanyNetwork, Hostname, IpType, LookupAnswers, Matched,
         Registered, Typing,
     };
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
@@ -300,7 +300,7 @@ mod tests {
     struct Registry(Answer<Registered>);
 
     impl LookupAnswers for Registry {
-        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
+        fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
             Answer::Nothing
         }
 
