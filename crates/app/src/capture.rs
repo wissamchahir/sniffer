@@ -12,8 +12,8 @@ use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, chosen, deadline_after,
-    options, seconds, unwritable, with_engine, with_session,
+    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, adapter_choice,
+    deadline_after, options, seconds, unwritable, with_engine, with_session,
 };
 use crate::display;
 use crate::frame::Frame;
@@ -194,7 +194,7 @@ fn status(
 ) -> Result<(), CommandFailure> {
     let options = options(arguments, &[ADAPTER_FLAG])?;
     with_engine(host, |sniffer| {
-        let asked = chosen(&options);
+        let asked = adapter_choice(&options);
         if let Some(choice) = &asked {
             sniffer
                 .capture
@@ -219,7 +219,7 @@ fn watch(
 ) -> Result<(), CommandFailure> {
     let options = options(arguments, &[ADAPTER_FLAG, FOR_FLAG, NUMBERS_FLAG])?;
     let duration = seconds(&options)?;
-    let choice = chosen(&options);
+    let choice = adapter_choice(&options);
     let session = options
         .get(NUMBERS_FLAG)
         .map(session::measured)
@@ -907,7 +907,7 @@ pub(crate) mod tests {
         assert!(
             sniffer
                 .capture
-                .has_sent(CaptureCommand::Choose(Choice::Named(AdapterId::of(
+                .has_sent(CaptureCommand::Choose(Choice::Chosen(AdapterId::of(
                     WI_FI_ID
                 ))))
         );
@@ -1265,7 +1265,7 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let missing = Choice::Named(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
+        let missing = Choice::Chosen(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
         assert!(
             sniffer
                 .capture

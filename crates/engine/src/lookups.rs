@@ -369,8 +369,8 @@ impl Lookups {
     }
 
     #[must_use]
-    pub fn answered(&self, addresses: impl IntoIterator<Item = impl Into<IpAddr>>) -> Answered {
-        Answered(
+    pub fn answered(&self, addresses: impl IntoIterator<Item = impl Into<IpAddr>>) -> AnswerSet {
+        AnswerSet(
             addresses
                 .into_iter()
                 .filter_map(|address| {
@@ -405,9 +405,9 @@ struct Named {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Answered(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
+pub struct AnswerSet(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
 
-impl ip_types::LookupAnswers for Answered {
+impl ip_types::LookupAnswers for AnswerSet {
     fn host_name(&self, address: IpAddr) -> Answer<ip_types::HostName<'_>> {
         match self.0.get(&address).map(|(host_name, _)| host_name) {
             Some(Answer::Found(named)) => Answer::Found(ip_types::HostName {
@@ -450,7 +450,7 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Answered, Answers, DnsReply, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem,
+        AnswerSet, Answers, DnsReply, Hostname, KeptAnswers, Lookup, LookupFailure, LookupSystem,
         Lookups, Pending, Question, Registration, Settled, UNPLUGGED, UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
@@ -591,10 +591,10 @@ mod tests {
         }
     }
 
-    fn heard() -> Answered {
+    fn heard() -> AnswerSet {
         let registration = Registration {
-            first: IpAddr::V4(MOBILE),
-            last: IpAddr::V4(MOBILE),
+            first_address: IpAddr::V4(MOBILE),
+            last_address: IpAddr::V4(MOBILE),
             name: Some("EXAMPLE-NET".to_owned()),
             organization: Some("Example Mobile".to_owned()),
             country: None,
@@ -716,8 +716,8 @@ mod tests {
             })
         );
         let registration = Registration {
-            first: IpAddr::V6(address),
-            last: IpAddr::V6(address),
+            first_address: IpAddr::V6(address),
+            last_address: IpAddr::V6(address),
             name: Some("EXAMPLE-NET".to_owned()),
             organization: Some("Example Mobile".to_owned()),
             country: None,
@@ -939,8 +939,8 @@ mod tests {
         let second = Ipv4Addr::new(8, 8, 8, 9);
         let third = Ipv4Addr::new(8, 8, 8, 10);
         let registration = Registration {
-            first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
-            last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
+            first_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+            last_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             country: None,

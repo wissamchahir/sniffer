@@ -1008,8 +1008,8 @@ pub(crate) mod tests {
                 .read(|lookups| lookups.answers(GOOGLE_V6))
                 .map(|answers| answers.registration),
             Some(Lookup::Found(Registration {
-                first: ipv6("2001:4860::"),
-                last: ipv6("2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"),
+                first_address: ipv6("2001:4860::"),
+                last_address: ipv6("2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"),
                 name: Some("GOOGLE".to_owned()),
                 organization: Some("Google LLC".to_owned()),
                 country: None,

@@ -83,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn measures_each_number_inside_the_stretches_the_notes_mark() {
+    fn measures_each_number_inside_the_runes_the_notes_mark() {
         let expected = [
             (
                 Measurement::QuietAfter,
@@ -268,8 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_relay_packet_from_the_playing_stretch_and_counts_a_peer_that_sent_before_the_join()
-    {
+    fn takes_the_relay_packet_from_the_playing_run_and_counts_a_peer_that_sent_before_the_join() {
         let evening = inserted(
             4000,
             "note joining",
@@ -326,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn measures_no_join_without_a_playing_stretch_and_its_relay() {
+    fn measures_no_join_without_a_playing_run_and_its_relay() {
         let text = recording(&[
             line(0, STARTED),
             line(1000, "note joining"),
@@ -373,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_playing_stretch_whole_when_party_chat_starts_inside_it() {
+    fn keeps_a_playing_run_whole_when_party_chat_starts_inside_it() {
         let evening = inserted(6500, "note idle", &line(5400, "note party on"));
         assert_eq!(
             found(&evening, Measurement::StreamGap),

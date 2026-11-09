@@ -38,8 +38,8 @@ const INVISIBLE: [(char, char); 21] = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
-    pub first: IpAddr,
-    pub last: IpAddr,
+    pub first_address: IpAddr,
+    pub last_address: IpAddr,
     pub name: Option<String>,
     pub organization: Option<String>,
     pub country: Option<String>,
@@ -50,8 +50,8 @@ pub struct Registration {
 impl Default for Registration {
     fn default() -> Self {
         Self {
-            first: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
-            last: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            first_address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            last_address: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             name: None,
             organization: None,
             country: None,
@@ -71,8 +71,8 @@ impl Registration {
         }
         let entities = answer.member("entities").map_or(&[][..], Json::items);
         let mut registration = Self {
-            first,
-            last,
+            first_address: first,
+            last_address: last,
             ..Self::default()
         };
         registration.name = answer.member("name").and_then(Json::text).and_then(clean);
@@ -98,8 +98,8 @@ impl Registration {
     #[must_use]
     pub(crate) fn range(&self) -> Range {
         Range {
-            first: self.first,
-            last: self.last,
+            first: self.first_address,
+            last: self.last_address,
         }
     }
 
@@ -238,8 +238,8 @@ pub(crate) mod tests {
         assert_eq!(
             Registration::read(&arin, GOOGLE),
             Some(Registration {
-                first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
-                last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
+                first_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+                last_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
                 name: Some("GOGL".to_owned()),
                 organization: Some("Google LLC".to_owned()),
                 country: None,

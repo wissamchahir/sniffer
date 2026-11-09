@@ -16,7 +16,7 @@ use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 use crate::capture::{await_started, stopped};
 use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
-    TRY_FLAG, chosen, deadline_after, options, seconds, unwritable, with_engine,
+    TRY_FLAG, adapter_choice, deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
@@ -204,7 +204,7 @@ fn types(
         .ok_or_else(|| CommandFailure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
     let approvals = approvals(&options, &confirmed)?;
-    let choice = chosen(&options).unwrap_or(Choice::Automatic);
+    let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(
             StoredRules::open(&sniffer.storage)

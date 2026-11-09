@@ -6,7 +6,7 @@ use crate::devices::Device;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::Place;
-use crate::lookups::{Answered, Hostname, Lookup};
+use crate::lookups::{AnswerSet, Hostname, Lookup};
 use crate::peers::{Peer, Traffic};
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
@@ -128,7 +128,7 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[IpAddr]) -> (Answered, HashMap<IpAddr, Hostname>) {
+    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, Hostname>) {
         self.lookups.read(|lookups| {
             let answered = lookups.answered(addresses.iter().copied());
             let hostnames: HashMap<IpAddr, Hostname> = addresses
@@ -147,7 +147,7 @@ impl Sniffer {
     fn listed(
         &self,
         addresses: &[IpAddr],
-        answered: &Answered,
+        answered: &AnswerSet,
         devices: &[Device],
     ) -> (Vec<Observed>, HashMap<IpAddr, Place>, Vec<DeviceSighting>) {
         self.lists.read(|lists| {

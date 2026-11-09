@@ -177,7 +177,7 @@ fn choose(
     let choice = Choice::parse(given);
     let done = match &choice {
         Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
-        Choice::Named(id) => format!("Sniffer will capture on the adapter {id}."),
+        Choice::Chosen(id) => format!("Sniffer will capture on the adapter {id}."),
     };
     save(host, Edit::Choose(choice), output, &done)
 }

@@ -69,6 +69,39 @@ impl fmt::Display for State {
     }
 }
 
+impl State {
+    fn is_left(self) -> bool {
+        matches!(self, Self::Left)
+    }
+
+    fn deadline(self, since: Duration, numbers: &Numbers) -> Option<Duration> {
+        self.next(since, numbers).map(|(at, _)| at)
+    }
+
+    fn next(self, since: Duration, numbers: &Numbers) -> Option<(Duration, Self)> {
+        match self {
+            Self::Active => Some((
+                since.saturating_add(numbers.quiet_after().amount()),
+                Self::Quiet,
+            )),
+            Self::Quiet => Some((
+                since.saturating_add(numbers.left_after().amount()),
+                Self::Left,
+            )),
+            Self::BehindRelay(_) | Self::Left | Self::Paused => None,
+        }
+    }
+
+    fn settle_to(&mut self, since: Duration, now: Duration, numbers: &Numbers) {
+        while let Some((at, next)) = self.next(since, numbers) {
+            if now <= at {
+                break;
+            }
+            *self = next;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Join {
     pub first_packet: SystemTime,
@@ -94,62 +127,6 @@ pub enum Phase {
     Live,
     Paused,
     Closed,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Presence {
-    Active { since: Duration },
-    Quiet { since: Duration },
-    BehindRelay { relay: IpAddr, since: Duration },
-    Left { since: Duration },
-}
-
-impl Presence {
-    fn since(self) -> Duration {
-        match self {
-            Self::Active { since }
-            | Self::Quiet { since }
-            | Self::BehindRelay { since, .. }
-            | Self::Left { since } => since,
-        }
-    }
-
-    fn is_left(self) -> bool {
-        matches!(self, Self::Left { .. })
-    }
-
-    fn deadline(self, numbers: &Numbers) -> Option<Duration> {
-        self.next(numbers).map(|(at, _)| at)
-    }
-
-    fn next(self, numbers: &Numbers) -> Option<(Duration, Self)> {
-        match self {
-            Self::Active { since } => Some((
-                since.saturating_add(numbers.quiet_after().amount()),
-                Self::Quiet { since },
-            )),
-            Self::Quiet { since } => Some((
-                since.saturating_add(numbers.left_after().amount()),
-                Self::Left { since },
-            )),
-            Self::BehindRelay { .. } | Self::Left { .. } => None,
-        }
-    }
-
-    fn settle_to(&mut self, now: Duration, numbers: &Numbers) {
-        while let Some((at, next)) = self.next(numbers) {
-            if now <= at {
-                break;
-            }
-            *self = next;
-        }
-    }
-
-    fn heard(self, now: Duration) -> Self {
-        Self::Active {
-            since: self.since().max(now),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -242,7 +219,8 @@ struct Track {
     received: u64,
     stream: Stream,
     has_streamed: bool,
-    presence: Presence,
+    presence: State,
+    since: Duration,
     latest: Join,
     earlier: Vec<Join>,
 }
@@ -255,7 +233,8 @@ impl Track {
             received: 0,
             stream: Stream::starting(now),
             has_streamed: false,
-            presence: Presence::Active { since: now },
+            presence: State::Active,
+            since: now,
             latest: Join::starting(datagram),
             earlier: Vec::new(),
         }
@@ -282,7 +261,8 @@ impl Track {
             let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
             self.earlier.push(ended);
         }
-        self.presence = self.presence.heard(now);
+        self.since = self.since.max(now);
+        self.presence = State::Active;
         let join = &mut self.latest;
         join.last_packet = join.last_packet.max(datagram.time);
         match datagram.direction {
@@ -293,7 +273,7 @@ impl Track {
     }
 
     fn deadline(&self, numbers: &Numbers) -> Option<Duration> {
-        self.presence.deadline(numbers)
+        self.presence.deadline(self.since, numbers)
     }
 
     fn kind(&self, numbers: &Numbers) -> Kind {
@@ -490,11 +470,9 @@ impl Session {
     pub(crate) fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
         let track = self.tracks.get(&address)?;
         let state = match (track.presence, self.phase) {
-            (Presence::Left { .. }, _) => State::Left,
+            (State::Left, _) => State::Left,
             (_, Phase::Paused) => State::Paused,
-            (Presence::Active { .. }, _) => State::Active,
-            (Presence::Quiet { .. }, _) => State::Quiet,
-            (Presence::BehindRelay { relay, .. }, _) => State::BehindRelay(relay),
+            (state, _) => state,
         };
         Some(PeerSession {
             address,
@@ -518,10 +496,7 @@ impl Session {
         self.relay_starts
             .retain(|start| start.at.saturating_add(within).saturating_add(left_after) >= now);
         for address in turned_quiet {
-            let heard = self
-                .tracks
-                .get(&address)
-                .map(|track| track.presence.since());
+            let heard = self.tracks.get(&address).map(|track| track.since);
             let starts: Vec<RelayStart> = self
                 .relay_starts
                 .iter()
@@ -538,9 +513,9 @@ impl Session {
         let numbers = &self.numbers;
         let mut turned_quiet = Vec::new();
         for (address, track) in &mut self.tracks {
-            let is_active_before = matches!(track.presence, Presence::Active { .. });
-            track.presence.settle_to(now, numbers);
-            if is_active_before && !matches!(track.presence, Presence::Active { .. }) {
+            let is_active_before = matches!(track.presence, State::Active);
+            track.presence.settle_to(track.since, now, numbers);
+            if is_active_before && !matches!(track.presence, State::Active) {
                 turned_quiet.push(*address);
             }
         }
@@ -554,12 +529,11 @@ impl Session {
             .tracks
             .values_mut()
             .filter_map(|track| match track.presence {
-                Presence::BehindRelay { relay, .. } => left.get(&relay).map(|at| (track, *at)),
-                Presence::Active { .. } | Presence::Quiet { .. } | Presence::Left { .. } => None,
+                State::BehindRelay(relay) => left.get(&relay).map(|at| (track, *at)),
+                State::Active | State::Quiet | State::Left | State::Paused => None,
             });
         for (track, relay_left) in leaving {
-            let since = track.presence.since();
-            track.presence = Presence::Left { since };
+            track.presence = State::Left;
             track.latest.last_packet = track.latest.last_packet.max(relay_left);
         }
         self.deadlines = self
@@ -582,12 +556,12 @@ impl Session {
             .tracks
             .iter()
             .filter(|(_, track)| match track.presence {
-                Presence::Quiet { .. } => true,
-                Presence::BehindRelay { relay, .. } => relay == start.relay,
-                Presence::Active { .. } | Presence::Left { .. } => false,
+                State::Quiet => true,
+                State::BehindRelay(relay) => relay == start.relay,
+                State::Active | State::Left | State::Paused => false,
             })
             .filter(|(_, track)| track.kind(numbers) == Kind::Player)
-            .filter(|(_, track)| distance(track.presence.since(), start.at) <= within)
+            .filter(|(_, track)| distance(track.since, start.at) <= within)
             .map(|(address, _)| *address)
             .collect();
         let is_relay_here = self
@@ -598,14 +572,10 @@ impl Session {
             let mut moved = Vec::new();
             for address in wave {
                 if let Some(track) = self.tracks.get_mut(&address)
-                    && let Presence::Quiet { since } | Presence::BehindRelay { since, .. } =
-                        track.presence
+                    && matches!(track.presence, State::Quiet | State::BehindRelay(_))
                 {
                     moved.push(track.deadline(numbers));
-                    track.presence = Presence::BehindRelay {
-                        relay: start.relay,
-                        since,
-                    };
+                    track.presence = State::BehindRelay(start.relay);
                 }
             }
             for before in moved {

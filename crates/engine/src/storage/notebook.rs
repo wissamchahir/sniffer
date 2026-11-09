@@ -817,7 +817,7 @@ mod tests {
             },
             Edit::AddRule(on_rule(RuleKind::Network, "AS13335")),
             Edit::AddRule(off_rule(RuleKind::Type, "Hosting")),
-            Edit::Choose(Choice::Named(AdapterId::of(
+            Edit::Choose(Choice::Chosen(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
         ];
@@ -855,7 +855,7 @@ mod tests {
         );
         assert_eq!(
             notebook.choice(),
-            &Choice::Named(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
     }
 
@@ -888,7 +888,7 @@ mod tests {
                 peer: STRANGER,
                 text: NonEmptyText::parse(" \t\n"),
             },
-            Edit::Choose(Choice::Named(AdapterId::of("{8EAF1B11-C398}"))),
+            Edit::Choose(Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))),
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
@@ -903,7 +903,7 @@ mod tests {
         assert_eq!(notebook.peer(STRANGER), None);
         assert_eq!(
             notebook.choice(),
-            &Choice::Named(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));

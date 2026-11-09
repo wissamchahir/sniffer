@@ -8,7 +8,7 @@ use super::origin::{Origin, Sharing};
 pub enum Choice {
     #[default]
     Automatic,
-    Named(AdapterId),
+    Chosen(AdapterId),
 }
 
 impl Choice {
@@ -19,7 +19,7 @@ impl Choice {
         if text.eq_ignore_ascii_case(Self::AUTOMATIC_WORD) {
             Self::Automatic
         } else {
-            Self::Named(AdapterId::of(text))
+            Self::Chosen(AdapterId::of(text))
         }
     }
 }
@@ -28,7 +28,7 @@ impl fmt::Display for Choice {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Automatic => formatter.write_str(Self::AUTOMATIC_WORD),
-            Self::Named(id) => id.fmt(formatter),
+            Self::Chosen(id) => id.fmt(formatter),
         }
     }
 }

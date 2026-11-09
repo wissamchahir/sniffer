@@ -312,8 +312,8 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
         }
     }
     let found = Registration {
-        first: first?,
-        last: last?,
+        first_address: first?,
+        last_address: last?,
         name,
         organization,
         country,
@@ -325,8 +325,8 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
 
 fn found_lines(found: &Registration) -> Vec<String> {
     [
-        Some(format!("{} {}", Key::First.word(), found.first)),
-        Some(format!("{} {}", Key::Last.word(), found.last)),
+        Some(format!("{} {}", Key::First.word(), found.first_address)),
+        Some(format!("{} {}", Key::Last.word(), found.last_address)),
         found
             .name
             .as_ref()
@@ -470,8 +470,8 @@ pub(crate) mod tests {
 
     fn google() -> Registration {
         Registration {
-            first: ipv4([8, 8, 8, 0]),
-            last: ipv4([8, 8, 8, 255]),
+            first_address: ipv4([8, 8, 8, 0]),
+            last_address: ipv4([8, 8, 8, 255]),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             country: Some("US".to_owned()),
@@ -519,8 +519,8 @@ pub(crate) mod tests {
         );
         let bare = ipv4([9, 9, 9, 9]);
         let unnamed = Registration {
-            first: bare,
-            last: bare,
+            first_address: bare,
+            last_address: bare,
             ..Registration::default()
         };
         kept.keep_registration(bare, &Settled::Found(unnamed.clone()), now);
@@ -623,8 +623,8 @@ pub(crate) mod tests {
                 .expect("an address"),
         );
         let registration = Registration {
-            first: IpAddr::V6("2001:4860::".parse().expect("a block")),
-            last: IpAddr::V6(
+            first_address: IpAddr::V6("2001:4860::".parse().expect("a block")),
+            last_address: IpAddr::V6(
                 "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"
                     .parse()
                     .expect("a block"),
@@ -674,8 +674,8 @@ pub(crate) mod tests {
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         let narrow = Registration {
-            first: GOOGLE,
-            last: GOOGLE,
+            first_address: GOOGLE,
+            last_address: GOOGLE,
             organization: Some("Narrow".to_owned()),
             ..google()
         };

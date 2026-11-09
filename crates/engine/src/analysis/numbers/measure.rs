@@ -24,7 +24,7 @@ fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
     packets
         .iter()
         .zip(packets.iter().skip(1))
-        .filter(|(first, second)| first.stretch == second.stretch)
+        .filter(|(first, second)| first.run == second.run)
         .map(|(first, second)| (first.time, second.time))
 }
 
@@ -229,7 +229,7 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
         let mut bursts = Vec::new();
         let mut start: Option<u64> = None;
         for (first, second) in at_home.iter().zip(at_home.iter().skip(1)) {
-            let is_steady = first.stretch == second.stretch
+            let is_steady = first.run == second.run
                 && timeline.run(first.time) == timeline.run(second.time)
                 && second.time.saturating_sub(first.time) <= stream_gap;
             if is_steady {
