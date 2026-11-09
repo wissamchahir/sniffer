@@ -307,7 +307,7 @@ mod tests {
     use sniffer_engine::folders::Folders;
     use sniffer_engine::lists::hiding::{RuleBook, RuleId};
     use sniffer_engine::service::Sink;
-    use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
     use sniffer_engine::test_support::WI_FI_ID;
 
@@ -748,9 +748,7 @@ mod tests {
             is_interrupted: &is_never_interrupted,
         };
         let (started, is_started) = std::sync::mpsc::channel();
-        let view = std::cell::RefCell::new(None);
         let outcome = with_engine(&host, |sniffer| {
-            *view.borrow_mut() = Some(sniffer.storage.view());
             let busy = StorageReply::to(Sink::new(
                 move |_: Result<Vec<super::PeerHistory>, Problem>| {
                     let _ = started.send(());
@@ -766,12 +764,12 @@ mod tests {
                 .expect("the storage thread takes the query");
             Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
         });
-        let view = view.into_inner().expect("the engine opened");
-        assert!(!view.is_running());
         assert_eq!(
             outcome,
             Err(CommandFailure::Unable("the work failed.".to_owned()))
         );
+        let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
+        assert!(second.stop().is_ok());
     }
 
     #[test]
@@ -782,7 +780,7 @@ mod tests {
         let added = scratch.run(&hiding);
         assert_eq!(added.code, 0, "{}", added.errors);
         let folder = scratch.0.clone();
-        let sniffer = sniffer_engine::sniffer::Sniffer::assemble(
+        let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
@@ -834,7 +832,7 @@ mod tests {
     fn says_when_another_sniffer_holds_the_storage() {
         let scratch = Scratch::new("held");
         let folder = scratch.0.clone();
-        let holder = sniffer_engine::sniffer::Sniffer::assemble(
+        let holder = Sniffer::assemble(
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),

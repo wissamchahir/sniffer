@@ -32,6 +32,11 @@ impl Anchor {
         let ahead = moment.duration_since(self.time).unwrap_or_default();
         self.instant.checked_add(ahead).unwrap_or(self.instant)
     }
+
+    #[cfg(test)]
+    fn at(time: SystemTime, instant: Instant) -> Self {
+        Self { time, instant }
+    }
 }
 
 pub struct SessionService {
@@ -892,10 +897,10 @@ mod tests {
     #[test]
     fn maps_moments_onto_the_run_timeline_by_the_monotonic_clock() {
         let instant = Instant::now();
-        let anchor = Anchor {
-            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+        let anchor = Anchor::at(
+            SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
             instant,
-        };
+        );
         let later = instant + Duration::from_millis(1_500);
         assert_eq!(
             anchor.moment(later),

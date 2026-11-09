@@ -204,13 +204,14 @@ fn count_peers(
         SavedJoin::New { kind, .. } => (true, *kind == JoinKind::First),
         SavedJoin::Existing { .. } => (false, false),
     };
-    statements.count.run(&[
+    let values = [
         Value::Text(&row.address),
         first,
         last,
         Value::Integer(i64::from(is_first)),
         Value::Integer(i64::from(is_new)),
-    ])?;
+    ];
+    statements.count.run(&values)?;
     Ok(())
 }
 

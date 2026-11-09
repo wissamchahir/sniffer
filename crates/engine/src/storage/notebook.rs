@@ -746,6 +746,7 @@ fn stamped(text: Option<String>) -> Option<Stamped> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
@@ -763,6 +764,7 @@ mod tests {
     use crate::test_support::FRIEND;
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
+    const BAD_ROWS: &[u8] = include_bytes!("../../tests/fixtures/notebook-bad-rows.sqlite");
 
     fn edit(database: &Database, change: &Edit, _seconds: u64) -> Result<(), EditError> {
         apply(database, change).map(|_| ())
@@ -1274,23 +1276,8 @@ mod tests {
     #[test]
     fn skips_and_counts_a_bad_row_in_every_table() {
         let scratch = Scratch::new("notebook-bad-rows");
+        fs::write(scratch.path().join("Sniffer.sqlite"), BAD_ROWS).expect("the fixture is written");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        database
-            .execute(&format!(
-                "INSERT INTO peers(address, label) VALUES ('{}', 'Friend'); \
-                 INSERT INTO peers(address, label) VALUES ('{}', 'Bad'); \
-                 INSERT INTO lists(name) VALUES ('Friends'); \
-                 INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
-                 INSERT INTO members(list, address) VALUES ('Friends', '{}'); \
-                 INSERT INTO members(list, address) VALUES ('Friends', -1); \
-                 INSERT INTO rules(kind, value, note, is_on) VALUES ('address', '203.0.113.7', NULL, 1); \
-                 INSERT INTO rules(kind, value, note, is_on) VALUES ('colour', 'red', NULL, 1); \
-                 INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'ff' AS TEXT));",
-                "203.0.113.7",
-                "not an address",
-                "203.0.113.7",
-            ))
-            .expect("the rows");
         let loaded = Notebook::load(&database).expect("it reads the good rows");
         assert_eq!(loaded.skipped, 5);
         assert_eq!(

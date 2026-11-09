@@ -23,9 +23,6 @@ pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use rules::StoredRules;
 pub use service::{Command, Event, Query, StorageService};
 
-#[cfg(test)]
-use self::service::Storage;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub notebook: Notebook,
@@ -749,37 +746,49 @@ mod tests {
     #[test]
     fn a_packet_after_a_failed_save_leaves_the_problem_standing() {
         let scratch = Scratch::new("service-failed-save");
-        let mut storage = super::Storage::open(Ok(folders(&scratch)));
-        let clock = crate::storage::history::tests::Clock::new();
-        let run = crate::storage::history::tests::real_run();
-        let packet = crate::storage::history::tests::datagram(FRIEND, Direction::Sent, 10, 1);
-        assert_eq!(
-            storage.hear(&Feed::Started(run.clone()), clock.at(0)),
-            Some(super::history::Health::Clean)
-        );
-        assert_eq!(storage.hear(&packet, clock.at(1)), None);
-        storage
-            .history
-            .as_ref()
-            .map(|history| history.execute("DROP TABLE joins;"))
-            .expect("history is open")
+        let folders = folders(&scratch);
+        let database = File::History.open(folders.local()).expect("history opens");
+        database
+            .execute("DROP TABLE joins;")
             .expect("a broken file");
-        assert!(storage.save(clock.at(6)).is_err());
-        assert_eq!(storage.hear(&packet, clock.at(7)), None);
-        assert!(matches!(
-            storage.health(),
-            super::history::Health::Failing { .. }
+        drop(database);
+        let changes = Changes::default();
+        let (sender, receiver) = mpsc::channel::<Sink<Event>>();
+        let watching = start(
+            Stored::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                sender
+                    .send(mailbox.sink(|event| event))
+                    .expect("the test takes the sink");
+                StorageService::new(publisher, Ok(folders))
+            },
+        )
+        .expect("the storage service starts");
+        let events = receiver.recv().expect("a sink");
+        let run = crate::storage::history::tests::real_run();
+        let packet = || Event::Datagram {
+            datagram: datagram_at(FRIEND, Direction::Sent, 10),
+            is_join_start: false,
+        };
+        assert!(events.has_delivered(Event::Feed(Feed::Started(run.clone()))));
+        assert!(events.has_delivered(packet()));
+        assert!(events.has_delivered(Event::Feed(Feed::Paused(Closing {
+            run: run.number,
+            statistics: None,
+        }))));
+        assert!(has_settled_within(
+            &changes,
+            &watching,
+            Duration::from_secs(1),
+            |stored| matches!(stored.history.clone(), Some(Problem::Failed(_)))
         ));
+        assert!(events.has_delivered(packet()));
         assert!(matches!(
-            storage.hear(
-                &Feed::Paused(Closing {
-                    run: run.number,
-                    statistics: None
-                }),
-                clock.at(8)
-            ),
-            Some(super::history::Health::Failing { .. })
+            watching.read(|stored| stored.history.clone()),
+            Some(Problem::Failed(_))
         ));
+        assert!(watching.stop().is_ok());
     }
 
     #[test]

@@ -177,6 +177,16 @@ impl Shelved {
         self.upkeep().is_stale
     }
 
+    #[cfg(test)]
+    fn holding(index: Option<Index>, is_stale: bool) -> Self {
+        let mut shelved = Self::default();
+        if let Some(index) = index {
+            shelved.hold(Arc::new(index));
+        }
+        shelved.upkeep_mut().is_stale = is_stale;
+        shelved
+    }
+
     fn hold(&mut self, index: Arc<Index>) {
         let records = index.records();
         let built = index.built();
@@ -207,6 +217,16 @@ impl Default for Lists {
             is_idle: false,
             problem: None,
             trial: None,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Lists {
+    fn holding(shelved: Vec<Shelved>) -> Self {
+        Self {
+            shelved,
+            ..Self::default()
         }
     }
 }

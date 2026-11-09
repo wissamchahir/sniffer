@@ -417,7 +417,7 @@ pub(crate) mod tests {
     use std::{env, fs, process};
 
     use super::{Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL};
-    use crate::cache::{FileName, Shelf};
+    use crate::cache::{Durability, FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Registration, ResolvedHostname, Settled};
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -440,9 +440,10 @@ pub(crate) mod tests {
         }
 
         fn write(&self, name: &str, text: &str) {
-            let folder = self.folder();
-            fs::create_dir_all(&folder).expect("the shelf folder is made");
-            fs::write(folder.join(name), text).expect("the record is written");
+            let name = FileName::new(name).expect("a plain name");
+            self.shelf()
+                .put(&name, text.as_bytes(), Durability::Synced)
+                .expect("the record is written");
         }
 
         fn folder(&self) -> PathBuf {

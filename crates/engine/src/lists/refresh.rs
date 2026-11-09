@@ -617,6 +617,17 @@ struct Capped<W: Write> {
     left: u64,
 }
 
+#[cfg(test)]
+impl<W: Write> Capped<W> {
+    fn recording(inner: W, left: u64) -> Self {
+        Self { inner, left }
+    }
+
+    fn into_inner(self) -> W {
+        self.inner
+    }
+}
+
 impl<W: Write> Write for Capped<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
@@ -1556,14 +1567,11 @@ mod tests {
 
     #[test]
     fn stops_an_unpacked_file_at_its_ceiling() {
-        let mut capped = Capped {
-            inner: Vec::new(),
-            left: 4,
-        };
+        let mut capped = Capped::recording(Vec::new(), 4);
         assert_eq!(io::Write::write(&mut capped, b"1234").ok(), Some(4));
         assert!(io::Write::write(&mut capped, b"5").is_err());
         assert!(io::Write::flush(&mut capped).is_ok());
-        assert_eq!(capped.inner, b"1234");
+        assert_eq!(capped.into_inner(), b"1234");
     }
 
     #[test]

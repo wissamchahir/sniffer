@@ -66,7 +66,10 @@ mod tests {
             "console.json",
             "nul-list.json",
         ] {
-            assert_eq!(FileName::new(plain), Some(FileName(plain.to_owned())));
+            assert_eq!(
+                FileName::new(plain).map(|name| name.text().to_owned()),
+                Some(plain.to_ascii_lowercase())
+            );
         }
         for refused in [
             "",

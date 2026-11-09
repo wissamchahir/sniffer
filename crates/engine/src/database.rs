@@ -397,10 +397,12 @@ impl Row<'_> {
         let (prepared, index) = self.column(column, TEXT_TYPE)?;
         index
             .map(|index| {
-                let text = unsafe { sqlite3_column_text(prepared, index) };
+                let pointer = unsafe { sqlite3_column_text(prepared, index) };
                 let bytes = usize::try_from(unsafe { sqlite3_column_bytes(prepared, index) })
                     .unwrap_or_default();
-                text_from(text, bytes)
+                let text = (!pointer.is_null())
+                    .then(|| unsafe { std::slice::from_raw_parts(pointer, bytes) });
+                text_from(text)
             })
             .transpose()
     }
@@ -436,13 +438,10 @@ impl Row<'_> {
     }
 }
 
-fn text_from(text: *const u8, bytes: usize) -> Result<String, DatabaseError> {
-    if text.is_null() {
-        return Err(DatabaseError::refused(
-            "SQLite returned no text for a text column",
-        ));
-    }
-    String::from_utf8(unsafe { std::slice::from_raw_parts(text, bytes) }.to_vec())
+fn text_from(text: Option<&[u8]>) -> Result<String, DatabaseError> {
+    let text =
+        text.ok_or_else(|| DatabaseError::refused("SQLite returned no text for a text column"))?;
+    String::from_utf8(text.to_vec())
         .map_err(|_| DatabaseError::refused("SQLite holds text that isn't UTF-8"))
 }
 
@@ -627,10 +626,10 @@ pub(crate) mod tests {
     #[test]
     fn refuses_a_text_pointer_sqlite_did_not_return() {
         assert_eq!(
-            refusal(super::text_from(std::ptr::null(), 0)),
+            refusal(super::text_from(None)),
             Some("SQLite returned no text for a text column".to_owned())
         );
-        assert_eq!(super::text_from("".as_ptr(), 0), Ok(String::new()));
+        assert_eq!(super::text_from(Some(b"")), Ok(String::new()));
     }
 
     #[test]

@@ -241,6 +241,11 @@ impl Written {
         self.0.is_committed = true;
         Ok(())
     }
+
+    #[cfg(test)]
+    fn path(&self) -> &Path {
+        &self.0.path
+    }
 }
 
 #[cfg(test)]
@@ -780,7 +785,7 @@ mod tests {
         staged.write_all(b"relays").expect("written");
         let written = staged.written().expect("synced");
         assert_eq!(
-            fs::read(&written.0.path).map_err(|error| error.raw_os_error()),
+            fs::read(written.path()).map_err(|error| error.raw_os_error()),
             Ok(b"relays".to_vec())
         );
     }

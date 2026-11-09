@@ -627,20 +627,18 @@ mod tests {
     }
 
     fn shelves(mut held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
-        Lists {
-            shelved: CATALOGUE
+        Lists::holding(
+            CATALOGUE
                 .iter()
                 .map(|entry| {
-                    let mut shelved = Shelved::default();
-                    if let Some(position) = held.iter().position(|(key, _)| *key == entry.key) {
-                        shelved.hold(Arc::new(held.swap_remove(position).1));
-                    }
-                    shelved.upkeep_mut().is_stale = stale.contains(&entry.key);
-                    shelved
+                    let index = held
+                        .iter()
+                        .position(|(key, _)| *key == entry.key)
+                        .map(|position| held.swap_remove(position).1);
+                    Shelved::holding(index, stale.contains(&entry.key))
                 })
                 .collect(),
-            ..Lists::default()
-        }
+        )
     }
 
     fn world(stale: &[&str]) -> Lists {

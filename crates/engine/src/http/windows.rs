@@ -227,7 +227,7 @@ impl WinHttp {
         request.send(&outgoing.headers)?;
         Ok(Exchanged {
             request,
-            _connection: connection,
+            connection,
         })
     }
 }
@@ -248,10 +248,29 @@ impl Exchange for WinHttp {
 
 struct Exchanged {
     request: ExchangeRequest,
-    _connection: HttpConnection,
+    #[cfg_attr(not(test), expect(dead_code, reason = "held until the exchange drops"))]
+    connection: HttpConnection,
+}
+
+#[cfg(test)]
+impl Exchanged {
+    fn request(&self) -> &ExchangeRequest {
+        &self.request
+    }
+
+    fn connection(&self) -> &HttpConnection {
+        &self.connection
+    }
 }
 
 struct Body(Exchanged);
+
+#[cfg(test)]
+impl Body {
+    fn request(&self) -> &ExchangeRequest {
+        &self.0.request
+    }
+}
 
 impl Read for Body {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
@@ -319,7 +338,7 @@ mod tests {
         Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http, HttpsAddress,
         Outgoing, Request, Validators,
     };
-    use super::{Body, Exchanged, WinHttp, milliseconds, text};
+    use super::{Body, WinHttp, milliseconds, text};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
     const RELEASE_PAGE: &str = "https://github.com/sapics/ip-location-db/releases/latest";
@@ -392,8 +411,8 @@ mod tests {
             })
             .expect("GitHub answers");
         (
-            statistic(&exchanged.request, WinHttpRequestHeadersSize),
-            exchanged.request.header(WINHTTP_QUERY_SET_COOKIE),
+            statistic(exchanged.request(), WinHttpRequestHeadersSize),
+            exchanged.request().header(WINHTTP_QUERY_SET_COOKIE),
         )
     }
 
@@ -570,8 +589,8 @@ mod tests {
         Read::take(&mut body, WHILE_CAPTURING.0)
             .read_to_end(&mut list)
             .expect("IANA sends the bootstrap");
-        let compressed = statistic(&body.0.request, WinHttpResponseBodyCompressedSize);
-        let decoded = statistic(&body.0.request, WinHttpResponseBodySize);
+        let compressed = statistic(body.request(), WinHttpResponseBodyCompressedSize);
+        let decoded = statistic(body.request(), WinHttpResponseBodySize);
         assert!(list.starts_with(b"{"));
         assert_eq!(decoded, u64::try_from(list.len()).expect("a small list"));
         assert!(
@@ -596,7 +615,7 @@ mod tests {
             .expect("IANA answers");
         assert_eq!(
             exchanged
-                .request
+                .request()
                 .header(WINHTTP_QUERY_USER_AGENT | WINHTTP_QUERY_FLAG_REQUEST_HEADERS),
             Some(concat!("Sniffer/", env!("CARGO_PKG_VERSION")).to_owned())
         );
@@ -614,7 +633,7 @@ mod tests {
             .expect("IANA answers");
         assert_eq!(
             exchanged
-                .request
+                .request()
                 .header(WINHTTP_QUERY_ACCEPT | WINHTTP_QUERY_FLAG_REQUEST_HEADERS),
             Some("application/rdap+json".to_owned())
         );
@@ -753,12 +772,8 @@ mod tests {
                 budget: Duration::from_secs(30),
             })
             .expect("IANA answers");
-        let Exchanged {
-            request,
-            _connection: connection,
-        } = &exchanged;
-        let request_handle = request.handle().addr();
-        let connection_handle = connection.handle().addr();
+        let request_handle = exchanged.request().handle().addr();
+        let connection_handle = exchanged.connection().handle().addr();
         drop(exchanged);
         let exchange_handles = BTreeSet::from([request_handle, connection_handle]);
         assert_eq!(closed_within_patience(&exchange_handles), exchange_handles);

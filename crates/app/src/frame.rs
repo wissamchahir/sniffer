@@ -30,56 +30,45 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::time::{Duration, Instant};
 
-    use sniffer_engine::adapter::{Absence, CaptureAdapter, Origin};
-    use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
-    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use sniffer_engine::npcap::NpcapProblem;
+    use sniffer_engine::sniffer::Sniffer;
 
     use super::Frame;
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::waiting;
 
-    const ADMINISTRATORS: Npcap = Npcap {
-        version: NpcapVersion::MINIMUM,
-        access: CaptureAccess::Administrators,
-    };
-
-    fn stopped(npcap: Option<Result<Npcap, NpcapProblem>>, source: Source) -> Frame {
-        Frame {
-            snapshot: Snapshot {
-                npcap,
-                source,
-                is_following_adapters: true,
-                offer: None,
-                state: CaptureState::Stopped,
-                peer_count: 0,
-                packets_before_console_sent: 0,
-                addresses_before_console_sent: 0,
-                left_out: 0,
-                unread_ipv6: 0,
-                unread_teredo: 0,
-            },
-        }
+    fn frame_of(computer: TestCapture) -> Frame {
+        let sniffer = Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts");
+        let waited = waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            Some(Instant::now() + Duration::from_secs(5)),
+            &|| false,
+            |capturing| capturing.is_settled().then_some(Frame::of(capturing)),
+        );
+        let frame = waited
+            .ready("the capture stopped")
+            .expect("the capture settles");
+        assert!(sniffer.stop().is_ok());
+        frame
     }
 
     #[test]
     fn a_stopped_frame_is_over_once_no_adapter_is_left_to_capture() {
-        let adapter = CaptureAdapter {
-            name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
-            description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-            network: AddressBlock::new(Ipv4Addr::new(192, 168, 18, 17), 24).expect("a /24 block"),
-            origin: Origin::ThisComputer,
-        };
-        assert!(!stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter.clone())).is_over());
-        assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter)).is_over());
-        assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked).is_over());
+        let adapter = wi_fi();
+        assert!(!frame_of(TestCapture::with(vec![adapter.clone()], Opening::Panics)).is_over());
+        assert!(frame_of(TestCapture::with(Vec::new(), Opening::Panics)).is_over());
+        let unlisted = TestCapture::with(vec![adapter.clone()], Opening::Panics);
+        *unlisted.shared.adapters.lock().expect("the adapters") = Err("access denied".to_owned());
+        assert!(frame_of(unlisted).is_over());
+        assert!(frame_of(TestCapture::with(vec![adapter], Opening::Panics).unchecked()).is_over());
         assert!(
-            stopped(
-                Some(Ok(ADMINISTRATORS)),
-                Source::Unlisted("access denied".to_owned())
+            frame_of(
+                TestCapture::with(Vec::new(), Opening::Panics).refusing(NpcapProblem::Missing)
             )
             .is_over()
         );
-        assert!(stopped(Some(Err(NpcapProblem::Missing)), Source::Found(adapter)).is_over());
     }
 }
