@@ -7,7 +7,12 @@ const MONTHS_PER_YEAR: i64 = 12;
 pub const SECONDS_PER_DAY: i64 = 86_400;
 
 #[must_use]
-pub fn date_of_days(days_since_epoch: i64) -> (i64, i64, i64) {
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the algorithm returns a month from 1 to 12 and a day from 1 to 31"
+)]
+pub fn date_of_days(days_since_epoch: i64) -> (i64, u8, u8) {
     let days = days_since_epoch.saturating_add(DAYS_FROM_THE_YEAR_ZERO_TO_THE_EPOCH);
     let era = days.div_euclid(DAYS_PER_ERA);
     let day_of_era = days.rem_euclid(DAYS_PER_ERA);
@@ -23,8 +28,8 @@ pub fn date_of_days(days_since_epoch: i64) -> (i64, i64, i64) {
     };
     (
         year_of_era + era * YEARS_PER_ERA + i64::from(month <= 2),
-        month,
-        day,
+        month as u8,
+        day as u8,
     )
 }
 
@@ -48,7 +53,11 @@ mod tests {
     fn each_day_rounds_back_to_its_own_date() {
         for days in [-25_000, -1, 0, 1, 19_782, 19_783] {
             let (year, month, day) = date_of_days(days);
-            assert_eq!(days_of_date(year, month, day), days, "{days}");
+            assert_eq!(
+                days_of_date(year, i64::from(month), i64::from(day)),
+                days,
+                "{days}"
+            );
         }
     }
 

@@ -765,24 +765,24 @@ mod tests {
             self.heard
                 .lock()
                 .expect("the log is writable")
-                .push(outgoing.headers.clone());
+                .push(outgoing.headers().to_vec());
             let answer = self
                 .answers
                 .iter()
-                .find(|(fragment, _)| outgoing.address.text().contains(fragment.as_str()))
+                .find(|(fragment, _)| outgoing.address().text().contains(fragment.as_str()))
                 .map(|(_, answer)| answer.clone())
                 .ok_or("no answer for that address")?;
             let body: Box<dyn Read> = Box::new(io::Cursor::new(answer.body));
-            Ok(Incoming {
-                status: answer.status,
-                final_address: outgoing.address.text().to_owned(),
-                received: SystemTime::now(),
-                headers: Headers {
+            Ok(Incoming::new(
+                answer.status,
+                outgoing.address().text().to_owned(),
+                SystemTime::now(),
+                Headers {
                     entity_tag: answer.entity_tag,
                     ..Headers::default()
                 },
                 body,
-            })
+            ))
         }
     }
 
@@ -800,13 +800,13 @@ mod tests {
 
     impl Exchange for Midway {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            Ok(Incoming {
-                status: 200,
-                final_address: outgoing.address.text().to_owned(),
-                received: SystemTime::now(),
-                headers: Headers::default(),
-                body: Box::new(Stopping(Arc::clone(&self.0))),
-            })
+            Ok(Incoming::new(
+                200,
+                outgoing.address().text().to_owned(),
+                SystemTime::now(),
+                Headers::default(),
+                Box::new(Stopping(Arc::clone(&self.0))),
+            ))
         }
     }
 

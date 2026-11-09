@@ -6,7 +6,7 @@ use super::ranges::{Range, Ranges};
 use super::{Hostname, Registration, Settled};
 use crate::cache::{Durability, FileName, Shelf};
 
-pub(crate) const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
+const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -732,7 +732,7 @@ pub(crate) mod tests {
 
     impl Exchange for Exchanging {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
-            let address = outgoing.address.text().to_owned();
+            let address = outgoing.address().text().to_owned();
             if self.fake.goes_offline_on.as_ref() == Some(&address) {
                 self.fake.set_reach(Reach::Offline);
             }
@@ -756,16 +756,16 @@ pub(crate) mod tests {
                 .get(&address)
                 .cloned()
                 .ok_or_else(|| "no such page in the fake".to_owned())?;
-            Ok(Incoming {
+            Ok(Incoming::new(
                 status,
-                final_address: address,
-                received: SystemTime::now(),
-                headers: Headers {
+                address,
+                SystemTime::now(),
+                Headers {
                     retry_after,
                     ..Headers::default()
                 },
-                body: Box::new(Cursor::new(body)),
-            })
+                Box::new(Cursor::new(body)),
+            ))
         }
     }
 

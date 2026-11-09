@@ -520,7 +520,7 @@ mod tests {
             &mut self,
             outgoing: &crate::http::Outgoing<'_>,
         ) -> Result<crate::http::Incoming<'_>, String> {
-            if outgoing.address.text().contains("ips-v4") {
+            if outgoing.address().text().contains("ips-v4") {
                 self.0.exchange(outgoing)
             } else {
                 Err("this test downloads only the Cloudflare list".to_owned())

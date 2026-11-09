@@ -20,7 +20,7 @@ pub(crate) use table::LAYOUTS;
 #[cfg(test)]
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3};
 
-pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Health {

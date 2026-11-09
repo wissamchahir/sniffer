@@ -33,6 +33,7 @@ pub trait LookupSystem: Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 
+#[cfg(test)]
 const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,8 +116,10 @@ impl From<FetchError> for LookupFailure {
     }
 }
 
-pub struct UnpluggedLookups;
+#[cfg(test)]
+pub(crate) struct UnpluggedLookups;
 
+#[cfg(test)]
 impl LookupSystem for UnpluggedLookups {
     fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
         reply.has_delivered(DnsReply::Failed(UNPLUGGED.to_owned()));
@@ -986,11 +989,7 @@ mod tests {
             HttpsAddress::parse("https://rdap.arin.net/registry/").expect("an HTTPS base");
         let refused = Network::exchange(&crate::network::UnpluggedNetwork).map(|mut exchange| {
             exchange
-                .exchange(&Outgoing {
-                    address: &address,
-                    headers: vec![],
-                    budget: Duration::from_secs(30),
-                })
+                .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
                 .err()
         });
         assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));

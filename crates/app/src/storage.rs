@@ -337,7 +337,7 @@ mod tests {
                 move || Parts {
                     lists: Arc::new(crate::lists::tests::Unplugged),
                     network: Arc::new(crate::lists::tests::Unplugged),
-                    lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                    lookups: Box::new(crate::test_support::UnpluggedLookups),
                     capture: Box::new(TestCapture::with(
                         vec![wi_fi()],
                         Opening::Delivers(events.clone()),
@@ -731,7 +731,7 @@ mod tests {
         let parts = || Parts {
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
-            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(
                 vec![wi_fi()],
                 Opening::Delivers(Vec::new()),
@@ -787,7 +787,7 @@ mod tests {
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),
@@ -839,7 +839,7 @@ mod tests {
             Parts {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(
                     vec![wi_fi()],
                     Opening::Delivers(Vec::new()),

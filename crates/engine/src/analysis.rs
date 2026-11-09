@@ -43,7 +43,7 @@ pub struct Spread {
 
 impl Spread {
     #[must_use]
-    pub fn of(mut values: Vec<u64>) -> Option<Self> {
+    fn of(mut values: Vec<u64>) -> Option<Self> {
         values.sort_unstable();
         let rank = |numerator: usize| {
             let index = (values.len() * numerator).div_ceil(4).saturating_sub(1);
@@ -82,7 +82,7 @@ pub struct Facts {
 }
 
 #[must_use]
-pub fn microseconds(time: SystemTime) -> u64 {
+fn microseconds(time: SystemTime) -> u64 {
     time.duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| {
             u64::try_from(since.as_micros()).unwrap_or(u64::MAX)
@@ -242,7 +242,7 @@ pub fn gather(
 }
 
 #[must_use]
-pub fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u64)> {
+fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u64)> {
     let mut counted = packets.iter().filter(|packet| is_counted(packet));
     let mut gaps = Vec::new();
     if let Some(mut previous) = counted.next() {

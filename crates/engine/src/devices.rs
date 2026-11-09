@@ -42,13 +42,15 @@ impl Devices {
             .filter_map(|hardware| self.by_hardware.get(hardware))
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.arrival_order.len()
     }
 
+    #[cfg(test)]
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
         self.arrival_order.is_empty()
     }
 }

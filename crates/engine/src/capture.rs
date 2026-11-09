@@ -8,10 +8,13 @@ use std::time::Duration;
 #[cfg(any(windows, test))]
 use std::time::{Instant, SystemTime};
 
+#[cfg(any(windows, test))]
 use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
+use crate::datagram::LEFT_OUT_PORTS;
+#[cfg(any(windows, test))]
 use crate::datagram::LinkLayer;
-use crate::datagram::{Datagram, LEFT_OUT_PORTS, Unread};
+use crate::datagram::{Datagram, Unread};
 #[cfg(any(windows, test))]
 use crate::special::Registry;
 
@@ -79,7 +82,7 @@ pub enum CaptureEvent {
 
 #[cfg(any(windows, test))]
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Next<'frame> {
+enum Next<'frame> {
     Frame {
         time: SystemTime,
         bytes: &'frame [u8],
@@ -101,7 +104,7 @@ impl From<pcap::Error> for Next<'_> {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) trait Frames {
+trait Frames {
     fn link_type(&self) -> pcap::Linktype;
 
     fn next_frame(&mut self) -> Next<'_>;
@@ -140,7 +143,7 @@ fn time_of(header: &pcap::PacketHeader) -> Option<SystemTime> {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) struct Reporter<S: FnMut(CaptureEvent) -> bool> {
+struct Reporter<S: FnMut(CaptureEvent) -> bool> {
     send: S,
     end: Option<CaptureEnd>,
 }
@@ -177,8 +180,9 @@ pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
     }
 }
 
+#[cfg(any(windows, test))]
 #[must_use]
-pub fn filter(network: AddressBlock) -> String {
+pub(crate) fn filter(network: AddressBlock) -> String {
     let left_out = LEFT_OUT_PORTS
         .map(|port| format!("not port {port}"))
         .join(" and ");
@@ -191,7 +195,7 @@ pub fn filter(network: AddressBlock) -> String {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn run(
+fn run(
     frames: &mut impl Frames,
     network: AddressBlock,
     special: &Registry,
@@ -235,7 +239,7 @@ pub(crate) fn run(
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn filtered<T: pcap::Activated>(
+fn filtered<T: pcap::Activated>(
     mut capture: pcap::Capture<T>,
     network: AddressBlock,
 ) -> Result<pcap::Capture<T>, pcap::Error> {

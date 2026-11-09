@@ -966,10 +966,6 @@ impl Service for CaptureService {
         match event {
             Event::AddressesChanged => self.list_again(),
             Event::Captured {
-                event: CaptureEvent::Idle,
-                ..
-            } => {}
-            Event::Captured {
                 run,
                 event: CaptureEvent::Ended(end),
             } => {
