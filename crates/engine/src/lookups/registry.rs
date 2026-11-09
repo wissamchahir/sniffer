@@ -103,6 +103,7 @@ pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress>
 pub struct Fetch {
     pub job: Job,
     pub outcome: Result<Vec<u8>, FetchError>,
+    pub(crate) final_host: HostName,
 }
 
 pub(crate) fn start_courier(
@@ -120,11 +121,12 @@ pub(crate) fn start_courier(
                     Fetch {
                         job: job.clone(),
                         outcome: Err(FetchError::Lost),
+                        final_host: job.host().clone(),
                     },
                 );
                 let fetched = panic::catch_unwind(AssertUnwindSafe(|| {
                     let mut body = Vec::new();
-                    http.fetch(
+                    let (outcome, final_host) = http.fetch_and_host(
                         &Request {
                             address: job.address(),
                             conditional: Conditional::Unconditional,
@@ -134,13 +136,18 @@ pub(crate) fn start_courier(
                             stop: None,
                         },
                         &mut body,
-                    )
-                    .map(|_| body)
+                    );
+                    (outcome.map(|_| body), final_host)
                 }));
-                let Ok(outcome) = fetched else {
+                let Ok((outcome, final_host)) = fetched else {
                     continue;
                 };
-                reply.send(Fetch { job, outcome });
+                let final_host = final_host.unwrap_or_else(|| job.host().clone());
+                reply.send(Fetch {
+                    job,
+                    outcome,
+                    final_host,
+                });
             }
         })
         .map(|_| jobs)

@@ -83,8 +83,13 @@ impl LookupService {
             }
             Job::Registration { peer, .. } => {
                 let address = *peer;
-                let host = fetch.job.host().clone();
-                self.registration_fetched(address, &host, fetch.outcome, now, has_link_changed);
+                self.registration_fetched(
+                    address,
+                    &fetch.final_host,
+                    fetch.outcome,
+                    now,
+                    has_link_changed,
+                );
             }
         }
         self.fetch_next(now);
@@ -128,7 +133,7 @@ impl LookupService {
             .filter(|address| Family::of(*address) == family)
             .collect();
         for address in waiting {
-            self.retry_registration(address, reason.clone());
+            self.retry_registration(address, None, reason.clone());
         }
     }
 
@@ -143,7 +148,7 @@ impl LookupService {
         match outcome {
             Ok(bytes) => {
                 self.host_answered(host, now);
-                self.registration_answer(address, &bytes, now);
+                self.registration_answer(address, host, &bytes, now);
             }
             Err(FetchError::Status {
                 code: NOT_FOUND, ..
@@ -159,7 +164,9 @@ impl LookupService {
             Err(_) if !self.link.can_download() || has_link_changed => {
                 self.waiting_again(address, now);
             }
-            Err(error) => self.registration_failed(address, LookupFailure::from(error), now),
+            Err(error) => {
+                self.registration_failed(address, host, LookupFailure::from(error), now);
+            }
         }
     }
 
@@ -168,13 +175,15 @@ impl LookupService {
         self.show_host(host);
     }
 
-    fn registration_answer(&mut self, address: IpAddr, bytes: &[u8], now: Moment) {
+    fn registration_answer(&mut self, address: IpAddr, host: &HostName, bytes: &[u8], now: Moment) {
         match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
             Some(registration) => {
                 self.registrations.succeed(address);
                 self.keep_registration(address, Settled::Found(registration), now);
             }
-            None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
+            None => {
+                self.registration_failed(address, host, LookupFailure::AnswerUnreadable, now);
+            }
         }
     }
 
@@ -187,9 +196,10 @@ impl LookupService {
         now: Moment,
     ) {
         self.hosts.refused(host, wait, spacing(host), now);
-        self.registrations.add_first(address, now.instant);
+        self.registrations
+            .add_first(address, now.instant, Some(host.clone()));
         self.show_host(host);
-        self.retry_registration(address, LookupFailure::Status(code));
+        self.retry_registration(address, Some(host), LookupFailure::Status(code));
     }
 
     fn keep_registration(
@@ -209,17 +219,24 @@ impl LookupService {
     }
 
     fn waiting_again(&mut self, address: IpAddr, now: Moment) {
-        self.registrations.add_first(address, now.instant);
+        self.registrations.add_first(address, now.instant, None);
         let host = self.host_state(address);
         self.lookups.update(|lookups| {
             lookups.work_registration(address, Pending::Queued { host });
         });
     }
 
-    fn registration_failed(&mut self, address: IpAddr, reason: LookupFailure, now: Moment) {
+    fn registration_failed(
+        &mut self,
+        address: IpAddr,
+        host: &HostName,
+        reason: LookupFailure,
+        now: Moment,
+    ) {
         let delay = self.registrations.failed(address);
-        self.registrations.add(address, now.instant + delay);
-        self.retry_registration(address, reason);
+        self.registrations
+            .add(address, now.instant + delay, Some(host.clone()));
+        self.retry_registration(address, Some(host), reason);
     }
 
     pub(super) fn fail_registration(&mut self, address: IpAddr, reason: LookupFailure) {
@@ -227,8 +244,13 @@ impl LookupService {
             .update(|lookups| lookups.fail_registration(address, reason));
     }
 
-    fn retry_registration(&mut self, address: IpAddr, reason: LookupFailure) {
-        let host = self.host_state(address);
+    fn retry_registration(
+        &mut self,
+        address: IpAddr,
+        host: Option<&HostName>,
+        reason: LookupFailure,
+    ) {
+        let host = host.map_or_else(|| self.host_state(address), |host| self.hosts.of(host));
         self.lookups.update(|lookups| {
             lookups.work_registration(address, Pending::Retrying { reason, host });
         });
@@ -652,6 +674,72 @@ mod tests {
             .checked_duration_since(asked_at("ip/200.3.14.10"))
             .expect("the second lookup came after the first");
         assert_eq!(gap, LACNIC_SPACING);
+    }
+
+    #[test]
+    fn pauses_the_host_a_redirect_ends_at_not_the_one_it_started_from() {
+        let fake = Fake::default();
+        bootstrap(&fake);
+        let redirected = ipv4([8, 8, 8, 8]);
+        let ripe = ipv4([193, 0, 6, 139]);
+        let arin = ipv4([8, 8, 4, 4]);
+        let arin_page = "https://rdap.arin.net/registry/ip/8.8.8.8";
+        let ripe_page = "https://rdap.db.ripe.net/ip/8.8.8.8";
+        let other_arin_page = "https://rdap.arin.net/registry/ip/8.8.4.4";
+        fake.serve_redirecting(arin_page, ripe_page);
+        fake.serve(ripe_page, 429, b"");
+        fake.serve(other_arin_page, 404, b"");
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        for address in [redirected, ripe, arin] {
+            assert!(running.handle.has_sent(Command::look_up(address)));
+        }
+        assert!(running.has_settled(redirected, |answers| matches!(
+            &answers.registration,
+            Lookup::Pending(Pending::Retrying {
+                reason: LookupFailure::Status(429),
+                host: Host::Refused { count: 1, .. },
+            })
+        )));
+        assert!(running.has_settled(ripe, |answers| matches!(
+            &answers.registration,
+            Lookup::Pending(Pending::Queued {
+                host: Host::Refused { count: 1, .. },
+            })
+        )));
+        assert!(running.has_settled(arin, |answers| answers.registration == Lookup::Nothing));
+        assert_eq!(fake.fetched(), [IANA, arin_page, other_arin_page]);
+    }
+
+    #[test]
+    fn spaces_the_host_a_redirect_ends_at_not_the_one_it_started_from() {
+        let fake = Fake::default();
+        fake.serve(
+            IANA,
+            200,
+            br#"{"services":[[["8.0.0.0/8"],["https:\/\/rdap.arin.net\/registry\/"]],[["200.0.0.0/8"],["https:\/\/rdap.lacnic.net\/rdap\/"]]]}"#,
+        );
+        let redirected = ipv4([8, 8, 8, 8]);
+        let lacnic = ipv4([200, 3, 14, 10]);
+        let arin_page = "https://rdap.arin.net/registry/ip/8.8.8.8";
+        let lacnic_page = "https://rdap.lacnic.net/rdap/ip/8.8.8.8";
+        fake.serve_redirecting(arin_page, lacnic_page);
+        fake.serve(lacnic_page, 404, b"");
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(redirected)));
+        assert!(
+            running.has_settled(redirected, |answers| answers.registration
+                == Lookup::Nothing)
+        );
+        assert!(running.handle.has_sent(Command::look_up(lacnic)));
+        assert!(running.has_settled(lacnic, |answers| matches!(
+            &answers.registration,
+            Lookup::Pending(Pending::Queued {
+                host: Host::Spaced { .. },
+            })
+        )));
+        assert_eq!(fake.fetched(), [IANA, arin_page]);
     }
 
     #[test]

@@ -169,7 +169,7 @@ impl LookupService {
             lookups.set_problem(problem);
         });
         if !is_hostname_kept {
-            self.hostnames.add(address.address(), now.instant);
+            self.hostnames.add(address.address(), now.instant, None);
         }
         if !has_registration {
             if let Some(reason) = self.courier.as_ref().err().cloned() {
@@ -178,7 +178,7 @@ impl LookupService {
                     LookupFailure::HttpUnavailable(Message::new(reason)),
                 );
             } else {
-                self.registrations.add(address.address(), now.instant);
+                self.registrations.add(address.address(), now.instant, None);
                 let base = self
                     .bootstrap
                     .base(address.address())

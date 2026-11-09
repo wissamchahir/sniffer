@@ -63,7 +63,7 @@ impl LookupService {
                 self.resolve_next(now);
             }
             LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
-                self.hostnames.add_first(peer, now.instant);
+                self.hostnames.add_first(peer, now.instant, None);
                 self.lookups.update(|lookups| {
                     lookups.work_hostname(peer, Pending::Queued { host: Host::Open });
                 });
@@ -71,7 +71,7 @@ impl LookupService {
             }
             LookupProgress::Failed { peer, reason } => {
                 let delay = self.hostnames.failed(peer);
-                self.hostnames.add(peer, now.instant + delay);
+                self.hostnames.add(peer, now.instant + delay, None);
                 self.lookups.update(|lookups| {
                     lookups.work_hostname(
                         peer,

@@ -163,6 +163,10 @@ impl Fake {
         self.pages.serve(address, page);
     }
 
+    pub(crate) fn serve_redirecting(&self, address: &str, to: &str) {
+        self.pages.serve(address, Page::redirecting(to));
+    }
+
     pub(crate) fn fetched(&self) -> Vec<String> {
         self.pages
             .asked()

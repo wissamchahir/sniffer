@@ -18,7 +18,7 @@ Sniffer sends nothing to check the internet connection, since Windows tells it w
 | RDAP bootstrap | `data.iana.org`                                                    | No                                            | Once per address family, when the first lookup of that family waits                                       |
 | RDAP           | The registry IANA names for the address, such as ARIN's            | Yes, in the address it asks for               | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept 24 hours                     |
 | Reverse DNS    | The DNS servers Windows uses                                       | Yes, as its `in-addr.arpa` or `ip6.arpa` name | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept as long as its record allows |
-| Its check      | The DNS servers Windows uses                                       | No, only the name it got back                 | After each reverse DNS answer, to check that the name points back                                         |
+| Its check      | The DNS servers Windows uses                                       | Only as far as the name it got back spells it | After each reverse DNS answer, to check that the name points back                                         |
 
 Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.

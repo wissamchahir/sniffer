@@ -100,6 +100,7 @@ const LAYOUT_4: &str = "
     ALTER TABLE members_by_text RENAME TO members;
 ";
 
+pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "settings"];
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
