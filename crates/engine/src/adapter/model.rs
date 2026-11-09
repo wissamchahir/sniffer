@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::origin::Origin;
 use crate::block::AddressBlock;
+use crate::message::Message;
 
 pub(super) const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub(super) const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
@@ -89,18 +90,21 @@ fn network(reported: ReportedAddress) -> Option<AddressBlock> {
     AddressBlock::from_netmask(reported.address, netmask)
 }
 
-enum NetmaskProblem {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetmaskProblem {
     Missing,
     Unreadable(IpAddr),
 }
 
-impl fmt::Display for NetmaskProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing => formatter.write_str("has no netmask"),
-            Self::Unreadable(netmask) => write!(formatter, "has the netmask {netmask}"),
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListFailure {
+    NotLoaded,
+    Npcap(Message),
+    ConsoleNetmask {
+        adapter: String,
+        host: Ipv4Addr,
+        problem: NetmaskProblem,
+    },
 }
 
 fn console_netmask_problem(
@@ -132,12 +136,13 @@ impl Adapter {
         name: String,
         description: String,
         reported: &[ReportedAddress],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ListFailure> {
         if let Some((host, problem)) = console_netmask_problem(&description, reported) {
-            return Err(format!(
-                "the console adapter {name} has the address {host}, which {problem}, \
-                 so Sniffer can't tell the console's traffic from this PC's."
-            ));
+            return Err(ListFailure::ConsoleNetmask {
+                adapter: name,
+                host,
+                problem,
+            });
         }
         let addresses = reported
             .iter()
@@ -157,7 +162,7 @@ impl Adapter {
 }
 
 impl TryFrom<pcap::Device> for Adapter {
-    type Error = String;
+    type Error = ListFailure;
 
     fn try_from(device: pcap::Device) -> Result<Self, Self::Error> {
         let reported: Vec<ReportedAddress> = device
@@ -201,7 +206,8 @@ impl CaptureAdapter {
 }
 
 #[cfg(windows)]
-pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, String> {
-    let devices = pcap::Device::list().map_err(|error| error.to_string())?;
+pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
+    let devices = pcap::Device::list()
+        .map_err(|error| ListFailure::Npcap(Message::new(error.to_string())))?;
     devices.into_iter().map(Adapter::try_from).collect()
 }

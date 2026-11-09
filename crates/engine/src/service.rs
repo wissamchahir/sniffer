@@ -8,6 +8,8 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::message::Message;
+
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,10 +82,26 @@ impl<S: Service> Inbox<S> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    SessionFeed,
+    HistoryFeed,
+    SavedAdapterChoice,
+    LookupPeers,
+    ListFeed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartFailure {
+    Thread(Message),
+    StoppedBefore(Step),
+    FeedRefused,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct StartError {
     pub thread: String,
-    pub reason: String,
+    pub failure: StartFailure,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -316,7 +334,7 @@ pub(crate) fn start_on<S: Service>(
         })
         .map_err(|error| StartError {
             thread: S::THREAD.to_owned(),
-            reason: error.to_string(),
+            failure: StartFailure::Thread(Message::new(error.to_string())),
         })
 }
 
@@ -753,7 +771,7 @@ pub(crate) mod tests {
 
     use super::{
         Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service,
-        ServicePhase, Sink, StartError, View, cause_of, start, start_on,
+        ServicePhase, Sink, StartError, StartFailure, View, cause_of, start, start_on,
     };
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
@@ -1539,7 +1557,13 @@ pub(crate) mod tests {
         );
         let error = refused.err();
         assert!(
-            matches!(&error, Some(StartError { thread, reason }) if thread == "counter" && !reason.is_empty()),
+            matches!(
+                &error,
+                Some(StartError {
+                    thread,
+                    failure: StartFailure::Thread(message),
+                }) if thread == "counter" && !message.text().is_empty()
+            ),
             "{error:?}"
         );
     }

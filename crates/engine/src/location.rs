@@ -53,6 +53,7 @@ pub struct Place {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
 
     use super::{
         AsNumber, BUILT_IN_NETWORKS, Cities, Country, Location, Locations, MaxMindDatabase,
@@ -318,11 +319,17 @@ mod tests {
         }
         let version_six = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("a version 6 country database is the same kind of database");
-        assert_eq!(version_six.built(), 1_794_052_800);
+        assert_eq!(
+            version_six.built(),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_hours(498_348))
+        );
         assert_eq!(version_six.records(), 1);
         let refreshed = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
             .expect("the built-in copy is an ASN database");
-        assert_eq!(refreshed.built(), 1_793_930_746);
+        assert_eq!(
+            refreshed.built(),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_930_746))
+        );
         assert_eq!(refreshed.nodes(), 666_610);
     }
 }

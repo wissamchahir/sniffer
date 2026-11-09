@@ -26,12 +26,31 @@ const LAST_MODIFIED: &str = "Last-Modified";
 const RETRY_AFTER: &str = "Retry-After";
 const CONTENT_LENGTH: &str = "Content-Length";
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct Host(String);
+
+impl Host {
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        is_domain_name(text).then(|| Self(text.to_ascii_lowercase()))
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HttpsAddress {
     text: String,
-    host: String,
+    host: Host,
     port: u16,
     object: String,
+}
+
+impl fmt::Display for HttpsAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.text)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,12 +78,10 @@ impl HttpsAddress {
             .find(['/', '?'])
             .map_or((after_scheme, ""), |start| after_scheme.split_at(start));
         let (host, port) = split_port(authority).ok_or(AddressError::NotHttps)?;
-        if !is_domain_name(host) {
-            return Err(AddressError::NotHttps);
-        }
+        let host = Host::parse(host).ok_or(AddressError::NotHttps)?;
         Ok(Self {
             text: text.to_owned(),
-            host: host.to_owned(),
+            host,
             port,
             object: origin_form(object),
         })
@@ -84,7 +101,7 @@ impl HttpsAddress {
     }
 
     #[must_use]
-    pub(crate) fn host(&self) -> &str {
+    pub(crate) fn host(&self) -> &Host {
         &self.host
     }
 
@@ -188,43 +205,73 @@ fn is_field_value(text: &str) -> bool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Validator(String);
+pub struct EntityTag(String);
 
-impl Validator {
-    fn parse(text: impl Into<String>) -> Option<Self> {
-        let text = text.into();
-        is_field_value(&text).then_some(Self(text))
+impl EntityTag {
+    pub(crate) fn of(text: String) -> Self {
+        Self(text)
     }
 
-    #[must_use]
-    pub fn text(&self) -> &str {
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastModified(String);
+
+impl LastModified {
+    pub(crate) fn of(text: String) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RetryAfter(String);
+
+impl RetryAfter {
+    pub(crate) fn of(text: String) -> Self {
+        Self(text)
+    }
+
+    pub(crate) fn text(&self) -> &str {
         &self.0
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Validators {
-    pub entity_tag: Option<Validator>,
-    pub last_modified: Option<Validator>,
+    pub entity_tag: Option<EntityTag>,
+    pub last_modified: Option<LastModified>,
 }
 
 impl Validators {
     #[must_use]
     pub fn parse(entity_tag: Option<String>, last_modified: Option<String>) -> Self {
         Self {
-            entity_tag: entity_tag.and_then(Validator::parse),
-            last_modified: last_modified.and_then(Validator::parse),
+            entity_tag: entity_tag
+                .filter(|text| is_field_value(text))
+                .map(EntityTag::of),
+            last_modified: last_modified
+                .filter(|text| is_field_value(text))
+                .map(LastModified::of),
         }
     }
 
     fn condition(&self) -> Option<Header> {
         self.entity_tag
             .as_ref()
-            .map(|tag| Header::IfNoneMatch(tag.text().to_owned()))
+            .filter(|tag| is_field_value(tag.text()))
+            .map(|tag| Header::IfNoneMatch(tag.clone()))
             .or_else(|| {
                 self.last_modified
                     .as_ref()
-                    .map(|date| Header::IfModifiedSince(date.text().to_owned()))
+                    .filter(|date| is_field_value(date.text()))
+                    .map(|date| Header::IfModifiedSince(date.clone()))
             })
     }
 }
@@ -313,15 +360,15 @@ impl<'request> Outgoing<'request> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Header {
     AcceptRdapJson,
-    IfNoneMatch(String),
-    IfModifiedSince(String),
+    IfNoneMatch(EntityTag),
+    IfModifiedSince(LastModified),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Headers {
-    pub entity_tag: Option<String>,
-    pub last_modified: Option<String>,
-    pub retry_after: Option<String>,
+    pub entity_tag: Option<EntityTag>,
+    pub last_modified: Option<LastModified>,
+    pub retry_after: Option<RetryAfter>,
     pub content_length: Option<u64>,
 }
 
@@ -335,13 +382,17 @@ impl Headers {
             };
             let field = field.trim();
             if name.eq_ignore_ascii_case(ENTITY_TAG) {
-                headers.entity_tag.get_or_insert_with(|| field.to_owned());
+                headers
+                    .entity_tag
+                    .get_or_insert_with(|| EntityTag::of(field.to_owned()));
             } else if name.eq_ignore_ascii_case(LAST_MODIFIED) {
                 headers
                     .last_modified
-                    .get_or_insert_with(|| field.to_owned());
+                    .get_or_insert_with(|| LastModified::of(field.to_owned()));
             } else if name.eq_ignore_ascii_case(RETRY_AFTER) {
-                headers.retry_after.get_or_insert_with(|| field.to_owned());
+                headers
+                    .retry_after
+                    .get_or_insert_with(|| RetryAfter::of(field.to_owned()));
             } else if name.eq_ignore_ascii_case(CONTENT_LENGTH) {
                 headers.content_length = headers.content_length.or_else(|| field.parse().ok());
             }
@@ -440,7 +491,12 @@ impl Http {
                     request.stop,
                 )?;
                 Ok(Fetched::Changed {
-                    validators: Validators::parse(headers.entity_tag, headers.last_modified),
+                    validators: Validators {
+                        entity_tag: headers.entity_tag.filter(|tag| is_field_value(tag.text())),
+                        last_modified: headers
+                            .last_modified
+                            .filter(|date| is_field_value(date.text())),
+                    },
                 })
             }
             status if is_unhandled_redirect(status) => Err(FetchError::RefusedRedirect),
@@ -450,7 +506,7 @@ impl Http {
                     code,
                     wait: headers
                         .retry_after
-                        .and_then(|text| wait_asked_for(&text, received)),
+                        .and_then(|text| wait_asked_for(text.text(), received)),
                 })
             }
         }
@@ -577,8 +633,9 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Headers,
-        Http, HttpsAddress, Incoming, Outgoing, Request, Validators,
+        Accept, AddressError, Ceiling, Conditional, EntityTag, Exchange, FetchError, Fetched,
+        Header, Headers, Http, HttpsAddress, Incoming, LastModified, Outgoing, Request, RetryAfter,
+        Validators,
     };
 
     const LIST: &str = "https://data.iana.org/rdap/ipv4.json";
@@ -587,6 +644,15 @@ mod tests {
     const RECEIVED_SECONDS: u64 = 1_794_009_600;
 
     type Heard = (String, Vec<Header>);
+
+    #[test]
+    fn reads_a_host_as_one_value_whatever_its_casing() {
+        let upper = HttpsAddress::parse("https://RDAP.Example.NET/rdap").expect("an HTTPS address");
+        let lower = HttpsAddress::parse("https://rdap.example.net/rdap").expect("an HTTPS address");
+        assert_eq!(upper.host(), lower.host());
+        assert_eq!(upper.host().text(), "rdap.example.net");
+        assert_eq!(super::Host::parse("rdap.example.net/rdap"), None);
+    }
 
     #[test]
     fn carries_the_request_budget() {
@@ -863,11 +929,11 @@ mod tests {
     #[test]
     fn splits_an_https_address_into_its_host_port_and_object() {
         let list = address(LIST);
-        assert_eq!(list.host(), "data.iana.org");
+        assert_eq!(list.host().text(), "data.iana.org");
         assert_eq!(list.port(), 443);
         assert_eq!(list.object(), "/rdap/ipv4.json");
         let ported = address("https://rdap.example.net:8443/rdap?format=json");
-        assert_eq!(ported.host(), "rdap.example.net");
+        assert_eq!(ported.host().text(), "rdap.example.net");
         assert_eq!(ported.port(), 8443);
         assert_eq!(ported.object(), "/rdap?format=json");
         assert_eq!(address("https://rdap.example.net").object(), "/");
@@ -1044,8 +1110,10 @@ mod tests {
         assert_eq!(
             headers,
             [
-                vec![Header::IfNoneMatch("\"tag\"".to_owned())],
-                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())],
+                vec![Header::IfNoneMatch(EntityTag::of("\"tag\"".to_owned()))],
+                vec![Header::IfModifiedSince(LastModified::of(
+                    RFC_9110_DATE.to_owned()
+                ))],
                 vec![],
                 vec![]
             ]
@@ -1075,8 +1143,12 @@ mod tests {
         assert_eq!(
             headers,
             [
-                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())],
-                vec![Header::IfModifiedSince(RFC_9110_DATE.to_owned())]
+                vec![Header::IfModifiedSince(LastModified::of(
+                    RFC_9110_DATE.to_owned()
+                ))],
+                vec![Header::IfModifiedSince(LastModified::of(
+                    RFC_9110_DATE.to_owned()
+                ))]
             ]
         );
     }
@@ -1094,9 +1166,9 @@ mod tests {
         assert_eq!(
             Headers::parse(raw),
             Headers {
-                entity_tag: Some("\"tag\"".to_owned()),
-                last_modified: Some(RFC_9110_DATE.to_owned()),
-                retry_after: Some("120".to_owned()),
+                entity_tag: Some(EntityTag::of("\"tag\"".to_owned())),
+                last_modified: Some(LastModified::of(RFC_9110_DATE.to_owned())),
+                retry_after: Some(RetryAfter::of("120".to_owned())),
                 content_length: Some(1_000),
             }
         );
@@ -1115,7 +1187,7 @@ mod tests {
         assert_eq!(
             Headers::parse(raw),
             Headers {
-                entity_tag: Some("\"first\"".to_owned()),
+                entity_tag: Some(EntityTag::of("\"first\"".to_owned())),
                 content_length: Some(12),
                 ..Headers::default()
             }
@@ -1126,8 +1198,8 @@ mod tests {
     #[test]
     fn saves_a_changed_list_with_its_new_validators() {
         let mut server = Server::answering(200, b"new list");
-        server.headers.entity_tag = Some("\"new\"".to_owned());
-        server.headers.last_modified = Some(RFC_9110_DATE.to_owned());
+        server.headers.entity_tag = Some(EntityTag::of("\"new\"".to_owned()));
+        server.headers.last_modified = Some(LastModified::of(RFC_9110_DATE.to_owned()));
         let mut disk = Disk::default();
         let fetched = fetch(
             &server,
@@ -1151,8 +1223,8 @@ mod tests {
     #[test]
     fn drops_a_received_validator_that_could_start_a_header() {
         let mut server = Server::answering(200, b"list");
-        server.headers.entity_tag = Some("\"tag\"\r\nCookie: session=1".to_owned());
-        server.headers.last_modified = Some(RFC_9110_DATE.to_owned());
+        server.headers.entity_tag = Some(EntityTag::of("\"tag\"\r\nCookie: session=1".to_owned()));
+        server.headers.last_modified = Some(LastModified::of(RFC_9110_DATE.to_owned()));
         assert_eq!(
             fetch_with(&server, Duration::from_secs(1), None),
             Ok(Fetched::Changed {
@@ -1392,7 +1464,7 @@ mod tests {
     }
 
     fn retry_after(server: &mut Server, header: &str) -> Result<Fetched, FetchError> {
-        server.headers.retry_after = Some(header.to_owned());
+        server.headers.retry_after = Some(RetryAfter::of(header.to_owned()));
         fetch_once(server)
     }
 

@@ -46,7 +46,9 @@ Each service handles every command and event already queued in it, runs `end`, a
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
-`assemble` fails with `service::StartError { thread, reason }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
+`assemble` fails with `service::StartError { thread, failure }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
+`StartFailure` is `Thread(Message)`, the text Windows gave when it couldn't start the thread, `StoppedBefore(Step)`, the step the service stopped before, or `FeedRefused`, when the capture feed refused a recorder's subscription.
+`Step` is `SessionFeed`, `HistoryFeed`, `SavedAdapterChoice`, `LookupPeers` or `ListFeed`, the join or command that failed.
 `Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread, cause })` when the thread had panicked.
 `Handle::stop` stops at once without draining, waits for its thread, and returns the same `Err` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
 `View::died()` gives the cause alone, and `Handle::died` or `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
@@ -90,16 +92,16 @@ sniffer.capture.read(|capturing| {
 
 `Capturing::snapshot()` gathers the frame's values from one read, so the frame never copies the capture state through the getters.
 
-| Type                      | Values                                                                                                                                                                                                                                                            |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                             |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                               |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                     |
-| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read                                       |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                    |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                   |
-| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(String)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
-| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                    |
+| Type                      | Values                                                                                                                                                                                                                                                                 |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                  |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                    |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                          |
+| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read                                            |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                         |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                        |
+| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(ListFailure)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
+| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                         |
 
 `CaptureState::run()` gives the run of an open, paused or failed capture, and `live_run()` gives only the open one.
 `CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, and `is_over()` is true for `Stopped` and `Failed`.
@@ -139,7 +141,12 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 `Subscription::History(Sink<Feed>)` sends every `Feed` item to the history sink, replacing the one before, starting with `Resumed(run)` when a run is live.
 `Subscription::Peers(Sink<IpAddr>)` delivers each peer's address once, when the peer table first keeps it; a late subscriber sees only the peers kept after it subscribed.
 
-`StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(String)`.
+`StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(ListFailure)`.
+`ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(Message)`, libpcap's own words; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
+`message::Message` is text from outside the engine, such as libpcap's error or a panic payload; the engine never writes it, and the app prints it.
+`capture::CaptureFailure` says why a run failed: `Npcap(Message)`, libpcap's error; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
+`capture::Unopened` is `NotLoaded`, before Npcap is loaded, or `Thread(Message)`, the capture thread Windows couldn't start.
+The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 `Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
 
 ```rust
@@ -325,19 +332,21 @@ The recorder creates the file exclusively, writes the first line and flushes it 
 It writes every `Feed` item, the kernel's statistics when they change and once more on a pause or a close, and an end line.
 Its published state is `recorder::Progress { datagrams, notes, closed, failure }`.
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
+`Progress::failure` is a `recorder::RecordingFailure`: `Write(Message)`, the file could not be written, or `Read(Message)`, a note could not be read.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
-A read error ends the notes and publishes `Sniffer couldn't read a note: REASON`.
+A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
-`RecordingError` is `Create { path, reason }`, `Start(StartError)`, `Stopped(Stopped)` or `Write(String)`.
-`Write` carries the sentence the recorder published for a file it could not write or a note it could not read, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
+`RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)` or `Failed(RecordingFailure)`.
+`Failed` carries why the recorder could not write the file or read a note, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
+The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 
 ```rust
 let recording = sniffer
     .record(path, |path| Ok(Box::new(std::fs::File::create_new(path)?)))
-    .map_err(|error| error.to_string())?;
+    .map_err(|error| word_the_recording_error(error))?;
 recording.take_notes(Box::new(std::io::stdin().lock()));
 let written = recording.progress().datagrams;
-let saved = recording.finish().map_err(|error| error.to_string())?;
+let saved = recording.finish().map_err(|error| word_the_recording_error(error))?;
 ```
 
 A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)` and `Facts::render`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.

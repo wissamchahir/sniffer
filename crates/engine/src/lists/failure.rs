@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::SystemTime;
 
 use super::formats::ParseError;
 use crate::http::FetchError;
@@ -9,8 +10,14 @@ pub enum Failure {
     Fetch(FetchError),
     Unparsed(ParseError),
     Empty,
-    TooFew { records: usize, held: usize },
-    Older { built: u64, held: u64 },
+    TooFew {
+        records: usize,
+        held: usize,
+    },
+    Older {
+        built: Option<SystemTime>,
+        held: Option<SystemTime>,
+    },
     Checksum,
     Unhashed,
     UnknownList(String),
@@ -20,7 +27,10 @@ pub enum Failure {
     Unsaved(String),
     Unstarted(String),
     ThreadStopped,
-    Saved { list: String, reason: String },
+    Saved {
+        list: String,
+        reason: String,
+    },
     Stored(String),
     Stopped,
 }
@@ -158,7 +168,10 @@ mod tests {
                 "the download holds 1 records, fewer than half of the 4 in use",
             ),
             (
-                Failure::Older { built: 1, held: 2 },
+                Failure::Older {
+                    built: None,
+                    held: None,
+                },
                 "the download is older than the copy in use",
             ),
             (

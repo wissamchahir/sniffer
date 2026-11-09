@@ -66,6 +66,19 @@ impl Category {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Share(u32);
+
+impl Share {
+    pub(crate) const fn of(hundredths: u32) -> Self {
+        Self(hundredths)
+    }
+
+    pub(crate) const fn value(self) -> u32 {
+        self.0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Table<K, V> {
     rows: Vec<(K, V)>,
@@ -73,7 +86,7 @@ pub(crate) struct Table<K, V> {
 
 pub(crate) type Categories = Table<AsNumber, Category>;
 pub(crate) type Networks = Table<AsNumber, ()>;
-pub(crate) type Shares = Table<AsNumber, u32>;
+pub(crate) type Shares = Table<AsNumber, Share>;
 pub(crate) type Makers = Table<[u8; 3], Box<str>>;
 
 impl<K: Ord, V> Table<K, V> {
@@ -126,7 +139,7 @@ impl<K: Ord, V: Ord> Table<K, V> {
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use super::{Blocks, Categories, Category, Makers, Networks, Shares};
+    use super::{Blocks, Categories, Category, Makers, Networks, Share, Shares};
     use crate::block::IpRange;
     use crate::location::AsNumber;
 
@@ -159,14 +172,14 @@ mod tests {
                 && networks.of(&AsNumber(1443)).is_none()
         );
         let shares = Shares::keeping_the_highest(vec![
-            (AsNumber(24_940), 7),
-            (AsNumber(55_836), 4856),
-            (AsNumber(24_940), 146),
-            (AsNumber(24_940), 9),
+            (AsNumber(24_940), Share::of(7)),
+            (AsNumber(55_836), Share::of(4856)),
+            (AsNumber(24_940), Share::of(146)),
+            (AsNumber(24_940), Share::of(9)),
         ]);
         assert_eq!(shares.records(), 2);
-        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(146));
-        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(4856));
+        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(Share::of(146)));
+        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(Share::of(4856)));
         assert_eq!(shares.of(&AsNumber(1)).copied(), None);
         let makers = Makers::keeping_the_first(vec![
             ([0xE8, 0x0A, 0xB9], "Cisco Systems, Inc".into()),
@@ -202,15 +215,15 @@ mod tests {
             Some(Category::Hosting)
         );
         let shares = Shares::keeping_the_highest(vec![
-            (AsNumber(7), 1),
-            (AsNumber(7), 9),
-            (AsNumber(7), 4),
-            (AsNumber(8), 30),
-            (AsNumber(8), 12),
+            (AsNumber(7), Share::of(1)),
+            (AsNumber(7), Share::of(9)),
+            (AsNumber(7), Share::of(4)),
+            (AsNumber(8), Share::of(30)),
+            (AsNumber(8), Share::of(12)),
         ]);
         assert_eq!(shares.records(), 2);
-        assert_eq!(shares.of(&AsNumber(7)).copied(), Some(9));
-        assert_eq!(shares.of(&AsNumber(8)).copied(), Some(30));
+        assert_eq!(shares.of(&AsNumber(7)).copied(), Some(Share::of(9)));
+        assert_eq!(shares.of(&AsNumber(8)).copied(), Some(Share::of(30)));
         let makers = Makers::keeping_the_first(vec![
             ([1, 2, 3], "First".into()),
             ([1, 2, 3], "Second".into()),

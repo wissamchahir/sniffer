@@ -130,7 +130,8 @@ impl Frame {
                 }
             }),
             Source::Unlisted(reason) => Err(format!(
-                "Sniffer couldn't list the network adapters: {reason}"
+                "Sniffer couldn't list the network adapters: {}",
+                wording::listing_failure(reason)
             )),
             Source::Unchecked => Err("Sniffer is listing the network adapters.".to_owned()),
         }
@@ -174,7 +175,11 @@ fn state(state: &CaptureState) -> String {
         };
     }
     if let (Some(run), Some(reason)) = (state.run(), state.failure()) {
-        return format!("Stopped, run {}: {reason}", run.number);
+        return format!(
+            "Stopped, run {}: {}",
+            run.number,
+            wording::capture_failure(reason)
+        );
     }
     if let Some(run) = state.run() {
         return format!(

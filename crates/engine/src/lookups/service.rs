@@ -14,7 +14,7 @@ use super::{
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::{FetchError, NOT_FOUND, TOO_MANY_REQUESTS};
+use crate::http::{FetchError, Host, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::network::Network;
 use crate::retry;
@@ -59,7 +59,7 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<String, Instant>) -> Instant {
+    fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<Host, Instant>) -> Instant {
         bootstrap
             .base(self.address)
             .and_then(|base| paused.get(base.host()).copied())
@@ -135,6 +135,7 @@ pub struct LookupService {
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     link: Link,
+    has_link_changed_since_fetch: bool,
     hostnames: Queue,
     resolution: Option<Resolution>,
     courier: Result<Sender<Job>, String>,
@@ -143,8 +144,8 @@ pub struct LookupService {
     bootstrap_retries: HashMap<Family, BootstrapRetry>,
     registrations: Queue,
     is_fetching: bool,
-    paused: HashMap<String, Instant>,
-    refusals: HashMap<String, u32>,
+    paused: HashMap<Host, Instant>,
+    refusals: HashMap<Host, u32>,
     kept: Option<Kept>,
     shelf_problem: Option<String>,
 }
@@ -168,6 +169,7 @@ impl LookupService {
             special,
             watch: None,
             link: Link::Unsure,
+            has_link_changed_since_fetch: false,
             hostnames: Queue::default(),
             resolution: None,
             courier: Err(String::new()),
@@ -291,6 +293,9 @@ impl LookupService {
                 lookups.work_registration(address, Pending::InFlight);
             });
         }
+        if is_sent {
+            self.has_link_changed_since_fetch = false;
+        }
         self.is_fetching = is_sent;
     }
 
@@ -326,15 +331,19 @@ impl LookupService {
 
     fn fetched(&mut self, fetch: Fetch, now: Moment) {
         self.is_fetching = false;
+        let has_link_changed = self.has_link_changed_since_fetch;
+        self.has_link_changed_since_fetch = false;
         match &fetch.job {
-            Job::Bootstrap { family, .. } => self.bootstrap_fetched(*family, fetch.outcome, now),
+            Job::Bootstrap { family, .. } => {
+                self.bootstrap_fetched(*family, fetch.outcome, now, has_link_changed);
+            }
             Job::Registration { peer, .. } => {
                 let address = *peer;
-                let host = fetch.job.host().to_owned();
+                let host = fetch.job.host().clone();
                 let spaced = now.instant + spacing(&host);
                 let paused = self.paused.entry(host.clone()).or_insert(spaced);
                 *paused = (*paused).max(spaced);
-                self.registration_fetched(address, &host, fetch.outcome, now);
+                self.registration_fetched(address, &host, fetch.outcome, now, has_link_changed);
             }
         }
         self.fetch_next(now);
@@ -345,6 +354,7 @@ impl LookupService {
         family: Family,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
+        has_link_changed: bool,
     ) {
         let read = outcome
             .as_ref()
@@ -357,7 +367,7 @@ impl LookupService {
             self.bootstrap_retries.remove(&family);
             return;
         }
-        if !self.link.can_download() {
+        if !self.link.can_download() || has_link_changed {
             return;
         }
         let wait = match &outcome {
@@ -395,9 +405,10 @@ impl LookupService {
     fn registration_fetched(
         &mut self,
         address: IpAddr,
-        host: &str,
+        host: &Host,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
+        has_link_changed: bool,
     ) {
         match outcome {
             Ok(bytes) => self.registration_answer(address, host, &bytes, now),
@@ -411,12 +422,14 @@ impl LookupService {
             {
                 self.registration_refused(address, host, code, wait, now);
             }
-            Err(_) if !self.link.can_download() => self.waiting_again(address, now),
+            Err(_) if !self.link.can_download() || has_link_changed => {
+                self.waiting_again(address, now);
+            }
             Err(error) => self.registration_failed(address, LookupFailure::from(error), now),
         }
     }
 
-    fn registration_answer(&mut self, address: IpAddr, host: &str, bytes: &[u8], now: Moment) {
+    fn registration_answer(&mut self, address: IpAddr, host: &Host, bytes: &[u8], now: Moment) {
         match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
             Some(registration) => {
                 self.registrations.succeed(address);
@@ -430,7 +443,7 @@ impl LookupService {
     fn registration_refused(
         &mut self,
         address: IpAddr,
-        host: &str,
+        host: &Host,
         code: u16,
         wait: Option<Duration>,
         now: Moment,
@@ -555,6 +568,9 @@ impl LookupService {
     }
 
     fn link(&mut self, link: Link, now: Moment) {
+        if self.link != link {
+            self.has_link_changed_since_fetch = true;
+        }
         self.link = link;
         let _ = self.lookups.update_if(
             |lookups| !lookups.has_link(link),
@@ -685,7 +701,7 @@ pub(crate) mod tests {
     use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, Queue, not_before};
     use crate::connectivity::{Link, Reach};
     use crate::folders::{FolderError, Folders};
-    use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
+    use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing, RetryAfter};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
@@ -713,7 +729,7 @@ pub(crate) mod tests {
     }
 
     type Shared<T> = Arc<Mutex<T>>;
-    type Page = (u16, Vec<u8>, Option<String>);
+    type Page = (u16, Vec<u8>, Option<RetryAfter>);
     type Pages = Shared<HashMap<String, Page>>;
 
     #[derive(Clone, Default)]
@@ -723,6 +739,7 @@ pub(crate) mod tests {
         pub(crate) reach: Shared<(Option<Sink<Reach>>, Option<Reach>)>,
         pub(crate) has_no_watch: bool,
         pub(crate) goes_offline_on: Option<String>,
+        pub(crate) has_early_reconnect: bool,
         pub(crate) panics_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
@@ -741,8 +758,18 @@ pub(crate) mod tests {
     impl Exchange for Exchanging {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
             let address = outgoing.address().text().to_owned();
+            let is_first_fetch = !self
+                .fake
+                .fetched
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|seen| seen == &address);
             if self.fake.goes_offline_on.as_ref() == Some(&address) {
                 self.fake.set_reach(Reach::Offline);
+                if self.fake.has_early_reconnect && is_first_fetch {
+                    self.fake.set_reach(Reach::Internet);
+                }
             }
             assert!(
                 self.fake.panics_on.as_ref() != Some(&address),
@@ -815,7 +842,11 @@ pub(crate) mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(
                     address.to_owned(),
-                    (status, body.to_vec(), wait.map(str::to_owned)),
+                    (
+                        status,
+                        body.to_vec(),
+                        wait.map(|text| RetryAfter::of(text.to_owned())),
+                    ),
                 );
         }
 
@@ -1509,7 +1540,9 @@ pub(crate) mod tests {
         let gap = asked_at("ip/200.160.2.3")
             .checked_duration_since(asked_at("ip/200.3.14.10"))
             .expect("the second lookup came after the first");
-        let spacing = crate::lookups::registry::spacing("rdap.lacnic.net");
+        let spacing = crate::lookups::registry::spacing(
+            &crate::http::Host::parse("rdap.lacnic.net").expect("a host"),
+        );
         assert!(gap >= spacing, "{gap:?}");
     }
 
@@ -1560,6 +1593,32 @@ pub(crate) mod tests {
                 "{dropped}"
             );
             assert!(fake.fetched().contains(&dropped.to_owned()), "{dropped}");
+        }
+    }
+
+    #[test]
+    fn retries_at_once_when_the_network_returns_before_a_fetch_answers() {
+        for dropped in [IANA, ARIN] {
+            let fake = Fake {
+                goes_offline_on: Some(dropped.to_owned()),
+                has_early_reconnect: true,
+                ..Fake::default()
+            };
+            if dropped == ARIN {
+                bootstrap(&fake);
+            }
+            let running = run(&fake);
+            fake.set_reach(Reach::Internet);
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+            assert!(
+                is_done_within(&running.changes, Duration::from_secs(1), || fake
+                    .fetched()
+                    .iter()
+                    .filter(|address| *address == dropped)
+                    .count()
+                    == 2),
+                "{dropped}"
+            );
         }
     }
 

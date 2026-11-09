@@ -781,11 +781,11 @@ mod tests {
             &changes,
             &watching,
             Duration::from_secs(1),
-            |stored| matches!(stored.history.clone(), Some(Problem::Failed(_)))
+            |stored| matches!(stored.history_problem.clone(), Some(Problem::Failed(_)))
         ));
         assert!(events.has_delivered(packet()));
         assert!(matches!(
-            watching.read(|stored| stored.history.clone()),
+            watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         ));
         assert!(watching.stop().is_ok());

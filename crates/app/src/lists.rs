@@ -431,7 +431,11 @@ pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Comm
 fn layout(lists: &Lists, now: SystemTime) -> String {
     let statuses = lists.statuses();
     let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
-        .chain(statuses.iter().map(|status| row(status, now)))
+        .chain(
+            statuses
+                .iter()
+                .map(|status| ListRow::of(status, now).cells()),
+        )
         .map(Vec::from);
     let mut text = String::new();
     for line in table::lines(rows) {
@@ -474,28 +478,42 @@ fn render(
     text
 }
 
-fn row(status: &ListStatus<'_>, now: SystemTime) -> [String; 5] {
-    let age = match status.age {
-        Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
-        Age::BuiltIn => "Built in".to_owned(),
-        Age::Updated(updated) => format!("Updated {}", wording::ago(now, updated)),
-        Age::Unknown => "Downloaded, age unknown".to_owned(),
-    };
-    let stale = if status.is_stale { ", stale" } else { "" };
-    let fetching = if status.is_fetching {
-        ", refreshing"
-    } else {
-        ""
-    };
-    [
-        status.key.to_owned(),
-        status.owner.to_owned(),
-        format!("{age}{stale}{fetching}"),
-        status
-            .records
-            .map_or_else(String::new, |records| records.to_string()),
-        status.error.clone().unwrap_or_default(),
-    ]
+struct ListRow {
+    key: String,
+    owner: String,
+    age: String,
+    records: String,
+    error: String,
+}
+
+impl ListRow {
+    fn of(status: &ListStatus<'_>, now: SystemTime) -> Self {
+        let age = match status.age {
+            Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
+            Age::BuiltIn => "Built in".to_owned(),
+            Age::Updated(updated) => format!("Updated {}", wording::ago(now, updated)),
+            Age::Unknown => "Downloaded, age unknown".to_owned(),
+        };
+        let stale = if status.is_stale { ", stale" } else { "" };
+        let fetching = if status.is_fetching {
+            ", refreshing"
+        } else {
+            ""
+        };
+        Self {
+            key: status.key.to_owned(),
+            owner: status.owner.to_owned(),
+            age: format!("{age}{stale}{fetching}"),
+            records: status
+                .records
+                .map_or_else(String::new, |records| records.to_string()),
+            error: status.error.clone().unwrap_or_default(),
+        }
+    }
+
+    fn cells(self) -> [String; 5] {
+        [self.key, self.owner, self.age, self.records, self.error]
+    }
 }
 
 fn tried(trial: &Trial) -> String {
@@ -536,7 +554,7 @@ pub(crate) mod tests {
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::time::SECONDS_PER_DAY;
 
-    use super::{ListWaited, row, trial_within, wait, wait_loaded};
+    use super::{ListRow, ListWaited, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_creating, run_without_engine};
@@ -2006,19 +2024,14 @@ pub(crate) mod tests {
             error: None,
             credit: None,
         };
+        let row = ListRow::of(&status, now());
+        assert_eq!(row.key, "aws");
+        assert_eq!(row.owner, "AWS");
+        assert_eq!(row.age, "Updated 3 days ago, stale, refreshing");
+        assert_eq!(row.records, "10743");
+        assert_eq!(row.error, "");
         assert_eq!(
-            row(&status, now()),
-            [
-                "aws",
-                "AWS",
-                "Updated 3 days ago, stale, refreshing",
-                "10743",
-                ""
-            ]
-            .map(str::to_owned)
-        );
-        assert_eq!(
-            row(
+            ListRow::of(
                 &ListStatus {
                     age: Age::Unknown,
                     is_stale: false,
@@ -2026,7 +2039,8 @@ pub(crate) mod tests {
                     ..status
                 },
                 now()
-            )[2],
+            )
+            .cells()[2],
             "Downloaded, age unknown"
         );
     }

@@ -5,7 +5,8 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
-    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
+    Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Host, Http, HttpsAddress,
+    Request,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::time::SECONDS_PER_DAY;
@@ -61,7 +62,7 @@ impl Job {
         })
     }
 
-    pub(crate) fn host(&self) -> &str {
+    pub(crate) fn host(&self) -> &Host {
         self.address().host()
     }
 
@@ -146,8 +147,8 @@ pub(crate) fn start_courier(
         .map_err(|error| error.to_string())
 }
 
-pub(crate) fn spacing(host: &str) -> Duration {
-    if host.eq_ignore_ascii_case(LACNIC) {
+pub(crate) fn spacing(host: &Host) -> Duration {
+    if host.text().eq_ignore_ascii_case(LACNIC) {
         LACNIC_SPACING
     } else {
         Duration::ZERO
@@ -155,14 +156,14 @@ pub(crate) fn spacing(host: &str) -> Duration {
 }
 
 pub(crate) fn pause_after_refusal(
-    host: &str,
+    host: &Host,
     wait: Option<Duration>,
     schedule: Duration,
     now: Moment,
 ) -> Instant {
     let wait = match wait {
         Some(wait) => wait,
-        None if host.eq_ignore_ascii_case(RIPE) => until_midnight(now.wall),
+        None if host.text().eq_ignore_ascii_case(RIPE) => until_midnight(now.wall),
         None => Duration::ZERO,
     };
     let scheduled = now.instant.checked_add(schedule).unwrap_or(now.instant);
@@ -186,7 +187,7 @@ mod tests {
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
     use super::{Job, base, pause_after_refusal, rdap, spacing};
-    use crate::http::{AddressError, Ceiling, HttpsAddress};
+    use crate::http::{AddressError, Ceiling, Host, HttpsAddress};
     use crate::lookups::hostname::Family;
     use crate::service::Moment;
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -206,7 +207,10 @@ mod tests {
     fn asks_each_registry_for_the_address_under_its_base() {
         let base = address("https://rdap.lacnic.net/rdap/");
         let job = Job::registration(&base, IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)));
-        assert_eq!(job.as_ref().map(Job::host), Some("rdap.lacnic.net"));
+        assert_eq!(
+            job.as_ref().map(|job| job.host().text()),
+            Some("rdap.lacnic.net")
+        );
         assert_eq!(
             job.as_ref().and_then(Job::peer),
             Some(IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)))
@@ -233,10 +237,11 @@ mod tests {
 
     #[test]
     fn spaces_lacnic_requests_six_seconds_apart_and_no_one_else() {
-        assert_eq!(spacing("rdap.lacnic.net"), Duration::from_secs(6));
-        assert_eq!(spacing("rdap.arin.net"), Duration::ZERO);
+        let host = |text| Host::parse(text).expect("a host");
+        assert_eq!(spacing(&host("rdap.lacnic.net")), Duration::from_secs(6));
+        assert_eq!(spacing(&host("rdap.arin.net")), Duration::ZERO);
         let ported = address("https://rdap.example.net:8443/rdap");
-        assert_eq!(ported.host(), "rdap.example.net");
+        assert_eq!(ported.host().text(), "rdap.example.net");
         assert_eq!(ported.port(), 8443);
     }
 
@@ -297,7 +302,10 @@ mod tests {
     fn pauses_for_the_later_of_retry_after_and_the_retry_schedule() {
         let now = at(10 * 86_400 + 86_000);
         let minute = Duration::from_mins(1);
-        let pause = |host, wait| pause_after_refusal(host, wait, minute, now) - now.instant;
+        let pause = |host: &str, wait| {
+            pause_after_refusal(&Host::parse(host).expect("a host"), wait, minute, now)
+                - now.instant
+        };
         let hour = Duration::from_hours(1);
         assert_eq!(pause("rdap.arin.net", Some(hour)), hour);
         assert_eq!(pause("rdap.arin.net", Some(Duration::ZERO)), minute);
@@ -310,7 +318,12 @@ mod tests {
     fn pauses_a_refused_ripe_answer_until_the_next_midnight_and_not_a_whole_day() {
         let pause = |seconds| {
             let now = at(seconds);
-            pause_after_refusal("rdap.db.ripe.net", None, Duration::ZERO, now) - now.instant
+            pause_after_refusal(
+                &Host::parse("rdap.db.ripe.net").expect("a host"),
+                None,
+                Duration::ZERO,
+                now,
+            ) - now.instant
         };
         assert_eq!(pause(10 * 86_400), Duration::ZERO);
         assert_eq!(pause(10 * 86_400 + 86_399), Duration::from_secs(1));

@@ -87,7 +87,7 @@ mod tests {
     };
     use crate::json::Part::{Any, Each, Key};
     use crate::json::Step;
-    use crate::lists::index::Category;
+    use crate::lists::index::{Category, Share};
     use crate::location::AsNumber;
 
     const PIA: AddressFormat<'_> = AddressFormat::Json {
@@ -223,8 +223,8 @@ mod tests {
     fn keeps_each_networks_highest_share_of_a_country() {
         let report = b"\"#Report of estimated users per AS - Date: 02/11/2026, Window: 60 days\"\n#Rank,AS,\"AS Name\",CC,\"Users (est.)\",\"% of Country\",\"% of Internet\",\"Samples\"\n1,\"AS55836\",\"RELIANCEJIO-IN - Reliance Jio Infocomm Limited\",\"IN\",286831114,48.56,6.8735,79228981\n9,\"AS24940\",\"HETZNER-AS, DE\",\"FI\",80000,1.46,0.01,100\n10,\"AS24940\",\"HETZNER \xe9\",\"DE\",80000,0.07,0.01,100\n";
         let shares = shares(report).expect("the sample is APNIC's report");
-        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(4856));
-        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(146));
+        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(Share::of(4856)));
+        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(Share::of(146)));
         assert!(super::shares(b"AS,CC\n").is_err());
         for network in ["\"55836\"", "AS+12", "AS"] {
             let report = format!("AS,% of Country\n{network},1.00\n");
@@ -246,7 +246,7 @@ mod tests {
                 whole.of(&AsNumber(1)).copied(),
                 whole.of(&AsNumber(2)).copied()
             ),
-            (Some(300), Some(50))
+            (Some(Share::of(300)), Some(Share::of(50)))
         );
     }
 
@@ -254,10 +254,10 @@ mod tests {
     fn rounds_a_share_with_more_decimals_than_it_keeps() {
         let report = b"AS,% of Country\nAS1,1.234\nAS2,1.235\nAS3,0.999\nAS4,48.5678\n";
         let shares = shares(report).expect("a report with finer decimals");
-        assert_eq!(shares.of(&AsNumber(1)).copied(), Some(123));
-        assert_eq!(shares.of(&AsNumber(2)).copied(), Some(124));
-        assert_eq!(shares.of(&AsNumber(3)).copied(), Some(100));
-        assert_eq!(shares.of(&AsNumber(4)).copied(), Some(4857));
+        assert_eq!(shares.of(&AsNumber(1)).copied(), Some(Share::of(123)));
+        assert_eq!(shares.of(&AsNumber(2)).copied(), Some(Share::of(124)));
+        assert_eq!(shares.of(&AsNumber(3)).copied(), Some(Share::of(100)));
+        assert_eq!(shares.of(&AsNumber(4)).copied(), Some(Share::of(4857)));
     }
 
     #[test]

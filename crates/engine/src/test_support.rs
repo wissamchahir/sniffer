@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
+use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
 use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
+use crate::message::Message;
 use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use crate::service::Sink;
 use crate::special::Registry;
@@ -100,11 +101,11 @@ pub enum Opening {
 }
 
 pub struct Shared {
-    pub adapters: Mutex<Result<Vec<Adapter>, String>>,
+    pub adapters: Mutex<Result<Vec<Adapter>, ListFailure>>,
     pub watch: Mutex<Option<Sink<()>>>,
     pub captures: Mutex<Vec<Sink<CaptureEvent>>>,
     pub endings: Mutex<Vec<Option<Sender<CaptureEnd>>>>,
-    pub refusal: Mutex<Option<String>>,
+    pub refusal: Mutex<Option<Unopened>>,
 }
 
 impl Default for Shared {
@@ -207,7 +208,7 @@ impl TestCapture {
             .shared
             .refusal
             .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(reason.to_owned());
+            .unwrap_or_else(PoisonError::into_inner) = Some(Unopened::Thread(Message::new(reason)));
         capture
     }
 
@@ -294,7 +295,7 @@ impl CaptureSystem for TestCapture {
         self.npcap.unwrap_or(Err(NpcapProblem::Missing))
     }
 
-    fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
         let call = self.lists.fetch_add(1, Ordering::AcqRel);
         let is_panicking = self.panics_on_list == Some(call);
         assert!(!is_panicking, "the adapter list can't be read");
@@ -327,7 +328,7 @@ impl CaptureSystem for TestCapture {
         _adapter: &CaptureAdapter,
         events: Sink<CaptureEvent>,
         _special: Arc<Registry>,
-    ) -> Result<(), String> {
+    ) -> Result<(), Unopened> {
         if let Some(reporter) = &self.opening_reporter {
             let _ = reporter
                 .lock()
@@ -428,9 +429,10 @@ mod tests {
     use super::{Opening, PATIENCE, TestCapture, adapter, fixtures, standard, wi_fi};
     use crate::adapter::CaptureAdapter;
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
     use crate::capturing::CaptureSystem;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::message::Message;
     use crate::service::Sink;
     use crate::special::Registry;
 
@@ -524,13 +526,13 @@ mod tests {
     fn reports_a_refused_adapter_through_ended_failed() {
         let computer = TestCapture::with(
             vec![wi_fi()],
-            Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
+            Opening::Fails(CaptureFailure::Npcap(Message::new("the adapter is gone"))),
         );
         let (heard, _sink) = opened(&computer);
         assert_eq!(
             heard.recv_timeout(PATIENCE),
             Ok(CaptureEvent::Ended(CaptureEnd::Failed(
-                CaptureFailure::Npcap("the adapter is gone".to_owned())
+                CaptureFailure::Npcap(Message::new("the adapter is gone"))
             )))
         );
     }
@@ -544,7 +546,7 @@ mod tests {
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in())
             ),
-            Err("no thread".to_owned())
+            Err(Unopened::Thread(Message::new("no thread")))
         );
         assert_eq!(computer.open_count(), 0);
     }

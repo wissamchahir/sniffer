@@ -1,3 +1,4 @@
+use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
@@ -6,8 +7,40 @@ use crate::peers::Traffic;
 use crate::storage::columns::{address, time};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SniffNumber(i64);
+
+impl SniffNumber {
+    pub(crate) const fn of(number: i64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) const fn value(self) -> i64 {
+        self.0
+    }
+}
+
+impl fmt::Display for SniffNumber {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}", self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JoinNumber(i64);
+
+impl JoinNumber {
+    pub(crate) const fn of(number: i64) -> Self {
+        Self(number)
+    }
+
+    pub(crate) const fn value(self) -> i64 {
+        self.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoredJoin {
-    pub sniff: i64,
+    pub sniff: SniffNumber,
     pub first: SystemTime,
     pub last: SystemTime,
     pub sent: Traffic,
@@ -72,7 +105,7 @@ pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistor
             .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
                 found.joins.push(StoredJoin {
-                    sniff: row.required_integer(0)?,
+                    sniff: SniffNumber::of(row.required_integer(0)?),
                     first: time(row.required_integer(1)?)?,
                     last: time(row.required_integer(2)?)?,
                     sent: Traffic { packets: counted(row.required_integer(3)?)?, bytes: counted(row.required_integer(4)?)? },

@@ -22,6 +22,7 @@ pub mod json;
 pub mod lists;
 pub mod location;
 pub mod lookups;
+pub mod message;
 mod microseconds;
 pub mod network;
 mod notification;

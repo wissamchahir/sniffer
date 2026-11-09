@@ -39,14 +39,27 @@ pub(crate) enum Role {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Download<'list> {
+pub(crate) struct Remote<'list> {
     pub(crate) address: &'list str,
     pub(crate) expected: Expected,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Bytes(u64);
+
+impl Bytes {
+    pub(crate) const fn of(bytes: u64) -> Self {
+        Self(bytes)
+    }
+
+    pub(crate) const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Expected {
-    pub(crate) measured: u64,
+    pub(crate) measured: Bytes,
     pub(crate) conditional: Freshness,
 }
 
@@ -58,41 +71,41 @@ pub(crate) enum Freshness {
 
 pub(crate) enum ListSource<'list> {
     BuiltIn,
-    Feed(Download<'list>),
+    Feed(Remote<'list>),
     Page {
-        page: Download<'list>,
+        page: Remote<'list>,
         link: CatalogueLink<'list>,
         file: Expected,
     },
     Checksummed {
-        file: Download<'list>,
-        checksum: Download<'list>,
+        file: Remote<'list>,
+        checksum: Remote<'list>,
     },
     Monthly {
         prefix: &'list str,
         suffix: &'list str,
         packed: Expected,
-        unpacked: u64,
+        unpacked: Bytes,
     },
 }
 
 #[derive(Clone, Copy)]
 pub(crate) enum Downloadable<'list> {
-    Feed(Download<'list>),
+    Feed(Remote<'list>),
     Page {
-        page: Download<'list>,
+        page: Remote<'list>,
         link: CatalogueLink<'list>,
         file: Expected,
     },
     Checksummed {
-        file: Download<'list>,
-        checksum: Download<'list>,
+        file: Remote<'list>,
+        checksum: Remote<'list>,
     },
     Monthly {
         prefix: &'list str,
         suffix: &'list str,
         packed: Expected,
-        unpacked: u64,
+        unpacked: Bytes,
     },
 }
 
@@ -140,14 +153,14 @@ pub(crate) enum Every {
 
 impl Expected {
     pub(crate) fn ceiling(&self) -> u64 {
-        self.measured.saturating_mul(GROWTH)
+        self.measured.value().saturating_mul(GROWTH)
     }
 }
 
 impl<'list> CatalogueEntry<'list> {
-    fn largest_measured(&self) -> u64 {
+    fn largest_measured(&self) -> Bytes {
         match self.source {
-            ListSource::BuiltIn => 0,
+            ListSource::BuiltIn => Bytes::of(0),
             ListSource::Feed(download) => download.expected.measured,
             ListSource::Page { page, file, .. } => page.expected.measured.max(file.measured),
             ListSource::Checksummed { file, .. } => file.expected.measured,
@@ -156,7 +169,7 @@ impl<'list> CatalogueEntry<'list> {
     }
 
     pub(crate) fn is_large(&self) -> bool {
-        self.largest_measured().saturating_mul(GROWTH) > CAPTURE_LIMIT
+        self.largest_measured().value().saturating_mul(GROWTH) > CAPTURE_LIMIT
     }
 
     pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
@@ -189,10 +202,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         key: "iana",
         owner: "IANA",
         kind: ListKind::Special,
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
             expected: Expected {
-                measured: 2_445,
+                measured: Bytes::of(2_445),
                 conditional: Unconditional,
             },
         }),
@@ -210,10 +223,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
             expected: Expected {
-                measured: 28_807,
+                measured: Bytes::of(28_807),
                 conditional: Unconditional,
             },
         }),
@@ -231,10 +244,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             expected: Expected {
-                measured: 326_310,
+                measured: Bytes::of(326_310),
                 conditional: Unconditional,
             },
         }),
@@ -256,10 +269,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://api.mullvad.net/www/relays/all/",
             expected: Expected {
-                measured: 294_007,
+                measured: Bytes::of(294_007),
                 conditional: IfChanged,
             },
         }),
@@ -277,10 +290,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Signature,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://serverlist.piaservers.net/vpninfo/servers/v6",
             expected: Expected {
-                measured: 183_075,
+                measured: Bytes::of(183_075),
                 conditional: Unconditional,
             },
         }),
@@ -302,10 +315,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://api.ivpn.net/v5/servers.json",
             expected: Expected {
-                measured: 73_754,
+                measured: Bytes::of(73_754),
                 conditional: Unconditional,
             },
         }),
@@ -327,10 +340,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://assets.windscribe.com/serverlist/desktop/1/1",
             expected: Expected {
-                measured: 233_861,
+                measured: Bytes::of(233_861),
                 conditional: IfChanged,
             },
         }),
@@ -345,10 +358,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.gstatic.com/vpn/geofeed",
             expected: Expected {
-                measured: 573_332,
+                measured: Bytes::of(573_332),
                 conditional: IfChanged,
             },
         }),
@@ -381,10 +394,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://ip-ranges.amazonaws.com/ip-ranges.json",
             expected: Expected {
-                measured: 2_753_473,
+                measured: Bytes::of(2_753_473),
                 conditional: IfChanged,
             },
         }),
@@ -405,10 +418,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.gstatic.com/ipranges/cloud.json",
             expected: Expected {
-                measured: 117_975,
+                measured: Bytes::of(117_975),
                 conditional: IfChanged,
             },
         }),
@@ -433,10 +446,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             },
         },
         source: ListSource::Page {
-            page: Download {
+            page: Remote {
                 address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
                 expected: Expected {
-                    measured: 128_294,
+                    measured: Bytes::of(128_294),
                     conditional: Unconditional,
                 },
             },
@@ -445,7 +458,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 ends: ".json",
             },
             file: Expected {
-                measured: 4_570_790,
+                measured: Bytes::of(4_570_790),
                 conditional: IfChanged,
             },
         },
@@ -466,10 +479,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
             expected: Expected {
-                measured: 236_787,
+                measured: Bytes::of(236_787),
                 conditional: IfChanged,
             },
         }),
@@ -484,10 +497,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.digitalocean.com/geo/google.csv",
             expected: Expected {
-                measured: 53_286,
+                measured: Bytes::of(53_286),
                 conditional: Unconditional,
             },
         }),
@@ -502,10 +515,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://geoip.linode.com/",
             expected: Expected {
-                measured: 192_744,
+                measured: Bytes::of(192_744),
                 conditional: IfChanged,
             },
         }),
@@ -520,10 +533,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://geofeed.constant.com/",
             expected: Expected {
-                measured: 21_039,
+                measured: Bytes::of(21_039),
                 conditional: Unconditional,
             },
         }),
@@ -538,10 +551,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Hosting,
             format: AddressFormat::Lines,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.cloudflare.com/ips-v4",
             expected: Expected {
-                measured: 230,
+                measured: Bytes::of(230),
                 conditional: Unconditional,
             },
         }),
@@ -556,10 +569,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Hosting,
             format: AddressFormat::Lines,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://www.cloudflare.com/ips-v6",
             expected: Expected {
-                measured: 104,
+                measured: Bytes::of(104),
                 conditional: Unconditional,
             },
         }),
@@ -577,10 +590,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://api.fastly.com/public-ip-list",
             expected: Expected {
-                measured: 451,
+                measured: Bytes::of(451),
                 conditional: Unconditional,
             },
         }),
@@ -595,10 +608,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             role: Satellite,
             format: AddressFormat::Geofeed,
         },
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://geoip.starlinkisp.net/feed.csv",
             expected: Expected {
-                measured: 160_844,
+                measured: Bytes::of(160_844),
                 conditional: IfChanged,
             },
         }),
@@ -610,10 +623,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         key: "ipverse",
         owner: "ipverse",
         kind: ListKind::Categories,
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
             expected: Expected {
-                measured: 70_098_296,
+                measured: Bytes::of(70_098_296),
                 conditional: IfChanged,
             },
         }),
@@ -625,10 +638,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         key: "brianhama",
         owner: "brianhama",
         kind: ListKind::HostingNetworks,
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
             expected: Expected {
-                measured: 24_159,
+                measured: Bytes::of(24_159),
                 conditional: IfChanged,
             },
         }),
@@ -640,10 +653,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         key: "apnic",
         owner: "APNIC",
         kind: ListKind::Shares,
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://stats.labs.apnic.net/aspop/?f=c",
             expected: Expected {
-                measured: 3_884_963,
+                measured: Bytes::of(3_884_963),
                 conditional: Unconditional,
             },
         }),
@@ -658,17 +671,17 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         owner: "ip-location-db",
         kind: ListKind::Countries,
         source: ListSource::Checksummed {
-            file: Download {
+            file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
                 expected: Expected {
-                    measured: 7_844_864,
+                    measured: Bytes::of(7_844_864),
                     conditional: Unconditional,
                 },
             },
-            checksum: Download {
+            checksum: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
                 expected: Expected {
-                    measured: 84,
+                    measured: Bytes::of(84),
                     conditional: IfChanged,
                 },
             },
@@ -682,17 +695,17 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         owner: "ip-location-db",
         kind: ListKind::Networks,
         source: ListSource::Checksummed {
-            file: Download {
+            file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
                 expected: Expected {
-                    measured: 10_604_740,
+                    measured: Bytes::of(10_604_740),
                     conditional: Unconditional,
                 },
             },
-            checksum: Download {
+            checksum: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
                 expected: Expected {
-                    measured: 82,
+                    measured: Bytes::of(82),
                     conditional: IfChanged,
                 },
             },
@@ -709,10 +722,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
             prefix: "https://download.db-ip.com/free/dbip-city-lite-",
             suffix: ".mmdb.gz",
             packed: Expected {
-                measured: 60_125_343,
+                measured: Bytes::of(60_125_343),
                 conditional: Unconditional,
             },
-            unpacked: 126_873_350,
+            unpacked: Bytes::of(126_873_350),
         },
         is_built_in: false,
         every: Every::Month,
@@ -724,10 +737,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         key: "ieee-oui",
         owner: "IEEE",
         kind: ListKind::Makers,
-        source: ListSource::Feed(Download {
+        source: ListSource::Feed(Remote {
             address: "https://standards-oui.ieee.org/oui/oui.csv",
             expected: Expected {
-                measured: 3_870_579,
+                measured: Bytes::of(3_870_579),
                 conditional: IfChanged,
             },
         }),

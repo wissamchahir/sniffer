@@ -2,6 +2,7 @@ use std::borrow::Cow;
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::{Arc, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipnetwork::IpNetwork;
 use maxminddb::{Reader, WithinOptions, geoip2};
@@ -81,8 +82,8 @@ impl MaxMindDatabase {
         })
     }
 
-    pub(crate) fn built(&self) -> u64 {
-        self.reader.metadata().build_epoch
+    pub(crate) fn built(&self) -> Option<SystemTime> {
+        UNIX_EPOCH.checked_add(Duration::from_secs(self.reader.metadata().build_epoch))
     }
 
     #[cfg(test)]
@@ -170,8 +171,8 @@ impl Cities {
         })
     }
 
-    pub(crate) fn built(&self) -> u64 {
-        self.reader.metadata().build_epoch
+    pub(crate) fn built(&self) -> Option<SystemTime> {
+        UNIX_EPOCH.checked_add(Duration::from_secs(self.reader.metadata().build_epoch))
     }
 
     #[cfg(test)]

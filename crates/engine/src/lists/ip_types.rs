@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
-use super::index::Category;
+use super::index::{Category, Share};
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
     HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, has_a_mobile_network,
@@ -397,7 +397,7 @@ impl Lists {
             return None;
         };
         let (highest, _, share_shelved) = facts.share?;
-        let highest = highest.unwrap_or(0);
+        let highest = highest.map_or(0, Share::value);
         let is_flagged = facts.flagged.is_some();
         if highest >= HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
             && !(is_flagged && highest <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT)
@@ -446,7 +446,7 @@ impl Lists {
 struct RegisteredFacts<'lists> {
     category: Option<(Category, &'lists CatalogueEntry<'static>, &'lists Shelved)>,
     share: Option<(
-        Option<u32>,
+        Option<Share>,
         &'lists CatalogueEntry<'static>,
         &'lists Shelved,
     )>,
@@ -565,7 +565,7 @@ mod tests {
     use crate::block::IpRange;
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::hiding::Observed;
-    use crate::lists::index::{Blocks, Categories, Category, Networks, Shares};
+    use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
     use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout, Place};
@@ -671,11 +671,11 @@ mod tests {
                 (
                     "apnic",
                     Index::Shares(Shares::keeping_the_highest(vec![
-                        (HOSTING_UNDER_THE_CAP, 99),
-                        (HOSTING_AT_THE_CAP, 100),
-                        (FLAGGED_AT_ITS_CAP, 300),
-                        (FLAGGED_OVER_ITS_CAP, 301),
-                        (COUNTED_BY_APNIC, 5),
+                        (HOSTING_UNDER_THE_CAP, Share::of(99)),
+                        (HOSTING_AT_THE_CAP, Share::of(100)),
+                        (FLAGGED_AT_ITS_CAP, Share::of(300)),
+                        (FLAGGED_OVER_ITS_CAP, Share::of(301)),
+                        (COUNTED_BY_APNIC, Share::of(5)),
                     ])),
                 ),
                 (
@@ -1125,7 +1125,10 @@ mod tests {
                 ),
                 (
                     "apnic",
-                    Index::Shares(Shares::keeping_the_highest(vec![(AsNumber(15_169), 50)])),
+                    Index::Shares(Shares::keeping_the_highest(vec![(
+                        AsNumber(15_169),
+                        Share::of(50),
+                    )])),
                 ),
             ],
             &[],

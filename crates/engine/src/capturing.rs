@@ -8,9 +8,10 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use crate::adapter::{
-    Absence, Adapter, AdapterId, CaptureAdapter, Choice, Origin, choose, chosen, console, find,
+    Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen,
+    console, find,
 };
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
@@ -21,6 +22,19 @@ use crate::special::Registry;
 
 #[cfg(windows)]
 pub use windows::WindowsCapture;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Generation(u64);
+
+impl Generation {
+    fn next(self) -> Self {
+        Self(self.0.saturating_add(1))
+    }
+
+    fn run(self) -> RunNumber {
+        RunNumber(self.0)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RunNumber(u64);
@@ -114,7 +128,7 @@ pub enum Source {
     Unchecked,
     Found(CaptureAdapter),
     Absent(Absence),
-    Unlisted(String),
+    Unlisted(ListFailure),
 }
 
 impl Source {
@@ -198,7 +212,7 @@ pub enum StartRefusal {
     NoAutomaticAdapter,
     UnknownAdapter(AdapterId),
     AdapterWithoutAddress(AdapterId),
-    Unlisted(String),
+    Unlisted(ListFailure),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,7 +274,7 @@ enum Environment {
     Broken(NpcapProblem),
     Detected(Npcap),
     Listed { npcap: Npcap, listing: Listing },
-    Unlisted { npcap: Npcap, reason: String },
+    Unlisted { npcap: Npcap, reason: ListFailure },
 }
 
 impl Environment {
@@ -291,7 +305,7 @@ pub struct Capturing {
     roster: Roster,
     unread_ipv6: u64,
     unread_teredo: u64,
-    last_run: u64,
+    last_run: Generation,
     feeds_sent: u64,
 }
 
@@ -305,7 +319,7 @@ impl Default for Capturing {
             roster: Roster::default(),
             unread_ipv6: 0,
             unread_teredo: 0,
-            last_run: 0,
+            last_run: Generation::default(),
             feeds_sent: 0,
         }
     }
@@ -560,7 +574,7 @@ impl Capturing {
         self.close()
     }
 
-    pub(crate) fn listed(&mut self, listing: Result<Listing, String>) -> Vec<Transition> {
+    pub(crate) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Vec<Transition> {
         let Some(Ok(npcap)) = self.environment.npcap() else {
             return Vec::new();
         };
@@ -672,7 +686,7 @@ impl Capturing {
         &mut self,
         number: RunNumber,
         end: CaptureEnd,
-        listing: Option<Result<Listing, String>>,
+        listing: Option<Result<Listing, ListFailure>>,
     ) -> Vec<Transition> {
         let CaptureState::Capturing { run, statistics } = &self.state else {
             return Vec::new();
@@ -707,9 +721,9 @@ impl Capturing {
     }
 
     fn next_run(&mut self, adapter: CaptureAdapter) -> Run {
-        self.last_run = self.last_run.saturating_add(1);
+        self.last_run = self.last_run.next();
         Run {
-            number: RunNumber(self.last_run),
+            number: self.last_run.run(),
             adapter,
         }
     }
@@ -718,7 +732,7 @@ impl Capturing {
 pub trait CaptureSystem: Send + 'static {
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem>;
 
-    fn list_adapters(&self) -> Result<Vec<Adapter>, String>;
+    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure>;
 
     fn internet_address(&self) -> Option<IpAddr>;
 
@@ -729,7 +743,7 @@ pub trait CaptureSystem: Send + 'static {
         adapter: &CaptureAdapter,
         events: Sink<CaptureEvent>,
         special: Arc<Registry>,
-    ) -> Result<(), String>;
+    ) -> Result<(), Unopened>;
 }
 
 pub struct CaptureService {
@@ -790,7 +804,7 @@ impl CaptureService {
         self.list_again();
     }
 
-    fn listing(&self) -> Option<Result<Listing, String>> {
+    fn listing(&self) -> Option<Result<Listing, ListFailure>> {
         if !matches!(self.capturing.read(Capturing::npcap), Some(Ok(_))) {
             return None;
         }
@@ -1018,10 +1032,13 @@ mod tests {
         CaptureService, CaptureState, CaptureSystem, Capturing, Closing, Command, Feed, Listing,
         Run, RunNumber, Source, StartAnswer, StartRefusal, Subscription, Transition,
     };
-    use crate::adapter::{Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress};
+    use crate::adapter::{
+        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure,
+    };
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
+    use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::message::Message;
     use crate::npcap::{Npcap, NpcapProblem};
     use crate::peers::{Admission, PEER_LIMIT};
     use crate::service::tests::{has_settled, is_done_within};
@@ -1210,7 +1227,7 @@ mod tests {
         broken.detected(Err(NpcapProblem::Missing));
         assert!(broken.is_settled());
         let mut unlisted = ready(Vec::new());
-        unlisted.listed(Err("access denied".to_owned()));
+        unlisted.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
         assert!(unlisted.is_settled());
         assert!(ready(Vec::new()).is_settled());
     }
@@ -1261,12 +1278,14 @@ mod tests {
         );
 
         let mut unlisted = ready(Vec::new());
-        unlisted.listed(Err("PacketGetAdapterNames failed".to_owned()));
+        unlisted.listed(Err(ListFailure::Npcap(Message::new(
+            "PacketGetAdapterNames failed",
+        ))));
         assert_eq!(
             unlisted.start_run().0,
-            StartAnswer::Refused(StartRefusal::Unlisted(
-                "PacketGetAdapterNames failed".to_owned()
-            ))
+            StartAnswer::Refused(StartRefusal::Unlisted(ListFailure::Npcap(Message::new(
+                "PacketGetAdapterNames failed"
+            ))))
         );
 
         let mut started = ready(computer_adapters(HOME, SHARED, IDLE));
@@ -1702,7 +1721,7 @@ mod tests {
         assert_eq!(Capturing::default().adapters(), []);
         assert_eq!(Capturing::default().automatic(), None);
         let mut unlisted = Capturing::default();
-        unlisted.listed(Err("access denied".to_owned()));
+        unlisted.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
         assert_eq!(unlisted.adapters(), []);
     }
 
@@ -1779,13 +1798,13 @@ mod tests {
         capturing.start();
         capturing.end(
             RunNumber(1),
-            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
             None,
         );
         capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
         assert!(matches!(
             capturing.state(),
-            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap("read error".to_owned())
+            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap(Message::new("read error"))
         ));
         capturing.start();
         assert_eq!(
@@ -1800,7 +1819,7 @@ mod tests {
         capturing.start();
         capturing.end(
             RunNumber(1),
-            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
             None,
         );
         capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
@@ -1829,7 +1848,7 @@ mod tests {
         assert_eq!(
             capturing.end(
                 RunNumber(1),
-                CaptureEnd::Failed(CaptureFailure::Npcap("late".to_owned())),
+                CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("late"))),
                 None,
             ),
             []
@@ -1843,7 +1862,7 @@ mod tests {
         assert_eq!(
             capturing.end(
                 RunNumber(2),
-                CaptureEnd::Failed(CaptureFailure::Npcap("later".to_owned())),
+                CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("later"))),
                 None,
             ),
             []
@@ -1914,14 +1933,14 @@ mod tests {
         assert_eq!(Capturing::default().source(), Source::Unchecked);
         assert_eq!(Capturing::default().offer(), None);
         capturing.start();
-        capturing.listed(Err("access denied".to_owned()));
+        capturing.listed(Err(ListFailure::Npcap(Message::new("access denied"))));
         assert_eq!(
             running(&capturing),
             Some((RunNumber(1), HOTSPOT.to_owned()))
         );
         assert_eq!(
             capturing.source(),
-            Source::Unlisted("access denied".to_owned())
+            Source::Unlisted(ListFailure::Npcap(Message::new("access denied")))
         );
         assert_eq!(capturing.offer(), None);
     }
@@ -1989,7 +2008,9 @@ mod tests {
             capturing
                 .end(
                     RunNumber(1),
-                    CaptureEnd::Failed(CaptureFailure::Unopened("no thread".to_owned())),
+                    CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+                        "no thread"
+                    ),))),
                     Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
                 )
                 .as_slice(),
@@ -2024,9 +2045,9 @@ mod tests {
         assert_eq!(
             capturing.captured(
                 RunNumber(1),
-                &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                    "read error".to_owned()
-                )))
+                &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                    "read error"
+                ))))
             ),
             None
         );
@@ -2039,7 +2060,9 @@ mod tests {
         let mut transitions = capturing.start();
         transitions.extend(capturing.end(
             RunNumber(1),
-            CaptureEnd::Failed(CaptureFailure::Unopened("no thread".to_owned())),
+            CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+                "no thread",
+            )))),
             Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
         ));
         assert!(
@@ -2125,7 +2148,7 @@ mod tests {
         ));
         let transitions = capturing.end(
             RunNumber(2),
-            CaptureEnd::Failed(CaptureFailure::Npcap("read error".to_owned())),
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
             None,
         );
         assert!(matches!(
@@ -2154,12 +2177,12 @@ mod tests {
     #[derive(Default)]
     struct Machine {
         detection: Option<Result<Npcap, NpcapProblem>>,
-        adapters: Option<Result<Vec<Adapter>, String>>,
+        adapters: Option<Result<Vec<Adapter>, ListFailure>>,
         listings: u32,
         is_watchable: bool,
         watches: Vec<Sink<()>>,
         captures: Vec<(CaptureAdapter, Sink<CaptureEvent>)>,
-        refusal: Option<String>,
+        refusal: Option<Unopened>,
         reader: Option<View<Capturing>>,
         read_while_listing: Vec<CaptureState>,
     }
@@ -2182,7 +2205,7 @@ mod tests {
                 .unwrap_or(Err(NpcapProblem::Missing))
         }
 
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
             let mut machine = self.machine();
             machine.listings += 1;
             if let Some(state) = machine
@@ -2210,7 +2233,7 @@ mod tests {
             adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
             _special: Arc<Registry>,
-        ) -> Result<(), String> {
+        ) -> Result<(), Unopened> {
             let mut machine = self.machine();
             machine.captures.push((adapter.clone(), events));
             self.doorbell.ring();
@@ -2490,14 +2513,14 @@ mod tests {
     #[test]
     fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
         let bench = Bench::start(Machine {
-            refusal: Some("Sniffer couldn't start the capture: no thread".to_owned()),
+            refusal: Some(Unopened::Thread(Message::new("no thread"))),
             ..working(computer_adapters(HOME, SHARED, IDLE))
         });
         let heard = subscribed(&bench);
         assert!(bench.handle.has_sent(Command::start()));
         assert!(bench.has_settled(|capturing| matches!(
             capturing.state(),
-            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned())
+            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread")))
         )));
         bench.with(|machine| machine.refusal = None);
         assert!(bench.handle.has_sent(Command::start()));
@@ -2544,9 +2567,9 @@ mod tests {
         });
         assert!(bench.has_captured(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                "read error"
+            ))))
         ));
         assert!(
             bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
@@ -2566,9 +2589,9 @@ mod tests {
         });
         assert!(bench.has_captured(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                "read error"
+            ))))
         ));
         assert!(
             bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
@@ -2603,9 +2626,9 @@ mod tests {
             if is_failure_first {
                 assert!(bench.has_captured(
                     0,
-                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                        "read error".to_owned()
-                    )))
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                        "read error"
+                    ))))
                 ));
                 assert!(bench.has_settled(|capturing| matches!(
                     capturing.state(),
@@ -2666,9 +2689,9 @@ mod tests {
             if is_failure_first {
                 assert!(bench.has_captured(
                     0,
-                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                        "read error".to_owned()
-                    )))
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                        "read error"
+                    ))))
                 ));
                 assert!(bench.has_settled(|capturing| matches!(
                     capturing.state(),
@@ -2681,9 +2704,9 @@ mod tests {
                 });
                 assert!(bench.has_captured(
                     0,
-                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                        "read error".to_owned()
-                    )))
+                    CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                        "read error"
+                    ))))
                 ));
             }
             assert!(bench.has_opened(2));
@@ -2763,9 +2786,9 @@ mod tests {
         bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
         assert!(bench.has_captured(
             0,
-            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
-                "read error".to_owned()
-            )))
+            CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                "read error"
+            ))))
         ));
         assert!(
             bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Failed { .. }))

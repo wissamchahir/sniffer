@@ -335,11 +335,12 @@ pub(crate) mod tests {
     use std::{env, fs, process};
 
     use crate::test_support::UnpluggedLookups;
-    use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
+    use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
     use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
+    use sniffer_engine::message::Message;
     use sniffer_engine::npcap::NpcapProblem;
     use sniffer_engine::session::{Numbers, Owner, Owners};
     use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
@@ -470,7 +471,8 @@ pub(crate) mod tests {
 
     fn with_adapter_problem(problem: &str) -> TestCapture {
         let computer = TestCapture::with(Vec::new(), Opening::Panics);
-        *computer.shared.adapters.lock().expect("the adapters") = Err(problem.to_owned());
+        *computer.shared.adapters.lock().expect("the adapters") =
+            Err(ListFailure::Npcap(Message::new(problem)));
         computer
     }
 
@@ -1058,9 +1060,9 @@ pub(crate) mod tests {
         let outcome = watch(&[], || {
             TestCapture::with(
                 vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap(
-                    "The adapter refused Npcap".to_owned(),
-                )),
+                Opening::Fails(CaptureFailure::Npcap(Message::new(
+                    "The adapter refused Npcap",
+                ))),
             )
         });
         assert_eq!(outcome.code, 1);

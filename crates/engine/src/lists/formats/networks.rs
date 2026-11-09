@@ -1,6 +1,6 @@
 use super::super::AS_PREFIX;
 use super::super::csv::records;
-use super::super::index::{Networks, Shares};
+use super::super::index::{Networks, Share, Shares};
 use super::{ParseError, text};
 use crate::location::AsNumber;
 
@@ -66,7 +66,7 @@ fn network_number(digits: &str) -> Option<AsNumber> {
     digits.parse().ok().map(AsNumber)
 }
 
-fn hundredths(share: &str) -> Option<u32> {
+fn hundredths(share: &str) -> Option<Share> {
     let (whole, fraction) = share.split_once('.').unwrap_or((share, "0"));
     let is_digits =
         |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
@@ -85,4 +85,5 @@ fn hundredths(share: &str) -> Option<u32> {
         .ok()?
         .checked_mul(100)?
         .checked_add(kept)
+        .map(Share::of)
 }

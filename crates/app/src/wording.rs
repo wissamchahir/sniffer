@@ -1,8 +1,12 @@
 use std::time::{Duration, SystemTime};
 
+use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
+use sniffer_engine::capture::{CaptureFailure, Unopened};
 use sniffer_engine::lists::AS_PREFIX;
 use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::recorder::{RecordingError, RecordingFailure};
+use sniffer_engine::service::{StartFailure, Step};
 use sniffer_engine::time::{SECONDS_PER_DAY, date_of_days};
 
 pub(crate) const UNKNOWN: &str = "Unknown";
@@ -74,9 +78,12 @@ pub(crate) fn utc(time: SystemTime) -> String {
     let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
     let days = seconds / seconds_per_day;
     let rest = seconds % seconds_per_day;
-    let (year, month, day) = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
+    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
     format!(
-        "{year}-{month:02}-{day:02} {:02}:{:02}:{:02} UTC",
+        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        date.year,
+        date.month,
+        date.day,
         rest / 3_600,
         rest % 3_600 / 60,
         rest % 60
@@ -97,6 +104,97 @@ pub(crate) fn place_text(place: Option<Place>) -> String {
             (None, None) => UNKNOWN.to_owned(),
         },
         None => UNKNOWN.to_owned(),
+    }
+}
+
+pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
+    match failure {
+        CaptureFailure::Npcap(message) | CaptureFailure::Panicked(message) => {
+            message.text().to_owned()
+        }
+        CaptureFailure::UnreadableLink(link_type) => {
+            format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
+        }
+        CaptureFailure::Unopened(Unopened::NotLoaded) => {
+            "Sniffer hasn't loaded Npcap yet".to_owned()
+        }
+        CaptureFailure::Unopened(Unopened::Thread(message)) => {
+            format!("Sniffer couldn't start the capture: {}", message.text())
+        }
+        CaptureFailure::Vanished => "The capture stopped without saying why".to_owned(),
+        CaptureFailure::EndedOnItsOwn => "The capture ended on its own".to_owned(),
+    }
+}
+
+pub(crate) fn listing_failure(failure: &ListFailure) -> String {
+    match failure {
+        ListFailure::NotLoaded => "Sniffer hasn't loaded Npcap yet".to_owned(),
+        ListFailure::Npcap(message) => message.text().to_owned(),
+        ListFailure::ConsoleNetmask {
+            adapter,
+            host,
+            problem,
+        } => {
+            let problem = match problem {
+                NetmaskProblem::Missing => "has no netmask".to_owned(),
+                NetmaskProblem::Unreadable(netmask) => format!("has the netmask {netmask}"),
+            };
+            format!(
+                "the console adapter {adapter} has the address {host}, which {problem}, \
+                 so Sniffer can't tell the console's traffic from this PC's."
+            )
+        }
+    }
+}
+
+pub(crate) fn start_failure(failure: &StartFailure) -> String {
+    match failure {
+        StartFailure::Thread(message) => message.text().to_owned(),
+        StartFailure::StoppedBefore(step) => format!("it stopped before {}", step_text(*step)),
+        StartFailure::FeedRefused => "the capture feed refused it".to_owned(),
+    }
+}
+
+fn step_text(step: Step) -> String {
+    match step {
+        Step::SessionFeed => "the session feed joined it".to_owned(),
+        Step::HistoryFeed => "the history feed joined it".to_owned(),
+        Step::SavedAdapterChoice => "the saved adapter choice was sent".to_owned(),
+        Step::LookupPeers => "the lookup peers joined it".to_owned(),
+        Step::ListFeed => "the list feed joined it".to_owned(),
+    }
+}
+
+pub(crate) fn recording_error(error: &RecordingError) -> String {
+    match error {
+        RecordingError::Create { path, reason } => {
+            format!("Sniffer couldn't create {path}: {}", reason.text())
+        }
+        RecordingError::Start(error) => {
+            format!(
+                "Sniffer couldn't start its {} thread: {}",
+                error.thread,
+                start_failure(&error.failure)
+            )
+        }
+        RecordingError::Stopped(stopped) => {
+            format!(
+                "Sniffer's {} service stopped: {}",
+                stopped.thread, stopped.cause
+            )
+        }
+        RecordingError::Failed(failure) => recording_failure(failure),
+    }
+}
+
+pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
+    match failure {
+        RecordingFailure::Write(message) => {
+            format!("Sniffer couldn't write the recording: {}", message.text())
+        }
+        RecordingFailure::Read(message) => {
+            format!("Sniffer couldn't read a note: {}", message.text())
+        }
     }
 }
 
@@ -121,12 +219,21 @@ pub(crate) fn credits() -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
+    use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
+    use sniffer_engine::capture::{CaptureFailure, Unopened};
     use sniffer_engine::location::{AsNumber, Place};
+    use sniffer_engine::message::Message;
     use sniffer_engine::peers::Traffic;
+    use sniffer_engine::recorder::{RecordingError, RecordingFailure};
+    use sniffer_engine::service::{StartError, StartFailure, Step};
 
-    use super::{ago, as_number, counted, place_text, shown, traffic, utc};
+    use super::{
+        ago, as_number, capture_failure, counted, listing_failure, place_text, recording_error,
+        recording_failure, shown, start_failure, traffic, utc,
+    };
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -151,6 +258,42 @@ mod tests {
         assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
         assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
         assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
+    }
+
+    #[test]
+    fn words_why_a_recording_failed() {
+        assert_eq!(
+            recording_failure(&RecordingFailure::Write(Message::new("the disk is full"))),
+            "Sniffer couldn't write the recording: the disk is full"
+        );
+        assert_eq!(
+            recording_failure(&RecordingFailure::Read(Message::new("the console is gone"))),
+            "Sniffer couldn't read a note: the console is gone"
+        );
+    }
+
+    #[test]
+    fn words_why_a_recording_could_not_start_or_be_kept() {
+        assert_eq!(
+            recording_error(&RecordingError::Create {
+                path: "full.recording".to_owned(),
+                reason: Message::new("the disk is full"),
+            }),
+            "Sniffer couldn't create full.recording: the disk is full"
+        );
+        assert_eq!(
+            recording_error(&RecordingError::Start(StartError {
+                thread: "recorder".to_owned(),
+                failure: StartFailure::FeedRefused,
+            })),
+            "Sniffer couldn't start its recorder thread: the capture feed refused it"
+        );
+        assert_eq!(
+            recording_error(&RecordingError::Failed(RecordingFailure::Read(
+                Message::new("the console is gone")
+            ))),
+            "Sniffer couldn't read a note: the console is gone"
+        );
     }
 
     #[test]
@@ -183,6 +326,90 @@ mod tests {
         assert_eq!(
             utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
             "1970-01-01 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn words_why_a_service_could_not_start() {
+        assert_eq!(
+            start_failure(&StartFailure::Thread(Message::new(
+                "Resource temporarily unavailable (os error 35)"
+            ))),
+            "Resource temporarily unavailable (os error 35)"
+        );
+        for (step, sentence) in [
+            (Step::SessionFeed, "the session feed joined it"),
+            (Step::HistoryFeed, "the history feed joined it"),
+            (
+                Step::SavedAdapterChoice,
+                "the saved adapter choice was sent",
+            ),
+            (Step::LookupPeers, "the lookup peers joined it"),
+            (Step::ListFeed, "the list feed joined it"),
+        ] {
+            assert_eq!(
+                start_failure(&StartFailure::StoppedBefore(step)),
+                format!("it stopped before {sentence}")
+            );
+        }
+        assert_eq!(
+            start_failure(&StartFailure::FeedRefused),
+            "the capture feed refused it"
+        );
+    }
+
+    #[test]
+    fn words_why_a_capture_failed() {
+        let sentences = [
+            CaptureFailure::Npcap(Message::new("libpcap error: read error")),
+            CaptureFailure::UnreadableLink(113),
+            CaptureFailure::Unopened(Unopened::NotLoaded),
+            CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread"))),
+            CaptureFailure::Panicked(Message::new("the capture thread gave up")),
+            CaptureFailure::Vanished,
+            CaptureFailure::EndedOnItsOwn,
+        ]
+        .map(|failure| capture_failure(&failure));
+        assert_eq!(
+            sentences,
+            [
+                "libpcap error: read error",
+                "Sniffer can't read this adapter's packets, whose link type is 113",
+                "Sniffer hasn't loaded Npcap yet",
+                "Sniffer couldn't start the capture: no thread",
+                "the capture thread gave up",
+                "The capture stopped without saying why",
+                "The capture ended on its own",
+            ]
+        );
+    }
+
+    #[test]
+    fn words_why_the_adapter_list_failed() {
+        assert_eq!(
+            listing_failure(&ListFailure::NotLoaded),
+            "Sniffer hasn't loaded Npcap yet"
+        );
+        assert_eq!(
+            listing_failure(&ListFailure::Npcap(Message::new(
+                "PacketGetAdapterNames failed"
+            ))),
+            "PacketGetAdapterNames failed"
+        );
+        let console = |problem| ListFailure::ConsoleNetmask {
+            adapter: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            host: Ipv4Addr::new(192, 168, 137, 1),
+            problem,
+        };
+        assert_eq!(
+            listing_failure(&console(NetmaskProblem::Missing)),
+            "the console adapter \\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5} has the address 192.168.137.1, which has no netmask, so Sniffer can't tell the console's traffic from this PC's."
+        );
+        assert_eq!(
+            listing_failure(&console(NetmaskProblem::Unreadable(IpAddr::V4(
+                Ipv4Addr::new(255, 0, 255, 0)
+            )))),
+            "the console adapter \\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5} has the address 192.168.137.1, which has the netmask 255.0.255.0, so Sniffer can't tell the console's traffic from this PC's."
         );
     }
 

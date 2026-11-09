@@ -147,8 +147,8 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Anchor, EveryAddressUnlisted};
-    use crate::adapter::{Adapter, CaptureAdapter};
-    use crate::capture::CaptureEvent;
+    use crate::adapter::{Adapter, CaptureAdapter, ListFailure};
+    use crate::capture::{CaptureEvent, Unopened};
     use crate::capturing::{CaptureSystem, Command, Feed};
     use crate::database::tests::Scratch;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
@@ -208,7 +208,7 @@ mod tests {
             Ok(crate::test_support::standard())
         }
 
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
             let adapter = crate::test_support::wi_fi();
             Ok(self
                 .is_present
@@ -232,7 +232,7 @@ mod tests {
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
             _special: Arc<Registry>,
-        ) -> Result<(), String> {
+        ) -> Result<(), Unopened> {
             let is_first = self.opened.fetch_add(1, Ordering::AcqRel) == 0;
             let first_ahead = if is_first {
                 self.first_ahead
@@ -307,7 +307,7 @@ mod tests {
             Ok(crate::test_support::standard())
         }
 
-        fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
+        fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
             Ok(vec![crate::test_support::wi_fi()])
         }
 
@@ -324,7 +324,7 @@ mod tests {
             _adapter: &CaptureAdapter,
             events: Sink<CaptureEvent>,
             _special: Arc<Registry>,
-        ) -> Result<(), String> {
+        ) -> Result<(), Unopened> {
             *self.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
             Ok(())
         }

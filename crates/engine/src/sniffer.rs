@@ -10,7 +10,9 @@ use crate::network::Network;
 use crate::network::WindowsNetwork;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
-use crate::service::{Changes, Commands, Handle, Mailbox, Service, StartError, Stopped, start};
+use crate::service::{
+    Changes, Commands, Handle, Mailbox, Service, StartError, StartFailure, Step, Stopped, start,
+};
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
 use crate::storage::{Event, Problem, StorageService, Stored};
@@ -19,11 +21,11 @@ use crate::storage::{Event, Problem, StorageService, Stored};
 struct Wiring(OnceLock<StartError>);
 
 impl Wiring {
-    fn join(&self, is_joined: bool, next: &str) {
+    fn join(&self, is_joined: bool, next: Step) {
         if !is_joined {
             let _ = self.0.set(StartError {
                 thread: CaptureService::THREAD.to_owned(),
-                reason: format!("it stopped before {next}"),
+                failure: StartFailure::StoppedBefore(next),
             });
         }
     }
@@ -32,7 +34,7 @@ impl Wiring {
         self.0.get().map_or(Ok(()), |error| {
             Err(StartError {
                 thread: error.thread.clone(),
-                reason: error.reason.clone(),
+                failure: error.failure.clone(),
             })
         })
     }
@@ -90,7 +92,7 @@ fn start_session(
             let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
             wiring.join(
                 capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
-                "the session feed joined it",
+                Step::SessionFeed,
             );
             SessionService::new(publisher, owners, history)
         },
@@ -114,7 +116,7 @@ fn start_lookups(
         move |publisher, mailbox| {
             wire.join(
                 feeds.has_subscribed(Subscription::Peers(mailbox.sink(lookups::Event::Peer))),
-                "the lookup peers joined it",
+                Step::LookupPeers,
             );
             LookupService::new(publisher, system, network, folders, mailbox, special)
         },
@@ -165,7 +167,7 @@ fn start_storage(
             let service = StorageService::new(publisher, folders);
             wire.join(
                 feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
-                "the history feed joined it",
+                Step::HistoryFeed,
             );
             *slot = Some(mailbox);
             service
@@ -176,7 +178,7 @@ fn start_storage(
         capture.has_sent(Command::Choose(
             storage.read(|stored| stored.choice().clone()),
         )),
-        "the saved adapter choice was sent",
+        Step::SavedAdapterChoice,
     );
     wiring.check()?;
     Ok((storage, events))
@@ -208,7 +210,7 @@ fn start_lists(
                 Box::new(move |feed| {
                     wire.join(
                         commands.has_subscribed(Subscription::Feed(feed)),
-                        "the list feed joined it",
+                        Step::ListFeed,
                     );
                 }),
                 special,
@@ -385,7 +387,7 @@ mod tests {
     use crate::peers::Traffic;
     use crate::service::Sink;
     use crate::service::tests::{has_settled_within, is_done_within};
-    use crate::service::{Changes, StartError, start};
+    use crate::service::{Changes, StartError, StartFailure, Step, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
     use crate::test_support::{GOOGLE, Opening, THIS_COMPUTER, TestCapture};
@@ -778,19 +780,19 @@ mod tests {
         let wiring = Wiring::default();
         wiring.join(
             commands.has_sent(Command::Choose(Choice::Automatic)),
-            "the saved adapter choice was sent",
+            Step::SavedAdapterChoice,
         );
         assert_eq!(wiring.check(), Ok(()));
         assert!(capture.stop().is_ok());
         wiring.join(
             commands.has_sent(Command::Choose(Choice::Automatic)),
-            "the saved adapter choice was sent",
+            Step::SavedAdapterChoice,
         );
         assert_eq!(
             wiring.check(),
             Err(StartError {
                 thread: "capturing".to_owned(),
-                reason: "it stopped before the saved adapter choice was sent".to_owned(),
+                failure: StartFailure::StoppedBefore(Step::SavedAdapterChoice),
             })
         );
     }

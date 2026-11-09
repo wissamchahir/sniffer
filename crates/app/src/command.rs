@@ -105,7 +105,8 @@ pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
 pub(crate) fn unable_to_start(error: &StartError) -> CommandFailure {
     CommandFailure::Unable(format!(
         "Sniffer couldn't start its {} thread: {}",
-        error.thread, error.reason
+        error.thread,
+        wording::start_failure(&error.failure)
     ))
 }
 
@@ -338,7 +339,8 @@ pub(crate) mod tests {
     use sniffer_engine::sniffer::{Parts, StorageOnly};
     use sniffer_engine::storage::{Command as StorageCommand, Edit, HideRule, RuleKey, ask};
 
-    use sniffer_engine::service::StartError;
+    use sniffer_engine::message::Message;
+    use sniffer_engine::service::{StartError, StartFailure};
 
     use super::{
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, Host, commands, deadline_after, main, options,
@@ -752,7 +754,9 @@ pub(crate) mod tests {
     fn says_which_thread_could_not_start() {
         let error = StartError {
             thread: "capturing".to_owned(),
-            reason: "Resource temporarily unavailable (os error 35)".to_owned(),
+            failure: StartFailure::Thread(Message::new(
+                "Resource temporarily unavailable (os error 35)",
+            )),
         };
         assert_eq!(
             unable_to_start(&error),

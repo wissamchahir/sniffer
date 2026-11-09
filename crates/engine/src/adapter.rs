@@ -7,7 +7,9 @@ mod windows;
 pub use choice::{Absence, Choice, choose, chosen, console, find};
 #[cfg(windows)]
 pub use model::list;
-pub use model::{Adapter, AdapterId, CaptureAdapter, InterfaceAddress};
+pub use model::{
+    Adapter, AdapterId, CaptureAdapter, InterfaceAddress, ListFailure, NetmaskProblem,
+};
 pub use origin::{Origin, Sharing};
 #[cfg(windows)]
 pub use windows::{AddressWatch, internet_address};
@@ -20,8 +22,8 @@ mod tests {
     use super::list;
     use super::model::ReportedAddress;
     use super::{
-        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, Origin, Sharing,
-        choose, chosen, find,
+        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure,
+        NetmaskProblem, Origin, Sharing, choose, chosen, find,
     };
     use crate::block::AddressBlock;
 
@@ -100,7 +102,7 @@ mod tests {
         }
     }
 
-    fn listed(description: &str, addresses: &[ReportedAddress]) -> Result<Adapter, String> {
+    fn listed(description: &str, addresses: &[ReportedAddress]) -> Result<Adapter, ListFailure> {
         Adapter::from_reported(
             "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
             description.to_owned(),
@@ -201,16 +203,27 @@ mod tests {
             "Microsoft Wi-Fi Direct Virtual Adapter #2",
             &[reported([192, 168, 137, 1], None)],
         );
-        assert!(hotspot.expect_err("no netmask").contains("no netmask"));
+        assert!(matches!(
+            hotspot,
+            Err(ListFailure::ConsoleNetmask {
+                problem: NetmaskProblem::Missing,
+                ..
+            })
+        ));
         for netmask in [[0, 0, 0, 0], [255, 0, 255, 0], [255, 255, 255, 255]] {
             let sharing = listed(
                 "Intel(R) Ethernet Connection (10) I219-LM",
                 &[reported([192, 168, 137, 1], Some(netmask))],
             );
-            let error = sharing.expect_err("an unreadable netmask");
             assert!(
-                error.contains(&Ipv4Addr::from(netmask).to_string()),
-                "{error}"
+                matches!(
+                    sharing,
+                    Err(ListFailure::ConsoleNetmask {
+                        problem: NetmaskProblem::Unreadable(found),
+                        ..
+                    }) if found == Ipv4Addr::from(netmask)
+                ),
+                "{netmask:?}"
             );
         }
         let sharing = listed(
@@ -220,11 +233,13 @@ mod tests {
                 netmask: Some(IpAddr::V6(Ipv6Addr::LOCALHOST)),
             }],
         );
-        assert!(
-            sharing
-                .expect_err("an IPv6 netmask")
-                .contains("has the netmask ::1")
-        );
+        assert!(matches!(
+            sharing,
+            Err(ListFailure::ConsoleNetmask {
+                problem: NetmaskProblem::Unreadable(IpAddr::V6(netmask)),
+                ..
+            }) if netmask == Ipv6Addr::LOCALHOST
+        ));
     }
 
     #[test]

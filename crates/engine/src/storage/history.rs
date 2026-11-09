@@ -13,6 +13,7 @@ use crate::service::Moment;
 mod query;
 mod table;
 
+use self::query::{JoinNumber, SniffNumber};
 use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
@@ -68,8 +69,8 @@ enum JoinKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum JoinState {
     Unsaved,
-    Saved(i64),
-    Changed(i64),
+    Saved(JoinNumber),
+    Changed(JoinNumber),
 }
 
 impl JoinState {
@@ -77,7 +78,7 @@ impl JoinState {
         !matches!(self, Self::Saved(_))
     }
 
-    fn number(self) -> Option<i64> {
+    fn number(self) -> Option<JoinNumber> {
         match self {
             Self::Unsaved => None,
             Self::Saved(number) | Self::Changed(number) => Some(number),
@@ -152,7 +153,7 @@ impl Joins {
 }
 
 struct StoredRun {
-    number: Option<i64>,
+    number: Option<SniffNumber>,
     joins: BTreeMap<IpAddr, Joins>,
 }
 
@@ -322,7 +323,7 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Health, HistoryRecorder, SAVE_INTERVAL, StoredJoin, everyone, peer};
+    use super::{Health, HistoryRecorder, SAVE_INTERVAL, SniffNumber, StoredJoin, everyone, peer};
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::database::tests::Scratch;
@@ -658,7 +659,7 @@ pub(crate) mod tests {
         assert_eq!(
             found.joins,
             [StoredJoin {
-                sniff: 1,
+                sniff: SniffNumber::of(1),
                 first: wall(1),
                 last: wall(9),
                 sent: Traffic {
@@ -745,12 +746,18 @@ pub(crate) mod tests {
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (2, 2));
         assert_eq!((found.first_seen, found.last_seen), (wall(1), wall(4)));
-        let spans: Vec<(i64, SystemTime, SystemTime)> = found
+        let spans: Vec<(SniffNumber, SystemTime, SystemTime)> = found
             .joins
             .iter()
             .map(|join| (join.sniff, join.first, join.last))
             .collect();
-        assert_eq!(spans, [(2, wall(1), wall(4)), (1, wall(2), wall(2))]);
+        assert_eq!(
+            spans,
+            [
+                (SniffNumber::of(2), wall(1), wall(4)),
+                (SniffNumber::of(1), wall(2), wall(2))
+            ]
+        );
     }
 
     #[test]
@@ -932,7 +939,7 @@ pub(crate) mod tests {
             .unwrap_or_default()
     }
 
-    fn spans(history: &Database) -> Vec<(i64, SystemTime, SystemTime)> {
+    fn spans(history: &Database) -> Vec<(SniffNumber, SystemTime, SystemTime)> {
         peer(history, FRIEND.into())
             .expect("a query")
             .map(|found| {
@@ -1058,7 +1065,10 @@ pub(crate) mod tests {
         assert_eq!(recorder.due(), None);
         assert_eq!(
             spans(&history),
-            [(1, wall(1), wall(1)), (2, wall(11), wall(11))]
+            [
+                (SniffNumber::of(1), wall(1), wall(1)),
+                (SniffNumber::of(2), wall(11), wall(11))
+            ]
         );
         let found = peer(&history, FRIEND.into())
             .expect("a query")
@@ -1109,7 +1119,7 @@ pub(crate) mod tests {
             }),
             clock.at(7),
         );
-        assert_eq!(spans(&history), [(1, wall(1), wall(1))]);
+        assert_eq!(spans(&history), [(SniffNumber::of(1), wall(1), wall(1))]);
     }
 
     #[test]

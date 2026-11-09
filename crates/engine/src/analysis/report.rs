@@ -1,4 +1,4 @@
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 use super::{Ending, Facts, Series, Spread, gaps};
 use crate::datagram::Direction;
@@ -94,34 +94,30 @@ fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
             "- {direction:?}: {} packets, {} bytes; sizes {}; gaps {}",
             sizes.len(),
             sizes.iter().sum::<u64>(),
-            Spread::of(sizes).map_or_else(|| "none".to_owned(), |spread| spread.to_string()),
-            Spread::of(gaps).map_or_else(
-                || "none".to_owned(),
-                |spread| {
-                    format!(
-                        "{} s",
-                        [
-                            spread.minimum,
-                            spread.lower_quartile,
-                            spread.median,
-                            spread.upper_quartile,
-                            spread.maximum
-                        ]
-                        .map(|gap| Microseconds::of(gap).to_string())
-                        .join(", ")
-                    )
-                }
-            )
+            Spread::of(sizes).map_or_else(|| "none".to_owned(), |spread| spread.bytes()),
+            Spread::of(gaps).map_or_else(|| "none".to_owned(), |spread| spread.seconds()),
         );
     }
 }
 
-impl fmt::Display for Spread {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
+impl Spread {
+    fn bytes(&self) -> String {
+        format!(
             "{}, {}, {}, {}, {} bytes",
             self.minimum, self.lower_quartile, self.median, self.upper_quartile, self.maximum
         )
+    }
+
+    fn seconds(&self) -> String {
+        let written = [
+            self.minimum,
+            self.lower_quartile,
+            self.median,
+            self.upper_quartile,
+            self.maximum,
+        ]
+        .map(|gap| Microseconds::of(gap).to_string())
+        .join(", ");
+        format!("{written} s")
     }
 }
