@@ -23,6 +23,8 @@ pub use windows::WindowsLists;
 use std::collections::HashMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -207,6 +209,8 @@ pub struct Lists {
     is_idle: bool,
     problem: Option<String>,
     trial: Option<Trial>,
+    #[cfg(test)]
+    snapshots: Arc<AtomicUsize>,
 }
 
 impl Default for Lists {
@@ -217,6 +221,8 @@ impl Default for Lists {
             is_idle: false,
             problem: None,
             trial: None,
+            #[cfg(test)]
+            snapshots: Arc::default(),
         }
     }
 }
@@ -229,6 +235,10 @@ impl Lists {
             ..Self::default()
         }
     }
+
+    pub(crate) fn snapshot_count(&self) -> usize {
+        self.snapshots.load(Ordering::Acquire)
+    }
 }
 
 impl Lists {
@@ -239,6 +249,8 @@ impl Lists {
 
     #[must_use]
     pub fn locations(&self) -> Locations {
+        #[cfg(test)]
+        self.snapshots.fetch_add(1, Ordering::AcqRel);
         let mut locations = self.built_in.clone();
         for shelved in &self.shelved {
             if let Some(index) = shelved.index() {
@@ -601,12 +613,7 @@ impl ListsService {
         let stop = Arc::clone(&task.stop);
         match self.spawn(task) {
             Ok(()) => self.mark_running(list, stop),
-            Err(error) => self.accept(
-                list,
-                entry,
-                Err(Failure::Fetch(FetchError::Unreachable(error.to_string()))),
-                now,
-            ),
+            Err(error) => self.accept(list, entry, Err(Failure::Unstarted(error.to_string())), now),
         }
     }
 
@@ -1633,13 +1640,36 @@ pub(crate) mod tests {
         assert!(stackless.has_settled(|lists| {
             lists.is_idle()
                 && lists.statuses().iter().any(|status| {
-                    status
-                        .error
-                        .as_deref()
-                        .is_some_and(|error| error.starts_with("the server can't be reached"))
+                    status.error.as_deref().is_some_and(|error| {
+                        error.starts_with("Sniffer couldn't start the download")
+                    })
                 })
         }));
         assert!(stackless.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&computer.root);
+    }
+
+    #[test]
+    fn says_when_a_download_thread_will_not_start() {
+        let computer = Computer::new("download-will-not-start");
+        let refresher = Refresher::start(&computer, unsubscribed(), Some(1 << 50));
+        assert!(refresher.has_settled(|lists| {
+            lists.is_idle()
+                && lists
+                    .shelved
+                    .iter()
+                    .any(|shelved| matches!(shelved.memory().error(), Some(Failure::Unstarted(_))))
+        }));
+        let error = refresher
+            .status("cloudflare")
+            .error
+            .expect("the failed download says why");
+        assert!(
+            error.starts_with("Sniffer couldn't start the download:"),
+            "{error}"
+        );
+        assert!(!error.contains("server"), "{error}");
+        assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
     }
 

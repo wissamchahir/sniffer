@@ -15,7 +15,7 @@ impl Session {
         let mut runs = Runs::new();
         for entry in entries {
             if let Some(lifecycle) = runs.track(&entry)? {
-                session.apply(lifecycle);
+                session.apply(lifecycle, entry.time());
             }
             if let Entry::Datagram(datagram) = entry {
                 session.has_rejoined(datagram, owners.owner(datagram.remote));

@@ -71,7 +71,7 @@ impl Failure {
             Self::Checksum => "the download doesn't match its published SHA-256".to_owned(),
             Self::Unhashed => "Sniffer couldn't hash the download to check it".to_owned(),
             Self::UnknownList(key) => format!("no list is named {key}"),
-            Self::Unstarted(reason) => format!("Sniffer couldn't start the trial: {reason}"),
+            Self::Unstarted(reason) => format!("Sniffer couldn't start the download: {reason}"),
             Self::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
             Self::Saved { list, reason } => {
                 format!("Sniffer couldn't read the saved {list} list: {reason}")
@@ -214,7 +214,7 @@ mod tests {
             ),
             (
                 Failure::Unstarted("Resource temporarily unavailable".to_owned()),
-                "Sniffer couldn't start the trial: Resource temporarily unavailable",
+                "Sniffer couldn't start the download: Resource temporarily unavailable",
             ),
             (
                 Failure::ThreadStopped,

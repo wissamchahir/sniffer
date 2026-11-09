@@ -228,8 +228,9 @@ mod tests {
     use sniffer_engine::adapter::Absence;
     use sniffer_engine::block::AddressBlock;
     use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
-    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+    use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::peers::PEER_LIMIT;
+    use sniffer_engine::test_support::outdated_npcap;
 
     use sniffer_engine::adapter::{CaptureAdapter, Origin};
 
@@ -331,12 +332,7 @@ mod tests {
 
     #[test]
     fn says_to_update_an_old_npcap() {
-        let outdated = NpcapInstall {
-            is_service_registered: true,
-            is_admin_only: false,
-            library_version: Some("Npcap version 1.85, based on libpcap version 1.10.6".to_owned()),
-        }
-        .check();
+        let outdated = outdated_npcap(1, 85);
         assert_eq!(
             stopped(Some(outdated), Source::Unchecked).render(0),
             "Npcap 1.85 is too old. Sniffer needs Npcap 1.86 or newer, so install the newest Npcap from https://npcap.com/#download over this one.\n"

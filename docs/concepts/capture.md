@@ -15,7 +15,8 @@ It only listens, and never sends, spoofs or redirects traffic.
 | Every UDP port                                         | DNS on port 53 and NTP on port 123                   |
 | Rockstar, Sony and Microsoft networks                  | Private, reserved, multicast and broadcast addresses |
 
-A fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
+An IPv4 fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
+The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read.
 An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP Sniffer can't name as a peer is counted as a packet it can't read.
 A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names one: Sniffer reads the peer's IPv4 address and port from the peer's Teredo address, or, on a received packet, from the origin indication, and counts the rest as Teredo packets it can't read.
 
@@ -43,6 +44,7 @@ On any other adapter, an address whose netmask Sniffer can't read is left out of
 The hotspot adapter loses its address, or disappears, when the hotspot stops.
 Sniffer then pauses every timer, and a peer that already left stays left while the others show paused.
 It reopens the adapter when it comes back.
+On resume, the timers start again from the moment the adapter comes back, so a peer that hears nothing still goes quiet and then left.
 
 ## Choosing the adapter yourself
 

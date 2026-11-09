@@ -57,14 +57,14 @@ pub enum NpcapProblem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct NpcapInstall {
-    pub is_service_registered: bool,
-    pub is_admin_only: bool,
-    pub library_version: Option<String>,
+pub(crate) struct NpcapInstall {
+    pub(crate) is_service_registered: bool,
+    pub(crate) is_admin_only: bool,
+    pub(crate) library_version: Option<String>,
 }
 
 impl NpcapInstall {
-    pub fn check(&self) -> Result<Npcap, NpcapProblem> {
+    pub(crate) fn check(&self) -> Result<Npcap, NpcapProblem> {
         let Some(library_version) = &self.library_version else {
             return Err(if self.is_service_registered {
                 NpcapProblem::Broken
