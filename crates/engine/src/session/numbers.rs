@@ -44,6 +44,14 @@ impl Measurement {
         Self::VoiceLargest,
         Self::RelayingAbove,
     ];
+
+    #[must_use]
+    pub(crate) fn is_required(self) -> bool {
+        !matches!(
+            self,
+            Self::VoiceSmallest | Self::VoiceLargest | Self::RelayingAbove
+        )
+    }
 }
 
 impl fmt::Display for Measurement {
@@ -290,7 +298,7 @@ impl<'report> Lines<'report> {
             if why.trim().is_empty() {
                 return Err(unreadable());
             }
-            return if is_number_required(number) {
+            return if number.is_required() {
                 Err(Refusal::NotMeasured {
                     number,
                     why: why.to_owned(),
@@ -328,13 +336,6 @@ impl<'report> Lines<'report> {
     ) -> Result<Measured<T>, Refusal> {
         self.measured(number, read)?.ok_or(Refusal::Missing(number))
     }
-}
-
-fn is_number_required(number: Measurement) -> bool {
-    !matches!(
-        number,
-        Measurement::VoiceSmallest | Measurement::VoiceLargest | Measurement::RelayingAbove
-    )
 }
 
 fn seconds(text: &str) -> Option<Duration> {
@@ -857,5 +858,23 @@ Prose the model skips.
             "Quiet after is zero, which no measurement gives"
         );
         assert!(messages[6].starts_with("Stream lasts plus Together within"));
+    }
+
+    #[test]
+    fn says_which_numbers_the_model_cannot_skip() {
+        for (number, is_required) in [
+            (Measurement::QuietAfter, true),
+            (Measurement::LeftAfter, true),
+            (Measurement::PacketsToShow, true),
+            (Measurement::StreamGap, true),
+            (Measurement::StreamLasts, true),
+            (Measurement::TogetherWithin, true),
+            (Measurement::TogetherCount, true),
+            (Measurement::VoiceSmallest, false),
+            (Measurement::VoiceLargest, false),
+            (Measurement::RelayingAbove, false),
+        ] {
+            assert_eq!(number.is_required(), is_required, "{number}");
+        }
     }
 }

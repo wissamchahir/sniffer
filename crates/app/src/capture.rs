@@ -342,12 +342,12 @@ pub(crate) mod tests {
     use sniffer_engine::folders::Folders;
     use sniffer_engine::message::Message;
     use sniffer_engine::npcap::NpcapProblem;
-    use sniffer_engine::session::{Numbers, Owner, Owners};
+    use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
     use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
     use super::{
-        STARTUP_PATIENCE, await_started, await_started_within, follow, has_seen_feeds,
-        settle_within, stopped,
+        Frame, RuleBook, STARTUP_PATIENCE, StoredRules, await_started, await_started_within,
+        follow, has_seen_feeds, settle_within, show, stopped,
     };
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
@@ -1230,6 +1230,93 @@ pub(crate) mod tests {
             settle_within(&sniffer, &is_never_interrupted, PATIENCE, |_| true).is_ok(),
             "settle did not return after the session saw the feed"
         );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn settle_keeps_its_place_when_the_capture_starts_again() {
+        let numbers = Numbers::read(REPORT).expect("the report reads");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Holds).parts(),
+            Some(SessionParts {
+                numbers,
+                owners: Box::new(EveryAddressUnlisted),
+            }),
+        )
+        .expect("the Sniffer starts");
+        await_started(&sniffer, &is_never_interrupted, Some(&Choice::Automatic))
+            .expect("the capture starts");
+        await_started(&sniffer, &is_never_interrupted, None).expect("the capture starts again");
+        assert!(
+            settle_within(&sniffer, &is_never_interrupted, PATIENCE, |_| true).is_ok(),
+            "settle kept waiting after a new run restarted the session"
+        );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn show_waits_for_the_session_before_it_renders() {
+        let (opening_release, opening_gate) = std::sync::mpsc::channel();
+        let (owner_release, owner_gate) = std::sync::mpsc::channel();
+        let (reached, owner_reached) = std::sync::mpsc::channel();
+        let owners = GatedOwners {
+            reached: Mutex::new(Some(reached)),
+            release: Mutex::new(Some(owner_gate)),
+        };
+        let numbers = Numbers::read(REPORT).expect("the report reads");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(opening_gate)),
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 100)],
+                ),
+            )
+            .parts(),
+            Some(SessionParts {
+                numbers,
+                owners: Box::new(owners),
+            }),
+        )
+        .expect("the Sniffer starts");
+        await_started(&sniffer, &is_never_interrupted, Some(&Choice::Automatic))
+            .expect("the capture starts");
+        opening_release.send(()).expect("the capture delivers");
+        owner_reached
+            .recv_timeout(PATIENCE)
+            .expect("the session records the datagram");
+        let frame = sniffer.capture.read(Frame::of);
+        let book = RuleBook::open(Box::new(
+            StoredRules::open(&sniffer.storage).expect("the rules open"),
+        ))
+        .expect("the rule book opens");
+        let is_interrupted = || true;
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let mut extra = || Ok(String::new());
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_interrupted,
+        };
+        sniffer.changes.doorbell().ring();
+        let mut output = Vec::new();
+        let mut shown = None;
+        assert_eq!(
+            show(
+                &sniffer,
+                &book,
+                &frame,
+                &mut output,
+                &host,
+                &mut extra,
+                &mut shown,
+            )
+            .err(),
+            Some(CommandFailure::Reported)
+        );
+        owner_release.send(()).expect("the session records");
         assert!(sniffer.stop().is_ok());
     }
 

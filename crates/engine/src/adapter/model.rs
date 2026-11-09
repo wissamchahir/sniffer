@@ -32,6 +32,17 @@ pub struct InterfaceAddress {
     pub network: AddressBlock,
 }
 
+impl fmt::Display for InterfaceAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}/{}",
+            self.address,
+            self.network.prefix_length()
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub name: String,
@@ -43,6 +54,27 @@ impl Adapter {
     #[must_use]
     pub fn id(&self) -> AdapterId {
         AdapterId::of(&self.name)
+    }
+
+    #[must_use]
+    pub fn name(&self) -> String {
+        if self.description.is_empty() {
+            self.id().to_string()
+        } else {
+            self.description.clone()
+        }
+    }
+
+    #[must_use]
+    pub fn addresses_text(&self) -> String {
+        if self.addresses.is_empty() {
+            return "None".to_owned();
+        }
+        self.addresses
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub(super) fn usable_address(&self) -> Option<InterfaceAddress> {
@@ -194,6 +226,15 @@ impl CaptureAdapter {
     }
 
     #[must_use]
+    pub fn name(&self) -> String {
+        if self.description.is_empty() {
+            self.id().to_string()
+        } else {
+            self.description.clone()
+        }
+    }
+
+    #[must_use]
     pub fn is_listed(&self, adapters: &[Adapter]) -> bool {
         adapters.iter().any(|adapter| {
             adapter.name == self.name
@@ -210,4 +251,46 @@ pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFa
     let devices = pcap::Device::list()
         .map_err(|error| ListFailure::Npcap(Message::new(error.to_string())))?;
     devices.into_iter().map(Adapter::try_from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::{Adapter, CaptureAdapter, InterfaceAddress};
+    use crate::adapter::Origin;
+    use crate::block::AddressBlock;
+
+    const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+
+    fn adapter(description: &str, addresses: Vec<InterfaceAddress>) -> Adapter {
+        Adapter {
+            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
+            description: description.to_owned(),
+            addresses,
+        }
+    }
+
+    #[test]
+    fn words_an_adapters_name_and_addresses() {
+        let unnamed = adapter("", Vec::new());
+        assert_eq!(unnamed.name(), "{ABC}");
+        assert_eq!(unnamed.addresses_text(), "None");
+        let named = adapter(
+            "Wi-Fi",
+            vec![InterfaceAddress {
+                address: ADDRESS,
+                network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+            }],
+        );
+        assert_eq!(named.name(), "Wi-Fi");
+        assert_eq!(named.addresses_text(), "10.0.0.2/8");
+        let capture = CaptureAdapter {
+            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
+            description: String::new(),
+            network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+            origin: Origin::Chosen,
+        };
+        assert_eq!(capture.name(), "{ABC}");
+    }
 }

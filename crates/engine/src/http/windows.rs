@@ -132,7 +132,7 @@ impl ExchangeRequest {
     fn send(&self, headers: &[Header]) -> Result<(), String> {
         let headers: Vec<u16> = headers
             .iter()
-            .map(line)
+            .map(Header::line)
             .collect::<String>()
             .encode_utf16()
             .collect();
@@ -275,14 +275,6 @@ impl Body {
 impl Read for Body {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
         self.0.request.read(bytes)
-    }
-}
-
-fn line(header: &Header) -> String {
-    match header {
-        Header::AcceptRdapJson => "Accept: application/rdap+json\r\n".to_owned(),
-        Header::IfNoneMatch(tag) => format!("If-None-Match: {}\r\n", tag.text()),
-        Header::IfModifiedSince(date) => format!("If-Modified-Since: {}\r\n", date.text()),
     }
 }
 

@@ -39,7 +39,7 @@ impl Frame {
             Ok(adapter) => {
                 lines.push(format!(
                     "Adapter: {}, {}, {}",
-                    name(adapter),
+                    adapter.name(),
                     adapter.origin,
                     adapter.network
                 ));
@@ -52,7 +52,7 @@ impl Frame {
         if let Some(console) = &self.snapshot.offer {
             lines.push(format!(
                 "{} appeared for a console, with {}. Run sniffer watch again to capture it.",
-                name(console),
+                console.name(),
                 console.origin
             ));
         }
@@ -156,14 +156,6 @@ fn trouble(problem: NpcapProblem) -> String {
     }
 }
 
-fn name(adapter: &CaptureAdapter) -> String {
-    if adapter.description.is_empty() {
-        adapter.id().to_string()
-    } else {
-        adapter.description.clone()
-    }
-}
-
 fn state(state: &CaptureState) -> String {
     if let Some(run) = state.live_run() {
         return match state.statistics() {
@@ -195,8 +187,8 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
     let rows = listed.iter().map(|adapter| {
         vec![
             adapter.id().to_string(),
-            adapter.description.clone(),
-            addresses(adapter),
+            adapter.name(),
+            adapter.addresses_text(),
             automatic
                 .filter(|pick| pick.name == adapter.name)
                 .map(|pick| pick.origin.to_string())
@@ -215,24 +207,6 @@ pub(crate) fn adapters(listed: &[Adapter], automatic: Option<&CaptureAdapter>) -
         ));
     }
     format!("{}\n", lines.join("\n"))
-}
-
-fn addresses(adapter: &Adapter) -> String {
-    if adapter.addresses.is_empty() {
-        return "None".to_owned();
-    }
-    let written: Vec<String> = adapter
-        .addresses
-        .iter()
-        .map(|interface| {
-            format!(
-                "{}/{}",
-                interface.address,
-                interface.network.prefix_length()
-            )
-        })
-        .collect();
-    written.join(", ")
 }
 
 fn before_console_sent(packets: u64, addresses: usize) -> Option<String> {

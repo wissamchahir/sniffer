@@ -7,7 +7,6 @@ use crate::session::numbers::{
     PACKETS_SUFFIX, PEERS_SUFFIX, RECORDING, SECONDS_SUFFIX, VALUE_SEPARATOR,
 };
 
-use super::measure::measure;
 use crate::analysis::Facts;
 
 pub(super) fn how<'text>(number: Measurement) -> &'text str {
@@ -80,34 +79,36 @@ pub enum Outcome {
     NotMeasured(String),
 }
 
-#[must_use]
-pub fn section(facts: &Facts) -> String {
-    let mut text = String::new();
-    let _ = writeln!(
-        text,
-        "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
-        facts.name.text(),
-        Microseconds::of(facts.observed),
-        facts.packets
-    );
-    for (name, outcome) in measure(facts) {
-        let _ = match outcome {
-            Outcome::Measured {
-                value: measured,
-                count,
-                counted,
-            } => writeln!(
-                text,
-                "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {counted}{EVIDENCE_SEPARATOR}{}",
-                how(name)
-            ),
-            Outcome::NotMeasured(why) => {
-                writeln!(
+impl Facts {
+    #[must_use]
+    pub fn section(&self) -> String {
+        let mut text = String::new();
+        let _ = writeln!(
+            text,
+            "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
+            self.name.text(),
+            Microseconds::of(self.observed),
+            self.packets
+        );
+        for (name, outcome) in self.measure() {
+            let _ = match outcome {
+                Outcome::Measured {
+                    value: measured,
+                    count,
+                    counted,
+                } => writeln!(
                     text,
-                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{why}"
-                )
-            }
-        };
+                    "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{measured}{EVIDENCE_SEPARATOR}{FROM_PREFIX}{count} {counted}{EVIDENCE_SEPARATOR}{}",
+                    how(name)
+                ),
+                Outcome::NotMeasured(why) => {
+                    writeln!(
+                        text,
+                        "{ITEM_PREFIX}{name}{VALUE_SEPARATOR}{NOT_MEASURED}{why}"
+                    )
+                }
+            };
+        }
+        text
     }
-    text
 }

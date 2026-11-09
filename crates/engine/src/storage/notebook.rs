@@ -146,6 +146,16 @@ pub struct HideRule {
     pub is_on: bool,
 }
 
+impl HideRule {
+    fn values(&self) -> [Value<'_>; 3] {
+        [
+            Value::Text(self.key.kind.name()),
+            Value::Text(&self.key.pattern),
+            Value::Integer(i64::from(self.is_on)),
+        ]
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
     Label {
@@ -662,7 +672,7 @@ fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
     let mut added = None;
     let outcome = database
         .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, ?) RETURNING id, kind, value, is_on")?
-        .rows(&rule_values(rule), |row| {
+        .rows(&rule.values(), |row| {
             added = Some(read_rule(row)?);
             Ok(())
         });
@@ -678,7 +688,7 @@ fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
 }
 
 fn change_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
-    let [kind, pattern, is_on] = rule_values(rule);
+    let [kind, pattern, is_on] = rule.values();
     let mut found = None;
     database
         .prepare("UPDATE rules SET is_on = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, is_on")?
@@ -731,14 +741,6 @@ fn set(
     Ok(())
 }
 
-fn rule_values(rule: &HideRule) -> [Value<'_>; 3] {
-    [
-        Value::Text(rule.key.kind.name()),
-        Value::Text(&rule.key.pattern),
-        Value::Integer(i64::from(rule.is_on)),
-    ]
-}
-
 fn stamped(text: Option<String>) -> Option<Stamped> {
     text.map(|text| Stamped { text })
 }
@@ -786,6 +788,28 @@ mod tests {
             is_on: false,
             ..on_rule(kind, pattern)
         }
+    }
+
+    #[test]
+    fn writes_each_stored_hide_rule_value() {
+        let rule = on_rule(RuleKind::Network, "AS13335");
+        assert_eq!(
+            rule.values(),
+            [
+                Value::Text(RuleKind::Network.name()),
+                Value::Text("AS13335"),
+                Value::Integer(1)
+            ]
+        );
+        let quiet = off_rule(RuleKind::Address, "203.0.113.7");
+        assert_eq!(
+            quiet.values(),
+            [
+                Value::Text(RuleKind::Address.name()),
+                Value::Text("203.0.113.7"),
+                Value::Integer(0)
+            ]
+        );
     }
 
     fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, bool)> {

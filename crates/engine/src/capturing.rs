@@ -16,7 +16,7 @@ use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
-use crate::recording::{RunLifecycle, RunStatistics};
+use crate::recording::{Opening, RunLifecycle, RunStatistics};
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
 
@@ -64,6 +64,18 @@ impl FromStr for RunNumber {
 pub struct Run {
     pub number: RunNumber,
     pub adapter: CaptureAdapter,
+}
+
+impl Run {
+    #[must_use]
+    pub fn opening(&self) -> Opening {
+        Opening {
+            run: self.number,
+            origin: self.adapter.origin,
+            network: self.adapter.network,
+            adapter: self.adapter.id(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1033,7 +1045,7 @@ mod tests {
         Run, RunNumber, Source, StartAnswer, StartRefusal, Subscription, Transition,
     };
     use crate::adapter::{
-        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure,
+        Absence, Adapter, AdapterId, CaptureAdapter, Choice, InterfaceAddress, ListFailure, Origin,
     };
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
@@ -1208,6 +1220,28 @@ mod tests {
             }]
         ));
         assert!(matches!(able.state(), CaptureState::Capturing { .. }));
+    }
+
+    #[test]
+    fn opens_a_run_with_the_adapter_that_captured_it() {
+        let network = AddressBlock::new(Ipv4Addr::new(192, 168, 18, 0), 24).expect("a block");
+        let run = Run {
+            number: RunNumber::of(4),
+            adapter: CaptureAdapter {
+                name: WIFI.to_owned(),
+                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+                network,
+                origin: Origin::Chosen,
+            },
+        };
+        let opening = run.opening();
+        assert_eq!(opening.run, RunNumber::of(4));
+        assert_eq!(opening.origin, Origin::Chosen);
+        assert_eq!(opening.network, network);
+        assert_eq!(
+            opening.adapter.to_string(),
+            "{8EAF1B11-C398-4664-A300-6F4B82485CE5}"
+        );
     }
 
     fn cannot_start(capturing: &mut Capturing, source: &Source) {

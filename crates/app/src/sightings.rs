@@ -1,10 +1,8 @@
 use std::iter;
 use std::time::SystemTime;
 
-use sniffer_engine::lists::hiding::{Rule, Target};
-use sniffer_engine::lists::ip_types::{Classification, Matched};
-use sniffer_engine::location::{Locations, NetworkName};
-use sniffer_engine::lookups::ResolvedHostname;
+use sniffer_engine::lists::hiding::Rule;
+use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
@@ -110,13 +108,13 @@ fn row(
         location
             .network
             .as_ref()
-            .map_or_else(|| UNKNOWN.to_owned(), network),
+            .map_or_else(|| UNKNOWN.to_owned(), ToString::to_string),
         traffic(sighting.traffic.map(|traffic| traffic.sent)),
         traffic(sighting.traffic.map(|traffic| traffic.received)),
         since(sighting.traffic.map(|traffic| traffic.last_packet), now),
     ]);
     if layout == SightingsLayout::Watch {
-        cells.push(classification_text(sighting.classification));
+        cells.push(sighting.classification.to_string());
         cells.push(
             sighting
                 .organization
@@ -149,7 +147,7 @@ fn hidden_lines(sightings: &Sightings<'_>) -> Vec<String> {
             "{}, hidden by rule {}: {}",
             classification_row(sighting),
             rule.id.0,
-            wording::shown(&describe(&rule.target))
+            wording::shown(&RuleKey::of(&rule.target).to_string())
         )
     }));
     lines
@@ -169,7 +167,7 @@ fn lookups(sightings: &Sightings<'_>) -> Vec<String> {
         .iter()
         .filter(|sighting| sighting.hidden_by.is_none())
         .filter_map(|sighting| {
-            let hostname = sighting.hostname.as_ref().map(hostname_text);
+            let hostname = sighting.hostname.as_ref().map(ToString::to_string);
             (sighting.organization.is_some() || hostname.is_some()).then(|| {
                 let parts: Vec<String> = [
                     Some(sighting.address.to_string()),
@@ -195,7 +193,7 @@ fn classification_row(sighting: &Sighting<'_>) -> String {
     format!(
         "{:<ADDRESS_WIDTH$}  {}",
         sighting.address.to_string(),
-        classification_text(sighting.classification)
+        sighting.classification
     )
 }
 
@@ -220,65 +218,6 @@ fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
     format!("{kind}, {state}{rejoins}")
 }
 
-fn classification_text(classification: Classification<'_>) -> String {
-    let typing = classification.typing();
-    let name = typing.ip_type.name();
-    let matched = match typing.matched {
-        Matched::List(owner) => format!(", {}", wording::shown(owner)),
-        Matched::Company { name, network } => {
-            format!(", {} {}", wording::shown(name), wording::as_number(network))
-        }
-        Matched::Network { owner, network } => {
-            format!(
-                ", {} {}",
-                wording::shown(owner),
-                wording::as_number(network)
-            )
-        }
-        Matched::Hostname => ", reverse DNS".to_owned(),
-        Matched::Registration => ", RDAP".to_owned(),
-        Matched::Nothing => String::new(),
-    };
-    let marks: Vec<&str> = [
-        (typing.is_stale, "stale"),
-        (
-            matches!(classification, Classification::Provisional(_)),
-            "provisional",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(is_marked, mark)| is_marked.then_some(mark))
-    .collect();
-    if marks.is_empty() {
-        format!("{name}{matched}")
-    } else {
-        format!("{name}{matched} ({})", marks.join(", "))
-    }
-}
-
-fn describe(target: &Target) -> String {
-    RuleKey::of(target).to_string()
-}
-
-pub(crate) fn hostname_text(hostname: &ResolvedHostname) -> String {
-    match hostname {
-        ResolvedHostname::Verified(name) => format!("{}, verified", wording::shown(name)),
-        ResolvedHostname::Unverified(name) => format!("{}, not verified", wording::shown(name)),
-    }
-}
-
-fn network(network: &NetworkName) -> String {
-    if network.name.is_empty() {
-        wording::as_number(network.number)
-    } else {
-        format!(
-            "{} ({})",
-            wording::shown(&network.name),
-            wording::as_number(network.number)
-        )
-    }
-}
-
 fn traffic(traffic: Option<Traffic>) -> String {
     traffic.map_or_else(|| UNKNOWN.to_owned(), wording::traffic)
 }
@@ -300,8 +239,8 @@ mod tests {
     use sniffer_engine::lists::hiding::{Rule, RuleId, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
     use sniffer_engine::location::AsNumber;
+    use sniffer_engine::location::Locations;
     use sniffer_engine::location::Place;
-    use sniffer_engine::location::{Locations, NetworkName};
     use sniffer_engine::lookups::ResolvedHostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
@@ -309,10 +248,7 @@ mod tests {
     use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
-    use super::{
-        SightingsLayout, classification_rows, classification_text, describe, network, render,
-        session_text, since, traffic,
-    };
+    use super::{SightingsLayout, classification_rows, render, session_text, since, traffic};
     use crate::frame::Frame;
 
     fn now() -> SystemTime {
@@ -376,101 +312,7 @@ mod tests {
     }
 
     #[test]
-    fn names_each_type_with_whose_list_matched_and_its_marks() {
-        let typing = |ip_type, matched| Typing {
-            ip_type,
-            matched,
-            is_stale: false,
-        };
-        for (classification, text) in [
-            (
-                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
-                "VPN, NordVPN",
-            ),
-            (
-                Classification::Provisional(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::GameServer,
-                        Matched::Company {
-                            name: "Rockstar",
-                            network: AsNumber(46_555),
-                        },
-                    )
-                }),
-                "Game server, Rockstar AS46555 (stale, provisional)",
-            ),
-            (
-                Classification::Known(Typing {
-                    is_stale: true,
-                    ..typing(
-                        IpType::Isp,
-                        Matched::Network {
-                            owner: "APNIC",
-                            network: AsNumber(3_320),
-                        },
-                    )
-                }),
-                "ISP, APNIC AS3320 (stale)",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
-                "Mobile, reverse DNS",
-            ),
-            (
-                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
-                "Mobile, RDAP",
-            ),
-            (
-                Classification::Known(typing(IpType::Satellite, Matched::List("Starlink"))),
-                "Satellite, Starlink",
-            ),
-            (
-                Classification::Known(typing(IpType::Hosting, Matched::List("AWS"))),
-                "Hosting, AWS",
-            ),
-            (
-                Classification::Known(typing(IpType::Local, Matched::List("IANA"))),
-                "Local, IANA",
-            ),
-            (
-                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
-                "Unknown (provisional)",
-            ),
-        ] {
-            assert_eq!(classification_text(classification), text);
-        }
-    }
-
-    #[test]
-    fn describes_each_rule_it_names() {
-        for (target, text) in [
-            (
-                Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
-                "address 1.1.1.1",
-            ),
-            (Target::Network(AsNumber(16_509)), "network AS16509"),
-            (
-                Target::Organization("Example Hosting".to_owned()),
-                "organization Example Hosting",
-            ),
-        ] {
-            assert_eq!(describe(&target), text);
-        }
-    }
-
-    #[test]
-    fn writes_sizes_in_bytes_kilobytes_megabytes_and_gigabytes_with_packets() {
-        let written = |bytes, packets| traffic(Some(Traffic { packets, bytes }));
-        assert_eq!(written(0, 0), "0 B, 0 packets");
-        assert_eq!(written(999, 1), "999 B, 1 packet");
-        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
-        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
-        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
-        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
-        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
-        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
-        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
+    fn words_missing_traffic_as_unknown() {
         assert_eq!(traffic(None), "Unknown");
     }
 
@@ -486,24 +328,6 @@ mod tests {
         assert_eq!(ago(95), "1 minute ago");
         assert_eq!(ago(7_300), "2 hours ago");
         assert_eq!(since(None, now()), "Unknown");
-    }
-
-    #[test]
-    fn names_a_network_without_a_name_by_its_number() {
-        assert_eq!(
-            network(&NetworkName {
-                number: AsNumber(64_512),
-                name: String::new()
-            }),
-            "AS64512"
-        );
-        assert_eq!(
-            network(&NetworkName {
-                number: AsNumber(15_169),
-                name: "Google LLC".to_owned()
-            }),
-            "Google LLC (AS15169)"
-        );
     }
 
     #[test]
@@ -689,13 +513,6 @@ mod tests {
         ] {
             assert!(text.contains(expected), "{expected}\n{text}");
         }
-        assert_eq!(
-            network(&NetworkName {
-                number: AsNumber(15_169),
-                name: "Google\nStorage: fake".to_owned(),
-            }),
-            "Google\\nStorage: fake (AS15169)"
-        );
         assert!(!text.contains("\nStorage: fake"), "{text}");
     }
 

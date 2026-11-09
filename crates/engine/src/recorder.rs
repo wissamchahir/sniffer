@@ -8,9 +8,9 @@ use std::thread;
 use std::time::Instant;
 
 use crate::capture::STATISTICS_INTERVAL;
-use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
+use crate::capturing::{self, CaptureService, Capturing, Feed, RunNumber, Subscription};
 use crate::message::Message;
-use crate::recording::{Entry, Note, Opening, RunStatistics, first_line};
+use crate::recording::{Entry, Note, RunStatistics, first_line};
 use crate::service::{
     self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
     StartFailure, Stopped, View,
@@ -299,15 +299,6 @@ impl Recorder {
     }
 }
 
-fn opening(run: &Run) -> Opening {
-    Opening {
-        run: run.number,
-        origin: run.adapter.origin,
-        network: run.adapter.network,
-        adapter: run.adapter.id(),
-    }
-}
-
 impl Service for Recorder {
     type Command = Command;
     type Event = Event;
@@ -350,11 +341,11 @@ impl Service for Recorder {
         let entry = match feed {
             Feed::Started(run) => Entry::Started {
                 time,
-                opening: opening(&run),
+                opening: run.opening(),
             },
             Feed::Resumed(run) => Entry::Resumed {
                 time,
-                opening: opening(&run),
+                opening: run.opening(),
             },
             Feed::Datagram(datagram) if datagram.remote.is_ipv6() => return,
             Feed::Datagram(datagram) => {

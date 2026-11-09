@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{
-    Answers, Command as LookupCommand, LookUpAnswer, LookUpRefusal, Lookup, Pending, Registration,
+    Answers, Command as LookupCommand, LookUpAnswer, LookUpRefusal, Lookup, Registration,
 };
 use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
@@ -153,7 +153,7 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 
 fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
     let registration =
-        |read: fn(&Registration) -> String| shown(&answers.registration, read, "Not registered");
+        |read: fn(&Registration) -> String| answers.registration.text(read, "Not registered");
     let lines = [
         (
             "Organization",
@@ -182,7 +182,7 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
         ),
         (
             "Hostname",
-            shown(&answers.hostname, crate::sightings::hostname_text, "None"),
+            answers.hostname.text(ToString::to_string, "None"),
         ),
     ];
     let body: Vec<String> = lines
@@ -194,19 +194,6 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
 
 fn listed(text: Option<&str>) -> String {
     text.map_or_else(|| "Not listed".to_owned(), crate::wording::shown)
-}
-
-fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) -> String {
-    match lookup {
-        Lookup::Found(found) => read(found),
-        Lookup::Nothing => nothing.to_owned(),
-        Lookup::Pending(Pending::Retrying { reason }) => {
-            format!("Couldn't look up: {reason}, trying again")
-        }
-        Lookup::Pending(Pending::Queued | Pending::InFlight) => "Looking up".to_owned(),
-        Lookup::Offline => "Not looked up, offline".to_owned(),
-        Lookup::Failed(reason) => format!("Couldn't look up: {reason}"),
-    }
 }
 
 #[cfg(test)]

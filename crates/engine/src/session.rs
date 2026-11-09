@@ -361,8 +361,10 @@ impl Session {
     }
 
     fn start(&mut self) {
+        let feeds_seen = self.feeds_seen;
         *self = Self::new(self.numbers.clone());
         self.phase = Phase::Live;
+        self.feeds_seen = feeds_seen;
     }
 
     fn resume(&mut self) {

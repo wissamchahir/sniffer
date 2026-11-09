@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::{self, Write};
 use std::path::Path;
 
-use sniffer_engine::analysis::{self, numbers};
+use sniffer_engine::analysis;
 use sniffer_engine::location::Locations;
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
@@ -29,7 +29,7 @@ pub(super) fn analyse(
         locations.locate(address)
     })
     .map_err(|error| unable(&error))?;
-    let numbers = numbers::section(&facts);
+    let numbers = facts.section();
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get(SAVE_FLAG) {
         if Path::new(saved).exists() {

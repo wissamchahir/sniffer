@@ -1,10 +1,12 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::datagram::Datagram;
 use crate::devices::Devices;
+use crate::text;
 
 pub const PEER_LIMIT: usize = 20_000;
 
@@ -44,6 +46,27 @@ impl Traffic {
         self.packets = self.packets.saturating_add(1);
         self.bytes = self.bytes.saturating_add(u64::from(bytes));
     }
+}
+
+impl fmt::Display for Traffic {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let size = match self.bytes {
+            0..1_000 => format!("{} B", self.bytes),
+            1_000..1_000_000 => tenths(self.bytes, 1_000, "kB"),
+            1_000_000..1_000_000_000 => tenths(self.bytes, 1_000_000, "MB"),
+            _ => tenths(self.bytes, 1_000_000_000, "GB"),
+        };
+        write!(
+            formatter,
+            "{size}, {}",
+            text::counted(self.packets, "packet", "packets")
+        )
+    }
+}
+
+fn tenths(bytes: u64, unit: u64, name: &str) -> String {
+    let tenths = bytes / (unit / 10);
+    format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -429,5 +452,19 @@ mod tests {
             Admission::Kept { is_new: false }
         );
         assert_eq!(roster.devices().count(), 2);
+    }
+
+    #[test]
+    fn words_traffic_in_its_size_and_count() {
+        let written = |bytes, packets| Traffic { packets, bytes }.to_string();
+        assert_eq!(written(0, 0), "0 B, 0 packets");
+        assert_eq!(written(999, 1), "999 B, 1 packet");
+        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
+        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
+        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
+        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
+        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
+        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
+        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
     }
 }

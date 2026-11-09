@@ -364,6 +364,17 @@ pub enum Header {
     IfModifiedSince(LastModified),
 }
 
+impl Header {
+    #[must_use]
+    pub fn line(&self) -> String {
+        match self {
+            Self::AcceptRdapJson => "Accept: application/rdap+json\r\n".to_owned(),
+            Self::IfNoneMatch(tag) => format!("If-None-Match: {}\r\n", tag.text()),
+            Self::IfModifiedSince(date) => format!("If-Modified-Since: {}\r\n", date.text()),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Headers {
     pub entity_tag: Option<EntityTag>,
@@ -1624,5 +1635,21 @@ mod tests {
                 "{received} {header}"
             );
         }
+    }
+
+    #[test]
+    fn writes_each_header_in_its_wire_form() {
+        assert_eq!(
+            Header::AcceptRdapJson.line(),
+            "Accept: application/rdap+json\r\n"
+        );
+        assert_eq!(
+            Header::IfNoneMatch(EntityTag::of("\"tag\"".to_owned())).line(),
+            "If-None-Match: \"tag\"\r\n"
+        );
+        assert_eq!(
+            Header::IfModifiedSince(LastModified::of(RFC_9110_DATE.to_owned())).line(),
+            format!("If-Modified-Since: {RFC_9110_DATE}\r\n")
+        );
     }
 }

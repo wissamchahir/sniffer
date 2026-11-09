@@ -5,6 +5,7 @@ use std::time::SystemTime;
 use crate::database::{Database, DatabaseError, Value};
 use crate::peers::Traffic;
 use crate::storage::columns::{address, time};
+use crate::text;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SniffNumber(i64);
@@ -61,6 +62,18 @@ impl PeerHistory {
     #[must_use]
     pub fn rejoins(&self) -> u64 {
         self.join_count.saturating_sub(self.sniffs)
+    }
+
+    #[must_use]
+    pub fn summary(&self) -> String {
+        format!(
+            "Seen in {}, {}, {}, first {}, last {}",
+            text::counted(self.sniffs, "sniff", "sniffs"),
+            text::counted(self.join_count, "join", "joins"),
+            text::counted(self.rejoins(), "rejoin", "rejoins"),
+            text::utc(self.first_seen),
+            text::utc(self.last_seen)
+        )
     }
 }
 
@@ -119,4 +132,30 @@ pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistor
 
 fn counted(count: i64) -> Result<u64, DatabaseError> {
     u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::{Duration, SystemTime};
+
+    use super::PeerHistory;
+
+    #[test]
+    fn words_a_peer_history_with_its_counts_and_dates() {
+        let first = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_527_385);
+        let last = first + Duration::from_secs(3_600);
+        let found = PeerHistory {
+            address: IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129)),
+            first_seen: first,
+            last_seen: last,
+            sniffs: 1,
+            joins: Vec::new(),
+            join_count: 3,
+        };
+        assert_eq!(
+            found.summary(),
+            "Seen in 1 sniff, 3 joins, 2 rejoins, first 2025-11-07 14:56:25 UTC, last 2025-11-07 15:56:25 UTC"
+        );
+    }
 }

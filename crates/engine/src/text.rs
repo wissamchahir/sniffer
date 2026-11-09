@@ -1,0 +1,148 @@
+use std::time::{Duration, SystemTime};
+
+use crate::time::{SECONDS_PER_DAY, date_of_days};
+
+pub const UNKNOWN: &str = "Unknown";
+
+const UNITS: [(u64, &str); 4] = [
+    (SECONDS_PER_DAY.unsigned_abs(), "day"),
+    (60 * 60, "hour"),
+    (60, "minute"),
+    (1, "second"),
+];
+
+pub trait Counted {
+    fn number(self) -> u64;
+}
+
+impl Counted for u64 {
+    fn number(self) -> u64 {
+        self
+    }
+}
+
+impl Counted for usize {
+    fn number(self) -> u64 {
+        u64::try_from(self).unwrap_or(u64::MAX)
+    }
+}
+
+#[must_use]
+pub fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
+    let count = count.number();
+    let unit = if count == 1 { singular } else { plural };
+    format!("{count} {unit}")
+}
+
+#[must_use]
+pub fn shown(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\'' | '"' => line.push(character),
+            character => line.extend(character.escape_debug()),
+        }
+    }
+    line
+}
+
+#[must_use]
+pub fn ago(now: SystemTime, then: SystemTime) -> String {
+    format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
+}
+
+fn span(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let (size, unit) = UNITS
+        .iter()
+        .find(|(size, _)| seconds >= *size)
+        .copied()
+        .unwrap_or((1, "second"));
+    counted(seconds / size, unit, &format!("{unit}s"))
+}
+
+#[must_use]
+pub fn utc(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs();
+    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
+    let days = seconds / seconds_per_day;
+    let rest = seconds % seconds_per_day;
+    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        date.year,
+        date.month,
+        date.day,
+        rest / 3_600,
+        rest % 3_600 / 60,
+        rest % 60
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::{ago, counted, shown, utc};
+
+    const NOW: SystemTime = SystemTime::UNIX_EPOCH;
+
+    #[test]
+    fn words_a_count_in_its_singular_or_plural() {
+        assert_eq!(counted(0_u64, "packet", "packets"), "0 packets");
+        assert_eq!(counted(1_u64, "packet", "packets"), "1 packet");
+        assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
+        assert_eq!(counted(1_usize, "record", "records"), "1 record");
+        assert_eq!(counted(4_usize, "record", "records"), "4 records");
+    }
+
+    #[test]
+    fn writes_an_age_in_whole_units() {
+        let at = |seconds| ago(NOW + Duration::from_secs(seconds), NOW);
+        assert_eq!(at(0), "0 seconds ago");
+        assert_eq!(at(1), "1 second ago");
+        assert_eq!(at(61), "1 minute ago");
+        assert_eq!(at(3_600), "1 hour ago");
+        assert_eq!(at(7_200), "2 hours ago");
+        assert_eq!(at(259_200), "3 days ago");
+        assert_eq!(
+            ago(NOW, NOW + Duration::from_secs(2)),
+            "0 seconds ago",
+            "a packet stamped after the clock still has an age"
+        );
+    }
+
+    #[test]
+    fn writes_times_in_utc_on_the_gregorian_calendar() {
+        let at = |seconds| utc(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01 00:00:00 UTC");
+        assert_eq!(at(951_782_400), "2000-02-29 00:00:00 UTC");
+        assert_eq!(at(1_709_251_199), "2024-02-29 23:59:59 UTC");
+        assert_eq!(at(1_762_527_385), "2025-11-07 14:56:25 UTC");
+        assert_eq!(at(4_107_542_399), "2100-02-28 23:59:59 UTC");
+        assert_eq!(at(4_107_542_400), "2100-03-01 00:00:00 UTC");
+        assert_eq!(at(13_574_606_400), "2400-02-29 12:00:00 UTC");
+        assert_eq!(at(13_606_185_600), "2401-03-01 00:00:00 UTC");
+        assert_eq!(
+            utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+            "1970-01-01 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn keeps_quotes_and_puts_every_other_control_character_on_one_line() {
+        assert_eq!(shown("Bob's \"x\""), "Bob's \"x\"");
+        assert_eq!(shown("a\nb\tc\\d"), "a\\nb\\tc\\\\d");
+        assert_eq!(shown("a\rb"), "a\\rb");
+        assert_eq!(shown("\u{7}"), "\\u{7}");
+    }
+
+    #[test]
+    fn escapes_a_format_character_that_could_reorder_a_line() {
+        assert_eq!(shown("a\u{202e}b"), "a\\u{202e}b");
+        assert_eq!(shown("a\u{200d}b"), "a\\u{200d}b");
+    }
+}

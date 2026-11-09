@@ -1,110 +1,38 @@
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 
 use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{CaptureFailure, Unopened};
-use sniffer_engine::lists::AS_PREFIX;
 use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
 use sniffer_engine::service::{StartFailure, Step};
-use sniffer_engine::time::{SECONDS_PER_DAY, date_of_days};
+use sniffer_engine::text::{self, Counted};
 
-pub(crate) const UNKNOWN: &str = "Unknown";
+pub(crate) const UNKNOWN: &str = text::UNKNOWN;
 pub(crate) const NO_ADAPTER: &str = "No console adapter and no internet connection.";
 
-const UNITS: [(u64, &str); 4] = [
-    (SECONDS_PER_DAY.unsigned_abs(), "day"),
-    (60 * 60, "hour"),
-    (60, "minute"),
-    (1, "second"),
-];
-
-pub(crate) trait Counted {
-    fn number(self) -> u64;
-}
-
-impl Counted for u64 {
-    fn number(self) -> u64 {
-        self
-    }
-}
-
-impl Counted for usize {
-    fn number(self) -> u64 {
-        u64::try_from(self).unwrap_or(u64::MAX)
-    }
-}
-
 pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
-    let count = count.number();
-    let unit = if count == 1 { singular } else { plural };
-    format!("{count} {unit}")
+    text::counted(count, singular, plural)
 }
 
 pub(crate) fn traffic(traffic: Traffic) -> String {
-    let size = match traffic.bytes {
-        0..1_000 => format!("{} B", traffic.bytes),
-        1_000..1_000_000 => tenths(traffic.bytes, 1_000, "kB"),
-        1_000_000..1_000_000_000 => tenths(traffic.bytes, 1_000_000, "MB"),
-        _ => tenths(traffic.bytes, 1_000_000_000, "GB"),
-    };
-    format!("{size}, {}", counted(traffic.packets, "packet", "packets"))
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / 10);
-    format!("{}.{} {name}", tenths / 10, tenths % 10)
+    traffic.to_string()
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
-    format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
-}
-
-fn span(duration: Duration) -> String {
-    let seconds = duration.as_secs();
-    let (size, unit) = UNITS
-        .iter()
-        .find(|(size, _)| seconds >= *size)
-        .copied()
-        .unwrap_or((1, "second"));
-    counted(seconds / size, unit, &format!("{unit}s"))
+    text::ago(now, then)
 }
 
 pub(crate) fn utc(time: SystemTime) -> String {
-    let seconds = time
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or(Duration::ZERO)
-        .as_secs();
-    let seconds_per_day = SECONDS_PER_DAY.unsigned_abs();
-    let days = seconds / seconds_per_day;
-    let rest = seconds % seconds_per_day;
-    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        date.year,
-        date.month,
-        date.day,
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
+    text::utc(time)
 }
 
 pub(crate) fn as_number(number: AsNumber) -> String {
-    format!("{AS_PREFIX}{}", number.number())
+    number.to_string()
 }
 
 pub(crate) fn place_text(place: Option<Place>) -> String {
-    match place {
-        Some(Place { region, city }) => match (city, region) {
-            (Some(city), Some(region)) => {
-                format!("{}, {}", shown(&city), shown(&region))
-            }
-            (Some(text), None) | (None, Some(text)) => shown(&text),
-            (None, None) => UNKNOWN.to_owned(),
-        },
-        None => UNKNOWN.to_owned(),
-    }
+    place.map_or_else(|| UNKNOWN.to_owned(), |place| place.to_string())
 }
 
 pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
@@ -199,14 +127,7 @@ pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
 }
 
 pub(crate) fn shown(text: &str) -> String {
-    let mut line = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '\'' | '"' => line.push(character),
-            character => line.extend(character.escape_debug()),
-        }
-    }
-    line
+    text::shown(text)
 }
 
 pub(crate) fn credits() -> String {
@@ -220,45 +141,18 @@ pub(crate) fn credits() -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::{Duration, SystemTime};
 
     use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
     use sniffer_engine::capture::{CaptureFailure, Unopened};
     use sniffer_engine::location::{AsNumber, Place};
     use sniffer_engine::message::Message;
-    use sniffer_engine::peers::Traffic;
     use sniffer_engine::recorder::{RecordingError, RecordingFailure};
     use sniffer_engine::service::{StartError, StartFailure, Step};
 
     use super::{
-        ago, as_number, capture_failure, counted, listing_failure, place_text, recording_error,
-        recording_failure, shown, start_failure, traffic, utc,
+        as_number, capture_failure, listing_failure, place_text, recording_error,
+        recording_failure, start_failure,
     };
-
-    const NOW: SystemTime = SystemTime::UNIX_EPOCH;
-
-    #[test]
-    fn words_a_count_in_its_singular_or_plural() {
-        assert_eq!(counted(0_u64, "packet", "packets"), "0 packets");
-        assert_eq!(counted(1_u64, "packet", "packets"), "1 packet");
-        assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
-        assert_eq!(counted(1_usize, "record", "records"), "1 record");
-        assert_eq!(counted(4_usize, "record", "records"), "4 records");
-    }
-
-    #[test]
-    fn writes_sizes_in_bytes_kilobytes_megabytes_and_gigabytes_with_packets() {
-        let written = |bytes, packets| traffic(Traffic { packets, bytes });
-        assert_eq!(written(0, 0), "0 B, 0 packets");
-        assert_eq!(written(999, 1), "999 B, 1 packet");
-        assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");
-        assert_eq!(written(11_437, 17), "11.4 kB, 17 packets");
-        assert_eq!(written(999_999, 17), "999.9 kB, 17 packets");
-        assert_eq!(written(1_000_000, 17), "1.0 MB, 17 packets");
-        assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
-        assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
-        assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
-    }
 
     #[test]
     fn words_why_a_recording_failed() {
@@ -293,39 +187,6 @@ mod tests {
                 Message::new("the console is gone")
             ))),
             "Sniffer couldn't read a note: the console is gone"
-        );
-    }
-
-    #[test]
-    fn writes_an_age_in_whole_units() {
-        let at = |seconds| ago(NOW + Duration::from_secs(seconds), NOW);
-        assert_eq!(at(0), "0 seconds ago");
-        assert_eq!(at(1), "1 second ago");
-        assert_eq!(at(61), "1 minute ago");
-        assert_eq!(at(3_600), "1 hour ago");
-        assert_eq!(at(7_200), "2 hours ago");
-        assert_eq!(at(259_200), "3 days ago");
-        assert_eq!(
-            ago(NOW, NOW + Duration::from_secs(2)),
-            "0 seconds ago",
-            "a packet stamped after the clock still has an age"
-        );
-    }
-
-    #[test]
-    fn writes_times_in_utc_on_the_gregorian_calendar() {
-        let at = |seconds| utc(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
-        assert_eq!(at(0), "1970-01-01 00:00:00 UTC");
-        assert_eq!(at(951_782_400), "2000-02-29 00:00:00 UTC");
-        assert_eq!(at(1_709_251_199), "2024-02-29 23:59:59 UTC");
-        assert_eq!(at(1_762_527_385), "2025-11-07 14:56:25 UTC");
-        assert_eq!(at(4_107_542_399), "2100-02-28 23:59:59 UTC");
-        assert_eq!(at(4_107_542_400), "2100-03-01 00:00:00 UTC");
-        assert_eq!(at(13_574_606_400), "2400-02-29 12:00:00 UTC");
-        assert_eq!(at(13_606_185_600), "2401-03-01 00:00:00 UTC");
-        assert_eq!(
-            utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
-            "1970-01-01 00:00:00 UTC"
         );
     }
 
@@ -443,20 +304,6 @@ mod tests {
             ]
         );
         assert_eq!(place_text(None), "Unknown");
-    }
-
-    #[test]
-    fn keeps_quotes_and_puts_every_other_control_character_on_one_line() {
-        assert_eq!(shown("Bob's \"x\""), "Bob's \"x\"");
-        assert_eq!(shown("a\nb\tc\\d"), "a\\nb\\tc\\\\d");
-        assert_eq!(shown("a\rb"), "a\\rb");
-        assert_eq!(shown("\u{7}"), "\\u{7}");
-    }
-
-    #[test]
-    fn escapes_a_format_character_that_could_reorder_a_line() {
-        assert_eq!(shown("a\u{202e}b"), "a\\u{202e}b");
-        assert_eq!(shown("a\u{200d}b"), "a\\u{200d}b");
     }
 
     #[test]
