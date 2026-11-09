@@ -50,7 +50,7 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     })
     .map_err(|error| ParseError::Json(error.to_string()))?;
     found.extend(complete(entry));
-    Ok(Categories::keeping_the_first(found))
+    Ok(Categories::keeping_the_ranked(found, Category::precedence))
 }
 
 fn complete(

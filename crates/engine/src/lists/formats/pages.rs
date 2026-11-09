@@ -9,6 +9,9 @@ pub(crate) fn link<'page>(
     starts: &str,
     ends: &str,
 ) -> Result<&'page str, ParseError> {
+    if starts.is_empty() || ends.is_empty() {
+        return Err(ParseError::NoPageLink);
+    }
     let mut found: Option<&str> = None;
     let mut rest = page;
     while let Some(start) = rest.find(starts) {

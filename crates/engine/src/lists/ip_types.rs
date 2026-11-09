@@ -658,14 +658,17 @@ mod tests {
                 ),
                 (
                     "ipverse",
-                    Index::Categories(Categories::keeping_the_first(vec![
-                        (SOME_HOSTING, Category::Hosting),
-                        (HOSTING_UNDER_THE_CAP, Category::Hosting),
-                        (HOSTING_AT_THE_CAP, Category::Hosting),
-                        (FLAGGED_AT_ITS_CAP, Category::Hosting),
-                        (FLAGGED_OVER_ITS_CAP, Category::Hosting),
-                        (ISP_UNKNOWN_TO_APNIC, Category::Isp),
-                    ])),
+                    Index::Categories(Categories::keeping_the_ranked(
+                        vec![
+                            (SOME_HOSTING, Category::Hosting),
+                            (HOSTING_UNDER_THE_CAP, Category::Hosting),
+                            (HOSTING_AT_THE_CAP, Category::Hosting),
+                            (FLAGGED_AT_ITS_CAP, Category::Hosting),
+                            (FLAGGED_OVER_ITS_CAP, Category::Hosting),
+                            (ISP_UNKNOWN_TO_APNIC, Category::Isp),
+                        ],
+                        Category::precedence,
+                    )),
                 ),
                 (
                     "apnic",
@@ -823,10 +826,10 @@ mod tests {
         let without_apnic = shelves(
             vec![(
                 "ipverse",
-                Index::Categories(Categories::keeping_the_first(vec![(
-                    SOME_HOSTING,
-                    Category::Hosting,
-                )])),
+                Index::Categories(Categories::keeping_the_ranked(
+                    vec![(SOME_HOSTING, Category::Hosting)],
+                    Category::precedence,
+                )),
             )],
             &[],
         );
@@ -1068,10 +1071,10 @@ mod tests {
                 ("origin-asn", Index::Registry(Arc::new(database))),
                 (
                     "ipverse",
-                    Index::Categories(Categories::keeping_the_first(vec![(
-                        AsNumber(64_500),
-                        Category::Isp,
-                    )])),
+                    Index::Categories(Categories::keeping_the_ranked(
+                        vec![(AsNumber(64_500), Category::Isp)],
+                        Category::precedence,
+                    )),
                 ),
             ],
             &[],
@@ -1117,10 +1120,10 @@ mod tests {
                 ("cloudflare", blocks(&["2606:4700::/32"])),
                 (
                     "ipverse",
-                    Index::Categories(Categories::keeping_the_first(vec![(
-                        AsNumber(15_169),
-                        Category::Hosting,
-                    )])),
+                    Index::Categories(Categories::keeping_the_ranked(
+                        vec![(AsNumber(15_169), Category::Hosting)],
+                        Category::precedence,
+                    )),
                 ),
                 (
                     "apnic",

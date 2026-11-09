@@ -70,13 +70,19 @@ fn hundredths(share: &str) -> Option<u32> {
     let (whole, fraction) = share.split_once('.').unwrap_or((share, "0"));
     let is_digits =
         |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
-    if !(is_digits(whole) && is_digits(fraction) && fraction.len() <= 2) {
+    if !(is_digits(whole) && is_digits(fraction)) {
         return None;
     }
-    let fraction: u32 = format!("{fraction:0<2}").parse().ok()?;
+    let mut digits = fraction.bytes().map(|digit| digit - b'0');
+    let first = digits.next()?;
+    let second = digits.next().unwrap_or(0);
+    let mut kept = u32::from(first) * 10 + u32::from(second);
+    if digits.next().is_some_and(|third| third >= 5) {
+        kept += 1;
+    }
     whole
         .parse::<u32>()
         .ok()?
         .checked_mul(100)?
-        .checked_add(fraction)
+        .checked_add(kept)
 }
