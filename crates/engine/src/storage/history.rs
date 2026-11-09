@@ -401,13 +401,35 @@ pub(crate) mod tests {
         matches!(recorder.health(), Health::Failing { .. })
     }
 
+    struct Opened {
+        scratch: Scratch,
+        history: Database,
+        clock: Clock,
+        run: Run,
+        recorder: HistoryRecorder,
+    }
+
+    fn opened(test: &str) -> Opened {
+        let scratch = Scratch::new(test);
+        let history = File::History.open(scratch.path()).expect("it opens");
+        Opened {
+            scratch,
+            history,
+            clock: Clock::new(),
+            run: real_run(),
+            recorder: HistoryRecorder::default(),
+        }
+    }
+
     #[test]
     fn a_rejoining_datagram_starts_a_new_join_so_the_later_packet_is_not_in_the_old_one() {
-        let scratch = Scratch::new("history-rejoin-order");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-rejoin-order");
         feed(&mut recorder, &history, &Feed::Started(run), clock.at(0));
         recorder.heard(
             datagram_of(FRIEND, Direction::Sent, 10, 1),
@@ -451,11 +473,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_join_whose_first_moves_onto_another_join_is_still_saved() {
-        let scratch = Scratch::new("history-first-collision");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-first-collision");
         feed(
             &mut recorder,
             &history,
@@ -522,11 +546,13 @@ pub(crate) mod tests {
 
     #[test]
     fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
-        let scratch = Scratch::new("history-interval");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-interval");
         assert_eq!(recorder.due(), None);
         feed(
             &mut recorder,
@@ -621,11 +647,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_new_sniff_closes_the_last_and_counts_the_peer_again() {
-        let scratch = Scratch::new("history-sniffs");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-sniffs");
         feed(
             &mut recorder,
             &history,
@@ -884,11 +912,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failure_survives_a_resume_and_a_later_packet_until_a_save_succeeds() {
-        let scratch = Scratch::new("history-failure-resumed");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-failure-resumed");
         feed(
             &mut recorder,
             &history,
@@ -937,11 +967,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_failed_save_at_the_end_of_a_sniff_keeps_the_next_sniff_apart() {
-        let scratch = Scratch::new("history-failed-close");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-failed-close");
         feed(
             &mut recorder,
             &history,
@@ -1001,11 +1033,13 @@ pub(crate) mod tests {
 
     #[test]
     fn packets_heard_while_the_disk_refuses_wait_for_the_next_save() {
-        let scratch = Scratch::new("history-failed-open");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-failed-open");
         refuse_joins(&history);
         feed(
             &mut recorder,
@@ -1045,11 +1079,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_sniff_that_cannot_be_written_does_not_hold_back_a_later_one() {
-        let scratch = Scratch::new("history-one-bad-sniff");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-one-bad-sniff");
         refuse_joins_for(&history, FRIEND);
         feed(
             &mut recorder,
@@ -1102,11 +1138,13 @@ pub(crate) mod tests {
 
     #[test]
     fn a_join_row_gone_from_the_file_is_inserted_again() {
-        let scratch = Scratch::new("history-missing-join");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-missing-join");
         feed(
             &mut recorder,
             &history,
@@ -1151,13 +1189,15 @@ pub(crate) mod tests {
 
     #[test]
     fn an_ipv6_peers_history_survives_a_reopened_file() {
-        let scratch = Scratch::new("history-ipv6");
+        let Opened {
+            scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-ipv6");
         let folder = scratch.path();
-        let history = File::History.open(folder).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
         let friend: IpAddr = "2001:4860:4860::8888".parse().expect("an address");
-        let mut recorder = HistoryRecorder::default();
         feed(
             &mut recorder,
             &history,
@@ -1393,11 +1433,13 @@ pub(crate) mod tests {
 
     #[test]
     fn nothing_unsaved_means_nothing_due_even_when_the_file_breaks() {
-        let scratch = Scratch::new("history-nothing-due");
-        let history = File::History.open(scratch.path()).expect("it opens");
-        let clock = Clock::new();
-        let run = real_run();
-        let mut recorder = HistoryRecorder::default();
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened("history-nothing-due");
         feed(
             &mut recorder,
             &history,

@@ -148,7 +148,7 @@ mod tests {
     use crate::database::tests::Scratch;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::npcap::{Npcap, NpcapProblem};
     use crate::service::Sink;
     use crate::service::tests::is_done_within;
     use crate::service::{Changes, MAILBOX_CEILING, start};
@@ -200,10 +200,7 @@ mod tests {
 
     impl CaptureSystem for Computer {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
+            Ok(crate::test_support::standard())
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
@@ -302,10 +299,7 @@ mod tests {
 
     impl CaptureSystem for OnDemand {
         fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(Npcap {
-                version: NpcapVersion::MINIMUM,
-                access: CaptureAccess::StandardUser,
-            })
+            Ok(crate::test_support::standard())
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
@@ -367,24 +361,15 @@ mod tests {
         }
     }
 
-    fn quick() -> Numbers {
-        let mut report = report_with("Quiet after", Some("0.05 s, from 3 gaps, of a test, quick"));
-        for (number, line) in [
-            ("Left after", "0.3 s, from 3 gaps, of a test, quick"),
-            (
-                "Packets to show",
-                "1 packets, from 3 peers, of a test, quick",
-            ),
-            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
-            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
-            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
-            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
-        ] {
+    fn report(changes: &[(&str, &str)]) -> Numbers {
+        let mut report = report_with(changes[0].0, Some(changes[0].1));
+        for (number, line) in &changes[1..] {
+            let prefix = format!("- {number}: ");
             report = report
                 .lines()
                 .map(|text| {
-                    if text.starts_with(&format!("- {number}: ")) {
-                        format!("- {number}: {line}")
+                    if text.starts_with(&prefix) {
+                        format!("{prefix}{line}")
                     } else {
                         text.to_owned()
                     }
@@ -395,27 +380,41 @@ mod tests {
         Numbers::read(&report).expect("the report reads")
     }
 
+    fn quick() -> Numbers {
+        report(&[
+            ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Left after", "0.3 s, from 3 gaps, of a test, quick"),
+            (
+                "Packets to show",
+                "1 packets, from 3 peers, of a test, quick",
+            ),
+            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
+            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
+        ])
+    }
+
     fn slow() -> Numbers {
         let quick = quick();
-        let mut report =
-            String::from("## Session numbers\n\n- Recording: test.recording, 60 s, 900 packets\n");
-        for line in [
-            "Quiet after: 0.05 s, from 3 gaps, of a test, quick",
-            "Left after: 3 s, from 3 gaps, of a test, slow enough to time a wake",
-            "Packets to show: 1 packets, from 3 peers, of a test, quick",
-            "Stream gap: 0.02 s, from 3 gaps, of a test, quick",
-            "Stream lasts: 0.05 s, from 3 gaps, of a test, quick",
-            "Together within: 0.05 s, from 3 gaps, of a test, quick",
-            "Together count: 2 peers, from 3 gaps, of a test, quick",
-            "Voice smallest: not measured, a test",
-            "Voice largest: not measured, a test",
-            "Relaying above: not measured, a test",
-        ] {
-            report.push_str("- ");
-            report.push_str(line);
-            report.push('\n');
-        }
-        let slow = Numbers::read(&report).expect("the report reads");
+        let slow = report(&[
+            ("Quiet after", "0.05 s, from 3 gaps, of a test, quick"),
+            (
+                "Left after",
+                "3 s, from 3 gaps, of a test, slow enough to time a wake",
+            ),
+            (
+                "Packets to show",
+                "1 packets, from 3 peers, of a test, quick",
+            ),
+            ("Stream gap", "0.02 s, from 3 gaps, of a test, quick"),
+            ("Stream lasts", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together within", "0.05 s, from 3 gaps, of a test, quick"),
+            ("Together count", "2 peers, from 3 gaps, of a test, quick"),
+            ("Voice smallest", "not measured, a test"),
+            ("Voice largest", "not measured, a test"),
+            ("Relaying above", "not measured, a test"),
+        ]);
         assert_eq!(slow.quiet_after(), quick.quiet_after());
         slow
     }

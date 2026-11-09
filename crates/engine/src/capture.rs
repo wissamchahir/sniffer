@@ -262,7 +262,8 @@ mod tests {
     };
     use crate::block::AddressBlock;
     use crate::datagram::tests::{
-        CONSOLE_V6, PLAYER_V6, datagram_specification, fixed, frame_of, ipv6_udp,
+        CONSOLE_V6, PLAYER_V6, datagram_specification, first_piece, fixed, frame_of, ipv6_udp,
+        middle_piece, udp,
     };
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
@@ -431,24 +432,8 @@ mod tests {
     }
 
     fn fragments(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> [Vec<u8>; 2] {
-        let mut whole = Vec::new();
-        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv4(source, destination, 64)
-            .udp(ports.0, ports.1)
-            .write(&mut whole, &[0; 3000])
-            .expect("the datagram is built");
-        [(0x2000_u16, 1480_usize), (185, 1480)].map(|(flags_and_offset, kept)| {
-            let mut frame = whole[..34 + kept].to_vec();
-            frame[16..18]
-                .copy_from_slice(&u16::try_from(20 + kept).expect("a length").to_be_bytes());
-            frame[20..22].copy_from_slice(&flags_and_offset.to_be_bytes());
-            let header_checksum = etherparse::Ipv4HeaderSlice::from_slice(&frame[14..])
-                .expect("a header")
-                .to_header()
-                .calc_header_checksum();
-            frame[24..26].copy_from_slice(&header_checksum.to_be_bytes());
-            frame
-        })
+        let whole = udp(source, destination, ports, 3000);
+        [first_piece(&whole, 1480), middle_piece(&whole, 185, 1480)]
     }
 
     #[test]

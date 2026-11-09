@@ -1022,7 +1022,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
-    use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+    use crate::npcap::{Npcap, NpcapProblem};
     use crate::peers::{Admission, PEER_LIMIT};
     use crate::service::tests::{has_settled, is_done_within};
     use crate::service::{Changes, Doorbell, Sink, View, start};
@@ -1036,10 +1036,7 @@ mod tests {
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn npcap() -> Npcap {
-        Npcap {
-            version: NpcapVersion::MINIMUM,
-            access: CaptureAccess::StandardUser,
-        }
+        crate::test_support::standard()
     }
 
     fn adapter(name: &str, description: &str, address: [u8; 4]) -> Adapter {

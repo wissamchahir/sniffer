@@ -600,7 +600,12 @@ pub(crate) mod tests {
         SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534)
     }
 
-    fn udp(source: [u8; 4], destination: [u8; 4], ports: (u16, u16), payload: usize) -> Vec<u8> {
+    pub(crate) fn udp(
+        source: [u8; 4],
+        destination: [u8; 4],
+        ports: (u16, u16),
+        payload: usize,
+    ) -> Vec<u8> {
         let builder = PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
             .ipv4(source, destination, 64)
             .udp(ports.0, ports.1);
@@ -1111,11 +1116,11 @@ pub(crate) mod tests {
     const ETHERNET_BYTES: usize = 14;
     const IP_HEADER_BYTES: usize = 20;
 
-    fn first_piece(whole: &[u8], kept: usize) -> Vec<u8> {
+    pub(crate) fn first_piece(whole: &[u8], kept: usize) -> Vec<u8> {
         fragment(whole, 0, true, kept)
     }
 
-    fn middle_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> {
+    pub(crate) fn middle_piece(whole: &[u8], offset_in_eight_bytes: u16, kept: usize) -> Vec<u8> {
         fragment(whole, offset_in_eight_bytes, true, kept)
     }
 

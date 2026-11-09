@@ -1162,25 +1162,33 @@ pub(crate) mod tests {
         }
     }
 
-    fn digest(bytes: &[u8]) -> [u8; SHA_256_BYTES] {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "an order takes the system's digest, which can fail"
+    )]
+    pub(crate) fn digest(bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
         let mut digest = [0; SHA_256_BYTES];
         for (index, byte) in bytes.iter().enumerate() {
-            digest[index % SHA_256_BYTES] ^= *byte;
+            digest[index % SHA_256_BYTES] ^=
+                byte.wrapping_add(u8::try_from(index % 251).expect("a small index"));
         }
-        digest
+        Some(digest)
     }
 
-    fn published(bytes: &[u8]) -> Vec<u8> {
-        let hex = digest(bytes).iter().fold(String::new(), |mut hex, byte| {
-            let _ = write!(hex, "{byte:02x}");
-            hex
-        });
+    pub(crate) fn published(bytes: &[u8]) -> Vec<u8> {
+        let hex = digest(bytes)
+            .expect("a digest")
+            .iter()
+            .fold(String::new(), |mut hex, byte| {
+                let _ = write!(hex, "{byte:02x}");
+                hex
+            });
         format!("{hex}  file.mmdb\n").into_bytes()
     }
 
     impl ListsSystem for Computer {
         fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            Some(digest(bytes))
+            digest(bytes)
         }
     }
 
