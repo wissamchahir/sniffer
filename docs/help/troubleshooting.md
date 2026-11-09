@@ -29,17 +29,17 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 
 ## The capture
 
-| Message                                                               | Means                                                                                                           |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `20000 peers, the most Sniffer keeps`                                 | The table is full, and Sniffer counts the packets to new addresses it leaves out                                |
-| `N packets from M addresses before your console sent to them`         | They arrived before your console sent to them, so Sniffer counted them and left them out of the table           |
-| `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter, and neither end is link-local or unique-local beside a public one                 |
-| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried a tunnel whose peer Sniffer couldn't read                                                 |
-| `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                             |
-| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                            |
-| `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                               |
-| `Sniffer's capturing service stopped: CAUSE`                          | A service thread ended by surprise, CAUSE says why, and the command stops                                       |
-| `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed |
+| Message                                                               | Means                                                                                                                           |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `20000 peers, the most Sniffer keeps`                                 | The table is full, and Sniffer counts the packets to new addresses it leaves out                                                |
+| `N packets from M addresses before your console sent to them`         | They arrived before your console sent to them, so Sniffer counted them and left them out of the table                           |
+| `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter between two addresses that are not link-local or unique-local, and Sniffer can't name its peer yet |
+| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried a tunnel whose peer Sniffer couldn't read                                                                 |
+| `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                             |
+| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                                            |
+| `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                                               |
+| `Sniffer's capturing service stopped: CAUSE`                          | A service thread ended by surprise, CAUSE says why, and the command stops                                                       |
+| `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed                 |
 
 The Session column says `Unmeasured` until you give `sniffer watch --numbers REPORT`, as [peers.md](../concepts/peers.md) says.
 

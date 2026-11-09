@@ -22,14 +22,8 @@ pub(crate) struct Endpoint {
     pub(crate) reading: AddressReading,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OriginIndication {
-    address: Ipv4Addr,
-    port: u16,
-}
-
 pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
-    let (origin, packet) = parts(payload)?;
+    let packet = parts(payload)?;
     let header = Ipv6HeaderSlice::from_slice(packet).ok()?;
     let (local, remote) = direction.pick(
         (header.source_addr(), header.destination_addr()),
@@ -38,26 +32,18 @@ pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
     if !is_teredo(local) || !is_remote(remote) || remote == local {
         return None;
     }
-    let endpoint = match mapped(remote) {
-        Some((address, port)) => Some(Endpoint {
-            address,
-            port,
-            reading: AddressReading::TeredoAddress,
-        }),
-        None if direction.is_received() => origin.map(|origin| Endpoint {
-            address: origin.address,
-            port: origin.port,
-            reading: AddressReading::OriginIndication,
-        }),
-        None => None,
-    };
+    let endpoint = mapped(remote).map(|(address, port)| Endpoint {
+        address,
+        port,
+        reading: AddressReading::TeredoAddress,
+    });
     Some(TeredoPeer {
         address: remote,
         endpoint,
     })
 }
 
-fn parts(payload: &[u8]) -> Option<(Option<OriginIndication>, &[u8])> {
+fn parts(payload: &[u8]) -> Option<&[u8]> {
     let mut payload = payload;
     if payload.starts_with(&AUTHENTICATION) {
         let [_, _, identifier, authentication] = payload.get(..4)?.try_into().ok()?;
@@ -65,17 +51,10 @@ fn parts(payload: &[u8]) -> Option<(Option<OriginIndication>, &[u8])> {
             AUTHENTICATION_FIXED_LENGTH + usize::from(identifier) + usize::from(authentication);
         payload = payload.get(length..)?;
     }
-    let mut origin = None;
     if payload.starts_with(&ORIGIN_INDICATION) {
-        let [_, _, port_high, port_low, first, second, third, fourth] =
-            payload.get(..8)?.try_into().ok()?;
-        origin = Some(OriginIndication {
-            address: Ipv4Addr::from(u32::from_be_bytes([first, second, third, fourth]) ^ u32::MAX),
-            port: u16::from_be_bytes([port_high, port_low]) ^ u16::MAX,
-        });
         payload = payload.get(8..)?;
     }
-    Some((origin, payload))
+    Some(payload)
 }
 
 fn is_teredo(address: Ipv6Addr) -> bool {
@@ -160,57 +139,28 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_origin_a_received_packet_carries() {
+    fn ignores_the_origin_a_received_packet_carries() {
+        let native = Some(TeredoPeer {
+            address: NATIVE.into(),
+            endpoint: None,
+        });
         let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
         payload.extend(packet(NATIVE, CONSOLE));
-        assert_eq!(
-            peer(&payload, Direction::Received),
-            Some(TeredoPeer {
-                address: NATIVE.into(),
-                endpoint: Some(Endpoint {
-                    address: Ipv4Addr::new(1, 2, 3, 4),
-                    port: 337,
-                    reading: AddressReading::OriginIndication,
-                }),
-            })
-        );
+        assert_eq!(peer(&payload, Direction::Received), native);
+        assert_eq!(peer(&packet(NATIVE, CONSOLE), Direction::Received), native);
         assert_eq!(peer(&payload, Direction::Sent), None);
-        assert_eq!(
-            peer(&packet(NATIVE, CONSOLE), Direction::Received),
-            Some(TeredoPeer {
-                address: NATIVE.into(),
-                endpoint: None,
-            })
-        );
-        assert_eq!(
-            peer(&packet(CONSOLE, NATIVE), Direction::Sent),
-            Some(TeredoPeer {
-                address: NATIVE.into(),
-                endpoint: None,
-            })
-        );
+        assert_eq!(peer(&packet(CONSOLE, NATIVE), Direction::Sent), native);
     }
 
     #[test]
-    fn reads_past_an_authentication_header_to_the_origin_and_packet() {
+    fn reads_past_an_authentication_header_and_an_origin_to_the_packet() {
         let mut payload = vec![0x00, 0x01, 0x02, 0x03];
         payload.extend([0; 2 + 3 + 8 + 1]);
         payload.extend([0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb]);
         payload.extend(packet(NATIVE, CONSOLE));
         assert_eq!(
-            peer(&payload, Direction::Received).map(|peer| (
-                peer.address,
-                peer.endpoint
-                    .map(|endpoint| (endpoint.address, endpoint.port, endpoint.reading))
-            )),
-            Some((
-                NATIVE.into(),
-                Some((
-                    Ipv4Addr::new(1, 2, 3, 4),
-                    337,
-                    AddressReading::OriginIndication
-                ))
-            ))
+            peer(&payload, Direction::Received).map(|peer| (peer.address, peer.endpoint)),
+            Some((NATIVE.into(), None))
         );
     }
 

@@ -182,7 +182,7 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `peers::Traffic`           | `packets`, `bytes`                                                                                                                                                                    |
 | `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                  |
 | `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
-| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, `OriginIndication`, how `remote` was read                                                                                                |
+| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                    |
 | `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                    |
 
 ```rust
