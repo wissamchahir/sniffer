@@ -224,7 +224,7 @@ Only `Down` shows a waiting lookup as `Offline`; `Unsure` shows it as pending.
 ## Storage
 
 Storage keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
-The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once.
+The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once, and a later start finishes a move that stopped part way.
 History records itself from the capture feed; a window only reads it.
 
 ### Reading its state
@@ -375,7 +375,7 @@ for row in &sightings.rows {
 
 ## Lookups
 
-The lookups service looks up each public address the capture feeds it, by RDAP through IANA's bootstrap files, where one answer serves every address in its registered range, and by reverse DNS through Windows in the `in-addr.arpa` or `ip6.arpa` zone, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+The lookups service looks up each public address the capture feeds it, by RDAP through IANA's bootstrap files, and by reverse DNS through Windows in the `in-addr.arpa` or `ip6.arpa` zone, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 

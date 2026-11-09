@@ -1,8 +1,7 @@
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::hostname::HOSTNAME_LIFETIME;
-use super::ranges::{Range, Ranges};
 use super::{LookupProblem, Registration, ResolvedHostname, Settled};
 use crate::cache::{Durability, FileName, Shelf};
 use crate::message::Message;
@@ -75,7 +74,6 @@ impl KeptAnswer {
 pub(crate) struct Kept {
     shelf: Shelf,
     problem: Option<LookupProblem>,
-    registrations: Ranges<FileName>,
 }
 
 impl Kept {
@@ -83,14 +81,8 @@ impl Kept {
         let mut kept = Self {
             shelf,
             problem: None,
-            registrations: Ranges::default(),
         };
         kept.sweep(now);
-        for name in kept.names() {
-            if let Some((range, name)) = registration_file(&name) {
-                kept.registrations.insert(range, name);
-            }
-        }
         kept
     }
 
@@ -125,15 +117,8 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<Settled<Registration>> {
-        let names: Vec<FileName> = self.registrations.covering(address).cloned().collect();
-        for name in names {
-            if let Some(text) = self.load(&name, now, REGISTRATION_LIFETIME)
-                && let Some(registration) = read_registration(&text, address)
-            {
-                return Some(registration);
-            }
-        }
-        None
+        let text = self.load(&name("registration", address)?, now, REGISTRATION_LIFETIME)?;
+        read_registration(&text, address)
     }
 
     pub(crate) fn keep_hostname(
@@ -166,25 +151,12 @@ impl Kept {
         now: SystemTime,
     ) {
         let until = now.checked_add(REGISTRATION_LIFETIME);
-        match registration {
-            Settled::Found(found) => {
-                if let Some(name) = range_name(found.range()) {
-                    self.store(&name, &found_lines(found), until);
-                    self.registrations.insert(found.range(), name);
-                }
-            }
-            Settled::Nothing => {
-                if let Some(name) = name("registration", address) {
-                    self.store(&name, &[KeptAnswer::Nothing.word().to_owned()], until);
-                    self.registrations.insert(
-                        Range {
-                            first: address,
-                            last: address,
-                        },
-                        name,
-                    );
-                }
-            }
+        let lines = match registration {
+            Settled::Found(found) => found_lines(found),
+            Settled::Nothing => vec![KeptAnswer::Nothing.word().to_owned()],
+        };
+        if let Some(name) = name("registration", address) {
+            self.store(&name, &lines, until);
         }
     }
 
@@ -348,33 +320,6 @@ fn found_lines(found: &Registration) -> Vec<String> {
     .collect()
 }
 
-fn registration_file(name: &FileName) -> Option<(Range, FileName)> {
-    let rest = name.text().strip_prefix("registration-")?;
-    if let Some((first, last)) = rest.split_once('-') {
-        let first = address_from_text(first)?;
-        let last = address_from_text(last)?;
-        (first.is_ipv4() == last.is_ipv4() && first <= last)
-            .then(|| (Range { first, last }, name.clone()))
-    } else {
-        let address = address_from_text(rest)?;
-        Some((
-            Range {
-                first: address,
-                last: address,
-            },
-            name.clone(),
-        ))
-    }
-}
-
-fn range_name(range: Range) -> Option<FileName> {
-    FileName::new(&format!(
-        "registration-{}-{}",
-        address_text(range.first),
-        address_text(range.last)
-    ))
-}
-
 fn name(kind: &str, address: IpAddr) -> Option<FileName> {
     FileName::new(&format!("{kind}-{}", address_text(address)))
 }
@@ -384,16 +329,6 @@ fn address_text(address: IpAddr) -> String {
         IpAddr::V4(address) => address.to_string(),
         IpAddr::V6(address) => format!("{:032x}", address.to_bits()),
     }
-}
-
-fn address_from_text(text: &str) -> Option<IpAddr> {
-    if let Ok(address) = text.parse::<IpAddr>() {
-        return Some(address);
-    }
-    (text.len() == 32)
-        .then(|| u128::from_str_radix(text, 16).ok())
-        .flatten()
-        .map(|bits| IpAddr::V6(Ipv6Addr::from_bits(bits)))
 }
 
 fn lines(text: &str) -> Vec<(&str, &str)> {
@@ -627,35 +562,27 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn serves_one_answer_to_every_address_in_its_range() {
+    fn serves_a_registration_only_to_the_address_it_was_asked_about() {
         let scratch = Scratch::new();
         let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
-        let day = Duration::from_secs(72_883);
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
-        kept.keep_hostname(
-            GOOGLE,
-            &Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
-            day,
-            now,
-        );
         let neighbour = ipv4([8, 8, 8, 9]);
         let later = at(NOW + Duration::from_hours(1));
         assert_eq!(
-            kept.registration(neighbour, later),
+            kept.registration(GOOGLE, later),
             Some(Settled::Found(google()))
         );
+        assert_eq!(kept.registration(neighbour, later), None);
         let mut restarted = Kept::new(shelf(&scratch), at(NOW));
         assert_eq!(
-            restarted.registration(neighbour, later),
+            restarted.registration(GOOGLE, later),
             Some(Settled::Found(google()))
         );
+        assert_eq!(restarted.registration(neighbour, later), None);
         assert_eq!(
             shelf(&scratch).names().expect("the names"),
-            [
-                FileName::new("hostname-8.8.8.8").expect("a plain name"),
-                FileName::new("registration-8.8.8.0-8.8.8.255").expect("a plain name")
-            ]
+            [FileName::new("registration-8.8.8.8").expect("a plain name")]
         );
     }
 
@@ -704,10 +631,8 @@ pub(crate) mod tests {
             shelf(&scratch).names().expect("the names"),
             [
                 FileName::new("hostname-20014860486000000000000000008888").expect("a plain name"),
-                FileName::new(
-                    "registration-20014860000000000000000000000000-20014860ffffffffffffffffffffffff"
-                )
-                .expect("a plain name")
+                FileName::new("registration-20014860486000000000000000008888")
+                    .expect("a plain name")
             ]
         );
         let mut restarted = Kept::new(shelf(&scratch), at(NOW));
@@ -718,7 +643,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn prefers_the_narrower_range_for_an_address_inside_both() {
+    fn keeps_the_latest_answer_for_an_address() {
         let scratch = Scratch::new();
         let mut kept = Kept::new(shelf(&scratch), at(NOW));
         let now = at(NOW);
@@ -731,28 +656,6 @@ pub(crate) mod tests {
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         kept.keep_registration(GOOGLE, &Settled::Found(narrow.clone()), now);
         assert_eq!(kept.registration(GOOGLE, now), Some(Settled::Found(narrow)));
-    }
-
-    #[test]
-    fn falls_back_to_a_wider_answer_when_a_narrower_one_expired() {
-        let scratch = Scratch::new();
-        let valid = at(NOW + Duration::from_hours(1))
-            .duration_since(UNIX_EPOCH)
-            .expect("after the epoch")
-            .as_secs();
-        write(
-            &scratch,
-            "registration-8.8.8.8",
-            &format!("until {valid}\nfirst 8.8.8.8\nlast 8.8.8.8\n"),
-        );
-        let mut kept = Kept::new(shelf(&scratch), at(NOW));
-        let now = at(NOW);
-        kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
-        let later = at(NOW + Duration::from_hours(2));
-        assert_eq!(
-            kept.registration(GOOGLE, later),
-            Some(Settled::Found(google()))
-        );
     }
 
     #[test]

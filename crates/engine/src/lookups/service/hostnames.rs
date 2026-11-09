@@ -1,7 +1,12 @@
-use super::super::hostname::{DnsReply, LookupProgress, Resolution};
+use super::super::hostname::{DnsReply, LookupProgress, Question, Resolution};
 use super::super::{Host, LookupFailure, Pending, Settled};
 use super::{Event, LookupService};
 use crate::service::Moment;
+
+pub(super) struct PausedWalk {
+    pub(super) resolution: Resolution,
+    pub(super) question: Question,
+}
 
 impl LookupService {
     pub(super) fn resolve_next(&mut self, now: Moment) {
@@ -13,7 +18,15 @@ impl LookupService {
                 lookups.work_hostname(waiting.address, Pending::InFlight { host: Host::Open });
             });
             self.walk(Resolution::pointer(waiting.address), now);
+        } else if let Some(paused) = self.paused_walks.pop_front() {
+            self.ask(paused.resolution, &paused.question);
         }
+    }
+
+    fn ask(&mut self, resolution: Resolution, question: &Question) {
+        self.resolution = Some(resolution);
+        let reply = self.mailbox.sink(Event::Resolved);
+        self.system.resolve(question, reply);
     }
 
     fn walk(&mut self, progress: LookupProgress, now: Moment) {
@@ -22,9 +35,15 @@ impl LookupService {
                 resolution,
                 question,
             } => {
-                self.resolution = Some(resolution);
-                let reply = self.mailbox.sink(Event::Resolved);
-                self.system.resolve(&question, reply);
+                if matches!(resolution, Resolution::Address { .. }) {
+                    self.paused_walks.push_back(PausedWalk {
+                        resolution,
+                        question,
+                    });
+                    self.resolve_next(now);
+                } else {
+                    self.ask(resolution, &question);
+                }
             }
             LookupProgress::Done {
                 peer,
@@ -212,6 +231,39 @@ mod tests {
     }
 
     #[test]
+    fn keeps_one_peers_flood_of_pointer_names_from_stalling_the_next_peer() {
+        let hostile = ipv4([1, 1, 1, 1]);
+        let flood: Vec<String> = (0..500)
+            .map(|number| format!("h{number:03}.attacker.example"))
+            .collect();
+        let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
+        let fake = Fake::answering(&[
+            ("1.1.1.1.in-addr.arpa", names(&flood)),
+            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
+            ("dns.google", addresses(&[GOOGLE])),
+        ]);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(hostile)));
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
+            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        let asked = fake.asked();
+        let next_peer = asked
+            .iter()
+            .position(|name| name == "8.8.8.8.in-addr.arpa")
+            .expect("the next peer's pointer query");
+        let forwards = asked
+            .iter()
+            .filter(|name| name.ends_with(".attacker.example"))
+            .count();
+        assert!(
+            next_peer < flood.len(),
+            "the next peer waited behind {next_peer} queries, {forwards} forward queries for one peer"
+        );
+    }
+
+    #[test]
     fn walks_past_a_forward_query_that_fails() {
         let orders: [&[&str]; 2] = [
             &["broken.example", "dns.google"],
@@ -236,6 +288,60 @@ mod tests {
                 "{order:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_peer_with_many_pointer_names_does_not_hold_every_other_lookup_behind_its_walk() {
+        let hostile: Vec<String> = (0..64)
+            .map(|index| format!("h{index}.attacker.example"))
+            .collect();
+        let hostile: Vec<&str> = hostile.iter().map(String::as_str).collect();
+        let other = ipv4([1, 1, 1, 1]);
+        let fake = Fake::answering(&[
+            ("8.8.8.8.in-addr.arpa", names(&hostile)),
+            ("1.1.1.1.in-addr.arpa", names(&["one.one.one.one"])),
+            ("one.one.one.one", addresses(&[other])),
+        ]);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.handle.has_sent(Command::look_up(other)));
+        assert!(running.has_settled(other, |answers| answers.hostname
+            == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
+        let asked = fake.asked();
+        let waited = asked
+            .iter()
+            .position(|name| name == "1.1.1.1.in-addr.arpa")
+            .expect("the second peer was asked");
+        assert!(
+            waited < hostile.len(),
+            "the second peer waited behind {waited} questions, each up to 10 seconds"
+        );
+    }
+
+    #[test]
+    fn verifies_a_valid_name_after_a_walk_yields_between_forward_queries() {
+        let other = ipv4([1, 1, 1, 1]);
+        let mut pointer: Vec<String> = (0..32)
+            .map(|index| format!("a{index:02}.attacker.example"))
+            .collect();
+        pointer.push("dns.google".to_owned());
+        pointer.extend((0..32).map(|index| format!("z{index:02}.attacker.example")));
+        let pointer: Vec<&str> = pointer.iter().map(String::as_str).collect();
+        let fake = Fake::answering(&[
+            ("8.8.8.8.in-addr.arpa", names(&pointer)),
+            ("1.1.1.1.in-addr.arpa", names(&["one.one.one.one"])),
+            ("one.one.one.one", addresses(&[other])),
+            ("dns.google", addresses(&[GOOGLE])),
+        ]);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.handle.has_sent(Command::look_up(other)));
+        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
+            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        assert!(running.has_settled(other, |answers| answers.hostname
+            == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
     }
 
     #[test]

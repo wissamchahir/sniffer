@@ -6,7 +6,7 @@ mod retries;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
@@ -25,6 +25,7 @@ use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
 use crate::special::{PublicAddress, Registry};
+use hostnames::PausedWalk;
 use hosts::Hosts;
 use queue::Queue;
 use retries::BootstrapRetry;
@@ -73,6 +74,7 @@ pub struct LookupService {
     has_link_changed_since_fetch: bool,
     hostnames: Queue,
     resolution: Option<Resolution>,
+    paused_walks: VecDeque<PausedWalk>,
     courier: Result<Sender<Job>, String>,
     bootstrap: Bootstrap,
     bootstrap_missing: Vec<Family>,
@@ -106,6 +108,7 @@ impl LookupService {
             has_link_changed_since_fetch: false,
             hostnames: Queue::default(),
             resolution: None,
+            paused_walks: VecDeque::new(),
             courier: Err(String::new()),
             bootstrap: Bootstrap::default(),
             bootstrap_missing: vec![Family::Ipv4, Family::Ipv6],
@@ -151,11 +154,7 @@ impl LookupService {
         let registration = self
             .kept
             .as_mut()
-            .and_then(|kept| kept.registration(address.address(), now.wall))
-            .or_else(|| {
-                self.lookups
-                    .read(|lookups| lookups.registration(address.address()))
-            });
+            .and_then(|kept| kept.registration(address.address(), now.wall));
         let is_hostname_kept = hostname.is_some();
         let has_registration = registration.is_some();
         let problem = self.kept_problem();

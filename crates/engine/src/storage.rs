@@ -453,6 +453,66 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_label_in_the_roaming_log_when_a_move_stopped_after_the_main_file() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let live = scratch.path().join("Live");
+        let old = File::Notebook.open(&live).expect("the old notebook");
+        super::notebook::apply(&old, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.roaming().join(name))
+                .expect("a killed run's files");
+        }
+        drop(old);
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        std::fs::rename(
+            folders.roaming().join("Sniffer.sqlite"),
+            folders.local().join("Sniffer.sqlite"),
+        )
+        .expect("the first rename of the move");
+        let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
+        let kept = opened
+            .storage_handle()
+            .read(|stored| stored.label(FRIEND.into()).cloned());
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
+    fn keeps_a_label_when_the_roaming_log_move_fails_and_a_later_start_finishes_it() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let live = scratch.path().join("Live");
+        let old = File::Notebook.open(&live).expect("the old notebook");
+        super::notebook::apply(&old, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.roaming().join(name))
+                .expect("a killed run's files");
+        }
+        drop(old);
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        std::fs::create_dir(folders.local().join("Sniffer.sqlite-wal"))
+            .expect("a blocked roaming log");
+        let failed = sniffer(Ok(folders.clone()), TestCapture::opened());
+        assert!(matches!(
+            failed
+                .storage_handle()
+                .read(|stored| stored.notebook_problem.clone()),
+            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
+        ));
+        assert!(folders.roaming().join("Sniffer.sqlite").is_file());
+        assert!(failed.stop().is_ok());
+        std::fs::remove_dir(folders.local().join("Sniffer.sqlite-wal"))
+            .expect("the roaming log again");
+        let opened = sniffer(Ok(folders), TestCapture::opened());
+        let kept = opened
+            .storage_handle()
+            .read(|stored| stored.label(FRIEND.into()).cloned());
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
     fn keeps_the_local_notebook_when_the_roaming_folder_also_holds_one() {
         let scratch = Scratch::new();
         let folders = folders(&scratch);

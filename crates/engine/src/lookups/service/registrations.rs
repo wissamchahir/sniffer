@@ -58,12 +58,6 @@ impl LookupService {
                     && waiting.due(&self.bootstrap, &self.hosts) <= now.instant
             })?;
             let address = waiting.address;
-            if self
-                .lookups
-                .read(|lookups| lookups.registration(address).is_some())
-            {
-                continue;
-            }
             let job = self
                 .bootstrap
                 .base(address)
@@ -313,17 +307,16 @@ mod tests {
     }
 
     #[test]
-    fn one_registration_answer_serves_every_peer_in_its_range() {
+    fn asks_each_peer_for_its_own_registration() {
         let fake = Fake::default();
         bootstrap(&fake);
-        fake.serve(
-            ARIN,
-            200,
-            include_bytes!("../../../samples/rdap-arin-8.8.8.8.json"),
-        );
+        let answer = include_bytes!("../../../samples/rdap-arin-8.8.8.8.json");
+        fake.serve(ARIN, 200, answer);
+        let neighbour = ipv4([8, 8, 8, 9]);
+        let neighbour_url = "https://rdap.arin.net/registry/ip/8.8.8.9";
+        fake.serve(neighbour_url, 200, answer);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        let neighbour = ipv4([8, 8, 8, 9]);
         running.peers.has_delivered(GOOGLE);
         running.peers.has_delivered(neighbour);
         assert!(running.has_settled(GOOGLE, |answers| organization(answers)
@@ -332,7 +325,45 @@ mod tests {
             running.has_settled(neighbour, |answers| organization(answers)
                 == Some("Google LLC"))
         );
-        assert_eq!(fake.fetched(), [IANA, ARIN]);
+        assert_eq!(fake.fetched(), [IANA, ARIN, neighbour_url]);
+    }
+
+    #[test]
+    fn a_parent_range_fetched_first_does_not_answer_for_a_more_specific_registration() {
+        let fake = Fake::default();
+        bootstrap(&fake);
+        let parent_peer = ipv4([8, 1, 2, 3]);
+        let child_peer = ipv4([8, 2, 0, 9]);
+        fake.serve(
+            "https://rdap.arin.net/registry/ip/8.1.2.3",
+            200,
+            br#"{"startAddress":"8.0.0.0","endAddress":"8.8.3.255","name":"LVLT-ORG-8-8","type":"DIRECT ALLOCATION","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Level 3 Parent, LLC"],["kind",{},"text","org"]]]}]}"#,
+        );
+        fake.serve(
+            "https://rdap.arin.net/registry/ip/8.2.0.9",
+            200,
+            br#"{"startAddress":"8.2.0.0","endAddress":"8.2.0.255","name":"CUSTOMER-NET","type":"REASSIGNED","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Example Customer Inc"],["kind",{},"text","org"]]]}]}"#,
+        );
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(parent_peer)));
+        assert!(
+            running.has_settled(parent_peer, |answers| organization(answers)
+                == Some("Level 3 Parent, LLC"))
+        );
+        assert!(running.handle.has_sent(Command::look_up(child_peer)));
+        let is_child_settled = running.has_settled(child_peer, |answers| {
+            organization(answers) == Some("Example Customer Inc")
+        });
+        let child_registration = running
+            .handle
+            .read(|lookups| lookups.answers(child_peer))
+            .map(|answers| answers.registration);
+        let fetched = fake.fetched();
+        assert!(
+            is_child_settled,
+            "{child_registration:?} after fetching {fetched:?}"
+        );
     }
 
     #[test]
@@ -361,28 +392,28 @@ mod tests {
     }
 
     #[test]
-    fn keeps_one_answer_for_every_address_in_its_range_across_a_restart() {
+    fn asks_again_for_a_neighbour_after_a_restart() {
         let scratch = Scratch::new();
+        let answer = include_bytes!("../../../samples/rdap-arin-8.8.8.8.json");
         let first = Fake {
             shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::default()
         };
         bootstrap(&first);
-        first.serve(
-            ARIN,
-            200,
-            include_bytes!("../../../samples/rdap-arin-8.8.8.8.json"),
-        );
+        first.serve(ARIN, 200, answer);
         let running = run(&first);
         first.set_reach(Reach::Internet);
         running.peers.has_delivered(GOOGLE);
         assert!(running.has_settled(GOOGLE, |answers| organization(answers)
             == Some("Google LLC")));
         let neighbour = ipv4([8, 8, 8, 9]);
+        let neighbour_url = "https://rdap.arin.net/registry/ip/8.8.8.9";
         let again = Fake {
             shelf_root: Some(scratch.path().to_path_buf()),
             ..Fake::default()
         };
+        bootstrap(&again);
+        again.serve(neighbour_url, 200, answer);
         let running = run(&again);
         again.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(neighbour)));
@@ -390,7 +421,7 @@ mod tests {
             running.has_settled(neighbour, |answers| organization(answers)
                 == Some("Google LLC"))
         );
-        assert_eq!(again.fetched(), Vec::<String>::new());
+        assert_eq!(again.fetched(), [IANA, neighbour_url]);
     }
 
     #[test]

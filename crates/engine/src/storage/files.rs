@@ -168,12 +168,20 @@ impl File {
 
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
         fs::create_dir_all(into).map_err(|error| Unopened::File(error.into()))?;
-        if into.join(self.name()).exists() || !folder.join(self.name()).exists() {
+        let source = folder.join(self.name());
+        let target = into.join(self.name());
+        let is_arrived = target.exists();
+        if source.exists() && is_arrived {
             return Ok(());
         }
-        self.move_one(folder, into, "")?;
+        if !source.exists() && !is_arrived {
+            return Ok(());
+        }
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             self.move_one(folder, into, suffix)?;
+        }
+        if !is_arrived {
+            self.move_one(folder, into, "")?;
         }
         Ok(())
     }
@@ -181,8 +189,11 @@ impl File {
     fn move_one(self, folder: &Path, into: &Path, suffix: &str) -> Result<(), Unopened> {
         let source = folder.join(format!("{}{suffix}", self.name()));
         let target = into.join(format!("{}{suffix}", self.name()));
-        if target.exists() || !source.exists() {
+        if !source.exists() {
             return Ok(());
+        }
+        if target.exists() {
+            fs::remove_file(&target).map_err(|error| Unopened::File(error.into()))?;
         }
         if fs::rename(&source, &target).is_ok() {
             return Ok(());
@@ -375,6 +386,24 @@ mod tests {
             );
             assert!(!old.join(name).exists());
         }
+    }
+
+    #[test]
+    fn replaces_a_local_log_with_the_roaming_one_after_the_main_file_arrived() {
+        let scratch = Scratch::new();
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        std::fs::create_dir_all(&new).expect("the new folder");
+        std::fs::write(old.join("Sniffer.sqlite-wal"), "the roaming log").expect("the real log");
+        std::fs::write(new.join("Sniffer.sqlite"), "notebook").expect("the arrived notebook");
+        std::fs::write(new.join("Sniffer.sqlite-wal"), "a stray log").expect("a stray log");
+        File::Notebook.move_from(&old, &new).expect("the log moves");
+        assert_eq!(
+            std::fs::read(new.join("Sniffer.sqlite-wal")).ok(),
+            Some(b"the roaming log".to_vec())
+        );
+        assert!(!old.join("Sniffer.sqlite-wal").exists());
     }
 
     #[cfg(unix)]

@@ -62,7 +62,7 @@ The Azure link is a download page, and Sniffer takes the dated file named in it,
 
 | Owner                        | Source                                       | Refreshed                                                                      |
 | ---------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------ |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per registered range, retried after a failure, then kept 24 hours         |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours                     |
 | Each network                 | Reverse DNS                                  | Once per peer, retried after a failure, then kept as long as its record allows |
 
 ### Satellite
@@ -107,9 +107,9 @@ The City Lite file answers for IPv4 and IPv6 addresses.
 
 ### Organization, address block and abuse contact
 
-| Owner                        | Source                                       | Refreshed                                                              |
-| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------------------- |
-| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per registered range, retried after a failure, then kept 24 hours |
+| Owner                        | Source                                       | Refreshed                                                  |
+| ---------------------------- | -------------------------------------------- | ---------------------------------------------------------- |
+| Regional internet registries | [RDAP](https://data.iana.org/rdap/ipv4.json) | Once per peer, retried after a failure, then kept 24 hours |
 
 ### Hostname
 
