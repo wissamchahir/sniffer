@@ -25,7 +25,7 @@ impl StoredRules {
 
     fn save(&self, edit: Edit) -> Result<(), String> {
         let (reply, answer) = StorageReply::channel();
-        self.commands.send(Command::Edit(edit, reply));
+        self.commands.has_sent(Command::Edit(edit, reply));
         answer
             .recv()
             .unwrap_or(Err(Problem::Stopped))
@@ -47,7 +47,6 @@ impl StoredRules {
         let rule = self.found(id)?;
         self.save(Edit::ChangeRule(HideRule {
             key: RuleKey::of(&rule.target),
-            note: rule.note,
             is_on,
         }))
     }
@@ -58,11 +57,10 @@ impl RuleStore for StoredRules {
         Ok(self.rules())
     }
 
-    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
+    fn add(&mut self, target: Target) -> Result<Rule, String> {
         let key = RuleKey::of(&target);
         self.save(Edit::AddRule(HideRule {
             key: key.clone(),
-            note,
             is_on: true,
         }))?;
         self.rules()

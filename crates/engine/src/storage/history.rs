@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::Datagram;
 use crate::peers::Traffic;
 use crate::service::Moment;
 
@@ -223,10 +223,7 @@ impl HistoryRecorder {
                 .push(std::mem::replace(&mut joins.latest, started));
         }
         let open = &mut joins.latest;
-        let traffic = match datagram.direction {
-            Direction::Sent => &mut open.sent,
-            Direction::Received => &mut open.received,
-        };
+        let traffic = datagram.direction.pick(&mut open.sent, &mut open.received);
         traffic.add(datagram.bytes);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
@@ -291,41 +288,18 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Health, HistoryRecorder, SAVE_INTERVAL, StoredJoin, everyone, peer};
-    use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::database::tests::Scratch;
     use crate::datagram::{AddressReading, Datagram, Direction};
     use crate::peers::Traffic;
-    use crate::service::tests::until;
+    use crate::service::tests::is_done_within;
     use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
     use crate::storage::files::{File, number};
-    use crate::test_support::{FRIEND, Opening, THIS_PC, TestCapture};
+    use crate::test_support::{FRIEND, THIS_COMPUTER, TestCapture};
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
-
-    pub(crate) struct OnePc;
-
-    impl OnePc {
-        pub(crate) fn quiet() -> TestCapture {
-            TestCapture::opened()
-        }
-
-        pub(crate) fn panicking() -> TestCapture {
-            TestCapture {
-                opening: Opening::Panics,
-                ..TestCapture::opened()
-            }
-        }
-
-        pub(crate) fn delivering(datagrams: Vec<Datagram>) -> TestCapture {
-            TestCapture::with(
-                vec![crate::test_support::wi_fi()],
-                Opening::Delivers(datagrams.into_iter().map(CaptureEvent::Datagram).collect()),
-            )
-        }
-    }
 
     pub(crate) fn datagram_at(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
         Datagram {
@@ -335,7 +309,7 @@ pub(crate) mod tests {
             },
             remote: remote.into(),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC.into(),
+            local: THIS_COMPUTER.into(),
             hardware: None,
             direction,
             bytes,
@@ -351,21 +325,21 @@ pub(crate) mod tests {
             |publisher, mailbox| {
                 CaptureService::new(
                     publisher,
-                    Box::new(OnePc::quiet()),
+                    Box::new(TestCapture::opened()),
                     mailbox,
                     Arc::new(Registry::built_in()),
                 )
             },
         )
         .expect("the capture starts");
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(is_done_within(&changes, Duration::from_secs(1), || capture
             .read(|capturing| capturing.npcap().is_some())));
-        assert!(capture.send(Command::start()));
+        assert!(capture.has_sent(Command::start()));
         let live = |capturing: &Capturing| match capturing.state() {
             CaptureState::Capturing { run, .. } => Some(run.clone()),
             _ => None,
         };
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(is_done_within(&changes, Duration::from_secs(1), || capture
             .read(|capturing| live(capturing).is_some())));
         assert_eq!(live(&Capturing::default()), None);
         capture.read(live).expect("a live run")
@@ -755,9 +729,83 @@ pub(crate) mod tests {
         assert!(everyone(&history).is_err());
     }
 
+    #[test]
+    fn keeps_unsaved_counts_after_the_peer_count_cannot_be_saved() {
+        let scratch = Scratch::new("history-count-failed");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let mut recorder = HistoryRecorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(real_run()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 1),
+            clock.at(1),
+        );
+        recorder
+            .save(&history, clock.at(6))
+            .expect("the first save");
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Received, 20, 7),
+            clock.at(7),
+        );
+        refuse_counts(&history);
+        assert!(recorder.save(&history, clock.at(12)).is_err());
+        assert!(is_failing(&recorder));
+        make_room(&history);
+        recorder.save(&history, clock.at(18)).expect("it saves now");
+        assert_eq!(joins(&history), 1);
+    }
+
+    #[test]
+    fn keeps_the_join_when_the_peer_count_cannot_be_saved() {
+        let scratch = Scratch::new("history-count-failed-first");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let mut recorder = HistoryRecorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(real_run()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 1),
+            clock.at(1),
+        );
+        refuse_counts(&history);
+        assert!(recorder.save(&history, clock.at(6)).is_err());
+        assert_eq!(recorder.due(), Some(clock.at(6).instant + SAVE_INTERVAL));
+        make_room(&history);
+        recorder.save(&history, clock.at(12)).expect("it saves now");
+        assert_eq!(joins(&history), 1);
+        assert_eq!(
+            peer(&history, FRIEND.into())
+                .expect("a query")
+                .expect("the friend")
+                .join_count,
+            1
+        );
+    }
+
     fn refuse_joins(history: &Database) {
         history
             .execute("CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .expect("a full disk");
+    }
+
+    fn refuse_counts(history: &Database) {
+        history
+            .execute("CREATE TRIGGER refuse BEFORE INSERT ON peers BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
             .expect("a full disk");
     }
 

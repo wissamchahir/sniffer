@@ -1,5 +1,5 @@
 use super::report::{MeasuredValue, Outcome, how};
-use super::timeline::{Activity, Timeline, is_in_play, segments};
+use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
 use crate::session::Number;
@@ -115,7 +115,8 @@ pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
         segments: segments(&facts.notes),
     };
     let quiet = silences(facts, |first, second| {
-        timeline.run(first) == timeline.run(second) && timeline.is(first, Activity::Playing)
+        timeline.run(first) == timeline.run(second)
+            && timeline.is_activity(first, Activity::Playing)
     });
     let left = silences(facts, |first, second| {
         let (from, to) = (timeline.segment(first), timeline.segment(second));
@@ -162,7 +163,8 @@ fn packets_to_show(facts: &Facts, timeline: &Timeline) -> Outcome {
                     .packets
                     .iter()
                     .filter(|packet| {
-                        packet.direction == direction && timeline.is(packet.time, Activity::Home)
+                        packet.direction == direction
+                            && timeline.is_activity(packet.time, Activity::Home)
                     })
                     .count() as u64
             };
@@ -237,11 +239,15 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
     )
 }
 
-fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
-    let mut within = Longest::new();
-    let mut fewest: Option<u64> = None;
-    let mut joins = 0;
+struct JoinWindow {
+    join: Span,
+    playing: Span,
+    next_session: u64,
+}
+
+fn join_windows(timeline: &Timeline) -> Vec<JoinWindow> {
     let runs = timeline.runs();
+    let mut windows = Vec::new();
     for (position, join) in runs
         .iter()
         .enumerate()
@@ -258,37 +264,64 @@ fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
         else {
             continue;
         };
-        let Some(relay_start) = relay(facts, timeline, playing.number).and_then(|relay| {
-            relay
+        windows.push(JoinWindow {
+            join: *join,
+            playing: *playing,
+            next_session,
+        });
+    }
+    windows
+}
+
+fn relay_start(facts: &Facts, timeline: &Timeline, playing: Span) -> Option<u64> {
+    relay(facts, timeline, playing.number).and_then(|relay| {
+        relay
+            .packets
+            .iter()
+            .find(|packet| timeline.run(packet.time) == Some(playing.number))
+            .map(|packet| packet.time)
+    })
+}
+
+fn silent_players(
+    facts: &Facts,
+    timeline: &Timeline,
+    window: &JoinWindow,
+    relay_start: u64,
+) -> Vec<u64> {
+    facts
+        .series
+        .iter()
+        .filter(|series| series.owner == Owner::Unlisted)
+        .filter_map(|series| {
+            let last = series
                 .packets
                 .iter()
-                .find(|packet| timeline.run(packet.time) == Some(playing.number))
+                .filter(|packet| {
+                    packet.direction == Direction::Received
+                        && timeline.run(packet.time) == Some(window.join.number)
+                })
                 .map(|packet| packet.time)
-        }) else {
+                .max()?;
+            let is_silent = !series.packets.iter().any(|packet| {
+                packet.direction == Direction::Received
+                    && packet.time >= window.join.end
+                    && packet.time < window.next_session
+            });
+            is_silent.then(|| last.abs_diff(relay_start))
+        })
+        .collect()
+}
+
+fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
+    let mut within = Longest::new();
+    let mut fewest: Option<u64> = None;
+    let mut joins = 0;
+    for window in join_windows(timeline) {
+        let Some(at) = relay_start(facts, timeline, window.playing) else {
             continue;
         };
-        let distances: Vec<u64> = facts
-            .series
-            .iter()
-            .filter(|series| series.owner == Owner::Unlisted)
-            .filter_map(|series| {
-                let last = series
-                    .packets
-                    .iter()
-                    .filter(|packet| {
-                        packet.direction == Direction::Received
-                            && timeline.run(packet.time) == Some(join.number)
-                    })
-                    .map(|packet| packet.time)
-                    .max()?;
-                let is_silent = !series.packets.iter().any(|packet| {
-                    packet.direction == Direction::Received
-                        && packet.time >= join.end
-                        && packet.time < next_session
-                });
-                is_silent.then(|| last.abs_diff(relay_start))
-            })
-            .collect();
+        let distances = silent_players(facts, timeline, &window, at);
         if !distances.is_empty() {
             joins += 1;
             let count = distances.len() as u64;

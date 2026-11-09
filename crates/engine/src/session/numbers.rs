@@ -283,7 +283,7 @@ impl<'report> Lines<'report> {
             if why.trim().is_empty() {
                 return Err(unreadable());
             }
-            return if number_is_required(number) {
+            return if is_number_required(number) {
                 Err(Refusal::NotMeasured {
                     number,
                     why: why.to_owned(),
@@ -323,7 +323,7 @@ impl<'report> Lines<'report> {
     }
 }
 
-fn number_is_required(number: Number) -> bool {
+fn is_number_required(number: Number) -> bool {
     !matches!(
         number,
         Number::VoiceSmallest | Number::VoiceLargest | Number::RelayingAbove

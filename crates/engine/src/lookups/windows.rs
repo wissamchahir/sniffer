@@ -1,15 +1,15 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use windows::Win32::Foundation::{DNS_ERROR_RCODE_NAME_ERROR, DNS_INFO_NO_RECORDS};
 use windows::Win32::NetworkManagement::Dns::{
     DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
-    DNS_RECORDA, DNS_TYPE, DNS_TYPE_A, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetUnicode,
-    DnsSectionAnswer, DnsSectionAuthority,
+    DNS_RECORDA, DNS_TYPE, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_PTR, DNS_TYPE_SOA,
+    DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
 };
 use windows::core::{PSTR, PWSTR};
 
 use super::LookupSystem;
-use super::hostname::{Data, DnsRecord, DnsReply, Question, Section, Status, reply};
+use super::hostname::{Data, DnsRecord, DnsReply, Family, Question, Section, Status, reply};
 use crate::notification::{QUERY_TIMEOUT, ToastOutcome, query};
 use crate::service::Sink;
 
@@ -28,7 +28,14 @@ impl LookupSystem for WindowsLookups {
 fn resolve(question: &Question, sink: Sink<DnsReply>) {
     let question_type = match question {
         Question::Pointer(_) => DNS_TYPE_PTR.0,
-        Question::Address(_) => DNS_TYPE_A.0,
+        Question::Address {
+            family: Family::Ipv4,
+            ..
+        } => DNS_TYPE_A.0,
+        Question::Address {
+            family: Family::Ipv6,
+            ..
+        } => DNS_TYPE_AAAA.0,
     };
     let options = u64::from(
         (DNS_QUERY_WIRE_ONLY
@@ -39,7 +46,7 @@ fn resolve(question: &Question, sink: Sink<DnsReply>) {
     );
     let question = question.clone();
     query(&question.name(), question_type, options, move |outcome| {
-        sink.deliver(answer(&outcome, &question));
+        sink.has_delivered(answer(&outcome, &question));
     });
 }
 
@@ -83,8 +90,11 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
             DNS_TYPE_PTR => {
                 unsafe { text(record.Data.PTR.pNameHost, is_wide) }.map_or(Data::Other, Data::Name)
             }
-            DNS_TYPE_A => Data::Address(Ipv4Addr::from(u32::from_be(unsafe {
+            DNS_TYPE_A => Data::Address(IpAddr::V4(Ipv4Addr::from(u32::from_be(unsafe {
                 record.Data.A.IpAddress
+            })))),
+            DNS_TYPE_AAAA => Data::Address(IpAddr::V6(Ipv6Addr::from(unsafe {
+                record.Data.AAAA.Ip6Address.IP6Byte
             }))),
             DNS_TYPE_SOA => Data::Authority {
                 minimum: unsafe { record.Data.SOA.dwDefaultTtl },
@@ -111,20 +121,21 @@ unsafe fn text(name: PSTR, is_wide: bool) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use std::ffi::CString;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
     use std::sync::mpsc;
     use std::time::Duration;
 
     use windows::Win32::NetworkManagement::Dns::{
-        DNS_A_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1, DNS_SOA_DATAA,
-        DNS_TYPE_A, DNS_TYPE_MX, DNS_TYPE_PTR, DNS_TYPE_SOA, DnsCharSetAnsi, DnsCharSetUnicode,
-        DnsSectionAnswer, DnsSectionAuthority, DnsSectionQuestion,
+        DNS_A_DATA, DNS_AAAA_DATA, DNS_PTR_DATAA, DNS_RECORDA, DNS_RECORDA_0, DNS_RECORDA_1,
+        DNS_SOA_DATAA, DNS_TYPE_A, DNS_TYPE_AAAA, DNS_TYPE_MX, DNS_TYPE_PTR, DNS_TYPE_SOA,
+        DnsCharSetAnsi, DnsCharSetUnicode, DnsSectionAnswer, DnsSectionAuthority,
+        DnsSectionQuestion, IP6_ADDRESS,
     };
     use windows::core::PSTR;
 
     use super::{answer, records, resolve};
-    use crate::lookups::hostname::{Data, DnsRecord, DnsReply, Question, Section};
+    use crate::lookups::hostname::{Data, DnsRecord, DnsReply, Family, Question, Section};
     use crate::notification::ToastOutcome;
     use crate::service::Sink;
 
@@ -155,6 +166,22 @@ mod tests {
             Data: DNS_RECORDA_1 {
                 A: DNS_A_DATA {
                     IpAddress: u32::from_ne_bytes(address.octets()),
+                },
+            },
+            ..DNS_RECORDA::default()
+        }
+    }
+
+    fn ipv6_address(address: Ipv6Addr, seconds: u32) -> DNS_RECORDA {
+        DNS_RECORDA {
+            wType: DNS_TYPE_AAAA.0,
+            dwTtl: seconds,
+            Flags: flags(DnsSectionAnswer.0, DnsCharSetAnsi.0),
+            Data: DNS_RECORDA_1 {
+                AAAA: DNS_AAAA_DATA {
+                    Ip6Address: IP6_ADDRESS {
+                        IP6Byte: address.octets(),
+                    },
                 },
             },
             ..DNS_RECORDA::default()
@@ -221,6 +248,7 @@ mod tests {
                 120,
             ),
             address(Ipv4Addr::new(1, 2, 3, 4), 300),
+            ipv6_address(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 180),
             authority(517, 3600),
             other(DnsSectionQuestion.0, 86400),
             pointer(
@@ -238,8 +266,13 @@ mod tests {
                 DnsRecord::new(Section::Answer, Data::Name("ansi.example".to_owned()), 120),
                 DnsRecord::new(
                     Section::Answer,
-                    Data::Address(Ipv4Addr::new(1, 2, 3, 4)),
+                    Data::Address(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))),
                     300
+                ),
+                DnsRecord::new(
+                    Section::Answer,
+                    Data::Address(IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1))),
+                    180
                 ),
                 DnsRecord::new(Section::Authority, Data::Authority { minimum: 517 }, 3600),
                 DnsRecord::new(Section::Other, Data::Other, 86400),
@@ -250,27 +283,41 @@ mod tests {
 
     #[test]
     fn finds_the_name_of_a_public_address_and_the_addresses_of_that_name_over_the_internet() {
-        let pointer = ask(&Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)));
+        let pointer = ask(&Question::Pointer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))));
         assert!(
             matches!(&pointer, DnsReply::Names { names, lifetime } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
             "{pointer:?}"
         );
-        let forward = ask(&Question::Address("dns.google".to_owned()));
+        let forward = ask(&Question::Address {
+            name: "dns.google".to_owned(),
+            family: Family::Ipv4,
+        });
         assert!(
-            matches!(&forward, DnsReply::Addresses { addresses, .. } if addresses.contains(&Ipv4Addr::new(8, 8, 8, 8))),
+            matches!(&forward, DnsReply::Addresses { addresses, .. } if addresses.contains(&IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)))),
             "{forward:?}"
+        );
+        let forward6 = ask(&Question::Address {
+            name: "dns.google".to_owned(),
+            family: Family::Ipv6,
+        });
+        assert!(
+            matches!(&forward6, DnsReply::Addresses { addresses, .. } if addresses.iter().any(IpAddr::is_ipv6)),
+            "{forward6:?}"
         );
     }
 
     #[test]
     fn reads_a_reverse_name_nobody_registered_as_missing_over_the_internet() {
-        let missing = ask(&Question::Pointer(Ipv4Addr::new(1, 2, 3, 4)));
+        let missing = ask(&Question::Pointer(IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4))));
         assert!(matches!(missing, DnsReply::Missing { .. }), "{missing:?}");
     }
 
     #[test]
     fn asks_the_network_only_never_the_local_name_over_the_internet() {
-        let empty = ask(&Question::Address(String::new()));
+        let empty = ask(&Question::Address {
+            name: String::new(),
+            family: Family::Ipv4,
+        });
         assert!(
             !matches!(&empty, DnsReply::Addresses { addresses, .. } if !addresses.is_empty()),
             "{empty:?}"
@@ -279,22 +326,28 @@ mod tests {
 
     #[test]
     fn reads_a_local_name_from_the_hosts_file_without_a_lifetime() {
-        let local = ask(&Question::Address("localhost".to_owned()));
+        let local = ask(&Question::Address {
+            name: "localhost".to_owned(),
+            family: Family::Ipv4,
+        });
         assert!(
-            matches!(&local, DnsReply::Addresses { addresses, lifetime } if addresses.contains(&Ipv4Addr::LOCALHOST) && lifetime.is_zero()),
+            matches!(&local, DnsReply::Addresses { addresses, lifetime } if addresses.contains(&IpAddr::V4(Ipv4Addr::LOCALHOST)) && lifetime.is_zero()),
             "{local:?}"
         );
     }
 
     #[test]
     fn gives_a_failure_for_a_name_windows_refuses_to_ask() {
-        let refused = ask(&Question::Address("a".repeat(300)));
+        let refused = ask(&Question::Address {
+            name: "a".repeat(300),
+            family: Family::Ipv4,
+        });
         assert!(matches!(refused, DnsReply::Failed(_)), "{refused:?}");
     }
 
     #[test]
     fn says_why_windows_gave_no_answer() {
-        let pointer = Question::Pointer(Ipv4Addr::new(8, 8, 8, 8));
+        let pointer = Question::Pointer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)));
         assert_eq!(
             answer(&ToastOutcome::TimedOut, &pointer),
             DnsReply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())

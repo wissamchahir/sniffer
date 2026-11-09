@@ -50,7 +50,7 @@ impl SpecialBlocks {
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         match address.into() {
             IpAddr::V4(address) => {
-                !AddressBlock::MULTICAST.contains(address)
+                !AddressBlock::MULTICAST.has_address(address)
                     && is_globally_reachable(self.ipv4.as_slice(), IpAddr::V4(address))
             }
             IpAddr::V6(address) => {
@@ -69,7 +69,7 @@ fn is_globally_reachable(blocks: &[SpecialBlock], address: IpAddr) -> bool {
     }
     blocks
         .iter()
-        .filter(|special| special.block.contains(address))
+        .filter(|special| special.block.has_address(address))
         .max_by_key(|special| special.block.prefix_length())
         .is_none_or(|special| special.is_globally_reachable)
 }

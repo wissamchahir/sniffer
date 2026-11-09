@@ -27,7 +27,7 @@ impl Ledger {
         }
     }
 
-    pub(crate) fn owns(&self, file: &FileName) -> bool {
+    pub(crate) fn has_file(&self, file: &FileName) -> bool {
         *file == self.name || *file == self.lock
     }
 

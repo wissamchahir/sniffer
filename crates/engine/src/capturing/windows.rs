@@ -36,7 +36,7 @@ impl CaptureSystem for WindowsCapture {
 
     fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
         AddressWatch::start(move || {
-            changes.deliver(());
+            changes.has_delivered(());
         })
         .map(|watch| Box::new(watch) as Box<dyn Send>)
     }
@@ -55,7 +55,7 @@ impl CaptureSystem for WindowsCapture {
             adapter.name.clone(),
             adapter.network,
             special,
-            move |event| events.deliver(event),
+            move |event| events.has_delivered(event),
         )
     }
 }
@@ -68,7 +68,7 @@ mod tests {
     use crate::adapter::{self, choose};
     use crate::capture::STATISTICS_INTERVAL;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
-    use crate::service::tests::settle_within;
+    use crate::service::tests::has_settled_within;
     use crate::sniffer::{Parts, Sniffer};
     use crate::special::Registry;
 
@@ -76,13 +76,17 @@ mod tests {
 
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
-    fn settle(sniffer: &Sniffer, within: Duration, is_done: impl Fn(&Capturing) -> bool) -> bool {
-        settle_within(&sniffer.changes, &sniffer.capture, within, is_done)
+    fn has_settled(
+        sniffer: &Sniffer,
+        within: Duration,
+        is_done: impl Fn(&Capturing) -> bool,
+    ) -> bool {
+        has_settled_within(&sniffer.changes, &sniffer.capture, within, is_done)
     }
 
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
-        assert!(settle(&sniffer, PATIENCE, |capturing| {
+        assert!(has_settled(&sniffer, PATIENCE, |capturing| {
             capturing.is_settled()
         }));
         sniffer
@@ -101,7 +105,7 @@ mod tests {
             name: "\\Device\\NPF_Loopback".to_owned(),
             description: "Adapter for loopback traffic capture".to_owned(),
             network: crate::block::AddressBlock::try_from("127.0.0.0/8").expect("a block"),
-            origin: adapter::Origin::ThisPc,
+            origin: adapter::Origin::ThisComputer,
         };
         let events = crate::service::Sink::new(|_| true);
         assert!(
@@ -144,8 +148,8 @@ mod tests {
     #[test]
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
-        assert!(sniffer.capture.send(Command::start()));
-        assert!(settle(
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(has_settled(
             &sniffer,
             STATISTICS_INTERVAL * 2 + PATIENCE,
             |capturing| matches!(

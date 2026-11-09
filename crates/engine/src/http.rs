@@ -72,7 +72,7 @@ impl HttpsAddress {
 
     pub fn parse_list(text: &str) -> Result<Self, AddressError> {
         let address = Self::parse(text)?;
-        if carries_a_public_address(text) {
+        if has_a_public_address(text) {
             return Err(AddressError::CarriesAPublicAddress);
         }
         Ok(address)
@@ -139,7 +139,7 @@ fn is_plain_text(text: &str) -> bool {
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
 }
 
-fn carries_a_public_address(text: &str) -> bool {
+fn has_a_public_address(text: &str) -> bool {
     text.split(|character: char| !character.is_ascii_digit() && character != '.')
         .any(|run| {
             run.split('.')
@@ -169,10 +169,10 @@ fn is_domain_name(host: &str) -> bool {
         .rsplit('.')
         .next()
         .is_some_and(|last| last.starts_with(|character: char| character.is_ascii_alphabetic()))
-        && !names_an_ipv6_literal(host)
+        && !is_an_ipv6_literal(host)
 }
 
-fn names_an_ipv6_literal(host: &str) -> bool {
+fn is_an_ipv6_literal(host: &str) -> bool {
     host.rsplit('.')
         .zip(IPV6_LITERAL_NAME)
         .filter(|(label, literal)| label.eq_ignore_ascii_case(literal))

@@ -21,7 +21,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 Three ways a test once broke another test, or passed only by timing, and what to do instead:
 
-- A test that waits for a service waits through `crate::service::tests::until`, which waits before it looks, so the same lines run in every run.
+- A test that waits for a service waits through `crate::service::tests::is_done_within`, which waits before it looks, so the same lines run in every run.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
 - A test on Windows replaces a file the way `replace` in `crates/engine/src/cache/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
 

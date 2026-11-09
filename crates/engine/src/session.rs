@@ -183,7 +183,7 @@ impl Stream {
         }
     }
 
-    fn hear(&mut self, now: Duration, direction: Direction, lasts: Duration) -> bool {
+    fn has_steadied(&mut self, now: Duration, direction: Direction, lasts: Duration) -> bool {
         match self {
             Self::Steady { last, .. } => {
                 *last = (*last).max(now);
@@ -197,10 +197,7 @@ impl Stream {
             } => {
                 let start = *start;
                 let last = (*last).max(now);
-                match direction {
-                    Direction::Sent => *has_sent = true,
-                    Direction::Received => *has_received = true,
-                }
+                *direction.pick(&mut *has_sent, &mut *has_received) = true;
                 let has_sent = *has_sent;
                 let has_received = *has_received;
                 let is_steady = has_sent && has_received && last.saturating_sub(start) >= lasts;
@@ -251,6 +248,50 @@ struct Track {
 }
 
 impl Track {
+    fn starting(owner: Owner, datagram: &Datagram, now: Duration) -> Self {
+        Self {
+            owner,
+            sent: 0,
+            received: 0,
+            stream: Stream::starting(now),
+            has_streamed: false,
+            presence: Presence::Active { since: now },
+            latest: Join::starting(datagram),
+            earlier: Vec::new(),
+        }
+    }
+
+    fn has_heard(&mut self, datagram: &Datagram, now: Duration, numbers: &Numbers) -> bool {
+        let stream_gap = numbers.stream_gap().amount();
+        let stream_lasts = numbers.stream_lasts().amount();
+        if now.saturating_sub(self.stream.last()) > stream_gap {
+            self.stream = Stream::starting(now);
+        }
+        if self
+            .stream
+            .has_steadied(now, datagram.direction, stream_lasts)
+        {
+            self.has_streamed = true;
+        }
+        match datagram.direction {
+            Direction::Sent => self.sent = self.sent.saturating_add(1),
+            Direction::Received => self.received = self.received.saturating_add(1),
+        }
+        let is_join_start = self.presence.is_left();
+        if is_join_start {
+            let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
+            self.earlier.push(ended);
+        }
+        self.presence = self.presence.heard(now);
+        let join = &mut self.latest;
+        join.last_packet = join.last_packet.max(datagram.time);
+        match datagram.direction {
+            Direction::Sent => join.sent.add(datagram.bytes),
+            Direction::Received => join.received.add(datagram.bytes),
+        }
+        is_join_start
+    }
+
     fn deadline(&self, numbers: &Numbers) -> Option<Duration> {
         self.presence.deadline(numbers)
     }
@@ -362,7 +403,7 @@ impl Session {
         }
     }
 
-    pub fn record(&mut self, datagram: Datagram, owner: Owner) -> bool {
+    pub fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
         if self.phase != Phase::Live {
             return false;
         }
@@ -370,49 +411,16 @@ impl Session {
         let now = self.clock.reading(datagram.time);
         self.settle(now);
         let remote = datagram.remote;
-        let mut is_join_start = false;
-        let stream_gap = self.numbers.stream_gap().amount();
-        let stream_lasts = self.numbers.stream_lasts().amount();
         let before = self
             .tracks
             .get(&remote)
             .and_then(|track| track.deadline(&self.numbers));
         let track = self.tracks.entry(remote).or_insert_with(|| {
             self.arrival_order.push(remote);
-            Track {
-                owner,
-                sent: 0,
-                received: 0,
-                stream: Stream::starting(now),
-                has_streamed: false,
-                presence: Presence::Active { since: now },
-                latest: Join::starting(&datagram),
-                earlier: Vec::new(),
-            }
+            Track::starting(owner, &datagram, now)
         });
         track.owner = owner;
-        if now.saturating_sub(track.stream.last()) > stream_gap {
-            track.stream = Stream::starting(now);
-        }
-        if track.stream.hear(now, datagram.direction, stream_lasts) {
-            track.has_streamed = true;
-        }
-        match datagram.direction {
-            Direction::Sent => track.sent = track.sent.saturating_add(1),
-            Direction::Received => track.received = track.received.saturating_add(1),
-        }
-        if track.presence.is_left() {
-            let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
-            track.earlier.push(ended);
-            is_join_start = true;
-        }
-        track.presence = track.presence.heard(now);
-        let join = &mut track.latest;
-        join.last_packet = join.last_packet.max(datagram.time);
-        match datagram.direction {
-            Direction::Sent => join.sent.add(datagram.bytes),
-            Direction::Received => join.received.add(datagram.bytes),
-        }
+        let is_join_start = track.has_heard(&datagram, now, &self.numbers);
         let after = track.deadline(&self.numbers);
         let recognised = if track.kind(&self.numbers) == Kind::Relay {
             track.stream.recognise()
@@ -513,9 +521,9 @@ impl Session {
         let numbers = &self.numbers;
         let mut turned_quiet = Vec::new();
         for (address, track) in &mut self.tracks {
-            let was_active = matches!(track.presence, Presence::Active { .. });
+            let is_active_before = matches!(track.presence, Presence::Active { .. });
             track.presence.settle_to(now, numbers);
-            if was_active && !matches!(track.presence, Presence::Active { .. }) {
+            if is_active_before && !matches!(track.presence, Presence::Active { .. }) {
                 turned_quiet.push(*address);
             }
         }
@@ -630,7 +638,7 @@ mod tests {
         milliseconds: u64,
         owner: Owner,
     ) {
-        session.record(
+        session.has_rejoined(
             Datagram {
                 remote: Ipv4Addr::from(remote).into(),
                 reading: AddressReading::Ipv4Header,
@@ -649,7 +657,7 @@ mod tests {
     }
 
     fn ipv6_packet(session: &mut Session, address: &str, milliseconds: u64) {
-        session.record(
+        session.has_rejoined(
             Datagram {
                 remote: address.parse::<Ipv6Addr>().expect("an address").into(),
                 reading: AddressReading::Ipv6Header,

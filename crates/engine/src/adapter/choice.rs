@@ -42,7 +42,7 @@ pub enum Absence {
 
 #[must_use]
 pub fn choose(adapters: &[Adapter], internet_address: Option<IpAddr>) -> Option<CaptureAdapter> {
-    console(adapters).or_else(|| this_pc(adapters, internet_address?))
+    console(adapters).or_else(|| this_computer(adapters, internet_address?))
 }
 
 pub fn chosen(adapters: &[Adapter], id: &AdapterId) -> Result<CaptureAdapter, Absence> {
@@ -67,7 +67,7 @@ pub fn find(
             .iter()
             .filter_map(console_adapter)
             .find(|found| found.origin == adapter.origin),
-        Origin::ThisPc => this_pc(adapters, internet_address?),
+        Origin::ThisComputer => this_computer(adapters, internet_address?),
         Origin::Chosen => chosen(adapters, &adapter.id()).ok(),
     }
 }
@@ -89,8 +89,8 @@ fn console_adapter(adapter: &Adapter) -> Option<CaptureAdapter> {
     Some(adapter.capture(interface, Origin::Console(sharing)))
 }
 
-fn this_pc(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdapter> {
+fn this_computer(adapters: &[Adapter], internet_address: IpAddr) -> Option<CaptureAdapter> {
     adapters.iter().find_map(|adapter| {
-        Some(adapter.capture(adapter.address(internet_address)?, Origin::ThisPc))
+        Some(adapter.capture(adapter.address(internet_address)?, Origin::ThisComputer))
     })
 }

@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
-    Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
+    Command as StorageCommand, Edit, PeerHistory, PeerNotes, Query, ask, has_words,
 };
 
 use crate::command::{
@@ -13,7 +13,7 @@ use crate::command::{
 };
 use crate::wording;
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "label",
         usage: "sniffer label --peer ADDRESS [--text TEXT]",
@@ -190,6 +190,58 @@ fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Co
     .map_err(|problem| CommandFailure::Unable(problem.to_string()))
 }
 
+fn notes_of(peer: IpAddr, notes: &PeerNotes) -> Vec<String> {
+    let mut lines = vec![peer.to_string()];
+    lines.push(format!(
+        "Label: {}",
+        notes
+            .label
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
+    ));
+    lines.push(format!(
+        "Note: {}",
+        notes
+            .note
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
+    ));
+    let lists: Vec<String> = notes
+        .lists
+        .iter()
+        .map(|list| wording::shown(list))
+        .collect();
+    lines.push(format!(
+        "Lists: {}",
+        if lists.is_empty() {
+            "none".to_owned()
+        } else {
+            lists.join(", ")
+        }
+    ));
+    lines
+}
+
+fn history_of(found: Option<PeerHistory>) -> Vec<String> {
+    match found {
+        None => vec!["Never seen.".to_owned()],
+        Some(found) => {
+            let mut lines = vec![summary(&found)];
+            lines.extend(found.joins.iter().map(|join| {
+                format!(
+                    "  Sniff {}, from {} to {}, sent {}, received {}",
+                    join.sniff,
+                    wording::utc(join.first),
+                    wording::utc(join.last),
+                    wording::traffic(join.sent),
+                    wording::traffic(join.received)
+                )
+            }));
+            lines
+        }
+    }
+}
+
 fn peer(
     arguments: &[String],
     output: &mut dyn Write,
@@ -204,48 +256,8 @@ fn peer(
         if let Some(problem) = unavailable {
             return Err(CommandFailure::Unable(problem.to_string()));
         }
-        let mut lines = vec![peer.to_string()];
-        lines.push(format!(
-            "Label: {}",
-            notes
-                .label
-                .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
-        ));
-        lines.push(format!(
-            "Note: {}",
-            notes
-                .note
-                .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
-        ));
-        let lists: Vec<String> = notes
-            .lists
-            .iter()
-            .map(|list| wording::shown(list))
-            .collect();
-        lines.push(format!(
-            "Lists: {}",
-            if lists.is_empty() {
-                "none".to_owned()
-            } else {
-                lists.join(", ")
-            }
-        ));
-        match histories(storage, Query::Peer(peer))?.pop() {
-            None => lines.push("Never seen.".to_owned()),
-            Some(found) => {
-                lines.push(summary(&found));
-                lines.extend(found.joins.iter().map(|join| {
-                    format!(
-                        "  Sniff {}, from {} to {}, sent {}, received {}",
-                        join.sniff,
-                        wording::utc(join.first),
-                        wording::utc(join.last),
-                        wording::traffic(join.sent),
-                        wording::traffic(join.received)
-                    )
-                }));
-            }
-        }
+        let mut lines = notes_of(peer, &notes);
+        lines.extend(history_of(histories(storage, Query::Peer(peer))?.pop()));
         Ok(lines.join("\n"))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
@@ -300,8 +312,8 @@ mod tests {
     use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
     use sniffer_engine::test_support::WI_FI_ID;
 
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
-    use crate::command::tests::{Outcome, run_with};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, with_engine};
 
     struct Scratch(PathBuf);
@@ -320,16 +332,24 @@ mod tests {
 
         fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
             let folder = self.0.clone();
-            run_with(arguments, move || Parts {
-                lists: Arc::new(crate::lists::tests::Unplugged),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
-                folders: Ok(Folders::under(
-                    &folder.join("Roaming"),
-                    &folder.join("Local"),
-                )),
-            })
+            run_creating(
+                arguments,
+                move || Parts {
+                    lists: Arc::new(crate::lists::tests::Unplugged),
+                    network: Arc::new(crate::lists::tests::Unplugged),
+                    lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                    capture: Box::new(TestCapture::with(
+                        vec![wi_fi()],
+                        Opening::Delivers(events.clone()),
+                    )),
+                    folders: Ok(Folders::under(
+                        &folder.join("Roaming"),
+                        &folder.join("Local"),
+                    )),
+                },
+                "",
+                crate::recording::create,
+            )
         }
     }
 
@@ -356,16 +376,16 @@ mod tests {
         let touched = Arc::new(AtomicBool::new(false));
         let is_touched = Arc::clone(&touched);
         let parts = move || {
-            let mut pc = Pc::with(vec![wi_fi()], Opening::Panics);
-            pc.touched = Arc::clone(&is_touched);
-            pc.parts()
+            let mut computer = TestCapture::with(vec![wi_fi()], Opening::Panics);
+            computer.touched = Arc::clone(&is_touched);
+            computer.parts()
         };
         for arguments in [
             &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
             &["peer", "--peer", "203.0.113.7"],
             &["history"],
         ] {
-            let outcome = run_with(arguments, parts.clone());
+            let outcome = run_creating(arguments, parts.clone(), "", crate::recording::create);
             assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
         }
         assert!(
@@ -712,7 +732,10 @@ mod tests {
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            )),
             folders: Ok(Folders::under(
                 &folder.join("Roaming"),
                 &folder.join("Local"),
@@ -738,7 +761,7 @@ mod tests {
             ));
             sniffer
                 .storage
-                .send(super::StorageCommand::History(super::Query::Everyone, busy));
+                .has_sent(super::StorageCommand::History(super::Query::Everyone, busy));
             is_started
                 .recv_timeout(Duration::from_secs(5))
                 .expect("the storage thread takes the query");
@@ -765,7 +788,10 @@ mod tests {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                )),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
                     &folder.join("Local"),
@@ -814,7 +840,10 @@ mod tests {
                 lists: Arc::new(crate::lists::tests::Unplugged),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                )),
                 folders: Ok(Folders::under(
                     &folder.join("Roaming"),
                     &folder.join("Local"),
@@ -846,7 +875,7 @@ mod tests {
 
     #[test]
     fn watch_ends_saying_why_when_its_output_closes() {
-        let parts = || Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
+        let parts = || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
         let host = Host {
             parts: &parts,
             clock: &crate::command::tests::now,

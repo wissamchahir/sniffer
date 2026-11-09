@@ -3,6 +3,8 @@
     reason = "Sniffer has no doc comments, so each error type says what can fail"
 )]
 
+pub(crate) type StaticText<'text> = &'text str;
+
 pub mod adapter;
 pub mod analysis;
 pub mod block;

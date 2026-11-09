@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
@@ -10,8 +10,12 @@ use crate::http::{
 use crate::service::{Moment, Reply, Sink};
 use crate::time::SECONDS_PER_DAY;
 
-const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
-const BOOTSTRAP_CEILING: Ceiling = Ceiling(22_516);
+use super::hostname::Family;
+
+const BOOTSTRAP_IPV4: &str = "https://data.iana.org/rdap/ipv4.json";
+const BOOTSTRAP_IPV6: &str = "https://data.iana.org/rdap/ipv6.json";
+const BOOTSTRAP_IPV4_CEILING: Ceiling = Ceiling(22_516);
+const BOOTSTRAP_IPV6_CEILING: Ceiling = Ceiling(5_904);
 const ANSWER_CEILING: Ceiling = Ceiling(73_904);
 const LACNIC: &str = "rdap.lacnic.net";
 const LACNIC_SPACING: Duration = Duration::from_secs(6);
@@ -21,12 +25,13 @@ const BUDGET: Duration = Duration::from_secs(30);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {
     Bootstrap {
+        family: Family,
         address: HttpsAddress,
         ceiling: Ceiling,
         accept: Accept,
     },
     Registration {
-        peer: Ipv4Addr,
+        peer: IpAddr,
         address: HttpsAddress,
         ceiling: Ceiling,
         accept: Accept,
@@ -34,15 +39,20 @@ pub enum Job {
 }
 
 impl Job {
-    pub(crate) fn bootstrap() -> Option<Self> {
+    pub(crate) fn bootstrap(family: Family) -> Option<Self> {
+        let (text, ceiling) = match family {
+            Family::Ipv4 => (BOOTSTRAP_IPV4, BOOTSTRAP_IPV4_CEILING),
+            Family::Ipv6 => (BOOTSTRAP_IPV6, BOOTSTRAP_IPV6_CEILING),
+        };
         Some(Self::Bootstrap {
-            address: base(BOOTSTRAP).ok()?,
-            ceiling: BOOTSTRAP_CEILING,
+            family,
+            address: base(text).ok()?,
+            ceiling,
             accept: Accept::Anything,
         })
     }
 
-    pub(crate) fn registration(base: &HttpsAddress, peer: Ipv4Addr) -> Option<Self> {
+    pub(crate) fn registration(base: &HttpsAddress, peer: IpAddr) -> Option<Self> {
         Some(Self::Registration {
             peer,
             address: rdap(base, peer)?,
@@ -55,7 +65,7 @@ impl Job {
         self.address().host()
     }
 
-    pub(crate) fn peer(&self) -> Option<Ipv4Addr> {
+    pub(crate) fn peer(&self) -> Option<IpAddr> {
         match self {
             Self::Bootstrap { .. } => None,
             Self::Registration { peer, .. } => Some(*peer),
@@ -85,7 +95,7 @@ pub(crate) fn base(text: &str) -> Result<HttpsAddress, AddressError> {
     HttpsAddress::parse_list(text)
 }
 
-pub(crate) fn rdap(base: &HttpsAddress, address: Ipv4Addr) -> Option<HttpsAddress> {
+pub(crate) fn rdap(base: &HttpsAddress, address: IpAddr) -> Option<HttpsAddress> {
     (!base.object().contains('?')).then(|| base.with_object(&format!("ip/{address}")))
 }
 
@@ -172,13 +182,14 @@ fn until_midnight(wall: SystemTime) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, Instant, UNIX_EPOCH};
 
     use super::{Job, base, pause_after_refusal, rdap, spacing};
     use crate::http::{AddressError, Ceiling, HttpsAddress};
+    use crate::lookups::hostname::Family;
     use crate::service::Moment;
-    use crate::test_support::GOOGLE;
+    use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     fn address(text: &str) -> HttpsAddress {
         base(text).expect("the test base is HTTPS with no public address")
@@ -194,19 +205,29 @@ mod tests {
     #[test]
     fn asks_each_registry_for_the_address_under_its_base() {
         let base = address("https://rdap.lacnic.net/rdap/");
-        let job = Job::registration(&base, Ipv4Addr::new(200, 3, 14, 10));
+        let job = Job::registration(&base, IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)));
         assert_eq!(job.as_ref().map(Job::host), Some("rdap.lacnic.net"));
         assert_eq!(
             job.as_ref().and_then(Job::peer),
-            Some(Ipv4Addr::new(200, 3, 14, 10))
+            Some(IpAddr::V4(Ipv4Addr::new(200, 3, 14, 10)))
         );
         assert_eq!(
             job.map(|job| job.address().text().to_owned()).as_deref(),
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(
-            Job::bootstrap().map(|job| job.ceiling()),
+            Job::bootstrap(Family::Ipv4).map(|job| job.ceiling()),
             Some(Ceiling(22_516))
+        );
+        assert_eq!(
+            Job::bootstrap(Family::Ipv6).map(|job| job.ceiling()),
+            Some(Ceiling(5_904))
+        );
+        assert_eq!(
+            Job::bootstrap(Family::Ipv6)
+                .map(|job| job.address().text().to_owned())
+                .as_deref(),
+            Some("https://data.iana.org/rdap/ipv6.json")
         );
     }
 
@@ -221,7 +242,7 @@ mod tests {
 
     #[test]
     fn puts_a_peer_address_on_the_rdap_ip_path() {
-        let peer = GOOGLE;
+        let peer = IpAddr::V4(GOOGLE_IPV4);
         assert_eq!(
             rdap(&address("https://rdap.arin.net/registry/"), peer)
                 .map(|lookup| lookup.text().to_owned()),
@@ -235,12 +256,25 @@ mod tests {
             rdap(&address("https://rdap.example/registry?format=json"), peer),
             None
         );
+        let peer6 = IpAddr::V6(
+            "2001:4860:4860::8888"
+                .parse::<Ipv6Addr>()
+                .expect("an address"),
+        );
+        assert_eq!(
+            rdap(&address("https://rdap.arin.net/registry/"), peer6)
+                .map(|lookup| lookup.text().to_owned()),
+            Some("https://rdap.arin.net/registry/ip/2001:4860:4860::8888".to_owned())
+        );
     }
 
     #[test]
     fn refuses_a_base_that_already_asks_a_question() {
         let base = address("https://rdap.example.net/registry?format=json");
-        assert_eq!(Job::registration(&base, Ipv4Addr::new(8, 8, 8, 8)), None);
+        assert_eq!(
+            Job::registration(&base, IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8))),
+            None
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use super::catalogue::{
 };
 use super::failure::Failure;
 use super::formats::{self, ParseError};
-use super::index::{Blocks, Categories, Makers, Networks, Shares};
+use super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
 use super::month::Month;
 use super::upkeep::{Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
@@ -20,7 +20,7 @@ use crate::http::{
     Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, NOT_FOUND, Request,
     Validators,
 };
-use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
+use crate::location::{AsNumber, Cities, Locations, MaxMindDatabase, MaxMindLayout};
 use crate::replacement::is_at_least_half;
 use crate::special::SpecialBlocks;
 const BUDGET: Duration = Duration::from_hours(1);
@@ -32,7 +32,8 @@ pub(crate) enum Index {
     Shares(Shares),
     Makers(Makers),
     Special(SpecialBlocks),
-    Database(Arc<MaxMindDatabase>),
+    Countries(Arc<MaxMindDatabase>),
+    Registry(Arc<MaxMindDatabase>),
     Cities(Arc<Cities>),
 }
 
@@ -45,16 +46,133 @@ impl Index {
             Self::Shares(shares) => shares.records(),
             Self::Makers(makers) => makers.records(),
             Self::Special(blocks) => blocks.records(),
-            Self::Database(database) => database.records(),
+            Self::Countries(database) | Self::Registry(database) => database.records(),
             Self::Cities(cities) => cities.records(),
         }
     }
 
     pub(crate) fn built(&self) -> u64 {
         match self {
-            Self::Database(database) => database.built(),
+            Self::Countries(database) | Self::Registry(database) => database.built(),
             Self::Cities(cities) => cities.built(),
-            _ => 0,
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_) => 0,
+        }
+    }
+
+    pub(crate) fn blocks(&self) -> Option<&Blocks> {
+        match self {
+            Self::Blocks(blocks) => Some(blocks),
+            Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn categories(&self) -> Option<&Categories> {
+        match self {
+            Self::Categories(categories) => Some(categories),
+            Self::Blocks(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn category(&self, network: AsNumber) -> Option<&Category> {
+        match self {
+            Self::Categories(categories) => categories.of(&network),
+            Self::Blocks(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn shares(&self) -> Option<&Shares> {
+        match self {
+            Self::Shares(shares) => Some(shares),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn has_network(&self, network: AsNumber) -> bool {
+        match self {
+            Self::Networks(networks) => networks.of(&network).is_some(),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => false,
+        }
+    }
+
+    pub(crate) fn maker(&self, prefix: [u8; 3]) -> Option<&str> {
+        match self {
+            Self::Makers(makers) => makers.of(&prefix).map(|maker| &**maker),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Special(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn special(&self) -> Option<&SpecialBlocks> {
+        match self {
+            Self::Special(blocks) => Some(blocks),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Countries(_)
+            | Self::Registry(_)
+            | Self::Cities(_) => None,
+        }
+    }
+
+    pub(crate) fn install(&self, locations: &mut Locations) {
+        match self {
+            Self::Countries(database) => locations.set_countries(Arc::clone(database)),
+            Self::Registry(database) => locations.set_networks(Arc::clone(database)),
+            Self::Cities(cities) => locations.set_cities(Arc::clone(cities)),
+            Self::Special(blocks) => locations.set_special(blocks.clone()),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_) => {}
         }
     }
 }
@@ -85,6 +203,15 @@ pub(crate) enum Refreshed {
     },
 }
 
+struct Install<'install> {
+    name: &'install FileName,
+    staged: Written,
+    download: Vec<u8>,
+    published: [u8; SHA_256_BYTES],
+    validators: Validators,
+    stamp: Stamp,
+}
+
 pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
     match kind {
         ListKind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
@@ -104,9 +231,11 @@ pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, Par
 }
 
 fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseError> {
-    MaxMindDatabase::open(download, layout)
-        .map(|database| Index::Database(Arc::new(database)))
-        .map_err(ParseError)
+    let database = MaxMindDatabase::open(download, layout).map_err(ParseError)?;
+    Ok(match layout {
+        MaxMindLayout::Countries => Index::Countries(Arc::new(database)),
+        MaxMindLayout::Networks => Index::Registry(Arc::new(database)),
+    })
 }
 
 pub(crate) fn load(
@@ -266,11 +395,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         self.whole(&address(found)?, file, &name)
     }
 
-    fn checksummed(
+    fn published(
         &mut self,
-        file: Download<'_>,
         checksum: Download<'_>,
-    ) -> Result<Refreshed, Failure> {
+    ) -> Result<Option<(Validators, [u8; SHA_256_BYTES])>, Failure> {
         let held = self.order.held;
         let mut bytes = Vec::new();
         let Some(validators) = self.fetch(
@@ -280,9 +408,33 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             &mut bytes,
         )?
         else {
-            return Ok(Refreshed::Unchanged);
+            return Ok(None);
         };
         let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
+        Ok(Some((validators, published)))
+    }
+
+    fn install(&mut self, install: Install<'_>) -> Result<Refreshed, Failure> {
+        let digest = (self.order.digest)(&install.download).ok_or(Failure::Unhashed)?;
+        if digest != install.published {
+            return Err(Failure::Checksum);
+        }
+        let index = self.keep(install.name, install.staged, install.download)?;
+        Ok(Refreshed::Changed {
+            index,
+            validators: install.validators,
+            stamp: Some(install.stamp),
+        })
+    }
+
+    fn checksummed(
+        &mut self,
+        file: Download<'_>,
+        checksum: Download<'_>,
+    ) -> Result<Refreshed, Failure> {
+        let Some((validators, published)) = self.published(checksum)? else {
+            return Ok(Refreshed::Unchanged);
+        };
         let stamp = Stamp::day(self.order.now);
         let name = dated(self.order.entry, &stamp)?;
         let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
@@ -294,16 +446,68 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         )?;
         let mut written = staged.written().map_err(|error| unsaved(&error))?;
         let download = written.read().map_err(|error| unsaved(&error))?;
-        let digest = (self.order.digest)(&download).ok_or(Failure::Unhashed)?;
-        if digest != published {
-            return Err(Failure::Checksum);
-        }
-        let index = self.keep(&name, written, download)?;
-        Ok(Refreshed::Changed {
-            index,
+        self.install(Install {
+            name: &name,
+            staged: written,
+            download,
+            published,
             validators,
-            stamp: Some(stamp),
+            stamp,
         })
+    }
+
+    fn months(&self) -> Vec<Month> {
+        let this = Month::of(self.order.now);
+        let previous = this.previous();
+        let is_recent = self
+            .order
+            .held
+            .stamp
+            .and_then(Stamp::as_month)
+            .is_some_and(|held| held >= previous);
+        if is_recent {
+            vec![this]
+        } else {
+            vec![this, previous]
+        }
+    }
+
+    fn month(
+        &mut self,
+        prefix: &str,
+        suffix: &str,
+        packed: Expected,
+        unpacked: u64,
+        month: Month,
+    ) -> Result<Option<Refreshed>, Failure> {
+        let stamp = Stamp::Month(month);
+        let name = dated(self.order.entry, &stamp)?;
+        let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
+        let fetched = self.fetch(
+            &address(&format!("{prefix}{}{suffix}", month.name()))?,
+            packed,
+            &Validators::default(),
+            &mut unpacking,
+        );
+        match fetched {
+            Err(Failure::Fetch(FetchError::Status {
+                code: NOT_FOUND, ..
+            })) => return Ok(None),
+            Err(failure) => return Err(failure),
+            Ok(_) => {}
+        }
+        let staged = unpacking
+            .finish()
+            .map_err(|error| Failure::Unpacked(error.to_string()))?;
+        let mut written = staged.written().map_err(|error| unsaved(&error))?;
+        let bytes = written.read().map_err(|error| unsaved(&error))?;
+        let index = self.keep(&name, written, bytes)?;
+        Ok(Some(Refreshed::Changed {
+            index,
+            validators: Validators::default(),
+            stamp: Some(stamp),
+        }))
     }
 
     fn monthly(
@@ -313,46 +517,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         unpacked: u64,
     ) -> Result<Refreshed, Failure> {
         let this = Month::of(self.order.now);
-        let held = self.order.held;
-        let previous = this.previous();
-        let is_recent = held
-            .stamp
-            .and_then(Stamp::as_month)
-            .is_some_and(|held| held >= previous);
-        let months = if is_recent {
-            vec![this]
-        } else {
-            vec![this, previous]
-        };
-        for month in months {
-            let stamp = Stamp::Month(month);
-            let name = dated(self.order.entry, &stamp)?;
-            let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-            let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
-            let fetched = self.fetch(
-                &address(&format!("{prefix}{}{suffix}", month.name()))?,
-                packed,
-                &Validators::default(),
-                &mut unpacking,
-            );
-            match fetched {
-                Err(Failure::Fetch(FetchError::Status {
-                    code: NOT_FOUND, ..
-                })) => continue,
-                Err(failure) => return Err(failure),
-                Ok(_) => {}
+        for month in self.months() {
+            if let Some(refreshed) = self.month(prefix, suffix, packed, unpacked, month)? {
+                return Ok(refreshed);
             }
-            let staged = unpacking
-                .finish()
-                .map_err(|error| Failure::Unpacked(error.to_string()))?;
-            let mut written = staged.written().map_err(|error| unsaved(&error))?;
-            let bytes = written.read().map_err(|error| unsaved(&error))?;
-            let index = self.keep(&name, written, bytes)?;
-            return Ok(Refreshed::Changed {
-                index,
-                validators: Validators::default(),
-                stamp: Some(stamp),
-            });
         }
         Err(Failure::NotPublished(this.name()))
     }
@@ -397,6 +565,21 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
     }
 
+    fn commit(&mut self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
+        if let Some(categories) = index.categories() {
+            self.shelf
+                .put(
+                    name,
+                    &formats::kept_categories(categories),
+                    Durability::Synced,
+                )
+                .map_err(|error| unsaved(&error))?;
+        } else {
+            written.commit().map_err(|error| unsaved(&error))?;
+        }
+        Ok(())
+    }
+
     fn keep(
         &mut self,
         name: &FileName,
@@ -408,17 +591,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         if self.order.stop.load(Ordering::Acquire) {
             return Err(Failure::Stopped);
         }
-        if let Index::Categories(categories) = &index {
-            self.shelf
-                .put(
-                    name,
-                    &formats::kept_categories(categories),
-                    Durability::Synced,
-                )
-                .map_err(|error| unsaved(&error))?;
-        } else {
-            written.commit().map_err(|error| unsaved(&error))?;
-        }
+        self.commit(name, written, &index)?;
         Ok(index)
     }
 }
@@ -1085,6 +1258,7 @@ mod tests {
         for (kind, fixture) in &kinds {
             let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
             assert_eq!(index.records(), 1);
+            assert!(index.blocks().is_none());
             for (other, wrong) in &kinds {
                 if !std::ptr::eq(fixture, wrong) {
                     assert!(parse(other, fixture.to_vec()).is_err());

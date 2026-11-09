@@ -1,5 +1,5 @@
 use std::io::Write;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Instant;
 
 use sniffer_engine::location::Place;
@@ -15,10 +15,10 @@ use crate::waiting;
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 const LABEL_WIDTH: usize = 18;
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[Subcommand {
+pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
     usage: "sniffer details ADDRESS",
-    summary: "Looks up one public IPv4 address through RDAP and reverse DNS, and prints its details",
+    summary: "Looks up one public IP address through RDAP and reverse DNS, and prints its details",
     run: details,
 }];
 
@@ -37,15 +37,15 @@ fn details(
             "details takes one address.".to_owned(),
         ));
     };
-    let address: Ipv4Addr = address
+    let address: IpAddr = address
         .parse()
-        .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IPv4 address.")))?;
+        .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IP address.")))?;
     with_engine(host, |sniffer| {
         match request(sniffer, host, address)? {
             LookupRequest::Waiting => wait_settled(sniffer, host, &[address])?,
             LookupRequest::NotPublic => {
                 return Err(CommandFailure::Usage(format!(
-                    "{address} is not a public IPv4 address."
+                    "{address} is not a public IP address."
                 )));
             }
         }
@@ -72,7 +72,7 @@ fn details(
 fn request(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    address: Ipv4Addr,
+    address: IpAddr,
 ) -> Result<LookupRequest, CommandFailure> {
     request_within(sniffer, host, address, None)
 }
@@ -80,11 +80,13 @@ fn request(
 fn request_within(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    address: Ipv4Addr,
+    address: IpAddr,
     deadline: Option<Instant>,
 ) -> Result<LookupRequest, CommandFailure> {
     let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-    sniffer.lookups.send(LookupCommand::LookUp(address, reply));
+    sniffer
+        .lookups
+        .has_sent(LookupCommand::LookUp(address, reply));
     match waiting::answer(&answer, deadline, host.is_interrupted) {
         waiting::Waited::Ready(
             LookUpAnswer::Queued | LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown),
@@ -109,7 +111,7 @@ fn request_within(
 fn wait_settled(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    addresses: &[Ipv4Addr],
+    addresses: &[IpAddr],
 ) -> Result<(), CommandFailure> {
     waiting::until(
         &sniffer.changes,
@@ -134,14 +136,14 @@ fn wait_settled(
 pub(crate) fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
-    addresses: impl IntoIterator<Item = Ipv4Addr>,
+    addresses: impl IntoIterator<Item = impl Into<IpAddr>>,
 ) -> Result<(), CommandFailure> {
     let lists = sniffer.lists.read(Clone::clone);
     let mut waiting = Vec::new();
-    for address in addresses
-        .into_iter()
-        .filter(|address| lists.is_public(*address))
-    {
+    for address in addresses.into_iter().map(Into::into) {
+        if !lists.is_public(address) {
+            continue;
+        }
         if matches!(request(sniffer, host, address)?, LookupRequest::Waiting) {
             waiting.push(address);
         }
@@ -153,7 +155,7 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
     matches!(lookup, Lookup::Found(_) | Lookup::Nothing)
 }
 
-pub(crate) fn render(address: Ipv4Addr, answers: &Answers, place: Option<Place>) -> String {
+pub(crate) fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
     let registration =
         |read: fn(&Registration) -> String| shown(&answers.registration, read, "Not registered");
     let lines = [
@@ -213,14 +215,14 @@ fn shown<T>(lookup: &Lookup<T>, read: impl FnOnce(&T) -> String, nothing: &str) 
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::sync::mpsc::{self, Receiver};
     use std::sync::{Arc, Mutex};
-    use std::time::{Instant, SystemTime};
+    use std::time::{Duration, Instant, SystemTime};
 
     use sniffer_engine::connectivity::Reach;
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::http::Exchange;
+    use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
         Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question,
@@ -231,17 +233,100 @@ mod tests {
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use super::{render, request_within};
-    use crate::capture::tests::{IntoParts, Opening, Pc};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture};
     use crate::command::CommandFailure;
     use crate::command::Host;
-    use crate::command::tests::{run_creating_with, run_with};
-    use sniffer_engine::test_support::GOOGLE;
+    use crate::command::tests::{run_creating, run_creating_with};
+    use sniffer_engine::test_support::GOOGLE as GOOGLE_IPV4;
+
+    const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
+
+    struct Names;
+
+    impl LookupSystem for Names {
+        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
+            let answer = match question {
+                Question::Pointer(_) => DnsReply::Names {
+                    names: vec!["dns.google".to_owned()],
+                    lifetime: Duration::from_secs(72_883),
+                },
+                Question::Address { .. } => DnsReply::Addresses {
+                    addresses: vec![IpAddr::V6(
+                        "2001:4860:4860::8888".parse().expect("an address"),
+                    )],
+                    lifetime: Duration::from_secs(59),
+                },
+            };
+            reply.has_delivered(answer);
+        }
+    }
+
+    struct Served;
+
+    impl Network for Served {
+        fn exchange(&self) -> Result<Box<dyn Exchange>, String> {
+            Ok(Box::new(Pages))
+        }
+
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.has_delivered(Reach::Internet);
+            Some(Box::new(()))
+        }
+    }
+
+    struct Pages;
+
+    impl Exchange for Pages {
+        fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
+            let address = outgoing.address.text();
+            let body: Vec<u8> = match address {
+                "https://data.iana.org/rdap/ipv6.json" => br#"{"services":[[["2001:4860::/32"],["https:\/\/rdap.arin.net\/registry\/"]]]}"#.to_vec(),
+                "https://rdap.arin.net/registry/ip/2001:4860:4860::8888" => br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]}]}"#.to_vec(),
+                _ => return Err("no such page in the fake".to_owned()),
+            };
+            Ok(Incoming {
+                status: 200,
+                final_address: address.to_owned(),
+                received: SystemTime::now(),
+                headers: Headers::default(),
+                body: Box::new(std::io::Cursor::new(body)),
+            })
+        }
+    }
+
+    #[test]
+    fn serves_the_two_pages_the_ipv6_details_test_names_and_no_other() {
+        let mut pages = Pages;
+        for text in [
+            "https://data.iana.org/rdap/ipv6.json",
+            "https://rdap.arin.net/registry/ip/2001:4860:4860::8888",
+        ] {
+            let address = HttpsAddress::parse(text).expect("an HTTPS address");
+            let outgoing = Outgoing {
+                address: &address,
+                headers: Vec::new(),
+                budget: Duration::from_secs(30),
+            };
+            assert!(pages.exchange(&outgoing).is_ok(), "{text}");
+        }
+        let unknown = HttpsAddress::parse("https://rdap.example.net/registry/ip/2001:db8::1")
+            .expect("an HTTPS address");
+        let outgoing = Outgoing {
+            address: &unknown,
+            headers: Vec::new(),
+            budget: Duration::from_secs(30),
+        };
+        assert_eq!(
+            pages.exchange(&outgoing).err(),
+            Some("no such page in the fake".to_owned())
+        );
+    }
 
     struct NoShelf;
 
     impl LookupSystem for NoShelf {
         fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-            reply.deliver(DnsReply::Failed("the fake asks nothing".to_owned()));
+            reply.has_delivered(DnsReply::Failed("the fake asks nothing".to_owned()));
         }
     }
 
@@ -251,7 +336,7 @@ mod tests {
         }
 
         fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            changes.deliver(Reach::Internet);
+            changes.has_delivered(Reach::Internet);
             Some(Box::new(()))
         }
     }
@@ -280,15 +365,15 @@ mod tests {
                 }
                 assert!(!self.is_dying_early, "the lookups service gives up");
             }
-            changes.deliver(Reach::Internet);
+            changes.has_delivered(Reach::Internet);
             Some(Box::new(()))
         }
     }
 
     fn google() -> Registration {
         Registration {
-            first: Ipv4Addr::new(8, 8, 8, 0),
-            last: Ipv4Addr::new(8, 8, 8, 255),
+            first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+            last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             abuse: Some("network-abuse@google.com".to_owned()),
@@ -310,6 +395,63 @@ mod tests {
             render(GOOGLE, &answers, Some(place)),
             "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n"
         );
+    }
+
+    #[test]
+    fn shows_every_detail_of_an_ipv6_peer_once_both_lookups_answer() {
+        let peer = IpAddr::V6(
+            "2001:4860:4860::8888"
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address"),
+        );
+        let registration = Registration {
+            first: IpAddr::V6("2001:4860::".parse().expect("a block")),
+            last: IpAddr::V6(
+                "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"
+                    .parse()
+                    .expect("a block"),
+            ),
+            ..google()
+        };
+        let answers = Answers {
+            registration: Lookup::Found(registration),
+            hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
+        };
+        assert_eq!(
+            render(peer, &answers, None),
+            "2001:4860:4860::8888
+  Organization        Google LLC
+  Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOGL)
+  Registered country  Not listed
+  Region and city     Unknown
+  Abuse contact       network-abuse@google.com
+  Hostname            dns.google, verified
+"
+        );
+    }
+
+    #[test]
+    fn details_prints_an_ipv6_peers_organization_block_and_verified_hostname() {
+        let outcome = run_creating(
+            &["details", "2001:4860:4860::8888"],
+            || {
+                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
+                parts.lookups = Box::new(Names);
+                parts.network = Arc::new(Served);
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        for line in [
+            "Organization        Google LLC",
+            "Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOOGLE)",
+            "Region and city     Unknown",
+            "Hostname            dns.google, verified",
+        ] {
+            assert!(outcome.output.contains(line), "{line}\n{}", outcome.output);
+        }
     }
 
     #[test]
@@ -411,9 +553,12 @@ mod tests {
 
     #[test]
     fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
-        let offline = run_with(&["details", "8.8.8.8"], || {
-            Pc::with(vec![], Opening::Panics).parts()
-        });
+        let offline = run_creating(
+            &["details", "8.8.8.8"],
+            || TestCapture::with(vec![], Opening::Panics).parts(),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(offline.code, 1);
         assert!(
             offline
@@ -425,15 +570,24 @@ mod tests {
         for (arguments, problem) in [
             (
                 &["details", "192.168.1.10"][..],
-                "192.168.1.10 is not a public IPv4 address.",
+                "192.168.1.10 is not a public IP address.",
+            ),
+            (
+                &["details", "fe80::1"][..],
+                "fe80::1 is not a public IP address.",
             ),
             (
                 &["details", "dns.google"][..],
-                "dns.google is not a public IPv4 address.",
+                "dns.google is not a public IP address.",
             ),
             (&["details"][..], "details takes one address."),
         ] {
-            let refused = run_with(arguments, || Pc::with(vec![], Opening::Panics).parts());
+            let refused = run_creating(
+                arguments,
+                || TestCapture::with(vec![], Opening::Panics).parts(),
+                "",
+                crate::recording::create,
+            );
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(problem), "{}", refused.errors);
         }
@@ -445,11 +599,16 @@ mod tests {
             is_dying_early: true,
             gate: None,
         };
-        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
-            lookups: Box::new(dying.clone()),
-            network: Arc::new(dying.clone()),
-            ..Pc::with(vec![], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            move || Parts {
+                lookups: Box::new(dying.clone()),
+                network: Arc::new(dying.clone()),
+                ..TestCapture::with(vec![], Opening::Panics).parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
         assert_eq!(
@@ -464,11 +623,16 @@ mod tests {
             is_dying_early: false,
             gate: None,
         };
-        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
-            lookups: Box::new(dying.clone()),
-            network: Arc::new(dying.clone()),
-            ..Pc::with(vec![], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            move || Parts {
+                lookups: Box::new(dying.clone()),
+                network: Arc::new(dying.clone()),
+                ..TestCapture::with(vec![], Opening::Panics).parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
         assert_eq!(
@@ -492,7 +656,7 @@ mod tests {
             Parts {
                 lookups: Box::new(dying.clone()),
                 network: Arc::new(dying.clone()),
-                ..Pc::with(vec![], Opening::Panics).parts()
+                ..TestCapture::with(vec![], Opening::Panics).parts()
             },
             None,
         )
@@ -523,7 +687,7 @@ mod tests {
     fn details_stops_with_no_reason_when_interrupted_before_its_answer() {
         let outcome = run_creating_with(
             &["details", "8.8.8.8"],
-            || Pc::with(vec![], Opening::Panics).parts(),
+            || TestCapture::with(vec![], Opening::Panics).parts(),
             "",
             crate::recording::create,
             &is_always_interrupted,
@@ -535,13 +699,18 @@ mod tests {
 
     #[test]
     fn details_says_when_lookup_answers_cannot_be_kept() {
-        let outcome = run_with(&["details", "8.8.8.8"], || {
-            let mut parts = Pc::with(vec![], Opening::Panics).parts();
-            parts.lookups = Box::new(NoShelf);
-            parts.network = Arc::new(NoShelf);
-            parts.folders = Err(FolderError("Windows named no folder".to_owned()));
-            parts
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            || {
+                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
+                parts.lookups = Box::new(NoShelf);
+                parts.network = Arc::new(NoShelf);
+                parts.folders = Err(FolderError("Windows named no folder".to_owned()));
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert!(
             outcome

@@ -1,5 +1,4 @@
-use super::{Observed, RuleBook, SortedPeers, Target};
-use crate::lists::ip_types::Classification;
+use super::{Observed, RuleBook, SortedPeers};
 
 impl RuleBook {
     #[must_use]
@@ -12,7 +11,7 @@ impl RuleBook {
             match self
                 .rules
                 .iter()
-                .find(|rule| rule.is_on && matches(&rule.target, &peer))
+                .find(|rule| rule.is_on && rule.target.is_hiding(&peer))
             {
                 Some(rule) => sorted.hidden.push((peer, rule)),
                 None => sorted.shown.push(peer),
@@ -20,24 +19,4 @@ impl RuleBook {
         }
         sorted
     }
-}
-
-fn matches(target: &Target, peer: &Observed) -> bool {
-    match target {
-        Target::Address(address) => *address == peer.address,
-        Target::Block(block) => block.contains(peer.address),
-        Target::Network(network) => peer.network == Some(*network),
-        Target::Organization(organization) => peer
-            .organization
-            .as_deref()
-            .is_some_and(|found| fold_case(found) == fold_case(organization)),
-        Target::Type(ip_type) => matches!(
-            peer.classification,
-            Classification::Known(typing) if typing.ip_type == *ip_type
-        ),
-    }
-}
-
-pub(super) fn fold_case(text: &str) -> String {
-    text.to_lowercase()
 }

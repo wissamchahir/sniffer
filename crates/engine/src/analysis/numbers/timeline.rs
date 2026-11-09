@@ -93,7 +93,7 @@ impl Timeline {
         runs
     }
 
-    pub(super) fn is(&self, time: u64, activity: Activity) -> bool {
+    pub(super) fn is_activity(&self, time: u64, activity: Activity) -> bool {
         self.segment(time)
             .is_some_and(|segment| segment.activity == Some(activity))
     }

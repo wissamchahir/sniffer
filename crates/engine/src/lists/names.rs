@@ -39,12 +39,12 @@ pub(super) const FIXED_WORDS: [&str; 7] = [
 pub(super) const REGISTRY_WORDS: [&str; 6] = ["MOBILE", "H3G", "HI3G", "UMTS", "MBB", "GPRS"];
 pub(super) const REGISTRY_WHOLE_WORDS: [&str; 3] = ["3G", "4G", "5G"];
 
-pub(super) fn names_a_fixed_line(host_name: &str) -> bool {
+pub(super) fn is_a_fixed_line_name(host_name: &str) -> bool {
     let host_name = host_name.to_ascii_lowercase();
     FIXED_WORDS.iter().any(|word| host_name.contains(word))
 }
 
-pub(super) fn names_a_mobile_line(host_name: &str) -> bool {
+pub(super) fn is_a_mobile_line_name(host_name: &str) -> bool {
     let host_name = host_name.to_ascii_lowercase();
     let host_name = host_name.trim_end_matches('.');
     let has_a_mobile_part = host_name
@@ -59,7 +59,7 @@ pub(super) fn names_a_mobile_line(host_name: &str) -> bool {
     has_a_mobile_part || is_in_a_mobile_domain
 }
 
-pub(super) fn registers_a_mobile_network(text: &str) -> bool {
+pub(super) fn has_a_mobile_network(text: &str) -> bool {
     let text = text.to_ascii_uppercase();
     REGISTRY_WORDS.iter().any(|word| text.contains(word))
         || text

@@ -14,7 +14,7 @@ impl Session {
                 session.apply(lifecycle);
             }
             if let Entry::Datagram(datagram) = entry {
-                session.record(datagram, owners.owner(datagram.remote));
+                session.has_rejoined(datagram, owners.owner(datagram.remote));
             }
         }
         Ok(session)
@@ -41,7 +41,7 @@ mod tests {
     };
     use crate::test_support::INTERNET_PEER;
 
-    const THIS_PC: &str = include_str!("../../tests/recordings/this-pc.recording");
+    const THIS_COMPUTER: &str = include_str!("../../tests/recordings/this-pc.recording");
     const PLAYERS: [[u8; 4]; 3] = [[81, 12, 40, 7], [86, 4, 11, 200], [92, 170, 3, 9]];
 
     fn at(milliseconds: u64) -> SystemTime {
@@ -53,7 +53,7 @@ mod tests {
     fn opening(run: RunNumber) -> Opening {
         Opening {
             run,
-            origin: Origin::ThisPc,
+            origin: Origin::ThisComputer,
             network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
             adapter: AdapterId::of(crate::test_support::WI_FI_ID),
         }
@@ -145,7 +145,7 @@ mod tests {
         for entry in &entries {
             match entry {
                 Entry::Datagram(datagram) => {
-                    live.record(*datagram, crate::session::Owner::Unlisted);
+                    live.has_rejoined(*datagram, crate::session::Owner::Unlisted);
                 }
                 Entry::Paused { .. } => live.pause(),
                 Entry::Resumed { .. } => live.resume(),
@@ -200,9 +200,11 @@ mod tests {
     #[test]
     fn replays_the_pcs_own_traffic_and_refuses_the_numbers_it_could_not_measure() {
         let locations = location::Locations::built_in();
-        let facts = analysis::gather(Cursor::new(THIS_PC), "this-pc.recording", &|address| {
-            locations.locate(address)
-        })
+        let facts = analysis::gather(
+            Cursor::new(THIS_COMPUTER),
+            "this-pc.recording",
+            &|address| locations.locate(address),
+        )
         .expect("the recording is analysed");
         let section = numbers::section(&facts);
         let why = section
@@ -217,7 +219,7 @@ mod tests {
                 why,
             })
         );
-        let entries = recording::entries(Cursor::new(THIS_PC))
+        let entries = recording::entries(Cursor::new(THIS_COMPUTER))
             .collect::<Result<Vec<_>, _>>()
             .expect("the recording reads");
         let numbers = Numbers::read(REPORT).expect("the report reads");

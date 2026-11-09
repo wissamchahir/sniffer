@@ -9,6 +9,7 @@ use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
 use crate::block::AddressBlock;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
 use crate::capturing::CaptureSystem;
+use crate::datagram::Datagram;
 use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use crate::service::Sink;
 use crate::special::Registry;
@@ -18,7 +19,7 @@ const PREFIX_LENGTH: u8 = 24;
 
 pub const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
 
-pub const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
+pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);
 pub const GOOGLE: Ipv4Addr = Ipv4Addr::new(8, 8, 8, 8);
@@ -64,7 +65,7 @@ pub fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
 
 #[must_use]
 pub fn wi_fi() -> Adapter {
-    adapter(WI_FI_ID, WI_FI_DESCRIPTION, THIS_PC)
+    adapter(WI_FI_ID, WI_FI_DESCRIPTION, THIS_COMPUTER)
 }
 
 #[must_use]
@@ -128,7 +129,7 @@ impl Default for TestCapture {
     fn default() -> Self {
         Self {
             npcap: Some(Ok(standard())),
-            internet_address: Some(IpAddr::V4(THIS_PC)),
+            internet_address: Some(IpAddr::V4(THIS_COMPUTER)),
             is_watching: true,
             opening: Opening::default(),
             gate: None,
@@ -174,6 +175,22 @@ impl TestCapture {
     }
 
     #[must_use]
+    pub fn delivering(datagrams: Vec<Datagram>) -> Self {
+        Self::with(
+            vec![wi_fi()],
+            Opening::Delivers(datagrams.into_iter().map(CaptureEvent::Datagram).collect()),
+        )
+    }
+
+    #[must_use]
+    pub fn panicking() -> Self {
+        Self {
+            opening: Opening::Panics,
+            ..Self::opened()
+        }
+    }
+
+    #[must_use]
     pub fn with_spawn_failure(reason: &str) -> Self {
         let capture = Self::opened();
         *capture
@@ -197,7 +214,7 @@ impl TestCapture {
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
         {
-            watch.deliver(());
+            watch.has_delivered(());
         }
     }
 
@@ -205,16 +222,16 @@ impl TestCapture {
         self.change_adapters(Vec::new());
     }
 
-    pub fn deliver(&self, index: usize, event: CaptureEvent) -> bool {
+    pub fn has_delivered(&self, index: usize, event: CaptureEvent) -> bool {
         self.shared
             .captures
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(index)
-            .is_some_and(|events| events.deliver(event))
+            .is_some_and(|events| events.has_delivered(event))
     }
 
-    pub fn end(&self, index: usize, end: CaptureEnd) -> bool {
+    pub fn has_ended(&self, index: usize, end: CaptureEnd) -> bool {
         self.shared
             .endings
             .lock()
@@ -250,7 +267,7 @@ fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
         .unwrap_or_else(PoisonError::into_inner)
         .as_ref()
     {
-        watch.deliver(());
+        watch.has_delivered(());
     }
 }
 
@@ -291,7 +308,7 @@ impl CaptureSystem for TestCapture {
             .watch
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(changes.clone());
-        changes.deliver(());
+        changes.has_delivered(());
         Some(Box::new(()))
     }
 
@@ -341,7 +358,7 @@ impl CaptureSystem for TestCapture {
                     Opening::Holds | Opening::Panics => None,
                     Opening::Delivers(delivered) => {
                         for event in delivered {
-                            events.deliver(event);
+                            events.has_delivered(event);
                         }
                         None
                     }
@@ -351,7 +368,7 @@ impl CaptureSystem for TestCapture {
                             .unwrap_or_else(PoisonError::into_inner)
                             .recv();
                         for event in delivered {
-                            events.deliver(event);
+                            events.has_delivered(event);
                         }
                         None
                     }
@@ -376,7 +393,7 @@ impl CaptureSystem for TestCapture {
                         match endings.recv_timeout(POLL) {
                             Ok(end) => break end,
                             Err(RecvTimeoutError::Timeout) => {
-                                if !events.deliver(CaptureEvent::Idle) {
+                                if !events.has_delivered(CaptureEvent::Idle) {
                                     return;
                                 }
                             }
@@ -384,7 +401,7 @@ impl CaptureSystem for TestCapture {
                         }
                     },
                 };
-                events.deliver(CaptureEvent::Ended(end));
+                events.has_delivered(CaptureEvent::Ended(end));
             });
         Ok(())
     }
@@ -414,8 +431,8 @@ mod tests {
         CaptureAdapter {
             name: adapter.name,
             description: adapter.description,
-            network: AddressBlock::new(super::THIS_PC, 24).expect("a block"),
-            origin: crate::adapter::Origin::ThisPc,
+            network: AddressBlock::new(super::THIS_COMPUTER, 24).expect("a block"),
+            origin: crate::adapter::Origin::ThisComputer,
         }
     }
 
@@ -427,7 +444,7 @@ mod tests {
             },
             remote: remote.into(),
             reading: AddressReading::Ipv4Header,
-            local: super::THIS_PC.into(),
+            local: super::THIS_COMPUTER.into(),
             hardware: None,
             direction: Direction::Sent,
             bytes: 100,
@@ -435,11 +452,12 @@ mod tests {
         })
     }
 
-    fn opened(pc: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {
+    fn opened(computer: &TestCapture) -> (Receiver<CaptureEvent>, Sink<CaptureEvent>) {
         let (events, heard) = mpsc::channel();
         let sink = Sink::new(move |event| events.send(event).is_ok());
         assert!(
-            pc.open(&capture(), sink.clone(), Arc::new(Registry::built_in()))
+            computer
+                .open(&capture(), sink.clone(), Arc::new(Registry::built_in()))
                 .is_ok()
         );
         (heard, sink)
@@ -447,33 +465,33 @@ mod tests {
 
     #[test]
     fn sends_the_first_address_reading_when_the_watch_registers() {
-        let pc = TestCapture::opened();
+        let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
-        let watch = pc.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
     }
 
     #[test]
     fn says_when_windows_will_not_report_address_changes() {
-        let pc = TestCapture {
+        let computer = TestCapture {
             is_watching: false,
             ..TestCapture::opened()
         };
-        assert!(pc.watch_addresses(Sink::new(|()| true)).is_none());
+        assert!(computer.watch_addresses(Sink::new(|()| true)).is_none());
     }
 
     #[test]
     fn ends_every_capture_with_exactly_one_ended() {
-        let pc = TestCapture::opened();
-        let (heard, _sink) = opened(&pc);
-        assert_eq!(pc.open_count(), 1);
-        assert!(pc.end(0, CaptureEnd::Stopped));
+        let computer = TestCapture::opened();
+        let (heard, _sink) = opened(&computer);
+        assert_eq!(computer.open_count(), 1);
+        assert!(computer.has_ended(0, CaptureEnd::Stopped));
         assert_eq!(
             heard.recv_timeout(PATIENCE),
             Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
         );
-        assert!(!pc.end(0, CaptureEnd::Stopped));
+        assert!(!computer.has_ended(0, CaptureEnd::Stopped));
         assert!(matches!(
             heard.recv_timeout(PATIENCE),
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected)
@@ -482,10 +500,10 @@ mod tests {
 
     #[test]
     fn ends_a_capture_when_the_service_drops_it() {
-        let pc = TestCapture::opened();
-        let (heard, sink) = opened(&pc);
+        let computer = TestCapture::opened();
+        let (heard, sink) = opened(&computer);
         drop(sink);
-        drop(pc);
+        drop(computer);
         assert_eq!(
             heard.recv_timeout(PATIENCE),
             Ok(CaptureEvent::Ended(CaptureEnd::Stopped))
@@ -494,11 +512,11 @@ mod tests {
 
     #[test]
     fn reports_a_refused_adapter_through_ended_failed() {
-        let pc = TestCapture::with(
+        let computer = TestCapture::with(
             vec![wi_fi()],
             Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
         );
-        let (heard, _sink) = opened(&pc);
+        let (heard, _sink) = opened(&computer);
         assert_eq!(
             heard.recv_timeout(PATIENCE),
             Ok(CaptureEvent::Ended(CaptureEnd::Failed(
@@ -509,26 +527,26 @@ mod tests {
 
     #[test]
     fn fails_open_only_when_the_capture_thread_cannot_spawn() {
-        let pc = TestCapture::with_spawn_failure("no thread");
+        let computer = TestCapture::with_spawn_failure("no thread");
         assert_eq!(
-            pc.open(
+            computer.open(
                 &capture(),
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in())
             ),
             Err("no thread".to_owned())
         );
-        assert_eq!(pc.open_count(), 0);
+        assert_eq!(computer.open_count(), 0);
     }
 
     #[test]
     fn panics_when_the_test_asks_for_a_capture_service_that_dies() {
-        let pc = TestCapture {
+        let computer = TestCapture {
             opening: Opening::Panics,
             ..TestCapture::opened()
         };
         let died = catch_unwind(AssertUnwindSafe(|| {
-            let _ = pc.open(
+            let _ = computer.open(
                 &capture(),
                 Sink::new(|_| true),
                 Arc::new(Registry::built_in()),
@@ -540,11 +558,11 @@ mod tests {
     #[test]
     fn holds_its_events_until_the_test_releases_them() {
         let (release, gate) = mpsc::channel();
-        let pc = TestCapture::with(
+        let computer = TestCapture::with(
             vec![wi_fi()],
             Opening::DeliversWhen(Arc::new(std::sync::Mutex::new(gate)), vec![datagram(OTHER)]),
         );
-        let (heard, _sink) = opened(&pc);
+        let (heard, _sink) = opened(&computer);
         assert!(heard.try_recv().is_err());
         assert!(release.send(()).is_ok());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(datagram(OTHER)));
@@ -552,26 +570,27 @@ mod tests {
 
     #[test]
     fn lists_the_adapters_again_after_a_change_and_rings_the_watch() {
-        let pc = TestCapture::opened();
+        let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
         assert!(
-            pc.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
+            computer
+                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
                 .is_some()
         );
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
-        assert_eq!(pc.listing_count(), 0);
-        pc.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        assert_eq!(computer.listing_count(), 0);
+        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
-            pc.list_adapters().expect("the adapters list"),
+            computer.list_adapters().expect("the adapters list"),
             vec![adapter("OTHER", "Other adapter", OTHER)]
         );
-        assert_eq!(pc.listing_count(), 1);
+        assert_eq!(computer.listing_count(), 1);
     }
 
     #[test]
     fn lists_the_adapters_again_after_a_delay() {
-        let pc = TestCapture::with(
+        let computer = TestCapture::with(
             vec![wi_fi()],
             Opening::ListsAfter(
                 Duration::from_millis(10),
@@ -580,21 +599,23 @@ mod tests {
         );
         let (rings, heard) = mpsc::channel();
         assert!(
-            pc.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
+            computer
+                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
                 .is_some()
         );
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(
-            pc.open(
-                &capture(),
-                Sink::new(|_| true),
-                Arc::new(Registry::built_in())
-            )
-            .is_ok()
+            computer
+                .open(
+                    &capture(),
+                    Sink::new(|_| true),
+                    Arc::new(Registry::built_in())
+                )
+                .is_ok()
         );
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
-            pc.list_adapters().expect("the adapters list"),
+            computer.list_adapters().expect("the adapters list"),
             vec![adapter("OTHER", "Other adapter", OTHER)]
         );
     }
@@ -602,36 +623,38 @@ mod tests {
     #[test]
     fn lists_the_adapters_a_capture_announces_at_once() {
         let other = vec![adapter("OTHER", "Other adapter", OTHER)];
-        let pc = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
+        let computer = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
         let (rings, heard) = mpsc::channel();
         assert!(
-            pc.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
+            computer
+                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
                 .is_some()
         );
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(
-            pc.open(
-                &capture(),
-                Sink::new(|_| true),
-                Arc::new(Registry::built_in())
-            )
-            .is_ok()
+            computer
+                .open(
+                    &capture(),
+                    Sink::new(|_| true),
+                    Arc::new(Registry::built_in())
+                )
+                .is_ok()
         );
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
-        assert_eq!(pc.list_adapters().expect("the adapters list"), other);
+        assert_eq!(computer.list_adapters().expect("the adapters list"), other);
     }
 
     #[test]
     fn says_which_npcap_it_has_and_which_address_is_the_internet() {
-        let pc = TestCapture::opened();
-        assert_eq!(pc.detect_npcap(), Ok(standard()));
-        assert!(pc.touched.load(std::sync::atomic::Ordering::Acquire));
+        let computer = TestCapture::opened();
+        assert_eq!(computer.detect_npcap(), Ok(standard()));
+        assert!(computer.touched.load(std::sync::atomic::Ordering::Acquire));
         assert_eq!(
-            pc.internet_address(),
-            Some(std::net::IpAddr::V4(super::THIS_PC))
+            computer.internet_address(),
+            Some(std::net::IpAddr::V4(super::THIS_COMPUTER))
         );
-        assert_eq!(pc.list_adapters(), Ok(vec![wi_fi()]));
-        assert!(!pc.deliver(0, datagram(OTHER)));
+        assert_eq!(computer.list_adapters(), Ok(vec![wi_fi()]));
+        assert!(!computer.has_delivered(0, datagram(OTHER)));
     }
 
     #[test]

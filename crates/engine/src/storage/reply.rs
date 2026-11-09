@@ -96,6 +96,6 @@ pub fn ask<T: Send + 'static>(
     command: impl FnOnce(StorageReply<T>) -> Command,
 ) -> Result<T, Problem> {
     let (reply, answer) = StorageReply::channel();
-    storage.send(command(reply));
+    storage.has_sent(command(reply));
     answer.recv().unwrap_or(Err(Problem::Stopped))
 }

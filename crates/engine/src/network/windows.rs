@@ -28,7 +28,7 @@ impl WindowsNetwork {
                 heard.sinks.clone()
             };
             for sink in sinks {
-                sink.deliver(reach);
+                sink.has_delivered(reach);
             }
         });
         Self {
@@ -53,7 +53,7 @@ impl Network for WindowsNetwork {
         heard.sinks.push(changes.clone());
         drop(heard);
         if let Some(reach) = reach {
-            changes.deliver(reach);
+            changes.has_delivered(reach);
         }
         Some(Box::new(Arc::clone(&self.reach)))
     }

@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use super::Sniff;
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
-use crate::storage::columns::millis;
+use crate::storage::columns::milliseconds;
 
 pub(crate) const LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
@@ -100,6 +100,29 @@ struct JoinRow {
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
+    is_rejoin: bool,
+}
+
+struct Statements<'database> {
+    insert: Statement<'database>,
+    update: Statement<'database>,
+    count: Statement<'database>,
+}
+
+impl<'database> Statements<'database> {
+    fn prepare(history: &'database Database) -> Result<Self, DatabaseError> {
+        Ok(Self {
+            insert: history.prepare(INSERT_JOIN)?,
+            update: history.prepare(UPDATE_JOIN)?,
+            count: history.prepare(COUNT_PEER)?,
+        })
+    }
+}
+
+struct SavedJoin {
+    number: i64,
+    is_new: bool,
+    is_rejoin: bool,
 }
 
 impl JoinRow {
@@ -107,8 +130,8 @@ impl JoinRow {
         [
             (":sniff", Value::Integer(self.sniff)),
             (":address", Value::Text(&self.address)),
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
+            (":first", Value::Integer(milliseconds(self.first))),
+            (":last", Value::Integer(milliseconds(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
@@ -124,8 +147,8 @@ impl JoinRow {
 
     fn updating(&self, number: i64) -> [(&str, Value<'_>); 7] {
         [
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
+            (":first", Value::Integer(milliseconds(self.first))),
+            (":last", Value::Integer(milliseconds(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
@@ -150,6 +173,49 @@ fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, Databas
     Ok(number)
 }
 
+fn save_sniff(
+    statements: &mut Statements<'_>,
+    row: &JoinRow,
+    number: Option<i64>,
+) -> Result<SavedJoin, DatabaseError> {
+    match number {
+        None => Ok(SavedJoin {
+            number: insert_join(&mut statements.insert, row)?,
+            is_new: true,
+            is_rejoin: row.is_rejoin,
+        }),
+        Some(join_number) => {
+            let number = if statements.update.run_named(&row.updating(join_number))? == 0 {
+                insert_join(&mut statements.insert, row)?
+            } else {
+                join_number
+            };
+            Ok(SavedJoin {
+                number,
+                is_new: false,
+                is_rejoin: false,
+            })
+        }
+    }
+}
+
+fn count_peers(
+    statements: &mut Statements<'_>,
+    row: &JoinRow,
+    saved: &SavedJoin,
+) -> Result<(), DatabaseError> {
+    let first = Value::Integer(milliseconds(row.first));
+    let last = Value::Integer(milliseconds(row.last));
+    statements.count.run(&[
+        Value::Text(&row.address),
+        first,
+        last,
+        Value::Integer(i64::from(saved.is_new && !saved.is_rejoin)),
+        Value::Integer(i64::from(saved.is_new)),
+    ])?;
+    Ok(())
+}
+
 pub(super) fn write_sniff(
     history: &Database,
     sniff: &Sniff,
@@ -166,9 +232,7 @@ pub(super) fn write_sniff(
             })?;
         inserted
     };
-    let mut insert = history.prepare(INSERT_JOIN)?;
-    let mut update = history.prepare(UPDATE_JOIN)?;
-    let mut count = history.prepare(COUNT_PEER)?;
+    let mut statements = Statements::prepare(history)?;
     let mut written = Vec::new();
     for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
         let address = peer.to_string();
@@ -177,8 +241,6 @@ pub(super) fn write_sniff(
             .enumerate()
             .filter(|(_, open)| open.state.is_dirty())
         {
-            let first = Value::Integer(millis(open.first));
-            let last = Value::Integer(millis(open.last));
             let row = JoinRow {
                 sniff: sniff_number,
                 address: address.clone(),
@@ -186,44 +248,15 @@ pub(super) fn write_sniff(
                 last: open.last,
                 sent: open.sent,
                 received: open.received,
+                is_rejoin: open.is_rejoin,
             };
-            match open.state.number() {
-                None => {
-                    let join_number = insert_join(&mut insert, &row)?;
-                    written.push(WrittenJoin {
-                        peer: *peer,
-                        index,
-                        number: join_number,
-                    });
-                    let sniffs = Value::Integer(i64::from(!open.is_rejoin));
-                    count.run(&[
-                        Value::Text(&address),
-                        first,
-                        last,
-                        sniffs,
-                        Value::Integer(1),
-                    ])?;
-                }
-                Some(join_number) => {
-                    let number = if update.run_named(&row.updating(join_number))? == 0 {
-                        insert_join(&mut insert, &row)?
-                    } else {
-                        join_number
-                    };
-                    written.push(WrittenJoin {
-                        peer: *peer,
-                        index,
-                        number,
-                    });
-                    count.run(&[
-                        Value::Text(&address),
-                        first,
-                        last,
-                        Value::Integer(0),
-                        Value::Integer(0),
-                    ])?;
-                }
-            }
+            let saved = save_sniff(&mut statements, &row, open.state.number())?;
+            count_peers(&mut statements, &row, &saved)?;
+            written.push(WrittenJoin {
+                peer: *peer,
+                index,
+                number: saved.number,
+            });
         }
     }
     Ok(WrittenSniff {

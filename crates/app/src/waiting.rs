@@ -80,11 +80,10 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    use sniffer_engine::capturing::Source;
     use sniffer_engine::sniffer::Sniffer;
 
     use super::{Waited, answer, until};
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::CommandFailure;
 
     fn is_never_interrupted() -> bool {
@@ -95,20 +94,23 @@ mod tests {
         true
     }
 
-    fn sniffer(pc: Pc) -> Sniffer {
-        Sniffer::assemble(pc.parts(), None).expect("the Sniffer starts")
+    fn sniffer(computer: TestCapture) -> Sniffer {
+        Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts")
     }
 
     #[test]
     fn answers_what_it_waited_for_once_the_service_has_it() {
-        let sniffer = sniffer(Pc::with(vec![wi_fi()], Opening::Panics));
+        let sniffer = sniffer(TestCapture::with(vec![wi_fi()], Opening::Panics));
         let waited = until(
             &sniffer.changes,
             &sniffer.capture,
             None,
             &is_never_interrupted,
             |capturing| {
-                matches!(capturing.source(), Source::Found(_)).then(|| capturing.adapters().len())
+                capturing
+                    .source()
+                    .is_found()
+                    .then(|| capturing.adapters().len())
             },
         );
         assert_eq!(waited, Waited::Ready(1));
@@ -118,11 +120,11 @@ mod tests {
     #[test]
     fn says_when_the_service_stopped_before_it_had_the_answer() {
         let (release, gate) = mpsc::channel();
-        let sniffer = sniffer(Pc {
+        let sniffer = sniffer(TestCapture {
             npcap: None,
             should_panic_on_detection: true,
             gate: Some(std::sync::Arc::new(std::sync::Mutex::new(gate))),
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
+            ..TestCapture::with(vec![wi_fi()], Opening::Panics)
         });
         drop(release);
         let waited = until(
@@ -145,7 +147,7 @@ mod tests {
 
     #[test]
     fn gives_up_at_its_deadline() {
-        let sniffer = sniffer(Pc::with(vec![wi_fi()], Opening::Panics));
+        let sniffer = sniffer(TestCapture::with(vec![wi_fi()], Opening::Panics));
         let waited = until(
             &sniffer.changes,
             &sniffer.capture,
@@ -167,7 +169,7 @@ mod tests {
 
     #[test]
     fn an_interrupt_ends_the_wait() {
-        let sniffer = sniffer(Pc::with(vec![wi_fi()], Opening::Panics));
+        let sniffer = sniffer(TestCapture::with(vec![wi_fi()], Opening::Panics));
         sniffer.changes.doorbell().ring();
         let waited = until(
             &sniffer.changes,

@@ -11,6 +11,8 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 use crate::interrupt;
 use crate::{capture, lists, lookups, recording, storage, wording};
 
+type StaticText<'text> = &'text str;
+
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
@@ -22,10 +24,10 @@ pub(crate) struct Host<'host> {
 pub(crate) type SubcommandRun =
     fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), CommandFailure>;
 
-pub(crate) struct Subcommand<'text> {
-    pub(crate) name: &'text str,
-    pub(crate) usage: &'text str,
-    pub(crate) summary: &'text str,
+pub(crate) struct Subcommand {
+    pub(crate) name: StaticText<'static>,
+    pub(crate) usage: StaticText<'static>,
+    pub(crate) summary: StaticText<'static>,
     pub(crate) run: SubcommandRun,
 }
 
@@ -56,7 +58,7 @@ pub(crate) const ALL_FLAGS: [&str; 11] = [
     REMOVE_FLAG,
 ];
 
-const GROUPS: &[&[Subcommand<'static>]] = &[
+const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
     capture::COMMANDS,
     storage::COMMANDS,
@@ -65,7 +67,7 @@ const GROUPS: &[&[Subcommand<'static>]] = &[
     lists::COMMANDS,
 ];
 
-const COMMANDS: &[Subcommand<'static>] = &[
+const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "help",
         usage: "sniffer help",
@@ -214,7 +216,7 @@ fn dispatch(
     })
 }
 
-fn commands() -> impl Iterator<Item = &'static Subcommand<'static>> {
+fn commands() -> impl Iterator<Item = &'static Subcommand> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 
@@ -343,7 +345,7 @@ pub(crate) mod tests {
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, Host, commands, deadline_after, main, options,
         positional, run, unable_to_start,
     };
-    use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
+    use crate::capture::tests::{Folder, Opening, TestCapture, wi_fi};
     use crate::recording;
 
     pub(crate) struct Outcome {
@@ -356,21 +358,6 @@ pub(crate) mod tests {
 
     pub(crate) fn now() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
-    }
-
-    pub(crate) fn run_with(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-    ) -> Outcome {
-        run_typing(arguments, parts, "")
-    }
-
-    pub(crate) fn run_typing(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-        typed: &str,
-    ) -> Outcome {
-        run_creating(arguments, parts, typed, recording::create)
     }
 
     pub(crate) fn run_creating(
@@ -421,7 +408,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-        run_with(arguments, || -> Parts { unreachable!("no engine") })
+        run_creating(arguments, || unreachable!(), "", recording::create)
     }
 
     pub(crate) fn run_without_engine_creating(
@@ -705,7 +692,6 @@ pub(crate) mod tests {
         let peer = address.parse().expect("an address");
         let rule = HideRule {
             key: RuleKey::of(&Target::Address(peer)),
-            note: None,
             is_on: true,
         };
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
@@ -720,13 +706,13 @@ pub(crate) mod tests {
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));
         let parts = move || Parts {
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 npcap: None,
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(
                     gate.lock().expect("the gate").take().expect("one Sniffer"),
                 ))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }),
             folders: Ok(folders.clone()),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),

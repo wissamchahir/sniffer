@@ -4,11 +4,12 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::Category;
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, names_a_fixed_line,
-    names_a_mobile_line, registers_a_mobile_network,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, has_a_mobile_network,
+    is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
+use crate::StaticText;
 use crate::location::AsNumber;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
@@ -52,7 +53,7 @@ impl IpType {
     }
 
     #[must_use]
-    pub fn name<'name>(self) -> &'name str {
+    pub fn name(self) -> StaticText<'static> {
         match self {
             Self::Local => "Local",
             Self::GameServer => "Game server",
@@ -235,53 +236,68 @@ impl Lists {
     ) -> Classification<'static> {
         let address = address.into();
         let mut heard: Option<Names> = None;
-        PRECEDENCE
-            .iter()
-            .find_map(|row| match row.check {
-                Check::Local => self.local(address).map(Classification::Known),
-                Check::Listed(role) => self
-                    .listed(address, role, row.ip_type)
-                    .map(Classification::Known),
-                Check::Company(companies) => self
-                    .company(network, companies, row.ip_type)
-                    .map(Classification::Known),
-                Check::Mobile => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
-                        let typing = Typing {
-                            ip_type: IpType::Mobile,
-                            matched: if heard.named_mobile == Evidence::Yes {
-                                Matched::HostName
-                            } else {
-                                Matched::Registration
-                            },
-                            is_stale: false,
-                        };
-                        decided(typing, heard.is_pending())
-                    })
-                }
-                Check::RegisteredHosting => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    self.registered_hosting(network)
-                        .map(|typing| decided(typing, heard.is_pending()))
-                }
-                Check::RegisteredIsp => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    self.registered_isp(network)
-                        .map(|typing| decided(typing, heard.is_pending()))
-                }
-            })
-            .unwrap_or_else(|| {
+        self.settled(address, network, lookups, &mut heard)
+            .unwrap_or_else(|| self.decide(address, lookups, &mut heard))
+    }
+
+    fn settled(
+        &self,
+        address: IpAddr,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Option<Classification<'static>> {
+        PRECEDENCE.iter().find_map(|row| match row.check {
+            Check::Local => self.local(address).map(Classification::Known),
+            Check::Listed(role) => self
+                .listed(address, role, row.ip_type)
+                .map(Classification::Known),
+            Check::Company(companies) => self
+                .company(network, companies, row.ip_type)
+                .map(Classification::Known),
+            Check::Mobile => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                decided(
-                    Typing {
-                        ip_type: IpType::Unknown,
-                        matched: Matched::Nothing,
-                        is_stale: self.is_network_list_stale(),
-                    },
-                    heard.is_pending(),
-                )
-            })
+                (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
+                    let typing = Typing {
+                        ip_type: IpType::Mobile,
+                        matched: if heard.named_mobile == Evidence::Yes {
+                            Matched::HostName
+                        } else {
+                            Matched::Registration
+                        },
+                        is_stale: false,
+                    };
+                    decided(typing, heard.is_pending())
+                })
+            }
+            Check::RegisteredHosting => {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                self.registered_hosting(network)
+                    .map(|typing| decided(typing, heard.is_pending()))
+            }
+            Check::RegisteredIsp => {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                self.registered_isp(network)
+                    .map(|typing| decided(typing, heard.is_pending()))
+            }
+        })
+    }
+
+    fn decide(
+        &self,
+        address: IpAddr,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Classification<'static> {
+        let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+        decided(
+            Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: self.is_network_list_stale(),
+            },
+            heard.is_pending(),
+        )
     }
 
     fn names(address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
@@ -291,14 +307,14 @@ impl Lists {
                 host_name.is_verified && says(host_name.name)
             })
         };
-        let fixed = named(names_a_fixed_line);
-        let named_mobile = named(names_a_mobile_line);
+        let fixed = named(is_a_fixed_line_name);
+        let named_mobile = named(is_a_mobile_line_name);
         let registered_mobile = reading(lookups.registered(address), |registered| {
             registered
                 .name
                 .iter()
                 .chain(&registered.remarks)
-                .any(|text| registers_a_mobile_network(text))
+                .any(|text| has_a_mobile_network(text))
         });
         Names {
             fixed,
@@ -336,17 +352,19 @@ impl Lists {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
-            .find_map(|(entry, shelved)| match (&entry.kind, shelved.index()) {
-                (ListKind::Addresses { role, .. }, Some(Index::Blocks(blocks)))
-                    if *role == wanted && blocks.contains(address) =>
-                {
-                    Some(Typing {
-                        ip_type,
-                        matched: Matched::List(entry.owner),
-                        is_stale: shelved.is_stale(),
-                    })
+            .find_map(|(entry, shelved)| {
+                let ListKind::Addresses { role, .. } = &entry.kind else {
+                    return None;
+                };
+                if *role != wanted {
+                    return None;
                 }
-                _ => None,
+                let blocks = shelved.index().and_then(Index::blocks)?;
+                blocks.has_address(address).then(|| Typing {
+                    ip_type,
+                    matched: Matched::List(entry.owner),
+                    is_stale: shelved.is_stale(),
+                })
             })
     }
 
@@ -410,18 +428,9 @@ impl Lists {
 
     fn registered_facts(&self, network: AsNumber) -> RegisteredFacts<'_> {
         RegisteredFacts {
-            category: self.found(|index| match index {
-                Index::Categories(categories) => categories.of(&network).copied(),
-                _ => None,
-            }),
-            share: self.found(|index| match index {
-                Index::Shares(shares) => Some(shares.of(&network).copied()),
-                _ => None,
-            }),
-            flagged: self.found(|index| {
-                matches!(index, Index::Networks(networks) if networks.of(&network).is_some())
-                    .then_some(())
-            }),
+            category: self.found(|index| index.category(network).copied()),
+            share: self.found(|index| index.shares().map(|shares| shares.of(&network).copied())),
+            flagged: self.found(|index| index.has_network(network).then_some(())),
         }
     }
 
@@ -548,7 +557,7 @@ mod tests {
 
     use super::{
         Answer, Classification, Evidence, HostName, IpType, LookupAnswers, Matched, PRECEDENCE,
-        Registered, Typing, names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
+        Registered, Typing, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
     };
     use crate::block::IpRange;
     use crate::lists::catalogue::CATALOGUE;
@@ -1053,7 +1062,7 @@ mod tests {
             .expect("the fixture opens");
         let lists = shelves(
             vec![
-                ("origin-asn", Index::Database(Arc::new(database))),
+                ("origin-asn", Index::Registry(Arc::new(database))),
                 (
                     "ipverse",
                     Index::Categories(Categories::keeping_the_first(vec![(
@@ -1077,7 +1086,7 @@ mod tests {
         let database = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture opens");
         let lists = shelves(
-            vec![("user-country", Index::Database(Arc::new(database)))],
+            vec![("user-country", Index::Countries(Arc::new(database)))],
             &[],
         );
         assert_eq!(
@@ -1099,8 +1108,8 @@ mod tests {
         let cities = Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database");
         let lists = shelves(
             vec![
-                ("user-country", Index::Database(Arc::new(countries))),
-                ("origin-asn", Index::Database(Arc::new(networks))),
+                ("user-country", Index::Countries(Arc::new(countries))),
+                ("origin-asn", Index::Registry(Arc::new(networks))),
                 ("dbip-city-lite", Index::Cities(Arc::new(cities))),
                 ("cloudflare", blocks(&["2606:4700::/32"])),
                 (
@@ -1217,7 +1226,7 @@ mod tests {
             "a-mbb-b.example.net",
             "myvzw.com",
         ] {
-            assert!(names_a_mobile_line(name), "{name}");
+            assert!(is_a_mobile_line_name(name), "{name}");
         }
         for name in [
             "95-209-113-12.bredband.example.se",
@@ -1226,7 +1235,7 @@ mod tests {
             "notmyvzw.com",
             "myvzw.com.example.net",
         ] {
-            assert!(!names_a_mobile_line(name), "{name}");
+            assert!(!is_a_mobile_line_name(name), "{name}");
         }
     }
 
@@ -1239,9 +1248,9 @@ mod tests {
             "abts-north-dynamic-246.32.79.171.airtelbroadband.in",
             "c-1-2-3-4.hsd1.cable.example.net",
         ] {
-            assert!(names_a_fixed_line(name), "{name}");
+            assert!(is_a_fixed_line_name(name), "{name}");
         }
-        assert!(!names_a_fixed_line("109.56.0.1.mobile.3.dk"));
+        assert!(!is_a_fixed_line_name("109.56.0.1.mobile.3.dk"));
     }
 
     #[test]
@@ -1253,7 +1262,7 @@ mod tests {
             "BOUYGTEL Mobile Pool for APN 2G/3G/4G End users",
             "pool 5g",
         ] {
-            assert!(registers_a_mobile_network(text), "{text}");
+            assert!(has_a_mobile_network(text), "{text}");
         }
         for text in [
             "UK-TM-20091118",
@@ -1262,7 +1271,7 @@ mod tests {
             "AS34G4",
             "4GB storage",
         ] {
-            assert!(!registers_a_mobile_network(text), "{text}");
+            assert!(!has_a_mobile_network(text), "{text}");
         }
     }
 }

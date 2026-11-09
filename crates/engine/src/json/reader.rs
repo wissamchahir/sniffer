@@ -65,7 +65,7 @@ pub(crate) fn texts_at<'text>(
     let mut found = Vec::new();
     visit(text, deepest, &mut |path, scalar| {
         if let Scalar::Text(text) = scalar
-            && patterns.iter().any(|pattern| matches(pattern, path))
+            && patterns.iter().any(|pattern| is_matching(pattern, path))
         {
             found.push(text);
         }
@@ -73,7 +73,7 @@ pub(crate) fn texts_at<'text>(
     Ok(found)
 }
 
-fn matches(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
     pattern.len() == path.len()
         && pattern
             .iter()
@@ -276,15 +276,15 @@ impl<'text> Reader<'text> {
 
     fn number(&mut self) -> Result<&'text str, JsonError> {
         let start = self.offset;
-        self.eat(b'-');
-        if !self.eat(b'0') && self.digits() == 0 {
+        self.has_eaten(b'-');
+        if !self.has_eaten(b'0') && self.digits() == 0 {
             return Err(self.error());
         }
-        if self.eat(b'.') && self.digits() == 0 {
+        if self.has_eaten(b'.') && self.digits() == 0 {
             return Err(self.error());
         }
-        if self.eat(b'e') || self.eat(b'E') {
-            let _ = self.eat(b'+') || self.eat(b'-');
+        if self.has_eaten(b'e') || self.has_eaten(b'E') {
+            let _ = self.has_eaten(b'+') || self.has_eaten(b'-');
             if self.digits() == 0 {
                 return Err(self.error());
             }
@@ -378,7 +378,7 @@ impl<'text> Reader<'text> {
             b'u' => {
                 let first = self.hexadecimal()?;
                 let code = if HIGH_SURROGATES.contains(&first) {
-                    if !(self.eat(b'\\') && self.eat(b'u')) {
+                    if !(self.has_eaten(b'\\') && self.has_eaten(b'u')) {
                         return None;
                     }
                     let second = self.hexadecimal()?;
@@ -406,7 +406,7 @@ impl<'text> Reader<'text> {
         u32::from_str_radix(digits, 16).ok()
     }
 
-    fn eat(&mut self, byte: u8) -> bool {
+    fn has_eaten(&mut self, byte: u8) -> bool {
         let is_next = self.peek() == Some(byte);
         if is_next {
             self.offset += 1;

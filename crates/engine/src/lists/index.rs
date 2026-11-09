@@ -25,13 +25,13 @@ impl Blocks {
         self.ranges.len()
     }
 
-    pub(crate) fn contains(&self, address: impl Into<IpAddr>) -> bool {
+    pub(crate) fn has_address(&self, address: impl Into<IpAddr>) -> bool {
         let address = address.into();
         self.ranges
             .partition_point(|range| range.first() <= address)
             .checked_sub(1)
             .and_then(|index| self.ranges.get(index))
-            .is_some_and(|range| range.contains(address))
+            .is_some_and(|range| range.has_address(address))
     }
 }
 
@@ -222,12 +222,12 @@ mod tests {
             ([255, 255, 255, 254], false),
         ] {
             assert_eq!(
-                blocks.contains(Ipv4Addr::from(address)),
+                blocks.has_address(Ipv4Addr::from(address)),
                 is_inside,
                 "{address:?}"
             );
         }
-        assert!(!Blocks::default().contains(Ipv4Addr::new(1, 1, 1, 1)));
+        assert!(!Blocks::default().has_address(Ipv4Addr::new(1, 1, 1, 1)));
     }
 
     #[test]
@@ -256,11 +256,11 @@ mod tests {
             ("2a04:4e42::1", false),
         ] {
             let address: Ipv6Addr = address.parse().expect("an IPv6 address");
-            assert_eq!(blocks.contains(address), is_inside, "{address}");
+            assert_eq!(blocks.has_address(address), is_inside, "{address}");
         }
-        assert!(blocks.contains(Ipv4Addr::new(8, 8, 8, 8)));
-        assert!(!blocks.contains(Ipv4Addr::new(8, 8, 9, 8)));
-        assert!(!Blocks::default().contains(Ipv6Addr::LOCALHOST));
+        assert!(blocks.has_address(Ipv4Addr::new(8, 8, 8, 8)));
+        assert!(!blocks.has_address(Ipv4Addr::new(8, 8, 9, 8)));
+        assert!(!Blocks::default().has_address(Ipv6Addr::LOCALHOST));
     }
 
     #[test]
@@ -275,11 +275,11 @@ mod tests {
             IpRange::new(Ipv6Addr::from(21), Ipv6Addr::from(30)).expect("a range"),
         ]);
         assert_eq!(blocks.records(), 3);
-        assert!(blocks.contains(Ipv4Addr::from(40)));
-        assert!(blocks.contains(Ipv4Addr::from(100)));
-        assert!(!blocks.contains(Ipv4Addr::from(41)));
-        assert!(blocks.contains(Ipv6Addr::from(15)));
-        assert!(blocks.contains(Ipv6Addr::from(30)));
-        assert!(!blocks.contains(Ipv6Addr::from(31)));
+        assert!(blocks.has_address(Ipv4Addr::from(40)));
+        assert!(blocks.has_address(Ipv4Addr::from(100)));
+        assert!(!blocks.has_address(Ipv4Addr::from(41)));
+        assert!(blocks.has_address(Ipv6Addr::from(15)));
+        assert!(blocks.has_address(Ipv6Addr::from(30)));
+        assert!(!blocks.has_address(Ipv6Addr::from(31)));
     }
 }

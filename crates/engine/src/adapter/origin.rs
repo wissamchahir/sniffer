@@ -9,13 +9,13 @@ pub enum Sharing {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
     Console(Sharing),
-    ThisPc,
+    ThisComputer,
     Chosen,
 }
 
 impl Origin {
     pub const ALL: [Self; 4] = [
-        Self::ThisPc,
+        Self::ThisComputer,
         Self::Console(Sharing::MobileHotspot),
         Self::Console(Sharing::InternetConnectionSharing),
         Self::Chosen,
@@ -24,7 +24,7 @@ impl Origin {
     #[must_use]
     pub fn word<'word>(self) -> &'word str {
         match self {
-            Self::ThisPc => "this-pc",
+            Self::ThisComputer => "this-pc",
             Self::Console(Sharing::MobileHotspot) => "mobile-hotspot",
             Self::Console(Sharing::InternetConnectionSharing) => "internet-connection-sharing",
             Self::Chosen => "chosen",
@@ -42,7 +42,7 @@ impl fmt::Display for Origin {
         formatter.write_str(match self {
             Self::Console(Sharing::MobileHotspot) => "Mobile Hotspot",
             Self::Console(Sharing::InternetConnectionSharing) => "Internet Connection Sharing",
-            Self::ThisPc => "This PC",
+            Self::ThisComputer => "This PC",
             Self::Chosen => "Your choice",
         })
     }

@@ -8,7 +8,7 @@ use self::analyse::analyse;
 use self::record::record;
 use crate::command::{CommandFailure, Subcommand, positional};
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "record",
         usage: "sniffer record FILE [--adapter ID] [--for N]",

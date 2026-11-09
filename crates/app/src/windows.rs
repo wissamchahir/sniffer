@@ -33,7 +33,7 @@ fn install() {
 }
 
 unsafe extern "system" fn handler(event: u32) -> BOOL {
-    if stops_on(event) {
+    if should_stop_on(event) {
         interrupt::request();
         BOOL(1)
     } else {
@@ -41,7 +41,7 @@ unsafe extern "system" fn handler(event: u32) -> BOOL {
     }
 }
 
-fn stops_on(event: u32) -> bool {
+fn should_stop_on(event: u32) -> bool {
     event == CTRL_C_EVENT || event == CTRL_BREAK_EVENT
 }
 
@@ -51,14 +51,14 @@ mod tests {
         CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, CTRL_LOGOFF_EVENT, CTRL_SHUTDOWN_EVENT,
     };
 
-    use super::stops_on;
+    use super::should_stop_on;
 
     #[test]
     fn stops_on_ctrl_c_and_ctrl_break_only() {
-        assert!(stops_on(CTRL_C_EVENT));
-        assert!(stops_on(CTRL_BREAK_EVENT));
-        assert!(!stops_on(CTRL_CLOSE_EVENT));
-        assert!(!stops_on(CTRL_LOGOFF_EVENT));
-        assert!(!stops_on(CTRL_SHUTDOWN_EVENT));
+        assert!(should_stop_on(CTRL_C_EVENT));
+        assert!(should_stop_on(CTRL_BREAK_EVENT));
+        assert!(!should_stop_on(CTRL_CLOSE_EVENT));
+        assert!(!should_stop_on(CTRL_LOGOFF_EVENT));
+        assert!(!should_stop_on(CTRL_SHUTDOWN_EVENT));
     }
 }

@@ -20,7 +20,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer history`                                                               | Lists every peer in your history                                                                                    |
 | `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, and saves each packet to a new file, with notes you type                                  |
 | `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                      |
-| `sniffer details ADDRESS`                                                       | Looks up one public IPv4 address through RDAP and reverse DNS                                                       |
+| `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                         |
 | `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                 |
 | `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it |
 | `sniffer type ADDRESS...`                                                       | Prints each IPv4 address's IP type, and whose list matched                                                          |

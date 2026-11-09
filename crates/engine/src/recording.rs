@@ -306,16 +306,13 @@ impl Entry {
         }
     }
 
-    const fn keyword(&self) -> Keyword {
+    fn keyword(&self) -> Keyword {
         match self {
             Self::Started { .. } => Keyword::Started,
             Self::Resumed { .. } => Keyword::Resumed,
             Self::Paused { .. } => Keyword::Paused,
             Self::Closed { .. } => Keyword::Closed,
-            Self::Datagram(datagram) => match datagram.direction {
-                Direction::Sent => Keyword::Sent,
-                Direction::Received => Keyword::Received,
-            },
+            Self::Datagram(datagram) => datagram.direction.pick(Keyword::Sent, Keyword::Received),
             Self::Note { .. } => Keyword::Note,
             Self::Statistics { .. } => Keyword::Statistics,
             Self::Ended { .. } => Keyword::Ended,
@@ -831,7 +828,7 @@ mod tests {
             (
                 Entry::Started {
                     time: at(1_793_999_534_000_000),
-                    opening: opening(RunNumber::of(1), Origin::ThisPc),
+                    opening: opening(RunNumber::of(1), Origin::ThisComputer),
                 },
                 "started",
             ),
@@ -940,7 +937,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Started {
                 time: at(0),
-                opening: opening(RunNumber::of(1), Origin::ThisPc),
+                opening: opening(RunNumber::of(1), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Started))
         );
@@ -967,7 +964,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Resumed {
                 time: at(3),
-                opening: opening(RunNumber::of(2), Origin::ThisPc),
+                opening: opening(RunNumber::of(2), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Resumed))
         );
@@ -981,7 +978,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Started {
                 time: at(5),
-                opening: opening(RunNumber::of(3), Origin::ThisPc),
+                opening: opening(RunNumber::of(3), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Started))
         );
@@ -993,7 +990,7 @@ mod tests {
         assert_eq!(
             attached.track(&Entry::Resumed {
                 time: at(7),
-                opening: opening(RunNumber::of(9), Origin::ThisPc),
+                opening: opening(RunNumber::of(9), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Resumed))
         );
@@ -1005,7 +1002,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Started {
                 time: at(0),
-                opening: opening(RunNumber::of(1), Origin::ThisPc),
+                opening: opening(RunNumber::of(1), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Started))
         );
@@ -1019,7 +1016,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Started {
                 time: at(2),
-                opening: opening(RunNumber::of(2), Origin::ThisPc),
+                opening: opening(RunNumber::of(2), Origin::ThisComputer),
             }),
             Err(ReadError::Run {
                 named: RunNumber::of(2),
@@ -1034,7 +1031,7 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Started {
                 time: at(0),
-                opening: opening(RunNumber::of(1), Origin::ThisPc),
+                opening: opening(RunNumber::of(1), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Started))
         );
@@ -1059,7 +1056,7 @@ mod tests {
             },
             Entry::Started {
                 time: at(4),
-                opening: opening(RunNumber::of(2), Origin::ThisPc),
+                opening: opening(RunNumber::of(2), Origin::ThisComputer),
             },
         ] {
             assert_eq!(
@@ -1190,7 +1187,7 @@ mod tests {
     #[test]
     fn writes_and_reads_every_origin() {
         for (origin, word) in [
-            (Origin::ThisPc, "this-pc"),
+            (Origin::ThisComputer, "this-pc"),
             (Origin::Console(Sharing::MobileHotspot), "mobile-hotspot"),
             (
                 Origin::Console(Sharing::InternetConnectionSharing),
@@ -1256,7 +1253,7 @@ mod tests {
 
     #[test]
     fn keeps_an_opening_on_one_line_whatever_its_adapter_is_named() {
-        let mut opening = opening(RunNumber::of(1), Origin::ThisPc);
+        let mut opening = opening(RunNumber::of(1), Origin::ThisComputer);
         opening.adapter = AdapterId::of("{X}\n1793999534.137643 ended");
         assert_eq!(
             opening.to_string(),

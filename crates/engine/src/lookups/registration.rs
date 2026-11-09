@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use super::ranges::Range;
 use crate::json::Json;
@@ -38,8 +38,8 @@ const INVISIBLE: [(char, char); 21] = [
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Registration {
-    pub first: Ipv4Addr,
-    pub last: Ipv4Addr,
+    pub first: IpAddr,
+    pub last: IpAddr,
     pub name: Option<String>,
     pub organization: Option<String>,
     pub country: Option<String>,
@@ -50,8 +50,8 @@ pub struct Registration {
 impl Default for Registration {
     fn default() -> Self {
         Self {
-            first: Ipv4Addr::UNSPECIFIED,
-            last: Ipv4Addr::UNSPECIFIED,
+            first: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+            last: IpAddr::V4(Ipv4Addr::UNSPECIFIED),
             name: None,
             organization: None,
             country: None,
@@ -63,10 +63,10 @@ impl Default for Registration {
 
 impl Registration {
     #[must_use]
-    pub fn read(answer: &Json, address: Ipv4Addr) -> Option<Self> {
-        let first: Ipv4Addr = answer.member("startAddress")?.text()?.parse().ok()?;
-        let last: Ipv4Addr = answer.member("endAddress")?.text()?.parse().ok()?;
-        if !(first..=last).contains(&address) {
+    pub fn read(answer: &Json, address: IpAddr) -> Option<Self> {
+        let first: IpAddr = answer.member("startAddress")?.text()?.parse().ok()?;
+        let last: IpAddr = answer.member("endAddress")?.text()?.parse().ok()?;
+        if first.is_ipv4() != last.is_ipv4() || !(first..=last).contains(&address) {
             return None;
         }
         let entities = answer.member("entities").map_or(&[][..], Json::items);
@@ -104,8 +104,8 @@ impl Registration {
     }
 
     #[must_use]
-    pub fn contains(&self, address: Ipv4Addr) -> bool {
-        self.range().contains(address)
+    pub fn has_address(&self, address: IpAddr) -> bool {
+        self.range().has_address(address)
     }
 
     #[must_use]
@@ -175,12 +175,14 @@ fn clean(text: &str) -> Option<String> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
 
     use super::{ABUSE_ROLE, REGISTRANT_ROLE, Registration, TECHNICAL_ROLE};
     use crate::json::Json;
     use crate::json::tests::{object, text};
-    use crate::test_support::GOOGLE;
+    use crate::test_support::GOOGLE as GOOGLE_IPV4;
+
+    const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
     pub(crate) fn entity(roles: &[&str], fields: &[(&str, &str)], nested: Vec<Json>) -> Json {
         let card = fields
@@ -236,8 +238,8 @@ pub(crate) mod tests {
         assert_eq!(
             Registration::read(&arin, GOOGLE),
             Some(Registration {
-                first: Ipv4Addr::new(8, 8, 8, 0),
-                last: Ipv4Addr::new(8, 8, 8, 255),
+                first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+                last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
                 name: Some("GOGL".to_owned()),
                 organization: Some("Google LLC".to_owned()),
                 country: None,
@@ -286,7 +288,7 @@ pub(crate) mod tests {
                 ),
             ],
         );
-        let registration = Registration::read(&ripe, Ipv4Addr::new(193, 0, 6, 139));
+        let registration = Registration::read(&ripe, IpAddr::V4(Ipv4Addr::new(193, 0, 6, 139)));
         assert_eq!(
             registration
                 .as_ref()
@@ -325,7 +327,7 @@ pub(crate) mod tests {
                 )]),
             )],
         );
-        let registration = Registration::read(&afrinic, Ipv4Addr::new(196, 216, 2, 1));
+        let registration = Registration::read(&afrinic, IpAddr::V4(Ipv4Addr::new(196, 216, 2, 1)));
         assert_eq!(registration.as_ref().map(|found| &found.abuse), Some(&None));
         assert_eq!(registration.map(|found| found.organization), Some(None));
     }
@@ -439,8 +441,33 @@ pub(crate) mod tests {
                 )]),
             )],
         );
-        let registration = Registration::read(&maintainer_only, Ipv4Addr::new(217, 38, 7, 69));
+        let registration =
+            Registration::read(&maintainer_only, IpAddr::V4(Ipv4Addr::new(217, 38, 7, 69)));
         assert_eq!(registration.map(|found| found.organization), Some(None));
+    }
+
+    #[test]
+    fn reads_an_ipv6_registration_for_an_address_inside_its_block() {
+        let peer = IpAddr::V6("2001:4860:4860::8888".parse().expect("an address"));
+        let google = answer(
+            "2001:4860::",
+            "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff",
+            vec![(
+                "entities",
+                Json::List(vec![entity(
+                    &["registrant"],
+                    &[("kind", "org"), ("fn", "Google LLC")],
+                    vec![],
+                )]),
+            )],
+        );
+        let registration = Registration::read(&google, peer).expect("a registration");
+        assert_eq!(registration.organization.as_deref(), Some("Google LLC"));
+        assert!(
+            !registration.has_address(IpAddr::V6("2001:4861::1".parse().expect("another address")))
+        );
+        let mixed = answer("8.8.8.0", "2001:4860:ffff::", vec![]);
+        assert_eq!(Registration::read(&mixed, peer), None);
     }
 
     #[test]
@@ -452,7 +479,7 @@ pub(crate) mod tests {
         assert_eq!(Registration::read(&Json::Null, GOOGLE), None);
         let covering = Registration::read(&answer("8.8.0.0", "8.8.255.255", vec![]), GOOGLE);
         assert_eq!(
-            covering.map(|found| found.contains(Ipv4Addr::new(8, 8, 4, 4))),
+            covering.map(|found| found.has_address(IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)))),
             Some(true)
         );
     }

@@ -1,10 +1,10 @@
 use std::collections::{HashMap, VecDeque};
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
-use super::hostname::{DnsReply, LookupProgress, Resolution};
+use super::hostname::{DnsReply, Family, LookupProgress, Resolution};
 use super::kept::Kept;
 use super::registry::{Fetch, Job, pause_after_refusal, spacing, start_courier};
 use super::{
@@ -35,12 +35,12 @@ pub enum LookUpAnswer {
 }
 
 pub enum Command {
-    LookUp(Ipv4Addr, ServiceReply<LookUpAnswer>),
+    LookUp(IpAddr, ServiceReply<LookUpAnswer>),
 }
 
 #[cfg(test)]
 impl Command {
-    pub(crate) fn look_up(address: Ipv4Addr) -> Self {
+    pub(crate) fn look_up(address: IpAddr) -> Self {
         let (reply, _) = ServiceReply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         Self::LookUp(address, reply)
     }
@@ -54,7 +54,7 @@ pub enum Event {
 }
 
 struct Waiting {
-    address: Ipv4Addr,
+    address: IpAddr,
     not_before: Instant,
 }
 
@@ -70,18 +70,18 @@ impl Waiting {
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Waiting>,
-    failures: HashMap<Ipv4Addr, u32>,
+    failures: HashMap<IpAddr, u32>,
 }
 
 impl Queue {
-    fn add(&mut self, address: Ipv4Addr, not_before: Instant) {
+    fn add(&mut self, address: IpAddr, not_before: Instant) {
         self.waiting.push_back(Waiting {
             address,
             not_before,
         });
     }
 
-    fn add_first(&mut self, address: Ipv4Addr, not_before: Instant) {
+    fn add_first(&mut self, address: IpAddr, not_before: Instant) {
         self.waiting.push_front(Waiting {
             address,
             not_before,
@@ -97,13 +97,13 @@ impl Queue {
         self.waiting.remove(position)
     }
 
-    fn fail(&mut self, address: Ipv4Addr) -> u32 {
+    fn fail(&mut self, address: IpAddr) -> u32 {
         let failures = self.failures.entry(address).or_insert(0);
         *failures = failures.saturating_add(1);
         *failures
     }
 
-    fn succeed(&mut self, address: Ipv4Addr) {
+    fn succeed(&mut self, address: IpAddr) {
         self.failures.remove(&address);
     }
 
@@ -120,6 +120,12 @@ impl Queue {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct BootstrapRetry {
+    failures: u32,
+    not_before: Option<Instant>,
+}
+
 pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
@@ -132,9 +138,9 @@ pub struct LookupService {
     hostnames: Queue,
     resolution: Option<Resolution>,
     courier: Result<Sender<Job>, String>,
-    bootstrap: Option<Bootstrap>,
-    bootstrap_failures: u32,
-    bootstrap_not_before: Option<Instant>,
+    bootstrap: Bootstrap,
+    bootstrap_missing: Vec<Family>,
+    bootstrap_retries: HashMap<Family, BootstrapRetry>,
     registrations: Queue,
     is_fetching: bool,
     paused: HashMap<String, Instant>,
@@ -165,9 +171,9 @@ impl LookupService {
             hostnames: Queue::default(),
             resolution: None,
             courier: Err(String::new()),
-            bootstrap: None,
-            bootstrap_failures: 0,
-            bootstrap_not_before: None,
+            bootstrap: Bootstrap::default(),
+            bootstrap_missing: vec![Family::Ipv4, Family::Ipv6],
+            bootstrap_retries: HashMap::new(),
             registrations: Queue::default(),
             is_fetching: false,
             paused: HashMap::new(),
@@ -177,7 +183,7 @@ impl LookupService {
         }
     }
 
-    fn want(&mut self, address: Ipv4Addr, now: Moment) -> LookUpAnswer {
+    fn want(&mut self, address: IpAddr, now: Moment) -> LookUpAnswer {
         match self
             .lookups
             .read(|lookups| lookups.admission(address, &self.special))
@@ -194,15 +200,12 @@ impl LookupService {
     }
 
     fn peer(&mut self, address: IpAddr, now: Moment) {
-        let IpAddr::V4(address) = address else {
-            return;
-        };
         if !self.lookups.read(|lookups| lookups.is_known(address)) {
             self.admit(address, now);
         }
     }
 
-    fn admit(&mut self, address: Ipv4Addr, now: Moment) {
+    fn admit(&mut self, address: IpAddr, now: Moment) {
         let hostname = self
             .kept
             .as_mut()
@@ -253,14 +256,19 @@ impl LookupService {
         if !self.link.can_download() || self.is_fetching {
             return;
         }
-        let job = match &self.bootstrap {
+        let missing = self.registrations.each().find_map(|waiting| {
+            let family = Family::of(waiting.address);
+            let is_due = self.bootstrap_retries.get(&family).is_none_or(|retry| {
+                retry
+                    .not_before
+                    .is_none_or(|not_before| not_before <= now.instant)
+            });
+            (self.bootstrap_missing.contains(&family) && is_due).then_some(family)
+        });
+        let job = match missing {
+            Some(family) => Job::bootstrap(family),
             None if self.registrations.is_empty() => None,
-            None => self
-                .bootstrap_not_before
-                .is_none_or(|not_before| not_before <= now.instant)
-                .then(Job::bootstrap)
-                .flatten(),
-            Some(_) => self.next_registration(now),
+            None => self.next_registration(now),
         };
         let Some(job) = job else {
             return;
@@ -280,10 +288,12 @@ impl LookupService {
 
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
         loop {
-            let bootstrap = self.bootstrap.as_ref()?;
-            let waiting = self
-                .registrations
-                .take_where(|waiting| waiting.due(bootstrap, &self.paused) <= now.instant)?;
+            let waiting = self.registrations.take_where(|waiting| {
+                !self
+                    .bootstrap_missing
+                    .contains(&Family::of(waiting.address))
+                    && waiting.due(&self.bootstrap, &self.paused) <= now.instant
+            })?;
             let address = waiting.address;
             if self
                 .lookups
@@ -291,13 +301,14 @@ impl LookupService {
             {
                 continue;
             }
-            let job = bootstrap
+            let job = self
+                .bootstrap
                 .base(address)
                 .and_then(|base| Job::registration(base, address));
             if let Some(job) = job {
                 return Some(job);
             }
-            let reason = match bootstrap.refusal(address) {
+            let reason = match self.bootstrap.refusal(address) {
                 Some(refusal) => LookupFailure::BootstrapRefused(refusal),
                 None => LookupFailure::NoRegistry,
             };
@@ -308,7 +319,7 @@ impl LookupService {
     fn fetched(&mut self, fetch: Fetch, now: Moment) {
         self.is_fetching = false;
         match &fetch.job {
-            Job::Bootstrap { .. } => self.bootstrap_fetched(fetch.outcome, now),
+            Job::Bootstrap { family, .. } => self.bootstrap_fetched(*family, fetch.outcome, now),
             Job::Registration { peer, .. } => {
                 let address = *peer;
                 let host = fetch.job.host().to_owned();
@@ -321,38 +332,52 @@ impl LookupService {
         self.fetch_next(now);
     }
 
-    fn bootstrap_fetched(&mut self, outcome: Result<Vec<u8>, FetchError>, now: Moment) {
+    fn bootstrap_fetched(
+        &mut self,
+        family: Family,
+        outcome: Result<Vec<u8>, FetchError>,
+        now: Moment,
+    ) {
         let read = outcome
             .as_ref()
             .ok()
             .and_then(|bytes| json::parse(bytes))
             .and_then(|file| Bootstrap::read(&file));
         if let Some(bootstrap) = read {
-            self.bootstrap = Some(bootstrap);
-            self.bootstrap_failures = 0;
+            self.bootstrap.merge(bootstrap);
+            self.bootstrap_missing.retain(|missing| *missing != family);
+            self.bootstrap_retries.remove(&family);
             return;
         }
         if !self.link.can_download() {
             return;
         }
-        self.bootstrap_failures = self.bootstrap_failures.saturating_add(1);
         let wait = match &outcome {
             Err(FetchError::Status { wait, .. }) => *wait,
             _ => None,
         };
-        self.bootstrap_not_before = Some(not_before(
+        let attempt = self
+            .bootstrap_retries
+            .entry(family)
+            .or_insert(BootstrapRetry {
+                failures: 0,
+                not_before: None,
+            });
+        attempt.failures = attempt.failures.saturating_add(1);
+        attempt.not_before = Some(not_before(
             now.instant,
-            retry::delay(self.bootstrap_failures),
+            retry::delay(attempt.failures),
             wait,
         ));
         let reason = match outcome {
             Ok(_) => LookupFailure::BootstrapUnreadable,
             Err(error) => LookupFailure::from(error),
         };
-        let waiting: Vec<Ipv4Addr> = self
+        let waiting: Vec<IpAddr> = self
             .registrations
             .each()
             .map(|waiting| waiting.address)
+            .filter(|address| Family::of(*address) == family)
             .collect();
         for address in waiting {
             self.retry_registration(address, reason.clone());
@@ -361,22 +386,13 @@ impl LookupService {
 
     fn registration_fetched(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         host: &str,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
     ) {
         match outcome {
-            Ok(bytes) => {
-                match json::parse(&bytes).and_then(|answer| Registration::read(&answer, address)) {
-                    Some(registration) => {
-                        self.registrations.succeed(address);
-                        self.refusals.remove(host);
-                        self.keep_registration(address, Settled::Found(registration), now);
-                    }
-                    None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
-                }
-            }
+            Ok(bytes) => self.registration_answer(address, host, &bytes, now),
             Err(FetchError::Status {
                 code: NOT_FOUND, ..
             }) => {
@@ -385,22 +401,44 @@ impl LookupService {
             Err(FetchError::Status { code, wait })
                 if code == TOO_MANY_REQUESTS || wait.is_some() =>
             {
-                let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
-                *refusals = refusals.saturating_add(1);
-                let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
-                let paused = self.paused.entry(host.to_owned()).or_insert(until);
-                *paused = (*paused).max(until);
-                self.registrations.add_first(address, now.instant);
-                self.retry_registration(address, LookupFailure::Status(code));
+                self.registration_refused(address, host, code, wait, now);
             }
             Err(_) if !self.link.can_download() => self.waiting_again(address, now),
             Err(error) => self.registration_failed(address, LookupFailure::from(error), now),
         }
     }
 
+    fn registration_answer(&mut self, address: IpAddr, host: &str, bytes: &[u8], now: Moment) {
+        match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
+            Some(registration) => {
+                self.registrations.succeed(address);
+                self.refusals.remove(host);
+                self.keep_registration(address, Settled::Found(registration), now);
+            }
+            None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
+        }
+    }
+
+    fn registration_refused(
+        &mut self,
+        address: IpAddr,
+        host: &str,
+        code: u16,
+        wait: Option<Duration>,
+        now: Moment,
+    ) {
+        let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
+        *refusals = refusals.saturating_add(1);
+        let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
+        let paused = self.paused.entry(host.to_owned()).or_insert(until);
+        *paused = (*paused).max(until);
+        self.registrations.add_first(address, now.instant);
+        self.retry_registration(address, LookupFailure::Status(code));
+    }
+
     fn keep_registration(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         registration: Settled<Registration>,
         now: Moment,
     ) {
@@ -414,24 +452,24 @@ impl LookupService {
         });
     }
 
-    fn waiting_again(&mut self, address: Ipv4Addr, now: Moment) {
+    fn waiting_again(&mut self, address: IpAddr, now: Moment) {
         self.registrations.add_first(address, now.instant);
         self.lookups
             .update(|lookups| lookups.work_registration(address, Pending::Queued));
     }
 
-    fn registration_failed(&mut self, address: Ipv4Addr, reason: LookupFailure, now: Moment) {
+    fn registration_failed(&mut self, address: IpAddr, reason: LookupFailure, now: Moment) {
         let delay = retry::delay(self.registrations.fail(address));
         self.registrations.add(address, now.instant + delay);
         self.retry_registration(address, reason);
     }
 
-    fn fail_registration(&mut self, address: Ipv4Addr, reason: LookupFailure) {
+    fn fail_registration(&mut self, address: IpAddr, reason: LookupFailure) {
         self.lookups
             .update(|lookups| lookups.fail_registration(address, reason));
     }
 
-    fn retry_registration(&mut self, address: Ipv4Addr, reason: LookupFailure) {
+    fn retry_registration(&mut self, address: IpAddr, reason: LookupFailure) {
         self.lookups.update(|lookups| {
             lookups.work_registration(address, Pending::Retrying { reason });
         });
@@ -590,13 +628,31 @@ impl Service for LookupService {
             .then(|| self.hostnames.next_time())
             .flatten();
         let registration = (self.link.can_download() && !self.is_fetching && self.courier.is_ok())
-            .then(|| match &self.bootstrap {
-                None => self.bootstrap_not_before,
-                Some(bootstrap) => self
+            .then(|| {
+                let bootstraps = self
                     .registrations
                     .each()
-                    .map(|waiting| waiting.due(bootstrap, &self.paused))
-                    .min(),
+                    .filter(|waiting| {
+                        self.bootstrap_missing
+                            .contains(&Family::of(waiting.address))
+                    })
+                    .filter_map(|waiting| {
+                        self.bootstrap_retries
+                            .get(&Family::of(waiting.address))
+                            .and_then(|retry| retry.not_before)
+                    })
+                    .min();
+                let registrations = self
+                    .registrations
+                    .each()
+                    .filter(|waiting| {
+                        !self
+                            .bootstrap_missing
+                            .contains(&Family::of(waiting.address))
+                    })
+                    .map(|waiting| waiting.due(&self.bootstrap, &self.paused))
+                    .min();
+                bootstraps.into_iter().chain(registrations).min()
             })
             .flatten();
         hostname.into_iter().chain(registration).min()
@@ -613,7 +669,7 @@ pub(crate) mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::io::Cursor;
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant, SystemTime};
@@ -625,16 +681,28 @@ pub(crate) mod tests {
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending,
-        Question, UnpluggedLookups,
+        Question, Registration, UnpluggedLookups,
     };
     use crate::network::Network;
     use crate::retry;
-    use crate::service::tests::{settle_within, until};
+    use crate::service::tests::{has_settled_within, is_done_within};
     use crate::service::{Changes, Handle, Moment, Reply as ServiceReply, Sink, start};
     use crate::special::Registry;
-    use crate::test_support::GOOGLE;
+    use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
-    const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 2);
+    const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
+    const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
+    const CONSOLE: IpAddr = ipv4([192, 168, 137, 2]);
+
+    const fn ipv4(address: [u8; 4]) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::new(
+            address[0], address[1], address[2], address[3],
+        ))
+    }
+
+    fn ipv6(text: &str) -> IpAddr {
+        IpAddr::V6(text.parse().expect("an address"))
+    }
 
     type Shared<T> = Arc<Mutex<T>>;
     type Page = (u16, Vec<u8>, Option<String>);
@@ -719,7 +787,7 @@ pub(crate) mod tests {
             let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
             watch.1 = Some(reach);
             if let Some(sink) = watch.0.as_ref() {
-                sink.deliver(reach);
+                sink.has_delivered(reach);
             }
         }
 
@@ -775,7 +843,7 @@ pub(crate) mod tests {
                 .get(&name)
                 .cloned()
                 .unwrap_or(DnsReply::Failed("no such name in the fake".to_owned()));
-            reply.deliver(answer);
+            reply.has_delivered(answer);
         }
     }
 
@@ -786,7 +854,7 @@ pub(crate) mod tests {
             }
             let mut watch = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(reach) = watch.1 {
-                changes.deliver(reach);
+                changes.has_delivered(reach);
             }
             watch.0 = Some(changes);
             Some(Box::new(()))
@@ -823,7 +891,7 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn addresses(addresses: &[Ipv4Addr]) -> DnsReply {
+    pub(crate) fn addresses(addresses: &[IpAddr]) -> DnsReply {
         DnsReply::Addresses {
             addresses: addresses.to_vec(),
             lifetime: Duration::from_secs(59),
@@ -881,12 +949,12 @@ pub(crate) mod tests {
         }
     }
 
-    pub(crate) fn settle(
+    pub(crate) fn has_settled(
         running: &LookupRun,
-        address: Ipv4Addr,
+        address: IpAddr,
         is_done: impl Fn(&Answers) -> bool,
     ) -> bool {
-        settle_within(
+        has_settled_within(
             &running.changes,
             &running.handle,
             Duration::from_secs(1),
@@ -902,31 +970,59 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        running.peers.has_delivered(GOOGLE);
+        running.peers.has_delivered(GOOGLE);
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
 
     #[test]
-    fn hears_an_ipv6_peer_without_looking_it_up() {
+    fn looks_up_an_ipv6_peer_through_ip6_arpa_and_the_ipv6_bootstrap() {
+        let reverse = "8.8.8.8.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.6.8.4.0.6.8.4.1.0.0.2.ip6.arpa";
         let fake = Fake::answering(&[
-            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE])),
+            (reverse, names(&["dns.google"])),
+            ("dns.google", addresses(&[GOOGLE_V6])),
         ]);
+        fake.serve(
+            IANA_V6,
+            200,
+            br#"{"services":[[["2001:4860::/32"],["https:\/\/rdap.arin.net\/registry\/"]]]}"#,
+        );
+        let registration = "https://rdap.arin.net/registry/ip/2001:4860:4860::8888";
+        fake.serve(
+            registration,
+            200,
+            br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]}]}"#,
+        );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(IpAddr::V6(
-            "2606:4700:4700::1111"
-                .parse::<std::net::Ipv6Addr>()
-                .expect("an address"),
-        ));
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        running.peers.has_delivered(GOOGLE_V6);
+        assert!(has_settled(&running, GOOGLE_V6, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        ) && answers
+            .hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
-        assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
+        assert_eq!(
+            running
+                .handle
+                .read(|lookups| lookups.answers(GOOGLE_V6))
+                .map(|answers| answers.registration),
+            Some(Lookup::Found(Registration {
+                first: ipv6("2001:4860::"),
+                last: ipv6("2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"),
+                name: Some("GOOGLE".to_owned()),
+                organization: Some("Google LLC".to_owned()),
+                country: None,
+                abuse: None,
+                remarks: vec![],
+            }))
+        );
+        assert_eq!(fake.asked(), [reverse, "dns.google"]);
+        assert_eq!(fake.fetched(), [IANA_V6, registration]);
     }
 
     #[test]
@@ -937,7 +1033,7 @@ pub(crate) mod tests {
         let ask = |address| {
             let (reply, answer) =
                 ServiceReply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-            assert!(running.handle.send(Command::LookUp(address, reply)));
+            assert!(running.handle.has_sent(Command::LookUp(address, reply)));
             answer
                 .recv_timeout(Duration::from_secs(1))
                 .expect("the lookups service answers")
@@ -955,7 +1051,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_nothing_or_unverified_when_the_name_is_missing_or_points_elsewhere() {
-        let elsewhere = Ipv4Addr::new(1, 1, 1, 1);
+        let elsewhere = ipv4([1, 1, 1, 1]);
         let fake = Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["spoofed.example"])),
             ("spoofed.example", addresses(&[elsewhere])),
@@ -968,13 +1064,13 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(running.handle.send(Command::look_up(elsewhere)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.handle.has_sent(Command::look_up(elsewhere)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Unverified(
                 "spoofed.example".to_owned()
             ))));
-        assert!(settle(&running, elsewhere, |answers| answers.hostname
+        assert!(has_settled(&running, elsewhere, |answers| answers.hostname
             == Lookup::Nothing));
     }
 
@@ -988,13 +1084,13 @@ pub(crate) mod tests {
         )]);
         let running = run(&fake);
         fake.set_reach(Reach::LocalOnly);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Offline
             && answers.registration == Lookup::Offline));
         assert_eq!(fake.asked(), Vec::<String>::new());
         fake.set_reach(Reach::Internet);
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Nothing));
     }
 
@@ -1002,8 +1098,8 @@ pub(crate) mod tests {
     fn waits_rather_than_saying_offline_before_windows_reports_the_network() {
         let fake = Fake::default();
         let running = run(&fake);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Queued)
             && answers.registration == Lookup::Pending(Pending::Queued)));
         assert_eq!(fake.asked(), Vec::<String>::new());
@@ -1017,15 +1113,16 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Offline));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa"]);
         fake.set_reach(Reach::Internet);
-        assert!(until(&running.changes, Duration::from_secs(1), || fake
-            .asked()
-            .len()
-            == 2));
+        assert!(is_done_within(
+            &running.changes,
+            Duration::from_secs(1),
+            || fake.asked().len() == 2
+        ));
     }
 
     #[test]
@@ -1033,14 +1130,16 @@ pub(crate) mod tests {
         let fake = Fake::default();
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.changes.wait_for_wake(Duration::from_secs(1)));
-        assert!(until(&running.changes, Duration::from_secs(1), || {
-            running.handle.read(|lookups| lookups.has_link(Link::Up))
-        }));
-        while running.changes.wait_for_wake(Duration::ZERO) {}
+        assert!(running.changes.has_woken_within(Duration::from_secs(1)));
+        assert!(is_done_within(
+            &running.changes,
+            Duration::from_secs(1),
+            || { running.handle.read(|lookups| lookups.has_link(Link::Up)) }
+        ));
+        while running.changes.has_woken_within(Duration::ZERO) {}
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.flush());
-        assert!(!running.changes.wait_for_wake(Duration::ZERO));
+        assert!(running.handle.has_flushed());
+        assert!(!running.changes.has_woken_within(Duration::ZERO));
     }
 
     #[test]
@@ -1050,16 +1149,17 @@ pub(crate) mod tests {
             ..Fake::default()
         };
         let running = run(&fake);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Hostname("no such name in the fake".to_owned())
             })));
-        assert!(running.handle.send(Command::look_up(CONSOLE)));
-        assert!(!settle(&running, CONSOLE, |_| true));
+        assert!(running.handle.has_sent(Command::look_up(CONSOLE)));
+        assert!(!has_settled(&running, CONSOLE, |_| true));
     }
 
     const IANA: &str = "https://data.iana.org/rdap/ipv4.json";
+    const IANA_V6: &str = "https://data.iana.org/rdap/ipv6.json";
     const ARIN: &str = "https://rdap.arin.net/registry/ip/8.8.8.8";
 
     fn bootstrap(fake: &Fake) {
@@ -1088,10 +1188,13 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        assert!(settle(&running, GOOGLE, |answers| organization(answers)
-            == Some("Google LLC")));
+        running.peers.has_delivered(GOOGLE);
+        running.peers.has_delivered(GOOGLE);
+        assert!(has_settled(&running, GOOGLE, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
 
@@ -1106,14 +1209,47 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        let neighbour = Ipv4Addr::new(8, 8, 8, 9);
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        running.peers.deliver(IpAddr::V4(neighbour));
-        assert!(settle(&running, GOOGLE, |answers| organization(answers)
-            == Some("Google LLC")));
-        assert!(settle(&running, neighbour, |answers| organization(answers)
-            == Some("Google LLC")));
+        let neighbour = ipv4([8, 8, 8, 9]);
+        running.peers.has_delivered(GOOGLE);
+        running.peers.has_delivered(neighbour);
+        assert!(has_settled(&running, GOOGLE, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        )));
+        assert!(has_settled(&running, neighbour, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        )));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
+    }
+
+    #[test]
+    fn keeps_looking_up_ipv4_while_an_ipv6_bootstrap_waits() {
+        let fake = Fake::default();
+        bootstrap(&fake);
+        fake.serve(IANA_V6, 503, b"");
+        let registration = "https://rdap.arin.net/registry/ip/8.8.4.4";
+        fake.serve(
+            registration,
+            200,
+            br#"{"startAddress":"8.8.4.0","endAddress":"8.8.4.255","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Example LLC"],["kind",{},"text","org"]]]}]}"#,
+        );
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        let waiting = ipv6("2001:4860::1");
+        let peer = ipv4([8, 8, 4, 4]);
+        assert!(running.handle.has_sent(Command::look_up(waiting)));
+        assert!(running.handle.has_sent(Command::look_up(peer)));
+        assert!(has_settled(&running, peer, |answers| organization(answers)
+            == Some("Example LLC")));
+        assert!(has_settled(&running, waiting, |answers| answers
+            .registration
+            == Lookup::Pending(Pending::Retrying {
+                reason: LookupFailure::Status(503)
+            })));
+        assert_eq!(fake.fetched(), [IANA_V6, IANA, registration]);
     }
 
     #[test]
@@ -1131,25 +1267,31 @@ pub(crate) mod tests {
         );
         let running = run(&first);
         first.set_reach(Reach::Internet);
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        assert!(settle(&running, GOOGLE, |answers| organization(answers)
-            == Some("Google LLC")));
-        let neighbour = Ipv4Addr::new(8, 8, 8, 9);
+        running.peers.has_delivered(GOOGLE);
+        assert!(has_settled(&running, GOOGLE, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        )));
+        let neighbour = ipv4([8, 8, 8, 9]);
         let again = Fake {
             shelf_root: Some(scratch.0.clone()),
             ..Fake::default()
         };
         let running = run(&again);
         again.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(neighbour)));
-        assert!(settle(&running, neighbour, |answers| organization(answers)
-            == Some("Google LLC")));
+        assert!(running.handle.has_sent(Command::look_up(neighbour)));
+        assert!(has_settled(&running, neighbour, |answers| organization(
+            answers
+        ) == Some(
+            "Google LLC"
+        )));
         assert_eq!(again.fetched(), Vec::<String>::new());
     }
 
     #[test]
     fn carries_on_when_a_fetch_thread_stops_mid_lookup() {
-        let second = Ipv4Addr::new(8, 8, 4, 4);
+        let second = ipv4([8, 8, 4, 4]);
         let fake = Fake {
             panics_on: Some(ARIN.to_owned()),
             ..Fake::default()
@@ -1162,10 +1304,13 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(running.handle.send(Command::look_up(second)));
-        assert!(settle(&running, second, |answers| organization(answers)
-            == Some("Example LLC")));
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.handle.has_sent(Command::look_up(second)));
+        assert!(has_settled(&running, second, |answers| organization(
+            answers
+        ) == Some(
+            "Example LLC"
+        )));
         assert_eq!(
             running
                 .handle
@@ -1181,21 +1326,23 @@ pub(crate) mod tests {
     fn says_nothing_for_an_unregistered_address_and_why_others_failed() {
         let fake = Fake::default();
         bootstrap(&fake);
-        let unregistered = Ipv4Addr::new(8, 8, 4, 4);
-        let unlisted = Ipv4Addr::new(1, 1, 1, 1);
+        let unregistered = ipv4([8, 8, 4, 4]);
+        let unlisted = ipv4([1, 1, 1, 1]);
         fake.serve("https://rdap.arin.net/registry/ip/8.8.4.4", 404, b"");
         fake.serve(ARIN, 200, b"garbled");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         for address in [unregistered, unlisted, GOOGLE] {
-            assert!(running.handle.send(Command::look_up(address)));
+            assert!(running.handle.has_sent(Command::look_up(address)));
         }
-        assert!(settle(&running, unregistered, |answers| answers
+        assert!(has_settled(&running, unregistered, |answers| answers
             .registration
             == Lookup::Nothing));
-        assert!(settle(&running, unlisted, |answers| answers.registration
+        assert!(has_settled(&running, unlisted, |answers| answers
+            .registration
             == Lookup::Failed(LookupFailure::NoRegistry)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::AnswerUnreadable
             })));
@@ -1211,8 +1358,8 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| !matches!(
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| !matches!(
             answers.registration,
             Lookup::Pending(Pending::Queued)
         )));
@@ -1233,19 +1380,20 @@ pub(crate) mod tests {
     fn holds_a_registry_after_a_503_that_names_a_wait() {
         let fake = Fake::default();
         bootstrap(&fake);
-        let refused = Ipv4Addr::new(8, 8, 8, 8);
-        let other = Ipv4Addr::new(8, 8, 4, 4);
+        let refused = ipv4([8, 8, 8, 8]);
+        let other = ipv4([8, 8, 4, 4]);
         fake.serve_with_wait(ARIN, 503, b"", Some("90"));
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(refused)));
-        assert!(settle(&running, refused, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(refused)));
+        assert!(has_settled(&running, refused, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503)
             })));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
-        assert!(running.handle.send(Command::look_up(other)));
-        assert!(settle(&running, other, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(other)));
+        assert!(has_settled(&running, other, |answers| answers.registration
             == Lookup::Pending(Pending::Queued)));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
     }
@@ -1256,8 +1404,9 @@ pub(crate) mod tests {
         fake.serve_with_wait(IANA, 503, b"", Some("90"));
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(503)
             })));
@@ -1268,12 +1417,12 @@ pub(crate) mod tests {
     fn waits_out_a_refusal_and_reports_a_bootstrap_it_cannot_read() {
         let fake = Fake::default();
         bootstrap(&fake);
-        let ripe = Ipv4Addr::new(193, 0, 6, 139);
+        let ripe = ipv4([193, 0, 6, 139]);
         fake.serve("https://rdap.db.ripe.net/ip/193.0.6.139", 429, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(ripe)));
-        assert!(settle(&running, ripe, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(ripe)));
+        assert!(has_settled(&running, ripe, |answers| answers.registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Status(429)
             })));
@@ -1285,8 +1434,9 @@ pub(crate) mod tests {
         broken.serve(IANA, 200, b"not json");
         let running = run(&broken);
         broken.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::BootstrapUnreadable
             })));
@@ -1300,8 +1450,9 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Failed(LookupFailure::HttpUnavailable(
                 "WinHTTP is missing".to_owned()
             ))));
@@ -1310,8 +1461,9 @@ pub(crate) mod tests {
             Arc::new(crate::network::UnpluggedNetwork),
             Err(FolderError("the tests keep no cache".to_owned())),
         );
-        assert!(unplugged.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&unplugged, GOOGLE, |answers| answers.registration
+        assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&unplugged, GOOGLE, |answers| answers
+            .registration
             == Lookup::Offline
             && answers.hostname == Lookup::Offline));
     }
@@ -1324,23 +1476,27 @@ pub(crate) mod tests {
             200,
             br#"{"services":[[["200.0.0.0/8"],["https:\/\/rdap.lacnic.net\/rdap\/"]]]}"#,
         );
-        let first = Ipv4Addr::new(200, 3, 14, 10);
-        let second = Ipv4Addr::new(200, 160, 2, 3);
+        let first = ipv4([200, 3, 14, 10]);
+        let second = ipv4([200, 160, 2, 3]);
         fake.serve("https://rdap.lacnic.net/rdap/ip/200.3.14.10", 404, b"");
         fake.serve("https://rdap.lacnic.net/rdap/ip/200.160.2.3", 404, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(first)));
-        assert!(running.handle.send(Command::look_up(second)));
-        assert!(settle(&running, first, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(first)));
+        assert!(running.handle.has_sent(Command::look_up(second)));
+        assert!(has_settled(&running, first, |answers| answers.registration
             == Lookup::Nothing));
-        assert!(until(&running.changes, Duration::from_secs(10), || {
-            running.handle.read(|lookups| {
-                lookups
-                    .answers(second)
-                    .is_some_and(|answers| answers.registration == Lookup::Nothing)
-            })
-        }));
+        assert!(is_done_within(
+            &running.changes,
+            Duration::from_secs(10),
+            || {
+                running.handle.read(|lookups| {
+                    lookups
+                        .answers(second)
+                        .is_some_and(|answers| answers.registration == Lookup::Nothing)
+                })
+            }
+        ));
         let asked_at = |name: &str| {
             fake.fetched_at
                 .lock()
@@ -1363,16 +1519,18 @@ pub(crate) mod tests {
         bootstrap(&fake);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Unreachable("no such page in the fake".to_owned())
             })));
         let unreachable = Fake::default();
         let running = run(&unreachable);
         unreachable.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Unreachable("no such page in the fake".to_owned())
             })));
@@ -1386,16 +1544,16 @@ pub(crate) mod tests {
             }
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::look_up(GOOGLE)));
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                settle(&running, GOOGLE, |answers| answers.registration
+                has_settled(&running, GOOGLE, |answers| answers.registration
                     == Lookup::Offline),
                 "{dropped}"
             );
             let before = fake.fetched().len();
             fake.set_reach(Reach::Internet);
             assert!(
-                until(&running.changes, Duration::from_secs(1), || fake
+                is_done_within(&running.changes, Duration::from_secs(1), || fake
                     .fetched()
                     .len()
                     > before),
@@ -1412,15 +1570,19 @@ pub(crate) mod tests {
             ..Fake::default()
         };
         let running = run(&fake);
-        assert!(until(&running.changes, Duration::from_secs(1), || {
-            running.handle.read(|lookups| {
-                lookups.problem()
-                    == Some("Sniffer couldn't keep lookup answers: Windows named no folder")
-            })
-        }));
+        assert!(is_done_within(
+            &running.changes,
+            Duration::from_secs(1),
+            || {
+                running.handle.read(|lookups| {
+                    lookups.problem()
+                        == Some("Sniffer couldn't keep lookup answers: Windows named no folder")
+                })
+            }
+        ));
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(IpAddr::V4(GOOGLE));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        running.peers.has_delivered(GOOGLE);
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Hostname("no such name in the fake".to_owned())
             })));
@@ -1440,8 +1602,9 @@ pub(crate) mod tests {
         first.serve(ARIN, 404, b"");
         let running = run(&first);
         first.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Nothing
             && answers.hostname
                 == Lookup::Found(Hostname::Verified(
@@ -1453,8 +1616,9 @@ pub(crate) mod tests {
         };
         let running = run(&again);
         again.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.registration
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers
+            .registration
             == Lookup::Nothing
             && answers.hostname
                 == Lookup::Found(Hostname::Verified(
@@ -1484,8 +1648,8 @@ pub(crate) mod tests {
         };
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        assert!(running.handle.send(Command::look_up(GOOGLE)));
-        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
         let problem = running
             .handle
@@ -1555,9 +1719,9 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::look_up(GOOGLE)));
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                settle(&running, GOOGLE, |answers| answers.hostname
+                has_settled(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
                 "{order:?}"
             );
@@ -1566,7 +1730,7 @@ pub(crate) mod tests {
 
     #[test]
     fn chooses_the_same_verified_pointer_name_whatever_order_the_records_come_in() {
-        let elsewhere = Ipv4Addr::new(1, 1, 1, 1);
+        let elsewhere = ipv4([1, 1, 1, 1]);
         let orders: [&[&str]; 2] = [
             &["spoofed.example", "dns.google"],
             &["dns.google", "spoofed.example"],
@@ -1579,9 +1743,9 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::look_up(GOOGLE)));
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                settle(&running, GOOGLE, |answers| answers.hostname
+                has_settled(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
                 "{order:?}"
             );
@@ -1601,9 +1765,9 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::look_up(GOOGLE)));
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                settle(&running, GOOGLE, |answers| answers.hostname
+                has_settled(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
                 "{order:?}"
             );
@@ -1617,7 +1781,7 @@ pub(crate) mod tests {
 
     #[test]
     fn chooses_the_same_unverified_pointer_name_whatever_order_the_records_come_in() {
-        let elsewhere = Ipv4Addr::new(1, 1, 1, 1);
+        let elsewhere = ipv4([1, 1, 1, 1]);
         let orders: [&[&str]; 2] = [&["b.example", "a.example"], &["a.example", "b.example"]];
         for order in orders {
             let fake = Fake::answering(&[
@@ -1627,9 +1791,9 @@ pub(crate) mod tests {
             ]);
             let running = run(&fake);
             fake.set_reach(Reach::Internet);
-            assert!(running.handle.send(Command::look_up(GOOGLE)));
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                settle(&running, GOOGLE, |answers| answers.hostname
+                has_settled(&running, GOOGLE, |answers| answers.hostname
                     == Lookup::Found(Hostname::Unverified("a.example".to_owned()))),
                 "{order:?}"
             );

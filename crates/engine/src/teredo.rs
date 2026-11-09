@@ -31,10 +31,10 @@ struct OriginIndication {
 pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
     let (origin, packet) = parts(payload)?;
     let header = Ipv6HeaderSlice::from_slice(packet).ok()?;
-    let (local, remote) = match direction {
-        Direction::Sent => (header.source_addr(), header.destination_addr()),
-        Direction::Received => (header.destination_addr(), header.source_addr()),
-    };
+    let (local, remote) = direction.pick(
+        (header.source_addr(), header.destination_addr()),
+        (header.destination_addr(), header.source_addr()),
+    );
     if !is_teredo(local) || !is_remote(remote) || remote == local {
         return None;
     }
@@ -44,7 +44,7 @@ pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
             port,
             reading: AddressReading::TeredoAddress,
         }),
-        None if direction == Direction::Received => origin.map(|origin| Endpoint {
+        None if direction.is_received() => origin.map(|origin| Endpoint {
             address: origin.address,
             port: origin.port,
             reading: AddressReading::OriginIndication,

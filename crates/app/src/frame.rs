@@ -1,4 +1,4 @@
-use sniffer_engine::capturing::{Capturing, Snapshot, Source};
+use sniffer_engine::capturing::{Capturing, Snapshot};
 
 pub(crate) struct Frame {
     pub(crate) snapshot: Snapshot,
@@ -16,7 +16,7 @@ impl Frame {
         state.is_over()
             && (state.failure().is_some()
                 || !self.is_npcap_ready()
-                || !matches!(self.snapshot.source, Source::Found(_)))
+                || !self.snapshot.source.is_found())
     }
 
     pub(crate) fn is_npcap_ready(&self) -> bool {
@@ -68,10 +68,18 @@ mod tests {
             name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
             description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
             network: AddressBlock::new(Ipv4Addr::new(192, 168, 18, 17), 24).expect("a /24 block"),
-            origin: Origin::ThisPc,
+            origin: Origin::ThisComputer,
         };
         assert!(!stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter.clone())).is_over());
         assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter)).is_over());
+        assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked).is_over());
+        assert!(
+            stopped(
+                Some(Ok(ADMINISTRATORS)),
+                Source::Unlisted("access denied".to_owned())
+            )
+            .is_over()
+        );
         assert!(stopped(Some(Err(NpcapProblem::Missing)), Source::Found(adapter)).is_over());
     }
 }

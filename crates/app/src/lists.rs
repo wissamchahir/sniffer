@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
 use std::net::Ipv4Addr;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::http::HttpsAddress;
@@ -27,7 +27,7 @@ use crate::wording;
 
 const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "lists",
         usage: "sniffer lists [--for N] [--try LIST --from ADDRESS]",
@@ -102,7 +102,7 @@ fn trial_within(
     deadline: Option<Instant>,
 ) -> Result<Option<Trial>, CommandFailure> {
     let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-    sniffer.lists.send(ListsCommand::Try {
+    sniffer.lists.has_sent(ListsCommand::Try {
         key: key.to_owned(),
         from: from.clone(),
         reply,
@@ -152,6 +152,46 @@ fn type_of(
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
+fn collect(
+    sniffer: &Sniffer,
+    choice: &Choice,
+    longest: Duration,
+    host: &Host<'_>,
+) -> Result<Frame, CommandFailure> {
+    let started = await_started(sniffer, host.is_interrupted, Some(choice))?;
+    if !started.snapshot.state.is_over() {
+        let deadline = Some(deadline_after(longest)?);
+        let _ = waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            deadline,
+            host.is_interrupted,
+            |capturing| capturing.state().failure().is_some().then_some(()),
+        );
+    }
+    stopped(sniffer)?;
+    Ok(sniffer.capture.read(Frame::of))
+}
+
+fn report(
+    sniffer: &Sniffer,
+    book: &RuleBook,
+    frame: &Frame,
+    locations: &Locations,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let sightings = sniffer.sightings(book);
+    let text = sightings::render(
+        frame,
+        &sightings,
+        (host.clock)(),
+        locations,
+        SightingsLayout::Types,
+    );
+    write!(output, "{text}").map_err(|error| unwritable(&error))
+}
+
 fn types(
     arguments: &[String],
     output: &mut dyn Write,
@@ -174,28 +214,8 @@ fn types(
         wait_loaded(sniffer, host)?;
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
-        let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
-        if !started.snapshot.state.is_over() {
-            let deadline = Some(deadline_after(longest)?);
-            let _ = waiting::until(
-                &sniffer.changes,
-                &sniffer.capture,
-                deadline,
-                host.is_interrupted,
-                |capturing| capturing.state().failure().is_some().then_some(()),
-            );
-        }
-        stopped(sniffer)?;
-        let frame = sniffer.capture.read(Frame::of);
-        let sightings = sniffer.sightings(&book);
-        let text = sightings::render(
-            &frame,
-            &sightings,
-            (host.clock)(),
-            &locations,
-            SightingsLayout::Types,
-        );
-        write!(output, "{text}").map_err(|error| unwritable(&error))?;
+        let frame = collect(sniffer, &choice, longest, host)?;
+        report(sniffer, &book, &frame, &locations, output, host)?;
         if frame.snapshot.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
@@ -300,7 +320,7 @@ fn approve(
 ) -> Result<(), CommandFailure> {
     let mut confirmed = confirmed;
     for approval in approvals {
-        let approved = match RuleBook::propose(approval.target.clone(), None, locations) {
+        let approved = match RuleBook::propose(approval.target.clone(), locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned)
                 if confirmed.iter().any(|confirmed| {
@@ -402,12 +422,7 @@ pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Comm
     Ok(())
 }
 
-fn render(
-    lists: &Lists,
-    now: SystemTime,
-    trial: Option<&Trial>,
-    asked: Option<&(String, HttpsAddress)>,
-) -> String {
+fn layout(lists: &Lists, now: SystemTime) -> String {
     let statuses = lists.statuses();
     let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
         .chain(statuses.iter().map(|status| row(status, now)))
@@ -417,6 +432,11 @@ fn render(
         text.push_str(&line);
         text.push('\n');
     }
+    text
+}
+
+fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAddress)>) -> String {
+    let mut text = String::new();
     if let Some(problem) = lists.problem() {
         let _ = write!(text, "\n{problem}\n");
     }
@@ -434,6 +454,17 @@ fn render(
         (None, None) => {}
     }
     let _ = write!(text, "\nCredits\n\n{}\n", wording::credits());
+    text
+}
+
+fn render(
+    lists: &Lists,
+    now: SystemTime,
+    trial: Option<&Trial>,
+    asked: Option<&(String, HttpsAddress)>,
+) -> String {
+    let mut text = layout(lists, now);
+    text.push_str(&notices(lists, trial, asked));
     text
 }
 
@@ -479,7 +510,7 @@ fn tried(trial: &Trial) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::{self, Read};
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant, SystemTime};
@@ -500,9 +531,9 @@ pub(crate) mod tests {
     use sniffer_engine::time::SECONDS_PER_DAY;
 
     use super::{ListWaited, row, trial_within, wait, wait_loaded};
-    use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::Host;
-    use crate::command::tests::{now, run_with, run_without_engine};
+    use crate::command::tests::{now, run_creating, run_without_engine};
     use sniffer_engine::test_support::fixtures::CLOUDFLARE;
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -669,7 +700,7 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: Arc::new(Served),
             lookups: lookups(),
-            capture: Box::new(Pc::with(
+            capture: Box::new(TestCapture::with(
                 adapters.clone(),
                 Opening::Delivers(events.clone()),
             )),
@@ -681,13 +712,13 @@ pub(crate) mod tests {
 
     impl LookupSystem for Mobile {
         fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-            reply.deliver(match question {
+            reply.has_delivered(match question {
                 Question::Pointer(_) => DnsReply::Names {
                     names: vec![MOBILE_NAME.to_owned()],
                     lifetime: Duration::from_mins(1),
                 },
-                Question::Address(_) => DnsReply::Addresses {
-                    addresses: vec![MOBILE_ADDRESS],
+                Question::Address { .. } => DnsReply::Addresses {
+                    addresses: vec![IpAddr::V4(MOBILE_ADDRESS)],
                     lifetime: Duration::from_mins(1),
                 },
             });
@@ -738,14 +769,19 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
             lists: lists.clone(),
         };
         let runner = thread::spawn(move || {
-            run_with(&["types", "--for", "1", "--hide-address", "9.9.9.9"], parts)
+            run_creating(
+                &["types", "--for", "1", "--hide-address", "9.9.9.9"],
+                parts,
+                "",
+                crate::recording::create,
+            )
         });
         entered
             .recv_timeout(Duration::from_secs(5))
@@ -793,7 +829,13 @@ pub(crate) mod tests {
     fn watch_reads_the_cached_lists_before_its_first_frame() {
         let root = fresh("watch-lists-loaded");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), vec![wi_fi()], Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), vec![wi_fi()], Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
         let (held, entered, release) = held_root();
@@ -803,13 +845,20 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc {
+            capture: Box::new(TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
             lists: lists.clone(),
         };
-        let runner = thread::spawn(move || run_with(&["watch", "--for", "1"], parts));
+        let runner = thread::spawn(move || {
+            run_creating(
+                &["watch", "--for", "1"],
+                parts,
+                "",
+                crate::recording::create,
+            )
+        });
         entered
             .recv_timeout(Duration::from_secs(5))
             .expect("the lists start waits");
@@ -833,7 +882,13 @@ pub(crate) mod tests {
     fn details_reads_the_cached_lists_before_it_names_a_place() {
         let root = fresh("details-lists-loaded");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
         let (held, entered, release) = held_root();
@@ -842,10 +897,12 @@ pub(crate) mod tests {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
             lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-            capture: Box::new(Pc::with(vec![], Opening::Panics)),
+            capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
             lists: lists.clone(),
         };
-        let runner = thread::spawn(move || run_with(&["details", "1.2.3.4"], parts));
+        let runner = thread::spawn(move || {
+            run_creating(&["details", "1.2.3.4"], parts, "", crate::recording::create)
+        });
         entered
             .recv_timeout(Duration::from_secs(5))
             .expect("the lists start waits");
@@ -865,12 +922,20 @@ pub(crate) mod tests {
     fn types_each_address_from_the_lists_it_kept() {
         let root = fresh("type");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
-        let outcome = run_with(
+        let outcome = run_creating(
             &["type", "173.245.48.1", "192.168.1.1", "8.8.8.8"],
             kept(root, Vec::new(), Vec::new()),
+            "",
+            crate::recording::create,
         );
         assert_eq!(
             outcome.output,
@@ -881,7 +946,7 @@ pub(crate) mod tests {
             (vec!["type", "nowhere"], "nowhere is no IPv4 address."),
             (vec!["types"], "--for is needed, in seconds."),
         ] {
-            let outcome = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
             assert_eq!(outcome.code, 2);
             assert!(outcome.errors.starts_with(error), "{}", outcome.errors);
         }
@@ -891,12 +956,20 @@ pub(crate) mod tests {
     fn types_a_mobile_address_from_the_lookups_it_asks() {
         let root = fresh("type-mobile");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
-        let outcome = run_with(
+        let outcome = run_creating(
             &["type", "81.2.69.160"],
             kept_with(root, Vec::new(), Vec::new(), || Box::new(Mobile)),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert_eq!(outcome.output, "81.2.69.160      Mobile, reverse DNS\n");
@@ -906,7 +979,13 @@ pub(crate) mod tests {
     fn shows_each_peers_city_and_each_local_devices_maker() {
         let root = fresh("city-maker");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), vec![wi_fi()], Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), vec![wi_fi()], Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
         let from = |local: [u8; 4], hardware: [u8; 6], remote: [u8; 4]| {
@@ -924,7 +1003,7 @@ pub(crate) mod tests {
                 time: now(),
             })
         };
-        let outcome = run_with(
+        let outcome = run_creating(
             &["watch", "--for", "1"],
             kept(
                 root,
@@ -942,6 +1021,8 @@ pub(crate) mod tests {
                     ),
                 ],
             ),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         for expected in [
@@ -958,7 +1039,13 @@ pub(crate) mod tests {
     fn types_every_peer_of_a_capture() {
         let root = fresh("types");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
         let peer = CaptureEvent::Datagram(Datagram {
@@ -974,9 +1061,11 @@ pub(crate) mod tests {
             bytes: 100,
             time: now(),
         });
-        let outcome = run_with(
+        let outcome = run_creating(
             &["types", "--for", "1"],
             kept(root.clone(), vec![wi_fi()], vec![peer]),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0);
         assert!(
@@ -987,9 +1076,11 @@ pub(crate) mod tests {
             "{}",
             outcome.output
         );
-        let unable = run_with(
+        let unable = run_creating(
             &["types", "--for", "60"],
             kept(root, Vec::new(), Vec::new()),
+            "",
+            crate::recording::create,
         );
         assert_eq!(unable.code, 1);
         assert!(
@@ -1003,9 +1094,12 @@ pub(crate) mod tests {
 
     #[test]
     fn says_when_the_capture_service_stops_like_watch() {
-        let outcome = run_with(&["types", "--for", "1"], || {
-            Pc::with(vec![wi_fi()], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["types", "--for", "1"],
+            || TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(
             (outcome.code, outcome.errors.as_str()),
             (
@@ -1021,14 +1115,21 @@ pub(crate) mod tests {
         let gate = Arc::new(Mutex::new(gate));
         let (opened_sender, opened) = mpsc::channel();
         let parts = move || {
-            Pc {
+            TestCapture {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 opening_gate: Some(Arc::clone(&gate)),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
             }
             .parts()
         };
-        let runner = thread::spawn(move || run_with(&["types", "--for", "1"], parts));
+        let runner = thread::spawn(move || {
+            run_creating(
+                &["types", "--for", "1"],
+                parts,
+                "",
+                crate::recording::create,
+            )
+        });
         opened
             .recv_timeout(Duration::from_secs(5))
             .expect("the capture starts");
@@ -1063,10 +1164,16 @@ pub(crate) mod tests {
     fn hides_peers_by_rule_and_still_counts_them() {
         let root = fresh("hiding");
         assert_eq!(
-            run_with(&["lists"], kept(root.clone(), Vec::new(), Vec::new())).code,
+            run_creating(
+                &["lists"],
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create
+            )
+            .code,
             0
         );
-        let outcome = run_with(
+        let outcome = run_creating(
             &[
                 "types",
                 "--for",
@@ -1087,6 +1194,8 @@ pub(crate) mod tests {
                     datagram([9, 9, 9, 9]),
                 ],
             ),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert!(outcome.output.contains("\n3 peers\n"), "{}", outcome.output);
@@ -1114,9 +1223,11 @@ pub(crate) mod tests {
     fn keeps_each_hide_rule_for_the_next_run() {
         let root = fresh("kept-rules");
         let run = |arguments: &[&str]| {
-            run_with(
+            run_creating(
                 arguments,
                 kept(root.clone(), vec![wi_fi()], vec![datagram([9, 9, 9, 9])]),
+                "",
+                crate::recording::create,
             )
         };
         assert_eq!(run(&["lists"]).code, 0);
@@ -1137,8 +1248,14 @@ pub(crate) mod tests {
     #[test]
     fn saves_and_removes_an_ipv6_address_and_block_rule() {
         let root = fresh("ipv6-rules");
-        let run =
-            |arguments: &[&str]| run_with(arguments, kept(root.clone(), vec![wi_fi()], Vec::new()));
+        let run = |arguments: &[&str]| {
+            run_creating(
+                arguments,
+                kept(root.clone(), vec![wi_fi()], Vec::new()),
+                "",
+                crate::recording::create,
+            )
+        };
         for (option, kind, given) in [
             ("--hide-address", "address", "2001:4860:4860::8888"),
             ("--hide-block", "block", "2001:4860::/32"),
@@ -1177,7 +1294,7 @@ pub(crate) mod tests {
         {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_with(&arguments, served(&format!("warned-network-{case}")));
+            let warned = run_creating(&arguments, served(&format!("warned-network-{case}")), "", crate::recording::create);
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)
@@ -1188,11 +1305,11 @@ pub(crate) mod tests {
                 warned.errors
             );
             arguments.extend(["--confirm", confirmation]);
-            let confirmed = run_with(&arguments, served("confirmed"));
+            let confirmed = run_creating(&arguments, served("confirmed"), "", crate::recording::create);
             assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
             assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
         }
-        let both = run_with(
+        let both = run_creating(
             &[
                 "types",
                 "--for",
@@ -1205,9 +1322,11 @@ pub(crate) mod tests {
                 "type:game-server,network:AS46555",
             ],
             served("both-confirmed"),
+            "",
+            crate::recording::create,
         );
         assert!(both.errors.is_empty(), "{}", both.errors);
-        let unneeded = run_with(
+        let unneeded = run_creating(
             &[
                 "types",
                 "--for",
@@ -1218,6 +1337,8 @@ pub(crate) mod tests {
                 "address:1.1.1.1",
             ],
             served("unneeded-confirm"),
+            "",
+            crate::recording::create,
         );
         assert_eq!(unneeded.code, 2);
         assert!(
@@ -1227,6 +1348,10 @@ pub(crate) mod tests {
             "{}",
             unneeded.errors
         );
+    }
+
+    #[test]
+    fn refuses_each_hiding_rule_it_cannot_read() {
         for (rule, error) in [
             (
                 ["--hide-address", "nowhere"],
@@ -1255,7 +1380,7 @@ pub(crate) mod tests {
         ] {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let refused = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            let refused = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(error), "{}", refused.errors);
         }
@@ -1264,14 +1389,16 @@ pub(crate) mod tests {
     #[test]
     fn reads_types_and_confirmations_through_one_grammar() {
         for typed in ["hosting", "Hosting"] {
-            let accepted = run_with(
+            let accepted = run_creating(
                 &["types", "--for", "0", "--hide-type", typed],
                 served("typed"),
+                "",
+                crate::recording::create,
             );
             assert_eq!(accepted.code, 1, "{}", accepted.errors);
             assert!(accepted.errors.is_empty(), "{}", accepted.errors);
         }
-        let confirmed = run_with(
+        let confirmed = run_creating(
             &[
                 "types",
                 "--for",
@@ -1282,6 +1409,8 @@ pub(crate) mod tests {
                 "network:AS46555",
             ],
             served("confirmed-bare-network"),
+            "",
+            crate::recording::create,
         );
         assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
         assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
@@ -1289,7 +1418,12 @@ pub(crate) mod tests {
 
     #[test]
     fn names_unhide_when_the_rule_is_not_one() {
-        let refused = run_with(&["unhide", "address", "nowhere"], served("unhide-nowhere"));
+        let refused = run_creating(
+            &["unhide", "address", "nowhere"],
+            served("unhide-nowhere"),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(refused.code, 2);
         assert!(
             refused
@@ -1324,7 +1458,7 @@ pub(crate) mod tests {
         {
             let mut arguments = vec!["types", "--for", "0"];
             arguments.extend(rule);
-            let warned = run_with(&arguments, served(&format!("warned-block-{case}")));
+            let warned = run_creating(&arguments, served(&format!("warned-block-{case}")), "", crate::recording::create);
             assert_eq!(warned.code, 2);
             assert!(
                 warned.errors.starts_with(warning)
@@ -1335,7 +1469,7 @@ pub(crate) mod tests {
                 warned.errors
             );
             arguments.extend(["--confirm", confirmation]);
-            let confirmed = run_with(&arguments, served("hide-game-networks"));
+            let confirmed = run_creating(&arguments, served("hide-game-networks"), "", crate::recording::create);
             assert_eq!(confirmed.code, 1, "{}", confirmed.errors);
             assert!(confirmed.errors.is_empty(), "{}", confirmed.errors);
         }
@@ -1343,7 +1477,7 @@ pub(crate) mod tests {
 
     #[test]
     fn prints_every_list_with_its_age_records_and_last_error() {
-        let outcome = run_with(&["lists"], served("table"));
+        let outcome = run_creating(&["lists"], served("table"), "", crate::recording::create);
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         let lines: Vec<&str> = outcome.output.lines().collect();
         assert!(
@@ -1376,7 +1510,7 @@ pub(crate) mod tests {
     #[test]
     fn tries_a_list_once_from_another_address_and_keeps_nothing() {
         let parts = served("trial");
-        let refused = run_with(
+        let refused = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1385,6 +1519,8 @@ pub(crate) mod tests {
                 "https://example.com/page",
             ],
             parts,
+            "",
+            crate::recording::create,
         );
         assert!(refused.output.contains("Tried cloudflare once from https://example.com/page: refused, the download isn't the list: line 1 holds no address block; the list in use is unchanged."), "{}", refused.output);
         assert!(
@@ -1393,7 +1529,7 @@ pub(crate) mod tests {
                 .lines()
                 .any(|line| line.starts_with("cloudflare ") && line.contains("  4"))
         );
-        let accepted = run_with(
+        let accepted = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1402,6 +1538,8 @@ pub(crate) mod tests {
                 "https://www.cloudflare.com/ips-v4",
             ],
             served("trial-accepted"),
+            "",
+            crate::recording::create,
         );
         assert!(
             accepted
@@ -1410,7 +1548,7 @@ pub(crate) mod tests {
             "{}",
             accepted.output
         );
-        let unknown = run_with(
+        let unknown = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1419,6 +1557,8 @@ pub(crate) mod tests {
                 "https://example.com/",
             ],
             served("trial-unknown"),
+            "",
+            crate::recording::create,
         );
         assert!(
             unknown
@@ -1449,7 +1589,7 @@ pub(crate) mod tests {
                 "--for takes a whole number of seconds, not soon.",
             ),
         ] {
-            let outcome = run_with(&arguments, || -> Parts { unreachable!("no engine") });
+            let outcome = run_creating(&arguments, || unreachable!(), "", crate::recording::create);
             assert_eq!(outcome.code, 2);
             assert!(outcome.errors.starts_with(message), "{}", outcome.errors);
         }
@@ -1476,7 +1616,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_when_a_trial_thread_stops_before_it_answers() {
-        let outcome = run_with(
+        let outcome = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1485,6 +1625,8 @@ pub(crate) mod tests {
                 "https://example.com/panic",
             ],
             served("trial-panic"),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         assert!(
@@ -1499,7 +1641,7 @@ pub(crate) mod tests {
     #[test]
     fn a_trial_stops_with_the_reason_its_lists_service_stopped() {
         assert!(TrialDying.sha256(b"abc").is_none());
-        let outcome = run_with(
+        let outcome = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1513,8 +1655,10 @@ pub(crate) mod tests {
                 )),
                 network: Arc::new(TrialDying),
                 lists: Arc::new(TrialDying),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 1, "{}", outcome.errors);
         assert_eq!(outcome.output, "");
@@ -1529,7 +1673,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Unplugged),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
@@ -1554,7 +1698,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Unplugged),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
@@ -1588,14 +1732,14 @@ pub(crate) mod tests {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(Served),
                 lists: Arc::new(Served),
-                ..Pc::with(vec![wi_fi()], Opening::Panics).parts()
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
         )
         .expect("the Sniffer starts");
         let (reply, answer) =
             sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
-        assert!(sniffer.lists.send(sniffer_engine::lists::Command::Try {
+        assert!(sniffer.lists.has_sent(sniffer_engine::lists::Command::Try {
             key: "cloudflare".to_owned(),
             from:
                 HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
@@ -1628,7 +1772,7 @@ pub(crate) mod tests {
 
     #[test]
     fn stops_waiting_at_its_deadline() {
-        let outcome = run_with(
+        let outcome = run_creating(
             &[
                 "lists",
                 "--for",
@@ -1639,6 +1783,8 @@ pub(crate) mod tests {
                 "https://example.com/slow",
             ],
             served("deadline"),
+            "",
+            crate::recording::create,
         );
         assert_eq!(outcome.code, 0);
         assert!(outcome.output.starts_with("List "), "{}", outcome.output);
@@ -1653,8 +1799,11 @@ pub(crate) mod tests {
 
     #[test]
     fn an_interrupt_ends_the_wait_with_no_reason() {
-        let sniffer = Sniffer::assemble(Pc::with(vec![wi_fi()], Opening::Panics).parts(), None)
-            .expect("the Sniffer starts");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
         let parts = || -> Parts { unreachable!("no engine") };
         let host = Host {
             parts: &parts,
@@ -1697,7 +1846,7 @@ pub(crate) mod tests {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(LoadedThenDied),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Panics)),
+                capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
                 lists: Arc::new(LoadedThenDied),
             },
             None,
@@ -1754,11 +1903,16 @@ pub(crate) mod tests {
             vec!["types", "--for", "0"],
             vec!["watch", "--for", "0"],
         ] {
-            let outcome = run_with(&arguments, || Parts {
-                network: Arc::new(Died),
-                lists: Arc::new(Died),
-                ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
-            });
+            let outcome = run_creating(
+                &arguments,
+                || Parts {
+                    network: Arc::new(Died),
+                    lists: Arc::new(Died),
+                    ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
+                },
+                "",
+                crate::recording::create,
+            );
             assert_eq!(outcome.code, 1, "{}", outcome.errors);
             assert_eq!(outcome.output, "");
             assert_eq!(
@@ -1772,16 +1926,21 @@ pub(crate) mod tests {
 
     #[test]
     fn types_stops_with_the_reason_its_capture_service_stopped() {
-        let outcome = run_with(&["types", "--for", "3"], || {
-            Pc {
-                panics_on_list: Some(2),
-                ..Pc::with(
-                    vec![wi_fi()],
-                    Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),
-                )
-            }
-            .parts()
-        });
+        let outcome = run_creating(
+            &["types", "--for", "3"],
+            || {
+                TestCapture {
+                    panics_on_list: Some(2),
+                    ..TestCapture::with(
+                        vec![wi_fi()],
+                        Opening::ListsAfter(Duration::from_millis(100), vec![wi_fi()]),
+                    )
+                }
+                .parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1, "{}", outcome.errors);
         assert_eq!(outcome.output, "");
         assert_eq!(
@@ -1792,7 +1951,7 @@ pub(crate) mod tests {
 
     #[test]
     fn says_what_keeps_it_from_refreshing() {
-        let outcome = run_with(
+        let outcome = run_creating(
             &[
                 "lists",
                 "--try",
@@ -1806,9 +1965,11 @@ pub(crate) mod tests {
                 )),
                 network: Arc::new(Unplugged),
                 lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(Vec::new(), Opening::Delivers(Vec::new()))),
+                capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Unplugged),
             },
+            "",
+            crate::recording::create,
         );
         for expected in [
             "\ncloudflare ",

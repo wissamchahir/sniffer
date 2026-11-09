@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
 
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::Datagram;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -17,7 +17,7 @@ pub struct Devices {
 
 impl Devices {
     pub fn record(&mut self, datagram: Datagram) {
-        if datagram.direction != Direction::Sent {
+        if datagram.direction.is_received() {
             return;
         }
         let Some(hardware) = datagram.hardware else {

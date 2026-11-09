@@ -52,7 +52,7 @@ impl AddressBlock {
     }
 
     #[must_use]
-    pub fn contains(self, address: impl Into<IpAddr>) -> bool {
+    pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
         match (self, address.into()) {
             (
                 Self::Ipv4 {
@@ -166,7 +166,7 @@ impl IpRange {
     }
 
     #[must_use]
-    pub fn contains(self, address: impl Into<IpAddr>) -> bool {
+    pub fn has_address(self, address: impl Into<IpAddr>) -> bool {
         let address = address.into();
         has_one_family(self.first, address) && self.first <= address && address <= self.last
     }
@@ -352,28 +352,28 @@ mod tests {
     #[test]
     fn contains_exactly_the_addresses_of_its_prefix() {
         let sharing = block("192.168.137.0/24");
-        assert!(sharing.contains(Ipv4Addr::new(192, 168, 137, 0)));
-        assert!(sharing.contains(Ipv4Addr::new(192, 168, 137, 255)));
-        assert!(!sharing.contains(Ipv4Addr::new(192, 168, 136, 255)));
-        assert!(!sharing.contains(Ipv4Addr::new(192, 168, 138, 0)));
-        assert!(!sharing.contains(Ipv4Addr::new(64, 168, 137, 1)));
+        assert!(sharing.has_address(Ipv4Addr::new(192, 168, 137, 0)));
+        assert!(sharing.has_address(Ipv4Addr::new(192, 168, 137, 255)));
+        assert!(!sharing.has_address(Ipv4Addr::new(192, 168, 136, 255)));
+        assert!(!sharing.has_address(Ipv4Addr::new(192, 168, 138, 0)));
+        assert!(!sharing.has_address(Ipv4Addr::new(64, 168, 137, 1)));
         let players = block("2001:4860::/32");
-        assert!(players.contains(block("2001:4860:4860::8888/128").first_address()));
-        assert!(!players.contains(block("2001:4861::1/128").first_address()));
-        assert!(!players.contains(Ipv4Addr::new(8, 8, 8, 8)));
-        assert!(!sharing.contains(block("fd00::1/128").first_address()));
+        assert!(players.has_address(block("2001:4860:4860::8888/128").first_address()));
+        assert!(!players.has_address(block("2001:4861::1/128").first_address()));
+        assert!(!players.has_address(Ipv4Addr::new(8, 8, 8, 8)));
+        assert!(!sharing.has_address(block("fd00::1/128").first_address()));
     }
 
     #[test]
     fn covers_everything_at_length_zero_and_one_address_at_its_longest() {
-        assert!(block("0.0.0.0/0").contains(Ipv4Addr::new(203, 0, 113, 9)));
+        assert!(block("0.0.0.0/0").has_address(Ipv4Addr::new(203, 0, 113, 9)));
         let broadcast = block("255.255.255.255/32");
-        assert!(broadcast.contains(Ipv4Addr::BROADCAST));
-        assert!(!broadcast.contains(Ipv4Addr::new(255, 255, 255, 254)));
-        assert!(block("::/0").contains(Ipv6Addr::from(0x2001_4860_u128 << 96)));
+        assert!(broadcast.has_address(Ipv4Addr::BROADCAST));
+        assert!(!broadcast.has_address(Ipv4Addr::new(255, 255, 255, 254)));
+        assert!(block("::/0").has_address(Ipv6Addr::from(0x2001_4860_u128 << 96)));
         let one = block("2001:db8::1/128");
-        assert!(one.contains(block("2001:db8::1/128").first_address()));
-        assert!(!one.contains(block("2001:db8::2/128").first_address()));
+        assert!(one.has_address(block("2001:db8::1/128").first_address()));
+        assert!(!one.has_address(block("2001:db8::2/128").first_address()));
     }
 
     #[test]

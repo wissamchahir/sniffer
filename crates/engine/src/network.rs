@@ -24,7 +24,7 @@ impl Network for UnpluggedNetwork {
     }
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        changes.deliver(Reach::Offline);
+        changes.has_delivered(Reach::Offline);
         Some(Box::new(()))
     }
 }
