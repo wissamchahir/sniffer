@@ -402,12 +402,7 @@ pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Comm
     Ok(())
 }
 
-fn render(
-    lists: &Lists,
-    now: SystemTime,
-    trial: Option<&Trial>,
-    asked: Option<&(String, HttpsAddress)>,
-) -> String {
+fn layout(lists: &Lists, now: SystemTime) -> String {
     let statuses = lists.statuses();
     let rows = iter::once(["List", "Owner", "Age", "Records", "Last error"].map(str::to_owned))
         .chain(statuses.iter().map(|status| row(status, now)))
@@ -417,6 +412,11 @@ fn render(
         text.push_str(&line);
         text.push('\n');
     }
+    text
+}
+
+fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAddress)>) -> String {
+    let mut text = String::new();
     if let Some(problem) = lists.problem() {
         let _ = write!(text, "\n{problem}\n");
     }
@@ -434,6 +434,17 @@ fn render(
         (None, None) => {}
     }
     let _ = write!(text, "\nCredits\n\n{}\n", wording::credits());
+    text
+}
+
+fn render(
+    lists: &Lists,
+    now: SystemTime,
+    trial: Option<&Trial>,
+    asked: Option<&(String, HttpsAddress)>,
+) -> String {
+    let mut text = layout(lists, now);
+    text.push_str(&notices(lists, trial, asked));
     text
 }
 

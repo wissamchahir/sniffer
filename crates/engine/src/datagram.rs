@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::SystemTime;
 
 use etherparse::{
@@ -147,6 +147,68 @@ pub struct Datagram {
     pub time: SystemTime,
 }
 
+struct Parsed<'frame> {
+    source: Ipv4Addr,
+    destination: Ipv4Addr,
+    ports: [u16; 2],
+    payload: &'frame [u8],
+    bytes: u16,
+}
+
+impl<'frame> Parsed<'frame> {
+    fn of(packet: &SlicedPacket<'frame>, ipv4: &Ipv4Slice<'frame>) -> Option<Self> {
+        let header = ipv4.header();
+        if header.protocol() != IpNumber::UDP {
+            return None;
+        }
+        let ports = match &packet.transport {
+            Some(TransportSlice::Udp(udp)) => [udp.source_port(), udp.destination_port()],
+            _ => first_fragment(&header, ipv4.payload().payload)?,
+        };
+        Some(Self {
+            source: header.source_addr(),
+            destination: header.destination_addr(),
+            ports,
+            payload: udp_payload(packet, ipv4)?,
+            bytes: header.total_len(),
+        })
+    }
+
+    fn sides(&self, network: AddressBlock) -> Option<(Ipv4Addr, Direction)> {
+        match (
+            network.contains(self.source),
+            network.contains(self.destination),
+        ) {
+            (true, false) => Some((self.source, Direction::Sent)),
+            (false, true) => Some((self.destination, Direction::Received)),
+            (true, true) | (false, false) => None,
+        }
+    }
+
+    fn remote(
+        &self,
+        special: &Registry,
+        direction: Direction,
+    ) -> Option<(Ipv4Addr, u16, AddressReading)> {
+        if self.ports.contains(&TEREDO_PORT) {
+            let endpoint = teredo::peer(self.payload, direction)?.endpoint?;
+            special.is_public(endpoint.address).then_some((
+                endpoint.address,
+                endpoint.port,
+                endpoint.reading,
+            ))
+        } else {
+            let (remote, remote_port) = direction.pick(
+                (self.destination, self.ports[1]),
+                (self.source, self.ports[0]),
+            );
+            special
+                .is_public(remote)
+                .then_some((remote, remote_port, AddressReading::Ipv4Header))
+        }
+    }
+}
+
 impl Datagram {
     #[must_use]
     pub fn read(
@@ -185,38 +247,13 @@ impl Datagram {
         special: &Registry,
         hardware: Option<[u8; 6]>,
     ) -> Option<Self> {
-        let header = ipv4.header();
-        if header.protocol() != IpNumber::UDP {
-            return None;
-        }
-        let ports = match &packet.transport {
-            Some(TransportSlice::Udp(udp)) => [udp.source_port(), udp.destination_port()],
-            _ => first_fragment(&header, ipv4.payload().payload)?,
-        };
-        let [source_port, destination_port] = ports;
+        let parsed = Parsed::of(packet, ipv4)?;
+        let [source_port, destination_port] = parsed.ports;
         if !is_kept_port(source_port, destination_port) {
             return None;
         }
-        let (source, destination) = (header.source_addr(), header.destination_addr());
-        let (local, direction) = match (network.contains(source), network.contains(destination)) {
-            (true, false) => (source, Direction::Sent),
-            (false, true) => (destination, Direction::Received),
-            (true, true) | (false, false) => return None,
-        };
-        let (remote, remote_port, reading) = if ports.contains(&TEREDO_PORT) {
-            let endpoint = teredo::peer(udp_payload(packet, ipv4)?, direction)?.endpoint?;
-            if !special.is_public(endpoint.address) {
-                return None;
-            }
-            (endpoint.address, endpoint.port, endpoint.reading)
-        } else {
-            let (remote, remote_port) =
-                direction.pick((destination, destination_port), (source, source_port));
-            if !special.is_public(remote) {
-                return None;
-            }
-            (remote, remote_port, AddressReading::Ipv4Header)
-        };
+        let (local, direction) = parsed.sides(network)?;
+        let (remote, remote_port, reading) = parsed.remote(special, direction)?;
         Some(Self {
             remote: IpAddr::V4(remote),
             reading,
@@ -227,7 +264,7 @@ impl Datagram {
                 remote: remote_port,
             },
             direction,
-            bytes: header.total_len(),
+            bytes: parsed.bytes,
             time,
         })
     }

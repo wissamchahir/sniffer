@@ -148,6 +148,78 @@ fn start_capture(
     )
 }
 
+fn start_storage(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    folders: Result<Folders, FolderError>,
+    wiring: &Arc<Wiring>,
+) -> Result<(Handle<StorageService>, Option<Mailbox<StorageService>>), StartError> {
+    let feed = capture.commands();
+    let wire = Arc::clone(wiring);
+    let mut events = None;
+    let slot = &mut events;
+    let storage = start(
+        Stored::default(),
+        &changes.doorbell(),
+        move |publisher, mailbox| {
+            let service = StorageService::new(publisher, folders);
+            wire.join(
+                feed.subscribe(Subscription::History(mailbox.sink(Event::Feed))),
+                "the history feed joined it",
+            );
+            *slot = Some(mailbox);
+            service
+        },
+    );
+    let storage = storage?;
+    wiring.join(
+        capture.send(Command::Choose(
+            storage.read(|stored| stored.choice().clone()),
+        )),
+        "the saved adapter choice was sent",
+    );
+    wiring.check()?;
+    Ok((storage, events))
+}
+
+fn start_lists(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    system: Arc<dyn ListsSystem>,
+    network: Arc<dyn Network>,
+    folders: Result<Folders, FolderError>,
+    special: Arc<Registry>,
+    wiring: &Arc<Wiring>,
+) -> Result<Handle<ListsService>, StartError> {
+    let commands = capture.commands();
+    let wire = Arc::clone(wiring);
+    let lists = start(
+        Lists::default(),
+        &changes.doorbell(),
+        move |publisher, mailbox| {
+            ListsService::new(
+                publisher,
+                Sources {
+                    system,
+                    network,
+                    folders,
+                },
+                mailbox,
+                Box::new(move |feed| {
+                    wire.join(
+                        commands.subscribe(Subscription::Feed(feed)),
+                        "the list feed joined it",
+                    );
+                }),
+                special,
+            )
+        },
+    );
+    let lists = lists?;
+    wiring.check()?;
+    Ok(lists)
+}
+
 impl Sniffer {
     pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
         let Parts {
@@ -161,32 +233,7 @@ impl Sniffer {
         let wiring = Arc::new(Wiring::default());
         let special = Arc::new(Registry::built_in());
         let capture = start_capture(&changes, capture_system, Arc::clone(&special))?;
-        let feed = capture.commands();
-        let mut events = None;
-        let slot = &mut events;
-        let wire = Arc::clone(&wiring);
-        let stored_folders = folders.clone();
-        let storage = start(
-            Stored::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| {
-                let service = StorageService::new(publisher, stored_folders);
-                wire.join(
-                    feed.subscribe(Subscription::History(mailbox.sink(Event::Feed))),
-                    "the history feed joined it",
-                );
-                *slot = Some(mailbox);
-                service
-            },
-        );
-        let storage = storage?;
-        wiring.join(
-            capture.send(Command::Choose(
-                storage.read(|stored| stored.choice().clone()),
-            )),
-            "the saved adapter choice was sent",
-        );
-        wiring.check()?;
+        let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
         let lookups = start_lookups(
             &changes,
             &capture,
@@ -198,38 +245,21 @@ impl Sniffer {
         );
         let lookups = lookups?;
         wiring.check()?;
-        let commands = capture.commands();
-        let wire = Arc::clone(&wiring);
-        let lists_special = Arc::clone(&special);
-        let lists = start(
-            Lists::default(),
-            &changes.doorbell(),
-            move |publisher, mailbox| {
-                ListsService::new(
-                    publisher,
-                    Sources {
-                        system: lists_system,
-                        network,
-                        folders,
-                    },
-                    mailbox,
-                    Box::new(move |feed| {
-                        wire.join(
-                            commands.subscribe(Subscription::Feed(feed)),
-                            "the list feed joined it",
-                        );
-                    }),
-                    lists_special,
-                )
-            },
+        let lists = start_lists(
+            &changes,
+            &capture,
+            lists_system,
+            network,
+            folders,
+            Arc::clone(&special),
+            &wiring,
         );
         let lists = lists?;
-        wiring.check()?;
         let session = session
             .map(|session| {
                 start_session(
                     session,
-                    events.take(),
+                    events,
                     capture.commands(),
                     &changes,
                     Arc::clone(&wiring),

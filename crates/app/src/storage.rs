@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
-    Command as StorageCommand, Edit, PeerHistory, Query, ask, has_words,
+    Command as StorageCommand, Edit, PeerHistory, PeerNotes, Query, ask, has_words,
 };
 
 use crate::command::{
@@ -190,6 +190,58 @@ fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Co
     .map_err(|problem| CommandFailure::Unable(problem.to_string()))
 }
 
+fn notes_of(peer: IpAddr, notes: &PeerNotes) -> Vec<String> {
+    let mut lines = vec![peer.to_string()];
+    lines.push(format!(
+        "Label: {}",
+        notes
+            .label
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
+    ));
+    lines.push(format!(
+        "Note: {}",
+        notes
+            .note
+            .as_ref()
+            .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
+    ));
+    let lists: Vec<String> = notes
+        .lists
+        .iter()
+        .map(|list| wording::shown(list))
+        .collect();
+    lines.push(format!(
+        "Lists: {}",
+        if lists.is_empty() {
+            "none".to_owned()
+        } else {
+            lists.join(", ")
+        }
+    ));
+    lines
+}
+
+fn history_of(found: Option<PeerHistory>) -> Vec<String> {
+    match found {
+        None => vec!["Never seen.".to_owned()],
+        Some(found) => {
+            let mut lines = vec![summary(&found)];
+            lines.extend(found.joins.iter().map(|join| {
+                format!(
+                    "  Sniff {}, from {} to {}, sent {}, received {}",
+                    join.sniff,
+                    wording::utc(join.first),
+                    wording::utc(join.last),
+                    wording::traffic(join.sent),
+                    wording::traffic(join.received)
+                )
+            }));
+            lines
+        }
+    }
+}
+
 fn peer(
     arguments: &[String],
     output: &mut dyn Write,
@@ -204,48 +256,8 @@ fn peer(
         if let Some(problem) = unavailable {
             return Err(CommandFailure::Unable(problem.to_string()));
         }
-        let mut lines = vec![peer.to_string()];
-        lines.push(format!(
-            "Label: {}",
-            notes
-                .label
-                .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
-        ));
-        lines.push(format!(
-            "Note: {}",
-            notes
-                .note
-                .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
-        ));
-        let lists: Vec<String> = notes
-            .lists
-            .iter()
-            .map(|list| wording::shown(list))
-            .collect();
-        lines.push(format!(
-            "Lists: {}",
-            if lists.is_empty() {
-                "none".to_owned()
-            } else {
-                lists.join(", ")
-            }
-        ));
-        match histories(storage, Query::Peer(peer))?.pop() {
-            None => lines.push("Never seen.".to_owned()),
-            Some(found) => {
-                lines.push(summary(&found));
-                lines.extend(found.joins.iter().map(|join| {
-                    format!(
-                        "  Sniff {}, from {} to {}, sent {}, received {}",
-                        join.sniff,
-                        wording::utc(join.first),
-                        wording::utc(join.last),
-                        wording::traffic(join.sent),
-                        wording::traffic(join.received)
-                    )
-                }));
-            }
-        }
+        let mut lines = notes_of(peer, &notes);
+        lines.extend(history_of(histories(storage, Query::Peer(peer))?.pop()));
         Ok(lines.join("\n"))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))

@@ -35,7 +35,15 @@ enum Year {
     LastTwoDigits(i64),
 }
 
-pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> {
+struct DateFields {
+    weekday: usize,
+    day: i64,
+    month: usize,
+    year: Year,
+    clock: i64,
+}
+
+fn date_fields(text: &str) -> Option<DateFields> {
     let fields: Vec<&str> = text.split(' ').collect();
     let (weekday, day, month, year, clock) = match fields.as_slice() {
         [weekday, day, month, year, clock, "GMT"] => (
@@ -71,8 +79,18 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
         ),
         _ => return None,
     };
-    let clock = seconds_of_day(clock)?;
-    let year = match year {
+    Some(DateFields {
+        weekday,
+        day,
+        month,
+        year,
+        clock: seconds_of_day(clock)?,
+    })
+}
+
+pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> {
+    let fields = date_fields(text)?;
+    let year = match fields.year {
         Year::Whole(year) => year,
         Year::LastTwoDigits(last_two_digits) => {
             let received = match received.duration_since(UNIX_EPOCH) {
@@ -85,20 +103,26 @@ pub(super) fn http_date(text: &str, received: SystemTime) -> Option<SystemTime> 
                 .rev()
                 .filter(|year| year % 100 == last_two_digits)
                 .find(|year| {
-                    days_in_month(*year, month).is_some_and(|days| day <= days)
-                        && seconds_since_epoch(year - TWO_DIGIT_YEAR_REACH, month, day, clock)
-                            <= received
+                    days_in_month(*year, fields.month).is_some_and(|days| fields.day <= days)
+                        && seconds_since_epoch(
+                            year - TWO_DIGIT_YEAR_REACH,
+                            fields.month,
+                            fields.day,
+                            fields.clock,
+                        ) <= received
                 })?
         }
     };
-    if year < FIRST_YEAR || day < 1 || day > days_in_month(year, month)? {
+    if year < FIRST_YEAR || fields.day < 1 || fields.day > days_in_month(year, fields.month)? {
         return None;
     }
-    let midnight = seconds_since_epoch(year, month, day, 0);
-    if usize::try_from(midnight.div_euclid(time::SECONDS_PER_DAY).rem_euclid(7)).ok()? != weekday {
+    let midnight = seconds_since_epoch(year, fields.month, fields.day, 0);
+    if usize::try_from(midnight.div_euclid(time::SECONDS_PER_DAY).rem_euclid(7)).ok()?
+        != fields.weekday
+    {
         return None;
     }
-    let seconds = midnight + clock;
+    let seconds = midnight + fields.clock;
     match u64::try_from(seconds) {
         Ok(after) => UNIX_EPOCH.checked_add(Duration::from_secs(after)),
         Err(_) => UNIX_EPOCH.checked_sub(Duration::from_secs(seconds.unsigned_abs())),

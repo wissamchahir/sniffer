@@ -203,6 +203,15 @@ pub(crate) enum Refreshed {
     },
 }
 
+struct Install<'install> {
+    name: &'install FileName,
+    staged: Written,
+    download: Vec<u8>,
+    published: [u8; SHA_256_BYTES],
+    validators: Validators,
+    stamp: Stamp,
+}
+
 pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
     match kind {
         ListKind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
@@ -386,11 +395,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         self.whole(&address(found)?, file, &name)
     }
 
-    fn checksummed(
+    fn published(
         &mut self,
-        file: Download<'_>,
         checksum: Download<'_>,
-    ) -> Result<Refreshed, Failure> {
+    ) -> Result<Option<(Validators, [u8; SHA_256_BYTES])>, Failure> {
         let held = self.order.held;
         let mut bytes = Vec::new();
         let Some(validators) = self.fetch(
@@ -400,9 +408,33 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             &mut bytes,
         )?
         else {
-            return Ok(Refreshed::Unchanged);
+            return Ok(None);
         };
         let published = formats::checksum(&bytes).map_err(Failure::Unparsed)?;
+        Ok(Some((validators, published)))
+    }
+
+    fn install(&mut self, install: Install<'_>) -> Result<Refreshed, Failure> {
+        let digest = (self.order.digest)(&install.download).ok_or(Failure::Unhashed)?;
+        if digest != install.published {
+            return Err(Failure::Checksum);
+        }
+        let index = self.keep(install.name, install.staged, install.download)?;
+        Ok(Refreshed::Changed {
+            index,
+            validators: install.validators,
+            stamp: Some(install.stamp),
+        })
+    }
+
+    fn checksummed(
+        &mut self,
+        file: Download<'_>,
+        checksum: Download<'_>,
+    ) -> Result<Refreshed, Failure> {
+        let Some((validators, published)) = self.published(checksum)? else {
+            return Ok(Refreshed::Unchanged);
+        };
         let stamp = Stamp::day(self.order.now);
         let name = dated(self.order.entry, &stamp)?;
         let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
@@ -414,16 +446,68 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         )?;
         let mut written = staged.written().map_err(|error| unsaved(&error))?;
         let download = written.read().map_err(|error| unsaved(&error))?;
-        let digest = (self.order.digest)(&download).ok_or(Failure::Unhashed)?;
-        if digest != published {
-            return Err(Failure::Checksum);
-        }
-        let index = self.keep(&name, written, download)?;
-        Ok(Refreshed::Changed {
-            index,
+        self.install(Install {
+            name: &name,
+            staged: written,
+            download,
+            published,
             validators,
-            stamp: Some(stamp),
+            stamp,
         })
+    }
+
+    fn months(&self) -> Vec<Month> {
+        let this = Month::of(self.order.now);
+        let previous = this.previous();
+        let is_recent = self
+            .order
+            .held
+            .stamp
+            .and_then(Stamp::as_month)
+            .is_some_and(|held| held >= previous);
+        if is_recent {
+            vec![this]
+        } else {
+            vec![this, previous]
+        }
+    }
+
+    fn month(
+        &mut self,
+        prefix: &str,
+        suffix: &str,
+        packed: Expected,
+        unpacked: u64,
+        month: Month,
+    ) -> Result<Option<Refreshed>, Failure> {
+        let stamp = Stamp::Month(month);
+        let name = dated(self.order.entry, &stamp)?;
+        let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
+        let fetched = self.fetch(
+            &address(&format!("{prefix}{}{suffix}", month.name()))?,
+            packed,
+            &Validators::default(),
+            &mut unpacking,
+        );
+        match fetched {
+            Err(Failure::Fetch(FetchError::Status {
+                code: NOT_FOUND, ..
+            })) => return Ok(None),
+            Err(failure) => return Err(failure),
+            Ok(_) => {}
+        }
+        let staged = unpacking
+            .finish()
+            .map_err(|error| Failure::Unpacked(error.to_string()))?;
+        let mut written = staged.written().map_err(|error| unsaved(&error))?;
+        let bytes = written.read().map_err(|error| unsaved(&error))?;
+        let index = self.keep(&name, written, bytes)?;
+        Ok(Some(Refreshed::Changed {
+            index,
+            validators: Validators::default(),
+            stamp: Some(stamp),
+        }))
     }
 
     fn monthly(
@@ -433,46 +517,10 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         unpacked: u64,
     ) -> Result<Refreshed, Failure> {
         let this = Month::of(self.order.now);
-        let held = self.order.held;
-        let previous = this.previous();
-        let is_recent = held
-            .stamp
-            .and_then(Stamp::as_month)
-            .is_some_and(|held| held >= previous);
-        let months = if is_recent {
-            vec![this]
-        } else {
-            vec![this, previous]
-        };
-        for month in months {
-            let stamp = Stamp::Month(month);
-            let name = dated(self.order.entry, &stamp)?;
-            let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-            let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
-            let fetched = self.fetch(
-                &address(&format!("{prefix}{}{suffix}", month.name()))?,
-                packed,
-                &Validators::default(),
-                &mut unpacking,
-            );
-            match fetched {
-                Err(Failure::Fetch(FetchError::Status {
-                    code: NOT_FOUND, ..
-                })) => continue,
-                Err(failure) => return Err(failure),
-                Ok(_) => {}
+        for month in self.months() {
+            if let Some(refreshed) = self.month(prefix, suffix, packed, unpacked, month)? {
+                return Ok(refreshed);
             }
-            let staged = unpacking
-                .finish()
-                .map_err(|error| Failure::Unpacked(error.to_string()))?;
-            let mut written = staged.written().map_err(|error| unsaved(&error))?;
-            let bytes = written.read().map_err(|error| unsaved(&error))?;
-            let index = self.keep(&name, written, bytes)?;
-            return Ok(Refreshed::Changed {
-                index,
-                validators: Validators::default(),
-                stamp: Some(stamp),
-            });
         }
         Err(Failure::NotPublished(this.name()))
     }
@@ -517,17 +565,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
     }
 
-    fn keep(
-        &mut self,
-        name: &FileName,
-        written: Written,
-        bytes: Vec<u8>,
-    ) -> Result<Index, Failure> {
-        let index = parse(&self.order.entry.kind, bytes).map_err(Failure::Unparsed)?;
-        admit(&index, &self.order.held)?;
-        if self.order.stop.load(Ordering::Acquire) {
-            return Err(Failure::Stopped);
-        }
+    fn commit(&mut self, name: &FileName, written: Written, index: &Index) -> Result<(), Failure> {
         if let Some(categories) = index.categories() {
             self.shelf
                 .put(
@@ -539,6 +577,21 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         } else {
             written.commit().map_err(|error| unsaved(&error))?;
         }
+        Ok(())
+    }
+
+    fn keep(
+        &mut self,
+        name: &FileName,
+        written: Written,
+        bytes: Vec<u8>,
+    ) -> Result<Index, Failure> {
+        let index = parse(&self.order.entry.kind, bytes).map_err(Failure::Unparsed)?;
+        admit(&index, &self.order.held)?;
+        if self.order.stop.load(Ordering::Acquire) {
+            return Err(Failure::Stopped);
+        }
+        self.commit(name, written, &index)?;
         Ok(index)
     }
 }

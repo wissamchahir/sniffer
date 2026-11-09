@@ -214,6 +214,57 @@ fn watch(
     })
 }
 
+fn start(
+    sniffer: &Sniffer,
+    choice: Option<&Choice>,
+    host: &Host<'_>,
+) -> Result<RuleBook, CommandFailure> {
+    await_started(sniffer, host.is_interrupted, choice)?;
+    let book = RuleBook::open(Box::new(
+        StoredRules::open(&sniffer.storage)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
+    ))
+    .map_err(CommandFailure::Unable)?;
+    lists::wait_loaded(sniffer, host)?;
+    Ok(book)
+}
+
+fn show(
+    sniffer: &Sniffer,
+    book: &RuleBook,
+    frame: &Frame,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+    extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
+    shown: &mut Option<String>,
+) -> Result<(), CommandFailure> {
+    let sightings = sniffer.sightings(book);
+    let locations = sniffer.lists.read(Lists::locations);
+    let rest = extra()?;
+    let key = sightings::render(
+        frame,
+        &sightings,
+        SystemTime::UNIX_EPOCH,
+        &locations,
+        SightingsLayout::Watch,
+    ) + &rest;
+    if shown.as_ref() != Some(&key) {
+        let text = sightings::render(
+            frame,
+            &sightings,
+            (host.clock)(),
+            &locations,
+            SightingsLayout::Watch,
+        ) + &rest;
+        let separator = if shown.is_some() { "\n" } else { "" };
+        if let Some(error) = write!(output, "{separator}{text}").err() {
+            return Err(unwritable(&error));
+        }
+        *shown = Some(key);
+    }
+    Ok(())
+}
+
 pub(crate) fn follow(
     sniffer: &Sniffer,
     choice: Option<&Choice>,
@@ -222,41 +273,12 @@ pub(crate) fn follow(
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
 ) -> Result<(), CommandFailure> {
-    await_started(sniffer, host.is_interrupted, choice)?;
-    let book = RuleBook::open(Box::new(
-        StoredRules::open(&sniffer.storage)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-    ))
-    .map_err(CommandFailure::Unable)?;
-    lists::wait_loaded(sniffer, host)?;
+    let book = start(sniffer, choice, host)?;
     let mut frame = sniffer.capture.read(Frame::of);
     let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
-        let sightings = sniffer.sightings(&book);
-        let locations = sniffer.lists.read(Lists::locations);
-        let rest = extra()?;
-        let key = sightings::render(
-            &frame,
-            &sightings,
-            SystemTime::UNIX_EPOCH,
-            &locations,
-            SightingsLayout::Watch,
-        ) + &rest;
-        if shown.as_ref() != Some(&key) {
-            let text = sightings::render(
-                &frame,
-                &sightings,
-                (host.clock)(),
-                &locations,
-                SightingsLayout::Watch,
-            ) + &rest;
-            let separator = if shown.is_some() { "\n" } else { "" };
-            if let Some(error) = write!(output, "{separator}{text}").err() {
-                break Err(unwritable(&error));
-            }
-            shown = Some(key);
-        }
+        show(sniffer, &book, &frame, output, host, extra, &mut shown)?;
         stopped(sniffer)?;
         if frame.is_over() {
             break Err(CommandFailure::Reported);
