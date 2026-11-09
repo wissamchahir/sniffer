@@ -1,13 +1,17 @@
 use std::ffi::OsStr;
 use std::fs;
 use std::fs::File;
-use std::io::{self, Write};
+use std::io::{self, ErrorKind, Write};
 use std::path::Path;
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use sniffer_engine::analysis;
 use sniffer_engine::location::Locations;
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
+
+static STAGES: AtomicU64 = AtomicU64::new(0);
 
 pub(super) fn analyse(
     arguments: &[String],
@@ -32,26 +36,83 @@ pub(super) fn analyse(
     let numbers = facts.section();
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get(SAVE_FLAG) {
-        if Path::new(saved).exists() {
-            return Err(CommandFailure::Unable(format!(
-                "Sniffer couldn't save the numbers to {saved}: the file already exists"
-            )));
-        }
-        let temporary = format!("{saved}.part");
-        let written = (host.create)(&temporary)
-            .and_then(|mut file| {
-                file.write_all(numbers.as_bytes())
-                    .and_then(|()| file.flush())
-            })
-            .and_then(|()| fs::rename(&temporary, saved));
-        if let Some(error) = written.err() {
-            let _ = fs::remove_file(&temporary);
-            return Err(CommandFailure::Unable(format!(
+        save_numbers(saved, &numbers, host).map_err(|error| {
+            CommandFailure::Unable(format!(
                 "Sniffer couldn't save the numbers to {saved}: {error}"
-            )));
-        }
+            ))
+        })?;
     }
     Ok(())
+}
+
+struct Part {
+    path: String,
+}
+
+impl Part {
+    fn new(saved: &str) -> Self {
+        Self {
+            path: format!(
+                "{saved}.part.{}-{}",
+                process::id(),
+                STAGES.fetch_add(1, Ordering::Relaxed)
+            ),
+        }
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn save_numbers(saved: &str, numbers: &str, host: &Host<'_>) -> io::Result<()> {
+    sweep_parts(saved);
+    let part = Part::new(saved);
+    let lock = write_part(&part.path, numbers, host)?;
+    let linked = fs::hard_link(&part.path, saved);
+    drop(lock);
+    linked.map_err(|error| {
+        if error.kind() == ErrorKind::AlreadyExists {
+            io::Error::new(ErrorKind::AlreadyExists, "the file already exists")
+        } else {
+            error
+        }
+    })
+}
+
+fn write_part(path: &str, numbers: &str, host: &Host<'_>) -> io::Result<File> {
+    let mut file = (host.create)(path)?;
+    file.write_all(numbers.as_bytes())?;
+    file.flush()?;
+    let lock = File::open(path)?;
+    lock.try_lock()?;
+    Ok(lock)
+}
+
+fn sweep_parts(saved: &str) {
+    let saved = Path::new(saved);
+    if let Some(name) = saved.file_name() {
+        let folder = saved
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        sweep_folder(folder, &name.to_string_lossy());
+    }
+}
+
+fn sweep_folder(folder: &Path, name: &str) {
+    let exact = format!("{name}.part");
+    let prefixed = format!("{exact}.");
+    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+        let file_name = entry.file_name();
+        let candidate = file_name.to_string_lossy();
+        let is_part = candidate.as_ref() == exact || candidate.starts_with(&prefixed);
+        if is_part && File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok()) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 #[cfg(test)]
@@ -59,6 +120,7 @@ mod tests {
     use std::fs;
     use std::io::{self, Write};
     use std::path::Path;
+    use std::sync::Mutex;
 
     use sniffer_engine::recording::first_line;
 
@@ -182,6 +244,131 @@ mod tests {
         );
     }
 
+    fn part_files(numbers: &Recording) -> Vec<String> {
+        let path = Path::new(numbers.path());
+        let folder = path.parent().expect("a folder");
+        let prefix = format!(
+            "{}.part",
+            path.file_name().expect("a name").to_string_lossy()
+        );
+        let mut parts: Vec<String> = fs::read_dir(folder)
+            .expect("the folder")
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.starts_with(&prefix))
+            .collect();
+        parts.sort();
+        parts
+    }
+
+    fn create_the_target_first(path: &str) -> io::Result<Box<dyn Write + Send>> {
+        let saved = RIVAL_TARGET
+            .lock()
+            .expect("the rival target")
+            .take()
+            .expect("a rival target");
+        fs::write(&saved, "a rival's numbers")?;
+        Ok(Box::new(fs::File::create_new(path)?))
+    }
+
+    static RIVAL_TARGET: Mutex<Option<String>> = Mutex::new(None);
+
+    #[test]
+    fn refuses_a_target_that_another_process_creates_before_the_save() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        *RIVAL_TARGET.lock().expect("the rival target") = Some(numbers.path().to_owned());
+        let outcome = run_without_engine_creating(
+            &["analyse", recording.path(), "--save", numbers.path()],
+            create_the_target_first,
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.errors.starts_with(&format!(
+            "Sniffer couldn't save the numbers to {}: ",
+            numbers.path()
+        )));
+        assert_eq!(
+            fs::read_to_string(&numbers.0).expect("the rival's numbers"),
+            "a rival's numbers"
+        );
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
+    }
+
+    #[test]
+    fn saves_after_a_crashed_run_and_sweeps_its_parts() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        fs::write(format!("{}.part", numbers.path()), "half").expect("the crashed part");
+        fs::write(format!("{}.part.4242-0", numbers.path()), "half").expect("an old part");
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        assert!(
+            fs::read_to_string(&numbers.0)
+                .expect("the numbers")
+                .starts_with("## Session numbers\n")
+        );
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
+    }
+
+    #[test]
+    fn refuses_a_target_that_names_a_folder() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let folder = std::env::temp_dir().join("..");
+        let path = folder.to_str().expect("a path in text");
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", path]);
+        assert_eq!(
+            (outcome.code, outcome.errors),
+            (
+                1,
+                format!("Sniffer couldn't save the numbers to {path}: the file already exists\n")
+            )
+        );
+    }
+
+    struct Vanishing(String);
+
+    impl Write for Vanishing {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Drop for Vanishing {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
+
+    fn vanish_after_the_write(path: &str) -> io::Result<Box<dyn Write + Send>> {
+        fs::File::create(path)?;
+        Ok(Box::new(Vanishing(path.to_owned())))
+    }
+
+    #[test]
+    fn fails_when_the_part_disappears_before_the_save_publishes_it() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        let outcome = run_without_engine_creating(
+            &["analyse", recording.path(), "--save", numbers.path()],
+            vanish_after_the_write,
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(outcome.errors.starts_with(&format!(
+            "Sniffer couldn't save the numbers to {}: ",
+            numbers.path()
+        )));
+        assert!(!Path::new(numbers.path()).exists());
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
+    }
+
     struct Failing;
 
     impl Write for Failing {
@@ -200,11 +387,10 @@ mod tests {
     }
 
     #[test]
-    fn saves_the_numbers_to_a_temporary_file_and_leaves_nothing_when_it_fails() {
+    fn saves_the_numbers_to_a_part_and_leaves_nothing_when_it_fails() {
         let recording = Recording::new();
         fs::write(&recording.0, evening()).expect("the recording is written");
         let numbers = Recording::new();
-        let part = format!("{}.part", numbers.path());
         let outcome = run_without_engine_creating(
             &["analyse", recording.path(), "--save", numbers.path()],
             fail_to_write,
@@ -215,6 +401,6 @@ mod tests {
             numbers.path()
         )));
         assert!(!Path::new(numbers.path()).exists());
-        assert!(!Path::new(&part).exists());
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
     }
 }

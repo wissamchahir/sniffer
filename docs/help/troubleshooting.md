@@ -70,6 +70,7 @@ One that can't pass, such as an address no registry lists or a Windows HTTP stac
 | `a capture started, so the download waits`                      | Lists whose size ceiling would pass 5 MB download only while no capture runs                  |
 | `the server can't be reached: REASON`                           | The PC couldn't connect, and Sniffer keeps the last good copy                                 |
 | `Sniffer couldn't open Windows' HTTP stack: REASON`             | Windows refused its HTTP stack, so no list can download, and Sniffer keeps the last good copy |
+| `Sniffer couldn't start the download: REASON`                   | Windows couldn't start the download thread, and Sniffer keeps the last good copy              |
 | `the server didn't answer in time`                              | The download passed its 1-hour budget, and Sniffer keeps the last good copy                   |
 | `the download holds N records, fewer than half of the M in use` | Sniffer refused a list that shrank, and keeps the last good copy                              |
 | `the download doesn't match its published SHA-256`              | An ip-location-db file didn't match its checksum, and was refused                             |

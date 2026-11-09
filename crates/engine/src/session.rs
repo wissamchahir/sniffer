@@ -351,10 +351,10 @@ impl Session {
         self.feeds_seen = self.feeds_seen.saturating_add(1);
     }
 
-    fn apply(&mut self, lifecycle: RunLifecycle) {
+    fn apply(&mut self, lifecycle: RunLifecycle, at: SystemTime) {
         match lifecycle {
             RunLifecycle::Started => self.start(),
-            RunLifecycle::Resumed => self.resume(),
+            RunLifecycle::Resumed => self.resume(at),
             RunLifecycle::Paused => self.pause(),
             RunLifecycle::Closed => self.close(),
         }
@@ -367,12 +367,13 @@ impl Session {
         self.feeds_seen = feeds_seen;
     }
 
-    fn resume(&mut self) {
+    fn resume(&mut self, at: SystemTime) {
         match self.phase {
             Phase::Idle | Phase::Closed => self.start(),
             Phase::Paused => self.phase = Phase::Live,
-            Phase::Live => {}
+            Phase::Live => return,
         }
+        self.clock.heard(at);
     }
 
     fn pause(&mut self) {
@@ -861,7 +862,7 @@ mod tests {
         );
         let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
         assert_eq!(session.phase(), Phase::Idle);
-        session.apply(crate::recording::RunLifecycle::Resumed);
+        session.apply(crate::recording::RunLifecycle::Resumed, at(1_000));
         assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
     }
 
@@ -873,7 +874,7 @@ mod tests {
         );
         let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
         assert_eq!(session.phase(), Phase::Idle);
-        session.apply(crate::recording::RunLifecycle::Closed);
+        session.apply(crate::recording::RunLifecycle::Closed, at(1_000));
         assert_eq!(session.phase(), Phase::Idle);
     }
 
@@ -914,9 +915,12 @@ mod tests {
             Owner::Unlisted,
         );
         assert_eq!(state(&session, PLAYERS[2]), None);
-        session.resume();
-        session.resume();
-        assert_eq!(session.next_change(), None);
+        session.resume(at(900_000));
+        session.resume(at(900_000));
+        assert_eq!(
+            session.next_change(),
+            Some(at(931_500) + Duration::from_micros(1))
+        );
         assert_eq!(
             state(&session, PLAYERS[1]).map(|peer| peer.1),
             Some(State::Quiet)
@@ -962,7 +966,7 @@ mod tests {
             state(&session, PLAYERS[1]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.resume();
+        session.resume(at(1_000_000));
         assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
     }
 
@@ -1075,7 +1079,7 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.resume();
+        session.resume(at(500_000));
         assert_eq!(
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
@@ -1290,11 +1294,11 @@ mod tests {
         );
         session.pause();
         assert_eq!(session.next_change(), None);
-        session.resume();
+        session.resume(at(500_000));
         assert_eq!(session.next_change(), None);
         session.close();
         assert_eq!(session.next_change(), None);
-        session.resume();
+        session.resume(at(1_000_000));
         assert_eq!(
             (session.phase(), session.next_change()),
             (Phase::Live, None)

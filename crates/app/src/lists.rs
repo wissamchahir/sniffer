@@ -310,10 +310,23 @@ fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>,
 }
 
 fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
-    options
-        .get(CONFIRM_FLAG)
-        .map(|confirmed| confirmed.split(',').collect())
-        .unwrap_or_default()
+    let Some(given) = options.get(CONFIRM_FLAG) else {
+        return Vec::new();
+    };
+    let mut confirmations = Vec::new();
+    let mut start = 0;
+    for (comma, _) in given.match_indices(',') {
+        let rest = given.get(comma + 1..).unwrap_or_default();
+        let is_rule = rest
+            .split_once(':')
+            .is_some_and(|(kind, _)| RuleKind::named(kind).is_some());
+        if is_rule {
+            confirmations.push(given.get(start..comma).unwrap_or_default());
+            start = comma + 1;
+        }
+    }
+    confirmations.push(given.get(start..).unwrap_or_default());
+    confirmations
 }
 
 fn approve(
@@ -555,7 +568,7 @@ pub(crate) mod tests {
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::storage::RuleKey;
+    use sniffer_engine::storage::{RuleKey, RuleKind};
 
     use sniffer_engine::adapter::Adapter;
     use sniffer_engine::capture::CaptureEvent;
@@ -1493,6 +1506,11 @@ pub(crate) mod tests {
                 "organization:Rockstar",
                 "--hide-organization Rockstar would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
             ),
+            (
+                ["--hide-organization", "Rockstar Games, Inc."],
+                "organization:Rockstar Games, Inc.",
+                "--hide-organization Rockstar Games, Inc. would hide Game server networks: Rockstar AS46555, Rockstar AS202021.",
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -2107,13 +2125,26 @@ pub(crate) mod tests {
         }
 
         #[test]
-        fn splits_every_confirmation_at_its_commas(given in any::<String>()) {
+        fn splits_only_at_a_comma_before_a_rule_kind(given in any::<String>()) {
             prop_assume!(!given.starts_with("--"));
             let arguments = [CONFIRM_FLAG.to_owned(), given.clone()];
             let options =
                 crate::command::options(&arguments, &[CONFIRM_FLAG]).expect("a confirmation");
-            let expected: Vec<&str> = given.split(',').collect();
-            prop_assert_eq!(confirmed(&options), expected, "{}", given);
+            let parts = confirmed(&options);
+            prop_assert_eq!(parts.join(","), given.as_str(), "{}", given);
+            for part in parts.iter().skip(1) {
+                let (kind, _) = part.split_once(':').expect("a later rule's kind");
+                prop_assert!(RuleKind::named(kind).is_some(), "{}", given);
+            }
+            for part in &parts {
+                for (comma, _) in part.match_indices(',') {
+                    let rest = part.get(comma + 1..).unwrap_or_default();
+                    let is_rule = rest
+                        .split_once(':')
+                        .is_some_and(|(kind, _)| RuleKind::named(kind).is_some());
+                    prop_assert!(!is_rule, "{}", given);
+                }
+            }
             let _ = RuleKey::from_entry(&given);
         }
     }

@@ -508,7 +508,9 @@ impl<S: Service> Handle<S> {
     }
 
     fn joined(&mut self) -> Result<(), Stopped> {
-        let _ = self.thread.take().map(JoinHandle::join);
+        if let Some(Err(payload)) = self.thread.take().map(JoinHandle::join) {
+            self.view.lifecycle.die(cause_of(payload.as_ref()));
+        }
         self.died().map_or(Ok(()), Err)
     }
 }
@@ -1410,6 +1412,26 @@ pub(crate) mod tests {
         }
     }
 
+    struct DyingDrop;
+
+    impl Service for DyingDrop {
+        type Command = ();
+        type Event = ();
+        type State = ();
+
+        const THREAD: &str = "dying-drop";
+
+        fn command(&mut self, (): (), _now: Moment) {}
+
+        fn event(&mut self, (): (), _now: Moment) {}
+    }
+
+    impl Drop for DyingDrop {
+        fn drop(&mut self) {
+            panic!("the service gives up as it drops");
+        }
+    }
+
     #[test]
     fn finish_handles_every_waiting_command_and_letter_before_it_ends() {
         let changes = Changes::default();
@@ -1476,6 +1498,34 @@ pub(crate) mod tests {
         let stopped = handle.finish().expect_err("the end panicked");
         assert_eq!(stopped.thread, "dying-end");
         assert_eq!(stopped.cause, "the end gives up");
+    }
+
+    #[test]
+    fn finish_says_when_a_service_panics_in_its_drop() {
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(
+            (),
+            &changes.doorbell(),
+            move |_, mailbox: Mailbox<DyingDrop>| {
+                let _ = sinks.send(mailbox.sink(|()| ()));
+                DyingDrop
+            },
+        )
+        .expect("it starts");
+        let sink = sink.recv().expect("a sink");
+        assert!(sink.has_delivered(()));
+        assert!(handle.has_sent(()));
+        let view = handle.view();
+        let stopped = handle
+            .finish()
+            .expect_err("the service panicked as it dropped");
+        assert_eq!(stopped.thread, "dying-drop");
+        assert_eq!(stopped.cause, "the service gives up as it drops");
+        assert_eq!(
+            view.died(),
+            Some("the service gives up as it drops".to_owned())
+        );
     }
 
     #[test]

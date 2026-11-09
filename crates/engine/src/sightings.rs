@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::devices::Device;
+use crate::lists::Lists;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::Place;
@@ -154,10 +155,7 @@ impl Sniffer {
                 .iter()
                 .map(|address| lists.observe(*address, answered))
                 .collect();
-            let places: HashMap<IpAddr, Place> = addresses
-                .iter()
-                .filter_map(|address| lists.place(*address).map(|place| (*address, place)))
-                .collect();
+            let places = places(lists, addresses);
             let devices: Vec<DeviceSighting> = devices
                 .iter()
                 .map(|device| DeviceSighting {
@@ -208,5 +206,45 @@ impl Sniffer {
                     .collect()
             })
         })
+    }
+}
+
+fn places(lists: &Lists, addresses: &[IpAddr]) -> HashMap<IpAddr, Place> {
+    let locations = lists.locations();
+    addresses
+        .iter()
+        .filter_map(|address| locations.place(*address).map(|place| (*address, place)))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+
+    use super::places;
+    use crate::lists::details::holding;
+    use crate::location::Place;
+    use crate::test_support::fixtures::CITIES;
+
+    #[test]
+    fn places_two_peers_from_one_location_snapshot() {
+        let lists = holding(&[("dbip-city-lite", CITIES)]);
+        let addresses = [
+            IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
+            IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
+        ];
+        let snapshot_count = lists.snapshot_count();
+        let places = places(&lists, &addresses);
+        assert_eq!(
+            lists.snapshot_count() - snapshot_count,
+            1,
+            "one location snapshot for the frame"
+        );
+        let helsinki = Place {
+            region: Some("Uusimaa".to_owned()),
+            city: Some("Helsinki".to_owned()),
+        };
+        assert_eq!(places.get(&addresses[0]), Some(&helsinki));
+        assert_eq!(places.get(&addresses[1]), Some(&helsinki));
     }
 }

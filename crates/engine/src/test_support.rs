@@ -13,7 +13,7 @@ use crate::datagram::Datagram;
 use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
 use crate::message::Message;
-use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
+use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 use crate::service::Sink;
 use crate::special::Registry;
 
@@ -54,6 +54,17 @@ pub const fn standard() -> Npcap {
         version: NpcapVersion::MINIMUM,
         access: CaptureAccess::StandardUser,
     }
+}
+
+pub fn outdated_npcap(major: u16, minor: u16) -> Result<Npcap, NpcapProblem> {
+    NpcapInstall {
+        is_service_registered: true,
+        is_admin_only: false,
+        library_version: Some(format!(
+            "Npcap version {major}.{minor}, based on libpcap version 1.10.6"
+        )),
+    }
+    .check()
 }
 
 #[must_use]

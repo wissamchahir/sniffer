@@ -78,9 +78,10 @@ impl Service for SessionService {
     }
 
     fn event(&mut self, feed: Feed, now: Moment) {
+        let at = self.moment(now).unwrap_or(now.wall);
         if let Some(lifecycle) = feed.run_lifecycle() {
             self.session.update(|session| {
-                session.apply(lifecycle);
+                session.apply(lifecycle, at);
                 session.saw_feed();
             });
         }
@@ -91,7 +92,10 @@ impl Service for SessionService {
                     .has_delivered(StorageEvent::Feed(Feed::Started(run)));
             }
             Feed::Resumed(run) => {
-                self.anchor = None;
+                self.anchor = Some(Anchor {
+                    time: at,
+                    instant: now.instant,
+                });
                 self.history
                     .has_delivered(StorageEvent::Feed(Feed::Resumed(run)));
             }
@@ -147,9 +151,10 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Anchor, EveryAddressUnlisted};
-    use crate::adapter::{Adapter, CaptureAdapter, ListFailure};
+    use crate::adapter::{Adapter, CaptureAdapter, ListFailure, Origin};
+    use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, Unopened};
-    use crate::capturing::{CaptureSystem, Command, Feed};
+    use crate::capturing::{CaptureSystem, Closing, Command, Feed, Run, RunNumber};
     use crate::database::tests::Scratch;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::folders::Folders;
@@ -162,7 +167,7 @@ mod tests {
     use crate::sniffer::{Parts, SessionParts, Sniffer};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
-    use crate::test_support::THIS_COMPUTER;
+    use crate::test_support::{THIS_COMPUTER, WI_FI_DESCRIPTION, WI_FI_ID};
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
@@ -583,6 +588,58 @@ mod tests {
             Duration::from_secs(1),
             is_left
         ));
+    }
+
+    fn run(number: u64) -> Run {
+        Run {
+            number: RunNumber::of(number),
+            adapter: CaptureAdapter {
+                name: WI_FI_ID.to_owned(),
+                description: WI_FI_DESCRIPTION.to_owned(),
+                network: AddressBlock::new(THIS_COMPUTER, 24).expect("a network"),
+                origin: Origin::ThisComputer,
+            },
+        }
+    }
+
+    #[test]
+    fn a_resume_with_no_packet_ages_a_peer_to_left() {
+        let initial = Session::new(quick());
+        let changes = Changes::default();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start(initial, &changes.doorbell(), move |publisher, mailbox| {
+            let _ = sinks.send(mailbox.sink(|feed| feed));
+            super::SessionService::new(
+                publisher,
+                Box::new(EveryAddressUnlisted),
+                Sink::new(|_: StorageEvent| true),
+            )
+        })
+        .expect("the service starts");
+        let feed = sink.recv().expect("a feed sink");
+        assert!(feed.has_delivered(Feed::Started(run(1))));
+        assert!(is_done_within(&changes, PATIENCE, || {
+            handle.read(|session| session.phase() == Phase::Live)
+        }));
+        assert!(feed.has_delivered(Feed::Datagram(heard(PLAYER, Direction::Received, 60))));
+        assert!(is_done_within(&changes, PATIENCE, || {
+            handle.read(|session| state_of(session, PLAYER) == Some(State::Active))
+        }));
+        assert!(feed.has_delivered(Feed::Paused(Closing {
+            run: RunNumber::of(1),
+            statistics: None,
+        })));
+        assert!(is_done_within(&changes, PATIENCE, || {
+            handle.read(|session| session.phase() == Phase::Paused)
+        }));
+        assert!(feed.has_delivered(Feed::Resumed(run(2))));
+        assert!(is_done_within(&changes, PATIENCE, || {
+            handle.read(|session| session.next_change().is_some())
+        }));
+        assert!(is_done_within(&changes, PATIENCE, || {
+            handle.read(|session| state_of(session, PLAYER) == Some(State::Left))
+        }));
+        assert!(handle.stop().is_ok());
     }
 
     #[test]
