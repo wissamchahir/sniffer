@@ -8,6 +8,7 @@ mod index;
 pub mod ip_types;
 mod ledger;
 mod month;
+mod names;
 mod refresh;
 mod upkeep;
 #[cfg(windows)]

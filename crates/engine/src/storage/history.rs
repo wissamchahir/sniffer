@@ -5,11 +5,20 @@ use std::net::IpAddr;
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
-use crate::database::{Database, DatabaseError, Statement, Value};
+use crate::database::{Database, DatabaseError};
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::service::Moment;
-use crate::storage::columns::{address, millis, time};
+
+mod query;
+mod table;
+
+use self::table::write_sniff;
+pub use query::{PeerHistory, StoredJoin};
+pub(crate) use query::{everyone, peer};
+pub(crate) use table::LAYOUTS;
+#[cfg(test)]
+use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3};
 
 pub(crate) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
@@ -47,108 +56,6 @@ impl Health {
         if matches!(self, Self::Clean) {
             *self = Self::Unsaved { since: now.instant };
         }
-    }
-}
-
-const LAYOUT_1: &str = "
-    CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
-    CREATE TABLE joins(
-        sniff INTEGER NOT NULL REFERENCES sniffs(number),
-        address INTEGER NOT NULL,
-        first INTEGER NOT NULL,
-        last INTEGER NOT NULL,
-        packets_sent INTEGER NOT NULL,
-        bytes_sent INTEGER NOT NULL,
-        packets_received INTEGER NOT NULL,
-        bytes_received INTEGER NOT NULL,
-        PRIMARY KEY(sniff, address, first)
-    ) STRICT;
-    CREATE INDEX joins_by_address ON joins(address, first);
-    CREATE TABLE peers(
-        address INTEGER PRIMARY KEY,
-        first_seen INTEGER NOT NULL,
-        last_seen INTEGER NOT NULL,
-        sniffs INTEGER NOT NULL,
-        joins INTEGER NOT NULL
-    ) STRICT;
-";
-
-const LAYOUT_2: &str = "
-    CREATE TABLE joins_by_number(
-        number INTEGER PRIMARY KEY,
-        sniff INTEGER NOT NULL REFERENCES sniffs(number),
-        address INTEGER NOT NULL,
-        first INTEGER NOT NULL,
-        last INTEGER NOT NULL,
-        packets_sent INTEGER NOT NULL,
-        bytes_sent INTEGER NOT NULL,
-        packets_received INTEGER NOT NULL,
-        bytes_received INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO joins_by_number(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
-        SELECT rowid, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
-    DROP TABLE joins;
-    ALTER TABLE joins_by_number RENAME TO joins;
-    CREATE INDEX joins_by_address ON joins(address, first);
-";
-
-const LAYOUT_3: &str = "ALTER TABLE sniffs DROP COLUMN started;";
-
-const LAYOUT_4: &str = "
-    CREATE TABLE joins_by_text(
-        number INTEGER PRIMARY KEY,
-        sniff INTEGER NOT NULL REFERENCES sniffs(number),
-        address TEXT NOT NULL,
-        first INTEGER NOT NULL,
-        last INTEGER NOT NULL,
-        packets_sent INTEGER NOT NULL,
-        bytes_sent INTEGER NOT NULL,
-        packets_received INTEGER NOT NULL,
-        bytes_received INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO joins_by_text(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
-        SELECT number, sniff, printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
-    DROP TABLE joins;
-    ALTER TABLE joins_by_text RENAME TO joins;
-    CREATE INDEX joins_by_address ON joins(address, first);
-    CREATE TABLE peers_by_text(
-        address TEXT PRIMARY KEY,
-        first_seen INTEGER NOT NULL,
-        last_seen INTEGER NOT NULL,
-        sniffs INTEGER NOT NULL,
-        joins INTEGER NOT NULL
-    ) STRICT;
-    INSERT INTO peers_by_text(address, first_seen, last_seen, sniffs, joins)
-        SELECT printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first_seen, last_seen, sniffs, joins FROM peers;
-    DROP TABLE peers;
-    ALTER TABLE peers_by_text RENAME TO peers;
-";
-
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StoredJoin {
-    pub sniff: i64,
-    pub first: SystemTime,
-    pub last: SystemTime,
-    pub sent: Traffic,
-    pub received: Traffic,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PeerHistory {
-    pub address: IpAddr,
-    pub first_seen: SystemTime,
-    pub last_seen: SystemTime,
-    pub sniffs: u64,
-    pub joins: Vec<StoredJoin>,
-    pub join_count: u64,
-}
-
-impl PeerHistory {
-    #[must_use]
-    pub fn rejoins(&self) -> u64 {
-        self.join_count.saturating_sub(self.sniffs)
     }
 }
 
@@ -376,213 +283,6 @@ impl HistoryRecorder {
             Ok(())
         }
     }
-}
-
-struct WrittenSniff {
-    number: i64,
-    joins: Vec<WrittenJoin>,
-}
-
-struct WrittenJoin {
-    peer: IpAddr,
-    index: usize,
-    number: i64,
-}
-
-struct JoinRow {
-    sniff: i64,
-    address: String,
-    first: SystemTime,
-    last: SystemTime,
-    sent: Traffic,
-    received: Traffic,
-}
-
-impl JoinRow {
-    fn inserting(&self) -> [(&str, Value<'_>); 8] {
-        [
-            (":sniff", Value::Integer(self.sniff)),
-            (":address", Value::Text(&self.address)),
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
-            (":packets_sent", Value::Integer(stored(self.sent.packets))),
-            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
-            (
-                ":packets_received",
-                Value::Integer(stored(self.received.packets)),
-            ),
-            (
-                ":bytes_received",
-                Value::Integer(stored(self.received.bytes)),
-            ),
-        ]
-    }
-
-    fn updating(&self, number: i64) -> [(&str, Value<'_>); 7] {
-        [
-            (":first", Value::Integer(millis(self.first))),
-            (":last", Value::Integer(millis(self.last))),
-            (":packets_sent", Value::Integer(stored(self.sent.packets))),
-            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
-            (
-                ":packets_received",
-                Value::Integer(stored(self.received.packets)),
-            ),
-            (
-                ":bytes_received",
-                Value::Integer(stored(self.received.bytes)),
-            ),
-            (":number", Value::Integer(number)),
-        ]
-    }
-}
-
-fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, DatabaseError> {
-    let mut number = 0;
-    insert.rows_named(&row.inserting(), |answer| {
-        number = answer.required_integer(0)?;
-        Ok(())
-    })?;
-    Ok(number)
-}
-
-fn write_sniff(history: &Database, sniff: &Sniff) -> Result<WrittenSniff, DatabaseError> {
-    let sniff_number = if let Some(sniff_number) = sniff.number {
-        sniff_number
-    } else {
-        let mut inserted = 0;
-        history
-            .prepare("INSERT INTO sniffs DEFAULT VALUES RETURNING number")?
-            .rows(&[], |row| {
-                inserted = row.required_integer(0)?;
-                Ok(())
-            })?;
-        inserted
-    };
-    let mut insert = history.prepare(INSERT_JOIN)?;
-    let mut update = history.prepare(UPDATE_JOIN)?;
-    let mut count = history.prepare(COUNT_PEER)?;
-    let mut rejoin = history.prepare(COUNT_REJOIN)?;
-    let mut touch = history.prepare(TOUCH_PEER)?;
-    let mut written = Vec::new();
-    for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
-        let address = peer.to_string();
-        for (index, open) in joins
-            .each()
-            .enumerate()
-            .filter(|(_, open)| open.state.is_dirty())
-        {
-            let first = Value::Integer(millis(open.first));
-            let last = Value::Integer(millis(open.last));
-            let row = JoinRow {
-                sniff: sniff_number,
-                address: address.clone(),
-                first: open.first,
-                last: open.last,
-                sent: open.sent,
-                received: open.received,
-            };
-            match open.state.number() {
-                None => {
-                    let join_number = insert_join(&mut insert, &row)?;
-                    written.push(WrittenJoin {
-                        peer: *peer,
-                        index,
-                        number: join_number,
-                    });
-                    if open.is_rejoin {
-                        rejoin.run(&[Value::Text(&address), first, last])?;
-                    } else {
-                        count.run(&[Value::Text(&address), first, last])?;
-                    }
-                }
-                Some(join_number) => {
-                    let number = if update.run_named(&row.updating(join_number))? == 0 {
-                        insert_join(&mut insert, &row)?
-                    } else {
-                        join_number
-                    };
-                    written.push(WrittenJoin {
-                        peer: *peer,
-                        index,
-                        number,
-                    });
-                    touch.run(&[Value::Text(&address), first, last])?;
-                }
-            }
-        }
-    }
-    Ok(WrittenSniff {
-        number: sniff_number,
-        joins: written,
-    })
-}
-
-const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received) RETURNING number";
-const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received WHERE number = :number";
-const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 1, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), sniffs = sniffs + 1, joins = joins + 1";
-const COUNT_REJOIN: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, 0, 1) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3), joins = joins + 1";
-const TOUCH_PEER: &str = "UPDATE peers SET first_seen = min(first_seen, ?2), last_seen = max(last_seen, ?3) WHERE address = ?1";
-
-fn stored(count: u64) -> i64 {
-    i64::try_from(count).unwrap_or(i64::MAX)
-}
-
-fn counted(count: i64) -> Result<u64, DatabaseError> {
-    u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
-}
-
-pub(crate) fn everyone(history: &Database) -> Result<Vec<PeerHistory>, DatabaseError> {
-    summaries(
-        history,
-        "SELECT address, first_seen, last_seen, sniffs, joins FROM peers ORDER BY last_seen DESC, address",
-        &[],
-    )
-}
-
-fn summaries(
-    history: &Database,
-    sql: &str,
-    values: &[Value<'_>],
-) -> Result<Vec<PeerHistory>, DatabaseError> {
-    let mut found = Vec::new();
-    history.prepare(sql)?.rows(values, |row| {
-        found.push(PeerHistory {
-            address: address(&row.required_text(0)?)?,
-            first_seen: time(row.required_integer(1)?)?,
-            last_seen: time(row.required_integer(2)?)?,
-            sniffs: counted(row.required_integer(3)?)?,
-            join_count: counted(row.required_integer(4)?)?,
-            joins: Vec::new(),
-        });
-        Ok(())
-    })?;
-    Ok(found)
-}
-
-pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistory>, DatabaseError> {
-    let text = peer.to_string();
-    let mut found = summaries(
-        history,
-        "SELECT address, first_seen, last_seen, sniffs, joins FROM peers WHERE address = ?",
-        &[Value::Text(&text)],
-    )?
-    .pop();
-    if let Some(found) = &mut found {
-        history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
-            .rows(&[Value::Text(&text)], |row| {
-                found.joins.push(StoredJoin {
-                    sniff: row.required_integer(0)?,
-                    first: time(row.required_integer(1)?)?,
-                    last: time(row.required_integer(2)?)?,
-                    sent: Traffic { packets: counted(row.required_integer(3)?)?, bytes: counted(row.required_integer(4)?)? },
-                    received: Traffic { packets: counted(row.required_integer(5)?)?, bytes: counted(row.required_integer(6)?)? },
-                });
-                Ok(())
-            })?;
-    }
-    Ok(found)
 }
 
 #[cfg(test)]

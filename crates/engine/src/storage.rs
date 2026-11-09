@@ -2,88 +2,24 @@ mod columns;
 mod files;
 mod history;
 mod notebook;
+mod reply;
+mod rules;
+mod service;
 
-use std::fmt;
-use std::net::IpAddr;
-use std::path::Path;
-use std::sync::mpsc::{self, Receiver};
-use std::time::{Instant, SystemTime};
+use std::time::SystemTime;
 
-use crate::capturing::Feed;
-use crate::database::{Database, DatabaseError};
-use crate::datagram::Datagram;
-use crate::folders::{FolderError, Folders};
-use crate::lists::hiding::{Rule, RuleId, RuleStore, Target};
-use crate::service::{Commands, Handle, Moment, Publisher, Service, Sink, View};
+#[cfg(test)]
 use files::{File, Unopened};
-use history::{Health, HistoryRecorder};
-
 pub use history::{PeerHistory, StoredJoin};
-use notebook::{Change, Loaded};
 pub use notebook::{
     Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
 };
+pub use reply::{Problem, StorageReply, ask};
+pub use rules::StoredRules;
+pub use service::{Command, Event, Query, StorageService};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Problem {
-    NoFolders(String),
-    Held,
-    Newer { found: i64, known: i64 },
-    Edit(EditError),
-    Corrupt { file: String, kept_as: String },
-    Failed(String),
-    Stopped,
-}
-
-impl From<Unopened> for Problem {
-    fn from(unopened: Unopened) -> Self {
-        match unopened {
-            Unopened::Held => Self::Held,
-            Unopened::Newer { found, known } => Self::Newer { found, known },
-            Unopened::Corrupt => Self::Failed("a storage file is unreadable".to_owned()),
-            Unopened::Failed(reason) => Self::Failed(reason),
-        }
-    }
-}
-
-impl From<DatabaseError> for Problem {
-    fn from(error: DatabaseError) -> Self {
-        Unopened::from(error).into()
-    }
-}
-
-impl From<EditError> for Problem {
-    fn from(error: EditError) -> Self {
-        match error {
-            EditError::Failed(reason) => Self::Failed(reason),
-            refusal => Self::Edit(refusal),
-        }
-    }
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoFolders(reason) => write!(
-                formatter,
-                "Sniffer couldn't find your AppData folders: {reason}"
-            ),
-            Self::Held => formatter
-                .write_str("Another Sniffer is using your storage. Close it and try again."),
-            Self::Newer { found, known } => write!(
-                formatter,
-                "A newer Sniffer saved this storage, in layout {found}; this one knows up to layout {known}, so it leaves the file as it is."
-            ),
-            Self::Edit(error) => write!(formatter, "{error}"),
-            Self::Corrupt { file, kept_as } => write!(
-                formatter,
-                "Sniffer couldn't read {file}, so it kept it as {kept_as} and started a new one."
-            ),
-            Self::Failed(reason) => write!(formatter, "Sniffer couldn't use its storage: {reason}"),
-            Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
-        }
-    }
-}
+#[cfg(test)]
+use self::service::Storage;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
@@ -94,333 +30,6 @@ pub struct Stored {
     pub final_save: Option<Problem>,
     pub saved: Option<SystemTime>,
     pub warnings: Vec<Problem>,
-}
-
-pub struct StorageReply<T: Send + 'static>(crate::service::Reply<Result<T, Problem>>);
-
-impl<T: Send + 'static> StorageReply<T> {
-    #[must_use]
-    pub fn to(sink: Sink<Result<T, Problem>>) -> Self {
-        Self(crate::service::Reply::new(sink, Err(Problem::Stopped)))
-    }
-
-    #[must_use]
-    pub fn channel() -> (Self, Receiver<Result<T, Problem>>) {
-        let (sender, receiver) = mpsc::channel();
-        (
-            Self::to(Sink::new(move |answer| sender.send(answer).is_ok())),
-            receiver,
-        )
-    }
-
-    fn send(self, answer: Result<T, Problem>) {
-        self.0.send(answer);
-    }
-}
-
-pub enum Query {
-    Everyone,
-    Peer(IpAddr),
-}
-
-pub enum Command {
-    Edit(Edit, StorageReply<()>),
-    History(Query, StorageReply<Vec<PeerHistory>>),
-}
-
-pub enum Event {
-    Feed(Feed),
-    Datagram {
-        datagram: Datagram,
-        is_join_start: bool,
-    },
-}
-
-pub struct StoredRules {
-    commands: Commands<StorageService>,
-    view: View<Stored>,
-}
-
-impl StoredRules {
-    pub fn open(storage: &Handle<StorageService>) -> Result<Self, Problem> {
-        let unavailable = storage.read(|stored| stored.unavailable.clone());
-        if let Some(problem) = unavailable {
-            return Err(problem);
-        }
-        Ok(Self {
-            commands: storage.commands(),
-            view: storage.view(),
-        })
-    }
-
-    fn save(&self, edit: Edit) -> Result<(), String> {
-        let (reply, answer) = StorageReply::channel();
-        self.commands.send(Command::Edit(edit, reply));
-        answer
-            .recv()
-            .unwrap_or(Err(Problem::Stopped))
-            .map_err(|problem| problem.to_string())
-    }
-
-    fn rules(&self) -> Vec<Rule> {
-        self.view.read(|stored| stored.notebook.rules().to_vec())
-    }
-
-    fn found(&self, id: RuleId) -> Result<Rule, String> {
-        self.rules()
-            .into_iter()
-            .find(|rule| rule.id == id)
-            .ok_or_else(|| format!("no rule has the ID {}", id.0))
-    }
-}
-
-impl RuleStore for StoredRules {
-    fn rules(&self) -> Result<Vec<Rule>, String> {
-        Ok(self.rules())
-    }
-
-    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
-        let key = RuleKey::of(&target);
-        self.save(Edit::AddRule(HideRule {
-            key: key.clone(),
-            note,
-            is_on: true,
-        }))?;
-        self.rules()
-            .into_iter()
-            .find(|rule| rule.target == target)
-            .ok_or_else(|| format!("the saved rule for {key} isn't published"))
-    }
-
-    fn switch(&mut self, id: RuleId, is_on: bool) -> Result<(), String> {
-        let rule = self.found(id)?;
-        self.save(Edit::ChangeRule(HideRule {
-            key: RuleKey::of(&rule.target),
-            note: rule.note,
-            is_on,
-        }))
-    }
-
-    fn remove(&mut self, id: RuleId) -> Result<(), String> {
-        let key = RuleKey::of(&self.found(id)?.target);
-        self.save(Edit::DeleteRule { key })
-    }
-}
-
-pub fn ask<T: Send + 'static>(
-    storage: &Handle<StorageService>,
-    command: impl FnOnce(StorageReply<T>) -> Command,
-) -> Result<T, Problem> {
-    let (reply, answer) = StorageReply::channel();
-    storage.send(command(reply));
-    answer.recv().unwrap_or(Err(Problem::Stopped))
-}
-
-struct Storage {
-    notebook: Result<Database, Problem>,
-    history: Result<Database, Problem>,
-    recorder: HistoryRecorder,
-    warnings: Vec<Problem>,
-}
-
-impl Storage {
-    fn open(folders: Result<Folders, FolderError>) -> Self {
-        let (notebook, history, warnings) = match folders {
-            Ok(folders) => {
-                let moved = File::Notebook.move_from(folders.roaming(), folders.local());
-                let (notebook, notebook_warning) = match moved {
-                    Ok(()) => open_file(File::Notebook, folders.local()),
-                    Err(problem) => (Err(problem.into()), None),
-                };
-                let (history, history_warning) = open_file(File::History, folders.local());
-                (
-                    notebook,
-                    history,
-                    notebook_warning
-                        .into_iter()
-                        .chain(history_warning)
-                        .collect(),
-                )
-            }
-            Err(FolderError(reason)) => (
-                Err(Problem::NoFolders(reason.clone())),
-                Err(Problem::NoFolders(reason)),
-                Vec::new(),
-            ),
-        };
-        Self {
-            notebook,
-            history,
-            recorder: HistoryRecorder::default(),
-            warnings,
-        }
-    }
-
-    fn health(&self) -> Health {
-        self.recorder.health().clone()
-    }
-
-    fn load(&self) -> Result<Loaded, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(Notebook::load(database)?)
-    }
-
-    fn edit(&self, edit: &Edit, now: Moment) -> Result<Change, Problem> {
-        let database = self.notebook.as_ref().map_err(Clone::clone)?;
-        Ok(notebook::apply(database, edit, now.wall)?)
-    }
-
-    fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
-        let database = self.history.as_ref().map_err(Clone::clone)?;
-        self.recorder.save(database, now)?;
-        Ok(match query {
-            Query::Everyone => history::everyone(database)?,
-            Query::Peer(address) => history::peer(database, *address)?.into_iter().collect(),
-        })
-    }
-
-    fn hear(&mut self, feed: &Feed, now: Moment) -> Option<Health> {
-        if let Ok(database) = &self.history {
-            self.recorder.feed(feed, database, now);
-        }
-        (!matches!(feed, Feed::Datagram(_))).then(|| self.health())
-    }
-
-    fn heard(&mut self, datagram: Datagram, is_join_start: bool, now: Moment) {
-        self.recorder.heard(datagram, is_join_start, now);
-    }
-
-    fn save(&mut self, now: Moment) -> Result<(), Problem> {
-        let database = self.history.as_ref().map_err(Clone::clone)?;
-        Ok(self.recorder.save(database, now)?)
-    }
-}
-
-fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
-    match file.open(folder) {
-        Ok(database) => (Ok(database), None),
-        Err(Unopened::Corrupt) => match file.set_aside(folder) {
-            Ok(kept_as) => {
-                let warning = Problem::Corrupt {
-                    file: file.name().to_owned(),
-                    kept_as,
-                };
-                (file.open(folder).map_err(Problem::from), Some(warning))
-            }
-            Err(problem) => (Err(problem.into()), None),
-        },
-        Err(problem) => (Err(problem.into()), None),
-    }
-}
-
-pub struct StorageService {
-    stored: Publisher<Stored>,
-    storage: Storage,
-}
-
-impl StorageService {
-    #[must_use]
-    pub fn new(mut stored: Publisher<Stored>, folders: Result<Folders, FolderError>) -> Self {
-        let storage = Storage::open(folders);
-        let loaded = storage.load();
-        let history = storage.history.as_ref().err().cloned();
-        let warnings = storage.warnings.clone();
-        stored.update(|stored| {
-            stored.history = history;
-            stored.warnings = warnings;
-            match loaded {
-                Ok(loaded) => {
-                    stored.notebook = loaded.notebook;
-                    stored.skipped = loaded.skipped;
-                }
-                Err(problem) => {
-                    stored.unavailable = Some(problem);
-                    stored.notebook = Notebook::default();
-                }
-            }
-        });
-        Self { stored, storage }
-    }
-
-    fn report(&mut self, health: &Health) {
-        let problem = match &self.storage.history {
-            Err(problem) => Some(problem.clone()),
-            Ok(_) => health.error().cloned().map(Problem::from),
-        };
-        self.stored.update(|stored| stored.history = problem);
-    }
-
-    fn save(&mut self, now: Moment) -> Result<(), Problem> {
-        let saved = self.storage.save(now);
-        self.stored.update(|stored| {
-            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-        });
-        self.report(&self.storage.health());
-        saved
-    }
-
-    fn finish(&mut self, now: Moment) {
-        if self.storage.history.is_err() {
-            return;
-        }
-        let saved = self.storage.save(now);
-        self.stored.update(|stored| {
-            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-            stored.final_save = saved.err();
-        });
-        self.report(&self.storage.health());
-    }
-}
-
-impl Service for StorageService {
-    type Command = Command;
-    type Event = Event;
-    type State = Stored;
-
-    const THREAD: &str = "storage";
-
-    fn command(&mut self, command: Command, now: Moment) {
-        match command {
-            Command::Edit(edit, reply) => match self.storage.edit(&edit, now) {
-                Ok(change) => {
-                    self.stored.update(|stored| stored.notebook.apply(change));
-                    reply.send(Ok(()));
-                }
-                Err(problem) => reply.send(Err(problem)),
-            },
-            Command::History(query, reply) => {
-                let found = self.storage.history(&query, now);
-                self.report(&self.storage.health());
-                reply.send(found);
-            }
-        }
-    }
-
-    fn event(&mut self, event: Event, now: Moment) {
-        match event {
-            Event::Feed(feed) => {
-                if let Some(health) = self.storage.hear(&feed, now) {
-                    self.report(&health);
-                }
-            }
-            Event::Datagram {
-                datagram,
-                is_join_start,
-            } => self.storage.heard(datagram, is_join_start, now),
-        }
-    }
-
-    fn due(&self, _now: Moment) -> Option<Instant> {
-        self.storage.recorder.due()
-    }
-
-    fn wake(&mut self, now: Moment) {
-        let _ = self.save(now);
-    }
-
-    fn end(&mut self, now: Moment) {
-        self.finish(now);
-    }
 }
 
 #[cfg(test)]
@@ -445,6 +54,8 @@ mod tests {
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Parts, Sniffer, StopError};
     use crate::storage::history::tests::{OnePc, datagram_at};
+    #[cfg(unix)]
+    use crate::storage::service::open_file;
     use crate::test_support::FRIEND;
 
     fn folders(scratch: &Scratch) -> Folders {
@@ -908,7 +519,7 @@ mod tests {
             .permissions();
         permissions.set_mode(0o555);
         std::fs::set_permissions(&folder, permissions.clone()).expect("a read-only folder");
-        let (database, warning) = super::open_file(File::Notebook, &folder);
+        let (database, warning) = open_file(File::Notebook, &folder);
         assert!(matches!(
             database.err(),
             Some(Problem::Failed(reason)) if !reason.is_empty()

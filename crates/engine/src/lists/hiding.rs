@@ -1,9 +1,12 @@
 use std::net::IpAddr;
 
 use super::Lists;
-use super::ip_types::{self, Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
+use super::ip_types::{Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
 use crate::block::AddressBlock;
-use crate::location::{AsNumber, Locations};
+use crate::location::AsNumber;
+
+mod filter;
+mod proposal;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -152,31 +155,6 @@ impl RuleBook {
         &self.rules
     }
 
-    #[must_use]
-    pub fn propose(target: Target, note: Option<String>, locations: &Locations) -> Proposal {
-        let approved = Approved { target, note };
-        let inside: Vec<AsNumber> = match &approved.target {
-            Target::Block(block) => locations.networks_within(*block),
-            Target::Address(IpAddr::V4(address)) => {
-                locations.network_number(*address).into_iter().collect()
-            }
-            _ => Vec::new(),
-        };
-        let networks: Vec<CompanyNetwork> = ip_types::game_networks()
-            .filter(|company_network| match &approved.target {
-                Target::Network(hidden) => hidden == &company_network.network,
-                Target::Block(_) | Target::Address(_) => inside.contains(&company_network.network),
-                Target::Organization(name) => has_company_name(name, &company_network.company),
-                Target::Type(ip_type) => *ip_type == IpType::GameServer,
-            })
-            .collect();
-        if networks.is_empty() {
-            Proposal::Clear(approved)
-        } else {
-            Proposal::Warn(Warned { networks, approved })
-        }
-    }
-
     pub fn add(&mut self, approved: Approved) -> Result<RuleId, String> {
         let rule = self.store.add(approved.target, approved.note)?;
         let id = rule.id;
@@ -197,49 +175,6 @@ impl RuleBook {
         self.rules.retain(|rule| rule.id != id);
         Ok(())
     }
-
-    #[must_use]
-    pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
-        let mut sorted = SortedPeers {
-            shown: Vec::new(),
-            hidden: Vec::new(),
-        };
-        for peer in peers {
-            match self
-                .rules
-                .iter()
-                .find(|rule| rule.is_on && matches(&rule.target, &peer))
-            {
-                Some(rule) => sorted.hidden.push((peer, rule)),
-                None => sorted.shown.push(peer),
-            }
-        }
-        sorted
-    }
-}
-
-fn matches(target: &Target, peer: &Observed) -> bool {
-    match target {
-        Target::Address(address) => *address == peer.address,
-        Target::Block(block) => block.contains(peer.address),
-        Target::Network(network) => peer.network == Some(*network),
-        Target::Organization(organization) => peer
-            .organization
-            .as_deref()
-            .is_some_and(|found| fold_case(found) == fold_case(organization)),
-        Target::Type(ip_type) => matches!(
-            peer.classification,
-            Classification::Known(typing) if typing.ip_type == *ip_type
-        ),
-    }
-}
-
-fn has_company_name(organization: &str, company: &str) -> bool {
-    fold_case(organization).contains(&fold_case(company))
-}
-
-fn fold_case(text: &str) -> String {
-    text.to_lowercase()
 }
 
 #[cfg(test)]

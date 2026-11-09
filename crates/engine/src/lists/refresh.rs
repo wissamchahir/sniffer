@@ -567,7 +567,7 @@ mod tests {
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
-    use crate::lists::index::{Blocks, Range};
+    use crate::lists::index::Blocks;
     use crate::lists::month::Month;
     use crate::lists::upkeep::Stamp;
     use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
