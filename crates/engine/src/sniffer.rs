@@ -182,7 +182,7 @@ impl Sniffer {
         let storage = storage?;
         wiring.join(
             capture.send(Command::Choose(
-                storage.read(|stored| stored.notebook.choice().clone()),
+                storage.read(|stored| stored.choice().clone()),
             )),
             "the saved adapter choice was sent",
         );
@@ -516,8 +516,7 @@ mod tests {
 
     #[test]
     fn starts_every_service_on_the_shared_doorbell() {
-        let mut pc = Pc::new("sniffer");
-        pc.can_exchange = false;
+        let pc = Pc::offline("sniffer");
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
@@ -551,8 +550,7 @@ mod tests {
 
     #[test]
     fn says_which_service_died_first_and_why() {
-        let mut pc = Pc::new("sniffer-died");
-        pc.can_exchange = false;
+        let pc = Pc::offline("sniffer-died");
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
@@ -588,8 +586,7 @@ mod tests {
 
     #[test]
     fn one_sightings_read_joins_the_peer_with_its_capture_and_its_hiding_rule() {
-        let mut pc = Pc::new("sightings");
-        pc.can_exchange = false;
+        let pc = Pc::offline("sightings");
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
@@ -653,8 +650,7 @@ mod tests {
 
     #[test]
     fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
-        let mut pc = Pc::new("sightings-ipv6");
-        pc.can_exchange = false;
+        let pc = Pc::offline("sightings-ipv6");
         let sniffer = Sniffer::assemble(
             Parts {
                 network: Arc::new(crate::network::UnpluggedNetwork),
@@ -750,13 +746,9 @@ mod tests {
         );
         let friend = Ipv4Addr::new(203, 0, 113, 7);
         let label = |storage: &StorageOnly| {
-            storage.storage.read(|stored| {
-                stored
-                    .notebook
-                    .peer(friend.into())
-                    .and_then(|notes| notes.label.as_ref())
-                    .map(|label| label.text.clone())
-            })
+            storage
+                .storage
+                .read(|stored| stored.label(friend.into()).map(|label| label.text.clone()))
         };
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
         let edit = Edit::Label {
@@ -829,13 +821,9 @@ mod tests {
             lists: Arc::new(pc.clone()),
         };
         let friend = |sniffer: &Sniffer| {
-            sniffer.storage.read(|stored| {
-                stored
-                    .notebook
-                    .peer(GOOGLE.into())
-                    .and_then(|notes| notes.label.as_ref())
-                    .map(|label| label.text.clone())
-            })
+            sniffer
+                .storage
+                .read(|stored| stored.label(GOOGLE.into()).map(|label| label.text.clone()))
         };
         let found = crate::lookups::Hostname::Verified("dns.google".to_owned());
         let sniffer = Sniffer::assemble(parts(), None).expect("the services start");

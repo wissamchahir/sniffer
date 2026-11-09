@@ -6,7 +6,10 @@ mod reply;
 mod rules;
 mod service;
 
+use std::net::IpAddr;
 use std::time::SystemTime;
+
+use crate::adapter::Choice;
 
 #[cfg(test)]
 use files::{File, Unopened};
@@ -30,6 +33,23 @@ pub struct Stored {
     pub final_save: Option<Problem>,
     pub saved: Option<SystemTime>,
     pub warnings: Vec<Problem>,
+}
+
+impl Stored {
+    #[must_use]
+    pub fn choice(&self) -> &Choice {
+        self.notebook.choice()
+    }
+
+    #[must_use]
+    pub fn notes(&self, peer: IpAddr) -> PeerNotes {
+        self.notebook.peer(peer).cloned().unwrap_or_default()
+    }
+
+    #[must_use]
+    pub fn label(&self, peer: IpAddr) -> Option<&Stamped> {
+        self.notebook.peer(peer)?.label.as_ref()
+    }
 }
 
 #[cfg(test)]
@@ -211,12 +231,7 @@ mod tests {
         let view = first.storage.view();
         let reply = StorageReply::to(Sink::new(move |_answer| {
             published
-                .send(view.read(|stored| {
-                    stored
-                        .notebook
-                        .peer(FRIEND.into())
-                        .and_then(|notes| notes.label.clone())
-                }))
+                .send(view.read(|stored| stored.label(FRIEND.into()).cloned()))
                 .is_ok()
         }));
         assert!(first.storage.send(Command::Edit(label("Friend"), reply)));
@@ -236,12 +251,9 @@ mod tests {
         assert_eq!(refused, Err(Problem::Edit(EditError::EmptyListName)));
         assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        let kept = second.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(FRIEND.into())
-                .and_then(|notes| notes.label.clone())
-        });
+        let kept = second
+            .storage
+            .read(|stored| stored.label(FRIEND.into()).cloned());
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
     }
 
@@ -271,12 +283,9 @@ mod tests {
         assert_eq!(id, RuleId(1));
         assert!(first.stop().is_ok());
         let second = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        let kept = second.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(IpAddr::V6(FRIEND6))
-                .and_then(|notes| notes.label.clone())
-        });
+        let kept = second
+            .storage
+            .read(|stored| stored.label(IpAddr::V6(FRIEND6)).cloned());
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
         let book = RuleBook::open(Box::new(
             StoredRules::open(&second.storage).expect("a notebook"),
@@ -327,13 +336,9 @@ mod tests {
             None
         );
         let published = |sniffer: &Sniffer| {
-            sniffer.storage.read(|stored| {
-                stored
-                    .notebook
-                    .peer(FRIEND.into())
-                    .and_then(|notes| notes.label.clone())
-                    .map(|label| label.text)
-            })
+            sniffer
+                .storage
+                .read(|stored| stored.label(FRIEND.into()).map(|label| label.text.clone()))
         };
         assert_eq!(published(&opened), Some("Friend".to_owned()));
         assert_eq!(
@@ -373,12 +378,9 @@ mod tests {
             .expect("a stored label");
         drop(old);
         let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
-        let kept = opened.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(FRIEND.into())
-                .and_then(|notes| notes.label.clone())
-        });
+        let kept = opened
+            .storage
+            .read(|stored| stored.label(FRIEND.into()).cloned());
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
         assert!(folders.local().join("Sniffer.sqlite").is_file());
         assert!(!folders.roaming().join("Sniffer.sqlite").exists());
@@ -394,12 +396,9 @@ mod tests {
                 .expect("a stored label");
         }
         let opened = sniffer(Ok(folders.clone()), OnePc::quiet());
-        let kept = opened.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(FRIEND.into())
-                .and_then(|notes| notes.label.clone())
-        });
+        let kept = opened
+            .storage
+            .read(|stored| stored.label(FRIEND.into()).cloned());
         assert_eq!(kept.map(|label| label.text), Some("Local".to_owned()));
         assert!(folders.roaming().join("Sniffer.sqlite").is_file());
     }
@@ -496,12 +495,9 @@ mod tests {
         assert!(opened.stop().is_ok());
         let again = sniffer(Ok(folders), OnePc::quiet());
         assert_eq!(again.storage.read(|stored| stored.warnings.clone()), []);
-        let kept = again.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(FRIEND.into())
-                .and_then(|notes| notes.label.clone())
-        });
+        let kept = again
+            .storage
+            .read(|stored| stored.label(FRIEND.into()).cloned());
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
     }
 

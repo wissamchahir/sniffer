@@ -78,6 +78,14 @@ impl Storage {
         self.recorder.health().clone()
     }
 
+    pub(super) fn history_problem(&self) -> Option<Problem> {
+        self.history.as_ref().err().cloned()
+    }
+
+    pub(super) fn due(&self) -> Option<Instant> {
+        self.recorder.due()
+    }
+
     fn load(&self) -> Result<Loaded, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
         Ok(Notebook::load(database)?)
@@ -141,7 +149,7 @@ impl StorageService {
     pub fn new(mut stored: Publisher<Stored>, folders: Result<Folders, FolderError>) -> Self {
         let storage = Storage::open(folders);
         let loaded = storage.load();
-        let history = storage.history.as_ref().err().cloned();
+        let history = storage.history_problem();
         let warnings = storage.warnings.clone();
         stored.update(|stored| {
             stored.history = history;
@@ -161,10 +169,10 @@ impl StorageService {
     }
 
     fn report(&mut self, health: &Health) {
-        let problem = match &self.storage.history {
-            Err(problem) => Some(problem.clone()),
-            Ok(_) => health.error().cloned().map(Problem::from),
-        };
+        let problem = self
+            .storage
+            .history_problem()
+            .or_else(|| health.error().cloned().map(Problem::from));
         self.stored.update(|stored| stored.history = problem);
     }
 
@@ -178,7 +186,7 @@ impl StorageService {
     }
 
     fn finish(&mut self, now: Moment) {
-        if self.storage.history.is_err() {
+        if self.storage.history_problem().is_some() {
             return;
         }
         let saved = self.storage.save(now);
@@ -229,7 +237,7 @@ impl Service for StorageService {
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {
-        self.storage.recorder.due()
+        self.storage.due()
     }
 
     fn wake(&mut self, now: Moment) {

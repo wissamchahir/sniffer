@@ -258,9 +258,20 @@ pub(crate) enum Data {
 #[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DnsRecord {
-    pub(crate) section: Section,
-    pub(crate) data: Data,
-    pub(crate) seconds: u32,
+    section: Section,
+    data: Data,
+    seconds: u32,
+}
+
+#[cfg(any(windows, test))]
+impl DnsRecord {
+    pub(crate) fn new(section: Section, content: Data, seconds: u32) -> Self {
+        Self {
+            section,
+            data: content,
+            seconds,
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -380,12 +391,8 @@ mod tests {
         }
     }
 
-    fn record(section: Section, data: Data, seconds: u32) -> DnsRecord {
-        DnsRecord {
-            section,
-            data,
-            seconds,
-        }
+    fn record(section: Section, content: Data, seconds: u32) -> DnsRecord {
+        DnsRecord::new(section, content, seconds)
     }
 
     #[test]

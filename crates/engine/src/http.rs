@@ -193,6 +193,21 @@ pub struct Validators {
     pub last_modified: Option<String>,
 }
 
+impl Validators {
+    fn condition(&self) -> Option<Header> {
+        self.entity_tag
+            .clone()
+            .filter(|tag| is_field_value(tag))
+            .map(Header::IfNoneMatch)
+            .or_else(|| {
+                self.last_modified
+                    .clone()
+                    .filter(|date| is_field_value(date))
+                    .map(Header::IfModifiedSince)
+            })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accept {
     Anything,
@@ -318,7 +333,10 @@ impl Http {
             return Err(FetchError::Stopped);
         }
         let deadline = Instant::now().checked_add(request.budget);
-        let condition = condition(request);
+        let condition = match request.conditional {
+            Conditional::Unconditional => None,
+            Conditional::IfChanged(validators) => validators.condition(),
+        };
         let has_sent_a_validator = condition.is_some();
         let outgoing = Outgoing {
             address: request.address,
@@ -384,24 +402,6 @@ fn accept(accept: Accept) -> Option<Header> {
     match accept {
         Accept::Anything => None,
         Accept::RdapJson => Some(Header::AcceptRdapJson),
-    }
-}
-
-fn condition(request: &Request<'_>) -> Option<Header> {
-    match request.conditional {
-        Conditional::Unconditional => None,
-        Conditional::IfChanged(validators) => validators
-            .entity_tag
-            .clone()
-            .filter(|tag| is_field_value(tag))
-            .map(Header::IfNoneMatch)
-            .or_else(|| {
-                validators
-                    .last_modified
-                    .clone()
-                    .filter(|date| is_field_value(date))
-                    .map(Header::IfModifiedSince)
-            }),
     }
 }
 

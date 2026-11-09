@@ -21,7 +21,7 @@ pub(crate) enum MaxMindLayout {
 }
 
 pub(crate) struct MaxMindDatabase {
-    pub(super) reader: Reader<Cow<'static, [u8]>>,
+    reader: Reader<Cow<'static, [u8]>>,
     records: OnceLock<usize>,
 }
 
@@ -64,6 +64,54 @@ impl MaxMindDatabase {
 
     pub(crate) fn records(&self) -> usize {
         *self.records.get_or_init(|| count(&self.reader))
+    }
+
+    pub(super) fn country(&self, address: IpAddr) -> Option<Country> {
+        let record = self
+            .reader
+            .lookup(address)
+            .ok()?
+            .decode::<geoip2::Country<'_>>()
+            .ok()??;
+        let code = record.country.iso_code?;
+        Some(Country {
+            code: code.to_owned(),
+            continent: CONTINENTS.get(code).copied(),
+        })
+    }
+
+    pub(super) fn network(&self, address: IpAddr) -> Option<NetworkName> {
+        let record = autonomous_system(&self.reader, address)?;
+        Some(NetworkName {
+            number: AsNumber(record.autonomous_system_number?),
+            name: record
+                .autonomous_system_organization
+                .unwrap_or_default()
+                .to_owned(),
+        })
+    }
+
+    pub(super) fn network_number(&self, address: IpAddr) -> Option<AsNumber> {
+        Some(AsNumber(
+            autonomous_system(&self.reader, address)?.autonomous_system_number?,
+        ))
+    }
+
+    pub(super) fn within(&self, cidr: IpNetwork) -> Vec<AsNumber> {
+        self.reader
+            .within(cidr, WithinOptions::default())
+            .ok()
+            .into_iter()
+            .flatten()
+            .filter_map(|result| {
+                result
+                    .ok()?
+                    .decode::<geoip2::Asn<'_>>()
+                    .ok()??
+                    .autonomous_system_number
+                    .map(AsNumber)
+            })
+            .collect()
     }
 }
 
@@ -124,48 +172,7 @@ impl Cities {
     }
 }
 
-pub(super) fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Country> {
-    let record = reader
-        .lookup(address)
-        .ok()?
-        .decode::<geoip2::Country<'_>>()
-        .ok()??;
-    let code = record.country.iso_code?;
-    Some(Country {
-        code: code.to_owned(),
-        continent: CONTINENTS.get(code).copied(),
-    })
-}
-
-pub(super) fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<AsNumber> {
-    reader
-        .within(cidr, WithinOptions::default())
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(|result| {
-            result
-                .ok()?
-                .decode::<geoip2::Asn<'_>>()
-                .ok()??
-                .autonomous_system_number
-                .map(AsNumber)
-        })
-        .collect()
-}
-
-pub(super) fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<NetworkName> {
-    let record = autonomous_system(reader, address)?;
-    Some(NetworkName {
-        number: AsNumber(record.autonomous_system_number?),
-        name: record
-            .autonomous_system_organization
-            .unwrap_or_default()
-            .to_owned(),
-    })
-}
-
-pub(super) fn autonomous_system<'reader>(
+fn autonomous_system<'reader>(
     reader: &'reader Reader<Cow<'static, [u8]>>,
     address: IpAddr,
 ) -> Option<geoip2::Asn<'reader>> {

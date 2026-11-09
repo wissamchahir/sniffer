@@ -157,6 +157,18 @@ impl TestCapture {
     }
 
     #[must_use]
+    pub fn unchecked(mut self) -> Self {
+        self.npcap = None;
+        self
+    }
+
+    #[must_use]
+    pub fn refusing(mut self, problem: NpcapProblem) -> Self {
+        self.npcap = Some(Err(problem));
+        self
+    }
+
+    #[must_use]
     pub fn opened() -> Self {
         Self::with(vec![wi_fi()], Opening::Holds)
     }

@@ -198,12 +198,9 @@ fn peer(
     let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
     let text = with_storage(host, |storage| {
-        let (notes, unavailable) = storage.storage.read(|stored| {
-            (
-                stored.notebook.peer(peer).cloned().unwrap_or_default(),
-                stored.unavailable.clone(),
-            )
-        });
+        let (notes, unavailable) = storage
+            .storage
+            .read(|stored| (stored.notes(peer), stored.unavailable.clone()));
         if let Some(problem) = unavailable {
             return Err(CommandFailure::Unable(problem.to_string()));
         }

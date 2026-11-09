@@ -14,17 +14,31 @@ const DATABASE: &str = ".mmdb";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Retry {
-    pub(crate) not_before: SystemTime,
-    pub(crate) streak: u32,
+    not_before: SystemTime,
+    streak: u32,
+}
+
+impl Retry {
+    pub(crate) fn new(not_before: SystemTime, streak: u32) -> Self {
+        Self { not_before, streak }
+    }
+
+    pub(crate) fn not_before(&self) -> SystemTime {
+        self.not_before
+    }
+
+    pub(crate) fn streak(&self) -> u32 {
+        self.streak
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Memory {
-    pub(crate) confirmed: Option<SystemTime>,
-    pub(crate) validators: Validators,
-    pub(crate) retry: Option<Retry>,
-    pub(crate) error: Option<String>,
-    pub(crate) stamp: Option<Stamp>,
+    confirmed: Option<SystemTime>,
+    validators: Validators,
+    retry: Option<Retry>,
+    error: Option<String>,
+    stamp: Option<Stamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -79,6 +93,66 @@ pub(crate) fn file_name(entry: &CatalogueEntry<'_>, stamp: Option<&Stamp>) -> Op
 }
 
 impl Memory {
+    pub(crate) fn new(
+        confirmed: Option<SystemTime>,
+        validators: Validators,
+        retry: Option<Retry>,
+        error: Option<String>,
+        stamp: Option<Stamp>,
+    ) -> Self {
+        Self {
+            confirmed,
+            validators,
+            retry,
+            error,
+            stamp,
+        }
+    }
+
+    pub(crate) fn confirmed(&self) -> Option<SystemTime> {
+        self.confirmed
+    }
+
+    pub(crate) fn validators(&self) -> &Validators {
+        &self.validators
+    }
+
+    pub(crate) fn retry(&self) -> Option<Retry> {
+        self.retry
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn stamp(&self) -> Option<&Stamp> {
+        self.stamp.as_ref()
+    }
+
+    pub(crate) fn without_index(&self) -> Self {
+        Self {
+            retry: self.retry,
+            error: self.error.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_error(mut self, error: String) -> Self {
+        self.error = Some(error);
+        self
+    }
+
+    pub(crate) fn refreshed(
+        &mut self,
+        validators: Validators,
+        stamp: Option<Stamp>,
+        now: SystemTime,
+    ) {
+        self.validators = validators;
+        self.stamp = stamp;
+        self.succeeded(now);
+    }
+
     pub(crate) fn succeeded(&mut self, now: SystemTime) {
         self.confirmed = Some(now);
         self.retry = None;
@@ -517,6 +591,7 @@ mod tests {
             owner: "somebody",
             kind: ListKind::Special,
             source: ListSource::BuiltIn,
+            is_built_in: true,
             every: Every::Never,
             credit: None,
         };

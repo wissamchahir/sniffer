@@ -3,9 +3,7 @@ use std::sync::Arc;
 
 use ipnetwork::{IpNetwork, Ipv4Network};
 
-use super::reader::{
-    Cities, MaxMindDatabase, MaxMindLayout, autonomous_system, country, network, networks_in,
-};
+use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::AddressBlock;
 use crate::location::{AsNumber, Location, Place};
 use crate::special::SpecialBlocks;
@@ -55,11 +53,11 @@ impl Locations {
             country: self
                 .countries
                 .as_ref()
-                .and_then(|database| country(&database.reader, address)),
+                .and_then(|database| database.country(address)),
             network: self
                 .networks
                 .as_ref()
-                .and_then(|database| network(&database.reader, address)),
+                .and_then(|database| database.network(address)),
         }
     }
 
@@ -85,14 +83,11 @@ impl Locations {
         self.networks
             .as_ref()
             .zip(cidr)
-            .map(|(database, cidr)| networks_in(&database.reader, cidr))
+            .map(|(database, cidr)| database.within(cidr))
             .unwrap_or_default()
     }
 
     pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {
-        let database = self.networks.as_ref()?;
-        autonomous_system(&database.reader, address.into())?
-            .autonomous_system_number
-            .map(AsNumber)
+        self.networks.as_ref()?.network_number(address.into())
     }
 }

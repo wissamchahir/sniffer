@@ -199,6 +199,82 @@ pub struct Notebook {
     choice: Choice,
 }
 
+type KindText<'text> = &'text str;
+
+struct RuleKindEntry {
+    kind: RuleKind,
+    name: KindText<'static>,
+    option: KindText<'static>,
+    expects: fn() -> String,
+    parse: fn(&str) -> Option<Target>,
+    show: fn(&str) -> String,
+}
+
+const RULE_KINDS: [RuleKindEntry; 5] = [
+    RuleKindEntry {
+        kind: RuleKind::Address,
+        name: "address",
+        option: "--hide-address",
+        expects: || "an IP address".to_owned(),
+        parse: |text| text.parse().ok().map(Target::Address),
+        show: |pattern| format!("address {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Block,
+        name: "block",
+        option: "--hide-block",
+        expects: || "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
+        parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
+        show: |pattern| format!("block {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Network,
+        name: "network",
+        option: "--hide-network",
+        expects: || "an AS number like AS46555".to_owned(),
+        parse: |text| {
+            text.strip_prefix(AS_PREFIX)
+                .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
+                .unwrap_or(text)
+                .parse::<u32>()
+                .ok()
+                .map(AsNumber)
+                .map(Target::Network)
+        },
+        show: |pattern| format!("network {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Organization,
+        name: "organization",
+        option: "--hide-organization",
+        expects: || "an organization's name".to_owned(),
+        parse: |text| (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned())),
+        show: |pattern| format!("organization {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Type,
+        name: "type",
+        option: "--hide-type",
+        expects: || {
+            format!(
+                "one of {}",
+                IpType::ALL
+                    .iter()
+                    .map(|ip_type| ip_type.key())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        },
+        parse: |text| IpType::of(text).map(Target::Type),
+        show: |pattern| {
+            format!(
+                "type {}",
+                IpType::of(pattern).unwrap_or(IpType::Unknown).name()
+            )
+        },
+    },
+];
+
 impl RuleKind {
     pub const ALL: [Self; 5] = [
         Self::Address,
@@ -208,26 +284,21 @@ impl RuleKind {
         Self::Type,
     ];
 
+    fn entry(self) -> &'static RuleKindEntry {
+        RULE_KINDS
+            .iter()
+            .find(|entry| entry.kind == self)
+            .unwrap_or(&RULE_KINDS[0])
+    }
+
     #[must_use]
     pub fn name<'name>(self) -> &'name str {
-        match self {
-            Self::Address => "address",
-            Self::Block => "block",
-            Self::Network => "network",
-            Self::Organization => "organization",
-            Self::Type => "type",
-        }
+        self.entry().name
     }
 
     #[must_use]
     pub fn option<'option>(self) -> &'option str {
-        match self {
-            Self::Address => "--hide-address",
-            Self::Block => "--hide-block",
-            Self::Network => "--hide-network",
-            Self::Organization => "--hide-organization",
-            Self::Type => "--hide-type",
-        }
+        self.entry().option
     }
 
     #[must_use]
@@ -244,20 +315,7 @@ impl RuleKind {
 
     #[must_use]
     pub fn expects(self) -> String {
-        match self {
-            Self::Address => "an IP address".to_owned(),
-            Self::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
-            Self::Network => "an AS number like AS46555".to_owned(),
-            Self::Organization => "an organization's name".to_owned(),
-            Self::Type => format!(
-                "one of {}",
-                IpType::ALL
-                    .iter()
-                    .map(|ip_type| ip_type.key())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }
+        (self.entry().expects)()
     }
 }
 
@@ -279,24 +337,7 @@ impl RuleKey {
 
     #[must_use]
     pub fn target(&self) -> Option<Target> {
-        match self.kind {
-            RuleKind::Address => self.pattern.parse().ok().map(Target::Address),
-            RuleKind::Block => AddressBlock::try_from(self.pattern.as_str())
-                .ok()
-                .map(Target::Block),
-            RuleKind::Network => self
-                .pattern
-                .strip_prefix(AS_PREFIX)
-                .or_else(|| self.pattern.strip_prefix(AS_PREFIX_LOWERCASE))
-                .unwrap_or(&self.pattern)
-                .parse::<u32>()
-                .ok()
-                .map(AsNumber)
-                .map(Target::Network),
-            RuleKind::Organization => (!self.pattern.trim().is_empty())
-                .then(|| Target::Organization(self.pattern.clone())),
-            RuleKind::Type => IpType::of(&self.pattern).map(Target::Type),
-        }
+        (self.kind.entry().parse)(&self.pattern)
     }
 
     #[must_use]
@@ -322,17 +363,7 @@ impl RuleKey {
 
 impl fmt::Display for RuleKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.kind {
-            RuleKind::Address => write!(formatter, "address {}", self.pattern),
-            RuleKind::Block => write!(formatter, "block {}", self.pattern),
-            RuleKind::Network => write!(formatter, "network {}", self.pattern),
-            RuleKind::Organization => write!(formatter, "organization {}", self.pattern),
-            RuleKind::Type => write!(
-                formatter,
-                "type {}",
-                IpType::of(&self.pattern).unwrap_or(IpType::Unknown).name()
-            ),
-        }
+        formatter.write_str(&(self.kind.entry().show)(&self.pattern))
     }
 }
 
@@ -370,17 +401,14 @@ impl Notebook {
             |row| {
                 Ok((
                     address(&row.required_text(0)?)?,
-                    PeerNotes {
-                        label: stamped(row.text(1)?, row.integer(2)?)?,
-                        note: stamped(row.text(3)?, row.integer(4)?)?,
-                        lists: BTreeSet::new(),
-                    },
+                    stamped(row.text(1)?, row.integer(2)?)?,
+                    stamped(row.text(3)?, row.integer(4)?)?,
                 ))
             },
         )?;
         skipped += peers.skipped;
-        for (peer, notes) in peers.rows {
-            notebook.peers.insert(peer, notes);
+        for (peer, label, note) in peers.rows {
+            notebook.note_label(peer, label, note);
         }
         let lists = read(database, "SELECT name FROM lists", &[], |row| {
             row.required_text(0)
@@ -392,7 +420,7 @@ impl Notebook {
         })?;
         skipped += members.skipped;
         for (list, peer) in members.rows {
-            notebook.peers.entry(peer).or_default().lists.insert(list);
+            notebook.add_to_list(peer, list);
         }
         let rules = read(
             database,
@@ -427,7 +455,7 @@ impl Notebook {
             }
             Change::AddedToList { list, peer } => {
                 self.lists.insert(list.clone());
-                self.notes(peer).lists.insert(list);
+                self.add_to_list(peer, list);
             }
             Change::RemovedFromList { list, peer } => {
                 if let Some(notes) = self.peers.get_mut(&peer) {
@@ -445,6 +473,16 @@ impl Notebook {
             Change::RemovedRule(id) => self.rules.retain(|rule| rule.id != id),
             Change::Chose(choice) => self.choice = choice,
         }
+    }
+
+    fn note_label(&mut self, peer: IpAddr, label: Option<Stamped>, note: Option<Stamped>) {
+        let notes = self.notes(peer);
+        notes.label = label;
+        notes.note = note;
+    }
+
+    fn add_to_list(&mut self, peer: IpAddr, list: String) {
+        self.notes(peer).lists.insert(list);
     }
 
     fn notes(&mut self, peer: IpAddr) -> &mut PeerNotes {
@@ -1025,6 +1063,16 @@ mod tests {
                 Target::Organization("x".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn gives_every_rule_kind_its_own_table_entry() {
+        for kind in RuleKind::ALL {
+            assert_eq!(kind.entry().kind, kind);
+            assert_eq!(RuleKind::named(kind.name()), Some(kind));
+            assert_eq!(RuleKind::of_option(kind.option()), Some(kind));
+            assert!(kind.option().starts_with("--hide-"));
+        }
     }
 
     #[test]

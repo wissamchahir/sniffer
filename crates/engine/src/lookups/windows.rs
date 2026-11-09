@@ -91,11 +91,7 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
             },
             _ => Data::Other,
         };
-        found.push(DnsRecord {
-            section,
-            data: content,
-            seconds: record.dwTtl,
-        });
+        found.push(DnsRecord::new(section, content, record.dwTtl));
         next = record.pNext;
     }
     found
@@ -238,36 +234,16 @@ mod tests {
         assert_eq!(
             found,
             [
-                DnsRecord {
-                    section: Section::Answer,
-                    data: Data::Name("bücher.example".to_owned()),
-                    seconds: 60
-                },
-                DnsRecord {
-                    section: Section::Answer,
-                    data: Data::Name("ansi.example".to_owned()),
-                    seconds: 120
-                },
-                DnsRecord {
-                    section: Section::Answer,
-                    data: Data::Address(Ipv4Addr::new(1, 2, 3, 4)),
-                    seconds: 300
-                },
-                DnsRecord {
-                    section: Section::Authority,
-                    data: Data::Authority { minimum: 517 },
-                    seconds: 3600
-                },
-                DnsRecord {
-                    section: Section::Other,
-                    data: Data::Other,
-                    seconds: 86400
-                },
-                DnsRecord {
-                    section: Section::Answer,
-                    data: Data::Other,
-                    seconds: 30
-                },
+                DnsRecord::new(Section::Answer, Data::Name("bücher.example".to_owned()), 60),
+                DnsRecord::new(Section::Answer, Data::Name("ansi.example".to_owned()), 120),
+                DnsRecord::new(
+                    Section::Answer,
+                    Data::Address(Ipv4Addr::new(1, 2, 3, 4)),
+                    300
+                ),
+                DnsRecord::new(Section::Authority, Data::Authority { minimum: 517 }, 3600),
+                DnsRecord::new(Section::Other, Data::Other, 86400),
+                DnsRecord::new(Section::Answer, Data::Other, 30),
             ]
         );
     }

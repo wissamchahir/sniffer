@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind, ListSource};
+use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind};
 use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
@@ -290,7 +290,7 @@ impl Lists {
                     age: age(entry, shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
-                    error: upkeep.memory.error.clone(),
+                    error: upkeep.memory.error().map(str::to_owned),
                     credit: entry.credit,
                 }
             })
@@ -306,21 +306,13 @@ pub fn credits<'list>() -> Vec<(&'list str, &'list str)> {
         .collect()
 }
 
-fn is_built_in(entry: &CatalogueEntry<'_>) -> bool {
-    matches!(entry.source, ListSource::BuiltIn)
-        || matches!(
-            entry.kind,
-            ListKind::Special | ListKind::Countries | ListKind::Networks
-        )
-}
-
 fn age(entry: &CatalogueEntry<'_>, shelved: &Shelved) -> Age {
     if let Shelved::Held { upkeep, .. } = shelved
-        && let Some(confirmed) = upkeep.memory.confirmed
+        && let Some(confirmed) = upkeep.memory.confirmed()
     {
         return Age::Updated(confirmed);
     }
-    if is_built_in(entry) {
+    if entry.is_built_in {
         return Age::BuiltIn;
     }
     if matches!(shelved, Shelved::Held { .. }) {
@@ -466,7 +458,7 @@ impl ListsService {
                 let stamp = memories
                     .iter()
                     .find(|(key, _)| key == entry.key)
-                    .and_then(|(_, memory)| memory.stamp.as_ref());
+                    .and_then(|(_, memory)| memory.stamp());
                 file_name(entry, stamp)
             })
             .collect();
@@ -488,26 +480,12 @@ impl ListsService {
                     .position(|(key, _)| key == entry.key)
                     .map(|position| memories.swap_remove(position).1)
                     .unwrap_or_default();
-                match refresh::load(entry, cache, memory.stamp.as_ref()) {
+                match refresh::load(entry, cache, memory.stamp()) {
                     Ok(Some(index)) => (Some(index), memory),
-                    Ok(None) => (
-                        None,
-                        Memory {
-                            retry: memory.retry,
-                            error: memory.error,
-                            ..Memory::default()
-                        },
-                    ),
+                    Ok(None) => (None, memory.without_index()),
                     Err(problem) => {
                         problems.push(problem.clone());
-                        (
-                            None,
-                            Memory {
-                                retry: memory.retry,
-                                error: Some(escaped(&problem)),
-                                ..Memory::default()
-                            },
-                        )
+                        (None, memory.without_index().with_error(escaped(&problem)))
                     }
                 }
             })
@@ -636,10 +614,10 @@ impl ListsService {
                 entry,
                 download,
                 held: Existing {
-                    validators: &held.memory().validators,
+                    validators: held.memory().validators(),
                     records: held.records().unwrap_or(0),
                     built: held.built(),
-                    stamp: held.memory().stamp.as_ref(),
+                    stamp: held.memory().stamp(),
                 },
                 stop: &job_stop,
                 now: now.wall,
@@ -676,7 +654,7 @@ impl ListsService {
         self.running = self.running.take().filter(|running| running.list != list);
         let held = self
             .lists
-            .read(|lists| lists.shelved.get(list)?.memory().stamp.clone());
+            .read(|lists| lists.shelved.get(list)?.memory().stamp().cloned());
         let retiring = retiring(entry, held.as_ref(), &result);
         let special = Arc::clone(&self.special);
         self.lists.update(|lists| {
@@ -814,10 +792,10 @@ impl Service for ListsService {
                 }
                 (Some((entry, shelved)), Ok(exchange)) => {
                     let held = Existing {
-                        validators: &shelved.memory().validators,
+                        validators: shelved.memory().validators(),
                         records: shelved.records().unwrap_or(0),
                         built: shelved.built(),
-                        stamp: shelved.memory().stamp.as_ref(),
+                        stamp: shelved.memory().stamp(),
                     };
                     refresh::trial(entry, &from, &held, &mut Http::new(exchange))
                         .map_err(|failure| failure.to_string())
@@ -956,9 +934,7 @@ fn record(
             install_special(special, &index);
             shelved.hold(Arc::new(index));
             let memory = shelved.memory_mut();
-            memory.validators = validators;
-            memory.stamp = stamp;
-            memory.succeeded(now);
+            memory.refreshed(validators, stamp, now);
         }
         Err(Failure::Stopped) => shelved.memory_mut().stopped(),
         Err(failure) => shelved.memory_mut().failed(&failure, entry.every, now),
@@ -986,7 +962,8 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
-        SHA_256_BYTES, Settings, Sources, Trial, TrialAnswer, credits, ledger, retiring,
+        SHA_256_BYTES, Settings, Shelved, Sources, Trial, TrialAnswer, age, credits, ledger,
+        retiring,
     };
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
@@ -1002,6 +979,27 @@ pub(crate) mod tests {
     use crate::special::Registry;
     use crate::test_support::fixtures::{CLOUDFLARE, CLOUDFLARE_V6, COUNTRIES, NETWORKS};
     use crate::test_support::{Opening, THIS_PC};
+
+    #[test]
+    fn shows_a_built_in_age_only_for_the_four_lists_that_ship_inside_the_program() {
+        let built_in: Vec<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.is_built_in)
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(
+            built_in,
+            ["iana", "cloudflare-warp", "user-country", "origin-asn"]
+        );
+        for entry in CATALOGUE {
+            let expected = if built_in.contains(&entry.key) {
+                Age::BuiltIn
+            } else {
+                Age::NotDownloadedYet
+            };
+            assert_eq!(age(entry, &Shelved::default()), expected, "{}", entry.key);
+        }
+    }
 
     #[test]
     fn credits_exactly_the_lists_whose_license_asks_for_it() {
@@ -1042,7 +1040,7 @@ pub(crate) mod tests {
         reach: Arc<Mutex<Option<Sink<Reach>>>>,
         reports: Option<Reach>,
         has_no_watch: bool,
-        pub(crate) can_exchange: bool,
+        can_exchange: bool,
         has_folders: bool,
         folders_problem: Option<String>,
         retry_after: Option<(String, String)>,
@@ -1701,19 +1699,18 @@ pub(crate) mod tests {
                 lists
                     .shelved
                     .get(index)
-                    .and_then(|shelved| shelved.memory().retry)
+                    .and_then(|shelved| shelved.memory().retry())
             })
             .expect("the list waits to retry");
         let now = SystemTime::now();
+        let not_before = retry.not_before();
         assert!(
-            retry.not_before >= now + Duration::from_secs(100),
-            "{:?}",
-            retry.not_before
+            not_before >= now + Duration::from_secs(100),
+            "{not_before:?}"
         );
         assert!(
-            retry.not_before <= now + Duration::from_secs(130),
-            "{:?}",
-            retry.not_before
+            not_before <= now + Duration::from_secs(130),
+            "{not_before:?}"
         );
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
@@ -1824,14 +1821,16 @@ pub(crate) mod tests {
             pc.shelf().join("ledger.tsv"),
             ledger::encode([(
                 "mullvad",
-                &Memory {
-                    confirmed: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
-                    validators: Validators {
+                &Memory::new(
+                    Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+                    Validators {
                         entity_tag: Some(TAG.to_owned()),
                         last_modified: None,
                     },
-                    ..Memory::default()
-                },
+                    None,
+                    None,
+                    None,
+                ),
             )]),
         )
         .expect("the ledger is kept");

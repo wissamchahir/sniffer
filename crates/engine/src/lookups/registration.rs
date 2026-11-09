@@ -144,16 +144,19 @@ fn has_role(entity: &Json, role: &str) -> bool {
 }
 
 fn property<'answer>(entity: &'answer Json, name: &str) -> Option<&'answer str> {
-    entity
+    let properties = vcard(entity)?;
+    let field = properties
+        .iter()
+        .find(|field| field.items().first().and_then(Json::text) == Some(name))?;
+    field.items().get(VCARD_VALUE_INDEX)?.text()
+}
+
+fn vcard(entity: &Json) -> Option<&[Json]> {
+    let properties = entity
         .member("vcardArray")?
         .items()
-        .get(VCARD_PROPERTIES_INDEX)?
-        .items()
-        .iter()
-        .find(|field| field.items().first().and_then(Json::text) == Some(name))?
-        .items()
-        .get(VCARD_VALUE_INDEX)?
-        .text()
+        .get(VCARD_PROPERTIES_INDEX)?;
+    Some(properties.items())
 }
 
 fn clean(text: &str) -> Option<String> {
