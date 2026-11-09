@@ -1,7 +1,7 @@
 use std::fmt::{self, Write as _};
 
 use crate::microseconds::Microseconds;
-use crate::session::Number;
+use crate::session::Measurement;
 use crate::session::numbers::{
     BYTES_SUFFIX, EVIDENCE_SEPARATOR, FROM_PREFIX, HEADING, ITEM_PREFIX, NOT_MEASURED,
     PACKETS_SUFFIX, PEERS_SUFFIX, RECORDING, SECONDS_SUFFIX, VALUE_SEPARATOR,
@@ -10,43 +10,43 @@ use crate::session::numbers::{
 use super::measure::measure;
 use crate::analysis::Facts;
 
-pub(super) fn how<'text>(number: Number) -> &'text str {
+pub(super) fn how<'text>(number: Measurement) -> &'text str {
     match number {
-        Number::QuietAfter => {
+        Measurement::QuietAfter => {
             "the longest gap between two packets received from one unlisted address that went both ways, both inside one playing stretch"
         }
-        Number::LeftAfter => {
+        Measurement::LeftAfter => {
             "the longest gap between two packets received from one unlisted address that went both ways, both inside one run of playing and idle stretches"
         }
-        Number::PacketsToShow => {
+        Measurement::PacketsToShow => {
             "one more than the most packets, in its scarcer direction, that an unlisted address exchanged with the console while at home"
         }
-        Number::StreamGap => {
+        Measurement::StreamGap => {
             "the longest gap both ways in the stream of the company address with the most packets in each playing stretch"
         }
-        Number::StreamLasts => {
+        Measurement::StreamLasts => {
             "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap"
         }
-        Number::TogetherWithin => {
+        Measurement::TogetherWithin => {
             "the largest distance between the last packet received in a joining stretch from an unlisted address that then went silent and the first packet of the next playing stretch's relay"
         }
-        Number::TogetherCount => {
+        Measurement::TogetherCount => {
             "the fewest unlisted addresses that went silent after one joining stretch whose playing stretch had a relay"
         }
-        Number::VoiceSmallest => {
+        Measurement::VoiceSmallest => {
             "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on"
         }
-        Number::VoiceLargest => {
+        Measurement::VoiceLargest => {
             "the largest packet of the Sony or Microsoft address with the most packets at home with party chat on"
         }
-        Number::RelayingAbove => "nothing at the console tells which player relays others",
+        Measurement::RelayingAbove => "nothing at the console tells which player relays others",
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 
 pub enum MeasuredValue {
-    Seconds(u64),
+    Microseconds(u64),
     Packets(u64),
     Peers(u64),
     Bytes(u64),
@@ -55,7 +55,7 @@ pub enum MeasuredValue {
 impl fmt::Display for MeasuredValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Seconds(microseconds) => {
+            Self::Microseconds(microseconds) => {
                 write!(
                     formatter,
                     "{}{SECONDS_SUFFIX}",

@@ -13,7 +13,7 @@ use crate::service::Moment;
 mod query;
 mod table;
 
-use self::table::write_sniff;
+use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
 pub(crate) use table::LAYOUTS;
@@ -151,12 +151,12 @@ impl Joins {
     }
 }
 
-struct Sniff {
+struct StoredRun {
     number: Option<i64>,
     joins: BTreeMap<IpAddr, Joins>,
 }
 
-impl Sniff {
+impl StoredRun {
     fn new() -> Self {
         Self {
             number: None,
@@ -170,14 +170,14 @@ impl Sniff {
 }
 
 enum Pending {
-    Open(Sniff),
-    Closed(Sniff),
+    Open(StoredRun),
+    Closed(StoredRun),
 }
 
 impl Pending {
     fn is_dirty(&self) -> bool {
         match self {
-            Self::Open(sniff) | Self::Closed(sniff) => sniff.is_dirty(),
+            Self::Open(run) | Self::Closed(run) => run.is_dirty(),
         }
     }
 }
@@ -200,13 +200,13 @@ impl HistoryRecorder {
     pub(crate) fn feed(&mut self, feed: &Feed, history: &Database, now: Moment) {
         match feed {
             Feed::Started(_) => {
-                self.end_sniff();
-                self.pending.push(Pending::Open(Sniff::new()));
+                self.end_run();
+                self.pending.push(Pending::Open(StoredRun::new()));
                 let _ = self.save(history, now);
             }
             Feed::Resumed(_) => {
                 if !matches!(self.pending.last(), Some(Pending::Open(_))) {
-                    self.pending.push(Pending::Open(Sniff::new()));
+                    self.pending.push(Pending::Open(StoredRun::new()));
                 }
             }
             Feed::Datagram(datagram) => self.heard(*datagram, false, now),
@@ -214,23 +214,23 @@ impl HistoryRecorder {
                 let _ = self.save(history, now);
             }
             Feed::Closed(_) => {
-                self.end_sniff();
+                self.end_run();
                 let _ = self.save(history, now);
             }
         }
     }
 
-    fn open_mut(&mut self) -> Option<&mut Sniff> {
+    fn open_mut(&mut self) -> Option<&mut StoredRun> {
         match self.pending.last_mut() {
-            Some(Pending::Open(sniff)) => Some(sniff),
+            Some(Pending::Open(run)) => Some(run),
             Some(Pending::Closed(_)) | None => None,
         }
     }
 
-    fn end_sniff(&mut self) {
+    fn end_run(&mut self) {
         match self.pending.pop() {
-            Some(Pending::Open(sniff)) if sniff.is_dirty() => {
-                self.pending.push(Pending::Closed(sniff));
+            Some(Pending::Open(run)) if run.is_dirty() => {
+                self.pending.push(Pending::Closed(run));
             }
             Some(Pending::Open(_)) | None => {}
             Some(closed @ Pending::Closed(_)) => self.pending.push(closed),
@@ -242,10 +242,10 @@ impl HistoryRecorder {
     }
 
     fn heard_at(&mut self, remote: IpAddr, datagram: Datagram, is_join_start: bool, now: Moment) {
-        let Some(sniff) = self.open_mut() else {
+        let Some(run) = self.open_mut() else {
             return;
         };
-        let (joins, is_join_start) = match sniff.joins.entry(remote) {
+        let (joins, is_join_start) = match run.joins.entry(remote) {
             Entry::Occupied(occupied) => (occupied.into_mut(), is_join_start),
             Entry::Vacant(vacant) => (vacant.insert(Joins::starting(&datagram)), false),
         };
@@ -277,14 +277,14 @@ impl HistoryRecorder {
                 continue;
             }
             let is_open = matches!(pending, Pending::Open(_));
-            let sniff = match &mut pending {
-                Pending::Open(sniff) | Pending::Closed(sniff) => sniff,
+            let run = match &mut pending {
+                Pending::Open(run) | Pending::Closed(run) => run,
             };
-            match history.transaction(|history| write_sniff(history, sniff)) {
+            match history.transaction(|history| write_run(history, run)) {
                 Ok(written) => {
-                    sniff.number = Some(written.number);
+                    run.number = Some(written.number);
                     for saved in &written.joins {
-                        if let Some(open) = sniff
+                        if let Some(open) = run
                             .joins
                             .get_mut(&saved.peer)
                             .and_then(|joins| joins.at_mut(saved.index))
@@ -681,7 +681,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_new_sniff_closes_the_last_and_counts_the_peer_again() {
+    fn a_new_run_closes_the_last_and_counts_the_peer_again() {
         let Opened {
             scratch: _scratch,
             history,
@@ -1001,7 +1001,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_failed_save_at_the_end_of_a_sniff_keeps_the_next_sniff_apart() {
+    fn a_failed_save_at_the_end_of_a_run_keeps_the_next_run_apart() {
         let Opened {
             scratch: _scratch,
             history,
@@ -1113,7 +1113,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_sniff_that_cannot_be_written_does_not_hold_back_a_later_one() {
+    fn a_run_that_cannot_be_written_does_not_hold_back_a_later_one() {
         let Opened {
             scratch: _scratch,
             history,

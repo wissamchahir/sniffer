@@ -239,15 +239,15 @@ History records itself from the capture feed; a window only reads it.
 
 `storage::Stored` is the published state:
 
-| Field                          | Meaning                                                                    |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| `notebook: Notebook`           | labels, notes, your own lists, hide rules and the adapter choice, as saved |
-| `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
-| `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
-| `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
-| `final_save: Option<Problem>`  | why the last save before the stop failed                                   |
-| `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
-| `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
+| Field                                 | Meaning                                                                    |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `notebook: Notebook`                  | labels, notes, your own lists, hide rules and the adapter choice, as saved |
+| `skipped: usize`                      | how many saved rows Sniffer couldn't read when it opened the notebook      |
+| `notebook_problem: Option<Problem>`   | why `Sniffer.sqlite` can't be used, if it can't                            |
+| `history_problem: Option<Problem>`    | why `History.sqlite` can't be used, or why the last save failed            |
+| `final_save_problem: Option<Problem>` | why the last save before the stop failed                                   |
+| `warnings: Vec<Problem>`              | problems that left storage working, such as a file Sniffer set aside       |
+| `saved: Option<SystemTime>`           | when the save timer last saved history                                     |
 
 ```rust
 sniffer.storage.read(|stored| {

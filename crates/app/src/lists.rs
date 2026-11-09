@@ -247,7 +247,10 @@ fn unhide(
         ))
     })?;
     with_engine(host, |sniffer| {
-        if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
+        if let Some(problem) = sniffer
+            .storage
+            .read(|stored| stored.notebook_problem.clone())
+        {
             return Err(CommandFailure::Unable(problem.to_string()));
         }
         let mut book = RuleBook::open(Box::new(

@@ -160,7 +160,7 @@ impl StorageService {
         let history = storage.history_problem();
         let warnings = storage.warnings.clone();
         stored.update(|stored| {
-            stored.history = history;
+            stored.history_problem = history;
             stored.warnings = warnings;
             match loaded {
                 Ok(loaded) => {
@@ -168,7 +168,7 @@ impl StorageService {
                     stored.skipped = loaded.skipped;
                 }
                 Err(problem) => {
-                    stored.unavailable = Some(problem);
+                    stored.notebook_problem = Some(problem);
                     stored.notebook = Notebook::default();
                 }
             }
@@ -181,7 +181,8 @@ impl StorageService {
             .storage
             .history_problem()
             .or_else(|| health.error().cloned().map(Problem::from));
-        self.stored.update(|stored| stored.history = problem);
+        self.stored
+            .update(|stored| stored.history_problem = problem);
     }
 
     pub(super) fn save(&mut self, now: Moment) -> Result<(), Problem> {
@@ -200,7 +201,7 @@ impl StorageService {
         let saved = self.storage.save(now);
         self.stored.update(|stored| {
             stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
-            stored.final_save = saved.err();
+            stored.final_save_problem = saved.err();
         });
         self.report(&self.storage.health());
     }

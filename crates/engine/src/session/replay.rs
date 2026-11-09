@@ -41,7 +41,7 @@ mod tests {
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::tests::at;
     use crate::session::{
-        EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
+        EveryAddressUnlisted, Kind, Measurement, Numbers, Phase, Refusal, Session, State,
     };
     use crate::test_support::INTERNET_PEER;
 
@@ -213,7 +213,7 @@ mod tests {
         assert_eq!(
             Numbers::read(&section),
             Err(Refusal::NotMeasured {
-                number: Number::QuietAfter,
+                number: Measurement::QuietAfter,
                 why,
             })
         );

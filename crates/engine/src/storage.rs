@@ -30,9 +30,9 @@ use self::service::Storage;
 pub struct Stored {
     pub notebook: Notebook,
     pub skipped: usize,
-    pub unavailable: Option<Problem>,
-    pub history: Option<Problem>,
-    pub final_save: Option<Problem>,
+    pub notebook_problem: Option<Problem>,
+    pub history_problem: Option<Problem>,
+    pub final_save_problem: Option<Problem>,
     pub saved: Option<SystemTime>,
     pub warnings: Vec<Problem>,
 }
@@ -338,7 +338,9 @@ mod tests {
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         assert_eq!(opened.storage.read(|stored| stored.skipped), 1);
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             None
         );
         let published = |sniffer: &Sniffer| {
@@ -366,7 +368,9 @@ mod tests {
         let folders = folders(&scratch);
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             None
         );
         assert!(folders.local().join("Sniffer.sqlite").is_file());
@@ -413,11 +417,13 @@ mod tests {
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let second = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
-            second.storage.read(|stored| stored.unavailable.clone()),
+            second
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Held)
         );
         assert_eq!(
-            second.storage.read(|stored| stored.history.clone()),
+            second.storage.read(|stored| stored.history_problem.clone()),
             Some(Problem::Held)
         );
         assert_eq!(
@@ -461,10 +467,15 @@ mod tests {
             .expect("a newer file");
         let opened = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Newer { found: 9, known: 5 })
         );
-        assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
+        assert_eq!(
+            opened.storage.read(|stored| stored.history_problem.clone()),
+            None
+        );
     }
 
     #[test]
@@ -477,7 +488,7 @@ mod tests {
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         let (unavailable, warnings) = opened
             .storage
-            .read(|stored| (stored.unavailable.clone(), stored.warnings.clone()));
+            .read(|stored| (stored.notebook_problem.clone(), stored.warnings.clone()));
         assert_eq!(unavailable, None);
         assert_eq!(
             warnings,
@@ -543,7 +554,7 @@ mod tests {
         std::fs::write(folders.local(), "a file where the folder goes").expect("a file");
         let opened = sniffer(Ok(folders), TestCapture::opened());
         assert!(matches!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened.storage.read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
         ));
     }
@@ -556,7 +567,7 @@ mod tests {
         );
         let problem = Problem::NoFolders("Element not found.".to_owned());
         assert_eq!(
-            lost.storage.read(|stored| stored.unavailable.clone()),
+            lost.storage.read(|stored| stored.notebook_problem.clone()),
             Some(problem.clone())
         );
         assert_eq!(
@@ -569,7 +580,7 @@ mod tests {
     fn an_unnamed_folder_failure_does_not_read_as_a_missing_appdata_folder() {
         let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
         assert_eq!(
-            lost.storage.read(|stored| stored.unavailable.clone()),
+            lost.storage.read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Failed(ProblemFailure::Refused(
                 "Sniffer's cache files have no names".to_owned()
             )))
@@ -810,14 +821,14 @@ mod tests {
             &changes,
             Duration::from_secs(1),
             || matches!(
-                watching.read(|stored| stored.history.clone()),
+                watching.read(|stored| stored.history_problem.clone()),
                 Some(Problem::Failed(_))
             )
         ));
         assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
         assert!(changes.has_woken_within(Duration::from_secs(1)));
         assert!(matches!(
-            watching.read(|stored| stored.history.clone()),
+            watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         ));
         assert!(watching.stop().is_ok());

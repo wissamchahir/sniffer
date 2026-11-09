@@ -251,7 +251,7 @@ fn peer(
     let text = with_storage(host, |storage| {
         let (notes, unavailable) = storage
             .storage
-            .read(|stored| (stored.notes(peer), stored.unavailable.clone()));
+            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
         if let Some(problem) = unavailable {
             return Err(CommandFailure::Unable(problem.to_string()));
         }

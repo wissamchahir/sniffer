@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use super::{JoinKind, Sniff};
+use super::{JoinKind, StoredRun};
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
 use crate::storage::columns::milliseconds;
@@ -82,7 +82,7 @@ pub(crate) const LAYOUT_4: &str = "
 
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
-pub(super) struct WrittenSniff {
+pub(super) struct WrittenRun {
     pub(super) number: i64,
     pub(super) joins: Vec<WrittenJoin>,
 }
@@ -172,7 +172,7 @@ fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, Databas
     Ok(number)
 }
 
-fn save_sniff(
+fn save_run(
     statements: &mut Statements<'_>,
     row: &JoinRow,
     number: Option<i64>,
@@ -214,12 +214,9 @@ fn count_peers(
     Ok(())
 }
 
-pub(super) fn write_sniff(
-    history: &Database,
-    sniff: &Sniff,
-) -> Result<WrittenSniff, DatabaseError> {
-    let sniff_number = if let Some(sniff_number) = sniff.number {
-        sniff_number
+pub(super) fn write_run(history: &Database, run: &StoredRun) -> Result<WrittenRun, DatabaseError> {
+    let run_number = if let Some(run_number) = run.number {
+        run_number
     } else {
         let mut inserted = 0;
         history
@@ -232,7 +229,7 @@ pub(super) fn write_sniff(
     };
     let mut statements = Statements::prepare(history)?;
     let mut written = Vec::new();
-    for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
+    for (peer, joins) in run.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
         let address = peer.to_string();
         for (index, open) in joins
             .each()
@@ -240,7 +237,7 @@ pub(super) fn write_sniff(
             .filter(|(_, open)| open.state.is_dirty())
         {
             let row = JoinRow {
-                sniff: sniff_number,
+                sniff: run_number,
                 address: address.clone(),
                 kind: open.kind,
                 first: open.first,
@@ -248,7 +245,7 @@ pub(super) fn write_sniff(
                 sent: open.sent,
                 received: open.received,
             };
-            let saved = save_sniff(&mut statements, &row, open.state.number())?;
+            let saved = save_run(&mut statements, &row, open.state.number())?;
             count_peers(&mut statements, &row, &saved)?;
             written.push(WrittenJoin {
                 peer: *peer,
@@ -259,8 +256,8 @@ pub(super) fn write_sniff(
             });
         }
     }
-    Ok(WrittenSniff {
-        number: sniff_number,
+    Ok(WrittenRun {
+        number: run_number,
         joins: written,
     })
 }

@@ -13,7 +13,7 @@ pub struct StoredRules {
 
 impl StoredRules {
     pub fn open(storage: &Handle<StorageService>) -> Result<Self, Problem> {
-        let unavailable = storage.read(|stored| stored.unavailable.clone());
+        let unavailable = storage.read(|stored| stored.notebook_problem.clone());
         if let Some(problem) = unavailable {
             return Err(problem);
         }

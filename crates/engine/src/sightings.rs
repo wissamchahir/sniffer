@@ -180,9 +180,9 @@ impl Sniffer {
                 })
                 .collect();
             let problems: Vec<Problem> = stored
-                .unavailable
+                .notebook_problem
                 .iter()
-                .chain(&stored.history)
+                .chain(&stored.history_problem)
                 .chain(&stored.warnings)
                 .cloned()
                 .collect();
