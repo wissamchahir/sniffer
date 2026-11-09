@@ -3,6 +3,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
+use crate::StaticText;
 use crate::adapter::Choice;
 use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Row, Value};
@@ -199,12 +200,10 @@ pub struct Notebook {
     choice: Choice,
 }
 
-type KindText<'text> = &'text str;
-
 struct RuleKindEntry {
     kind: RuleKind,
-    name: KindText<'static>,
-    option: KindText<'static>,
+    name: StaticText<'static>,
+    option: StaticText<'static>,
     expects: fn() -> String,
     parse: fn(&str) -> Option<Target>,
     show: fn(&str) -> String,
@@ -292,12 +291,12 @@ impl RuleKind {
     }
 
     #[must_use]
-    pub fn name<'name>(self) -> &'name str {
+    pub fn name(self) -> StaticText<'static> {
         self.entry().name
     }
 
     #[must_use]
-    pub fn option<'option>(self) -> &'option str {
+    pub fn option(self) -> StaticText<'static> {
         self.entry().option
     }
 

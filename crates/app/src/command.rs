@@ -11,6 +11,8 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 use crate::interrupt;
 use crate::{capture, lists, lookups, recording, storage, wording};
 
+type StaticText<'text> = &'text str;
+
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
@@ -22,10 +24,10 @@ pub(crate) struct Host<'host> {
 pub(crate) type SubcommandRun =
     fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), CommandFailure>;
 
-pub(crate) struct Subcommand<'text> {
-    pub(crate) name: &'text str,
-    pub(crate) usage: &'text str,
-    pub(crate) summary: &'text str,
+pub(crate) struct Subcommand {
+    pub(crate) name: StaticText<'static>,
+    pub(crate) usage: StaticText<'static>,
+    pub(crate) summary: StaticText<'static>,
     pub(crate) run: SubcommandRun,
 }
 
@@ -56,7 +58,7 @@ pub(crate) const ALL_FLAGS: [&str; 11] = [
     REMOVE_FLAG,
 ];
 
-const GROUPS: &[&[Subcommand<'static>]] = &[
+const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
     capture::COMMANDS,
     storage::COMMANDS,
@@ -65,7 +67,7 @@ const GROUPS: &[&[Subcommand<'static>]] = &[
     lists::COMMANDS,
 ];
 
-const COMMANDS: &[Subcommand<'static>] = &[
+const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "help",
         usage: "sniffer help",
@@ -214,7 +216,7 @@ fn dispatch(
     })
 }
 
-fn commands() -> impl Iterator<Item = &'static Subcommand<'static>> {
+fn commands() -> impl Iterator<Item = &'static Subcommand> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 

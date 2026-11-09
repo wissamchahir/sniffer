@@ -33,11 +33,12 @@ use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
 use self::upkeep::{DownloadState, Memory, Stamp, file_name, next_to_start, next_wake};
+use crate::StaticText;
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::capturing::Feed;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::{FetchError, Http, HttpsAddress};
+use crate::http::{Exchange, FetchError, Http, HttpsAddress};
 use crate::location::Locations;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
@@ -284,7 +285,7 @@ impl Lists {
 }
 
 #[must_use]
-pub fn credits<'list>() -> Vec<(&'list str, &'list str)> {
+pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
     CATALOGUE
         .iter()
         .filter_map(|entry| entry.credit.map(|credit| (entry.owner, credit)))
@@ -323,6 +324,17 @@ impl ListCache {
 struct ListRun {
     list: usize,
     stop: Arc<AtomicBool>,
+}
+
+struct Task {
+    list: usize,
+    entry: &'static CatalogueEntry<'static>,
+    download: Downloadable<'static>,
+    cache: Shelf,
+    now: Moment,
+    held: Shelved,
+    stop: Arc<AtomicBool>,
+    exchange: Box<dyn Exchange>,
 }
 
 pub struct ListsService {
@@ -428,53 +440,16 @@ impl ListsService {
     }
 
     fn load(&mut self, place: &mut ListCache, now: Moment) {
-        let cache = &place.shelf;
         let mut problems = Vec::new();
-        let (mut memories, is_read) = match place.ledger.load(cache) {
-            Ok(memories) => (memories, true),
-            Err(problem) => {
-                problems.push(problem);
-                (Vec::new(), false)
-            }
-        };
-        let named: Vec<FileName> = CATALOGUE
-            .iter()
-            .filter_map(|entry| {
-                let stamp = memories
-                    .iter()
-                    .find(|(key, _)| key == entry.key)
-                    .and_then(|(_, memory)| memory.stamp());
-                file_name(entry, stamp)
-            })
-            .collect();
-        if is_read
-            && place.ledger.is_holding()
-            && let Ok(files) = cache.names()
-        {
-            for file in files {
-                if !place.ledger.owns(&file) && !named.contains(&file) {
-                    let _ = cache.remove(&file);
-                }
-            }
+        let (mut memories, is_read) = load_ledger(place, &mut problems);
+        if is_read {
+            sweep(place, &memories);
         }
-        let lists: Vec<(Option<Index>, Memory)> = CATALOGUE
-            .iter()
-            .map(|entry| {
-                let memory = memories
-                    .iter()
-                    .position(|(key, _)| key == entry.key)
-                    .map(|position| memories.swap_remove(position).1)
-                    .unwrap_or_default();
-                match refresh::load(entry, cache, memory.stamp()) {
-                    Ok(Some(index)) => (Some(index), memory),
-                    Ok(None) => (None, memory.without_index()),
-                    Err(problem) => {
-                        problems.push(problem.clone());
-                        (None, memory.without_index().with_error(escaped(&problem)))
-                    }
-                }
-            })
-            .collect();
+        let lists = shelve(place, &mut memories, &mut problems);
+        self.publish(lists, now, &problems);
+    }
+
+    fn publish(&mut self, lists: Vec<(Option<Index>, Memory)>, now: Moment, problems: &[String]) {
         let special = Arc::clone(&self.special);
         self.lists.update(|published| {
             published.shelved = CATALOGUE
@@ -558,6 +533,43 @@ impl ListsService {
         }
     }
 
+    fn task(
+        &mut self,
+        list: usize,
+        entry: &'static CatalogueEntry<'static>,
+        download: Downloadable<'static>,
+        cache: Shelf,
+        now: Moment,
+    ) -> Result<Task, Failure> {
+        let exchange = self
+            .network
+            .exchange()
+            .map_err(|reason| Failure::Fetch(FetchError::Stack(reason)))?;
+        Ok(Task {
+            list,
+            entry,
+            download,
+            cache,
+            now,
+            held: self
+                .lists
+                .read(|lists| lists.shelved.get(list).cloned())
+                .unwrap_or_default(),
+            stop: Arc::new(AtomicBool::new(false)),
+            exchange,
+        })
+    }
+
+    fn mark_running(&mut self, list: usize, stop: Arc<AtomicBool>) {
+        self.running = Some(ListRun { list, stop });
+        self.lists.update(|lists| {
+            lists.is_idle = false;
+            if let Some(shelved) = lists.shelved.get_mut(list) {
+                shelved.upkeep_mut().is_fetching = true;
+            }
+        });
+    }
+
     fn start(
         &mut self,
         list: usize,
@@ -566,12 +578,33 @@ impl ListsService {
         cache: Shelf,
         now: Moment,
     ) {
-        let held = self
-            .lists
-            .read(|lists| lists.shelved.get(list).cloned())
-            .unwrap_or_default();
-        let stop = Arc::new(AtomicBool::new(false));
-        let job_stop = Arc::clone(&stop);
+        let task = match self.task(list, entry, download, cache, now) {
+            Ok(task) => task,
+            Err(failure) => return self.accept(list, entry, Err(failure), now),
+        };
+        let stop = Arc::clone(&task.stop);
+        match self.spawn(task) {
+            Ok(()) => self.mark_running(list, stop),
+            Err(error) => self.accept(
+                list,
+                entry,
+                Err(Failure::Fetch(FetchError::Unreachable(error.to_string()))),
+                now,
+            ),
+        }
+    }
+
+    fn spawn(&self, task: Task) -> std::io::Result<()> {
+        let Task {
+            list,
+            entry,
+            download,
+            cache,
+            now,
+            held,
+            stop,
+            exchange,
+        } = task;
         let finished = self.mailbox.sink(move |result| {
             Event(Happening::Finished {
                 list,
@@ -580,53 +613,27 @@ impl ListsService {
             })
         });
         let system = Arc::clone(&self.system);
-        let exchange = match self.network.exchange() {
-            Ok(exchange) => exchange,
-            Err(reason) => {
-                return self.accept(
-                    list,
+        self.builder("lists-download")
+            .spawn(move || {
+                let reply = Reply::new(finished, Err(Failure::Fetch(FetchError::Lost)));
+                let mut http = Http::new(exchange);
+                let digest = |bytes: &[u8]| system.sha256(bytes);
+                let order = Order {
                     entry,
-                    Err(Failure::Fetch(FetchError::Stack(reason))),
-                    now,
-                );
-            }
-        };
-        let spawned = self.builder("lists-download").spawn(move || {
-            let reply = Reply::new(finished, Err(Failure::Fetch(FetchError::Lost)));
-            let mut http = Http::new(exchange);
-            let digest = |bytes: &[u8]| system.sha256(bytes);
-            let order = Order {
-                entry,
-                download,
-                held: Existing {
-                    validators: held.memory().validators(),
-                    records: held.records().unwrap_or(0),
-                    built: held.built(),
-                    stamp: held.memory().stamp(),
-                },
-                stop: &job_stop,
-                now: now.wall,
-                digest: &digest,
-            };
-            reply.send(Refresh::new(&order, &mut http, &cache).run());
-        });
-        match spawned {
-            Ok(_) => {
-                self.running = Some(ListRun { list, stop });
-                self.lists.update(|lists| {
-                    lists.is_idle = false;
-                    for shelved in lists.shelved.iter_mut().skip(list).take(1) {
-                        shelved.upkeep_mut().is_fetching = true;
-                    }
-                });
-            }
-            Err(error) => self.accept(
-                list,
-                entry,
-                Err(Failure::Fetch(FetchError::Unreachable(error.to_string()))),
-                now,
-            ),
-        }
+                    download,
+                    held: Existing {
+                        validators: held.memory().validators(),
+                        records: held.records().unwrap_or(0),
+                        built: held.built(),
+                        stamp: held.memory().stamp(),
+                    },
+                    stop: &stop,
+                    now: now.wall,
+                    digest: &digest,
+                };
+                reply.send(Refresh::new(&order, &mut http, &cache).run());
+            })
+            .map(|_| ())
     }
 
     fn accept(
@@ -926,6 +933,65 @@ fn record(
     }
     let is_stale = entry.every.is_stale(shelved.memory(), now);
     shelved.upkeep_mut().is_stale = is_stale;
+}
+
+fn load_ledger(place: &mut ListCache, problems: &mut Vec<String>) -> (Vec<(String, Memory)>, bool) {
+    let cache = &place.shelf;
+    match place.ledger.load(cache) {
+        Ok(memories) => (memories, true),
+        Err(problem) => {
+            problems.push(problem);
+            (Vec::new(), false)
+        }
+    }
+}
+
+fn sweep(place: &mut ListCache, memories: &[(String, Memory)]) {
+    let named: Vec<FileName> = CATALOGUE
+        .iter()
+        .filter_map(|entry| {
+            let stamp = memories
+                .iter()
+                .find(|(key, _)| key == entry.key)
+                .and_then(|(_, memory)| memory.stamp());
+            file_name(entry, stamp)
+        })
+        .collect();
+    if place.ledger.is_holding()
+        && let Ok(files) = place.shelf.names()
+    {
+        for file in files {
+            if !place.ledger.owns(&file) && !named.contains(&file) {
+                let _ = place.shelf.remove(&file);
+            }
+        }
+    }
+}
+
+fn shelve(
+    place: &ListCache,
+    memories: &mut Vec<(String, Memory)>,
+    problems: &mut Vec<String>,
+) -> Vec<(Option<Index>, Memory)> {
+    let cache = &place.shelf;
+    CATALOGUE
+        .iter()
+        .map(|entry| {
+            let memory = memories
+                .iter()
+                .position(|(key, _)| key == entry.key)
+                .map(|position| memories.swap_remove(position).1)
+                .unwrap_or_default();
+            match refresh::load(entry, cache, memory.stamp()) {
+                Ok(Some(index)) => (Some(index), memory),
+                Ok(None) => (None, memory.without_index()),
+                Err(problem) => {
+                    problems.push(problem.clone());
+                    (None, memory.without_index().with_error(escaped(&problem)))
+                }
+            }
+        })
+        .collect()
 }
 
 fn install_special(special: &Registry, index: &Index) {

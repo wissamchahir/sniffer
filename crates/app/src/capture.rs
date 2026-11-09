@@ -25,7 +25,7 @@ pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
 const STARTUP_PATIENCE: Duration = Duration::from_secs(30);
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "adapters",
         usage: "sniffer adapters",

@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::iter;
 use std::net::Ipv4Addr;
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::http::HttpsAddress;
@@ -27,7 +27,7 @@ use crate::wording;
 
 const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "lists",
         usage: "sniffer lists [--for N] [--try LIST --from ADDRESS]",
@@ -152,6 +152,46 @@ fn type_of(
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
+fn collect(
+    sniffer: &Sniffer,
+    choice: &Choice,
+    longest: Duration,
+    host: &Host<'_>,
+) -> Result<Frame, CommandFailure> {
+    let started = await_started(sniffer, host.is_interrupted, Some(choice))?;
+    if !started.snapshot.state.is_over() {
+        let deadline = Some(deadline_after(longest)?);
+        let _ = waiting::until(
+            &sniffer.changes,
+            &sniffer.capture,
+            deadline,
+            host.is_interrupted,
+            |capturing| capturing.state().failure().is_some().then_some(()),
+        );
+    }
+    stopped(sniffer)?;
+    Ok(sniffer.capture.read(Frame::of))
+}
+
+fn report(
+    sniffer: &Sniffer,
+    book: &RuleBook,
+    frame: &Frame,
+    locations: &Locations,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let sightings = sniffer.sightings(book);
+    let text = sightings::render(
+        frame,
+        &sightings,
+        (host.clock)(),
+        locations,
+        SightingsLayout::Types,
+    );
+    write!(output, "{text}").map_err(|error| unwritable(&error))
+}
+
 fn types(
     arguments: &[String],
     output: &mut dyn Write,
@@ -174,28 +214,8 @@ fn types(
         wait_loaded(sniffer, host)?;
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
-        let started = await_started(sniffer, host.is_interrupted, Some(&choice))?;
-        if !started.snapshot.state.is_over() {
-            let deadline = Some(deadline_after(longest)?);
-            let _ = waiting::until(
-                &sniffer.changes,
-                &sniffer.capture,
-                deadline,
-                host.is_interrupted,
-                |capturing| capturing.state().failure().is_some().then_some(()),
-            );
-        }
-        stopped(sniffer)?;
-        let frame = sniffer.capture.read(Frame::of);
-        let sightings = sniffer.sightings(&book);
-        let text = sightings::render(
-            &frame,
-            &sightings,
-            (host.clock)(),
-            &locations,
-            SightingsLayout::Types,
-        );
-        write!(output, "{text}").map_err(|error| unwritable(&error))?;
+        let frame = collect(sniffer, &choice, longest, host)?;
+        report(sniffer, &book, &frame, &locations, output, host)?;
         if frame.snapshot.state.is_over() {
             Err(CommandFailure::Reported)
         } else {

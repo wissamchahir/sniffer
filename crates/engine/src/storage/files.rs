@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use crate::StaticText;
 use crate::database::{Database, DatabaseError};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,7 +64,7 @@ impl File {
         }
     }
 
-    pub(crate) fn name<'name>(self) -> &'name str {
+    pub(crate) fn name(self) -> StaticText<'static> {
         self.filing().name
     }
 

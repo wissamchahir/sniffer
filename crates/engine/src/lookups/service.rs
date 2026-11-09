@@ -367,16 +367,7 @@ impl LookupService {
         now: Moment,
     ) {
         match outcome {
-            Ok(bytes) => {
-                match json::parse(&bytes).and_then(|answer| Registration::read(&answer, address)) {
-                    Some(registration) => {
-                        self.registrations.succeed(address);
-                        self.refusals.remove(host);
-                        self.keep_registration(address, Settled::Found(registration), now);
-                    }
-                    None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
-                }
-            }
+            Ok(bytes) => self.registration_answer(address, host, &bytes, now),
             Err(FetchError::Status {
                 code: NOT_FOUND, ..
             }) => {
@@ -385,17 +376,39 @@ impl LookupService {
             Err(FetchError::Status { code, wait })
                 if code == TOO_MANY_REQUESTS || wait.is_some() =>
             {
-                let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
-                *refusals = refusals.saturating_add(1);
-                let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
-                let paused = self.paused.entry(host.to_owned()).or_insert(until);
-                *paused = (*paused).max(until);
-                self.registrations.add_first(address, now.instant);
-                self.retry_registration(address, LookupFailure::Status(code));
+                self.registration_refused(address, host, code, wait, now);
             }
             Err(_) if !self.link.can_download() => self.waiting_again(address, now),
             Err(error) => self.registration_failed(address, LookupFailure::from(error), now),
         }
+    }
+
+    fn registration_answer(&mut self, address: Ipv4Addr, host: &str, bytes: &[u8], now: Moment) {
+        match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
+            Some(registration) => {
+                self.registrations.succeed(address);
+                self.refusals.remove(host);
+                self.keep_registration(address, Settled::Found(registration), now);
+            }
+            None => self.registration_failed(address, LookupFailure::AnswerUnreadable, now),
+        }
+    }
+
+    fn registration_refused(
+        &mut self,
+        address: Ipv4Addr,
+        host: &str,
+        code: u16,
+        wait: Option<Duration>,
+        now: Moment,
+    ) {
+        let refusals = self.refusals.entry(host.to_owned()).or_insert(0);
+        *refusals = refusals.saturating_add(1);
+        let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
+        let paused = self.paused.entry(host.to_owned()).or_insert(until);
+        *paused = (*paused).max(until);
+        self.registrations.add_first(address, now.instant);
+        self.retry_registration(address, LookupFailure::Status(code));
     }
 
     fn keep_registration(

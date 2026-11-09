@@ -15,7 +15,7 @@ use crate::waiting;
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 const LABEL_WIDTH: usize = 18;
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[Subcommand {
+pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
     name: "details",
     usage: "sniffer details ADDRESS",
     summary: "Looks up one public IPv4 address through RDAP and reverse DNS, and prints its details",

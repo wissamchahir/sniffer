@@ -13,7 +13,7 @@ use crate::command::{
 };
 use crate::wording;
 
-pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "label",
         usage: "sniffer label --peer ADDRESS [--text TEXT]",

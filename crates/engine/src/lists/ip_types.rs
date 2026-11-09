@@ -9,6 +9,7 @@ use super::names::{
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
+use crate::StaticText;
 use crate::location::AsNumber;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
@@ -52,7 +53,7 @@ impl IpType {
     }
 
     #[must_use]
-    pub fn name<'name>(self) -> &'name str {
+    pub fn name(self) -> StaticText<'static> {
         match self {
             Self::Local => "Local",
             Self::GameServer => "Game server",
@@ -235,53 +236,68 @@ impl Lists {
     ) -> Classification<'static> {
         let address = address.into();
         let mut heard: Option<Names> = None;
-        PRECEDENCE
-            .iter()
-            .find_map(|row| match row.check {
-                Check::Local => self.local(address).map(Classification::Known),
-                Check::Listed(role) => self
-                    .listed(address, role, row.ip_type)
-                    .map(Classification::Known),
-                Check::Company(companies) => self
-                    .company(network, companies, row.ip_type)
-                    .map(Classification::Known),
-                Check::Mobile => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
-                        let typing = Typing {
-                            ip_type: IpType::Mobile,
-                            matched: if heard.named_mobile == Evidence::Yes {
-                                Matched::HostName
-                            } else {
-                                Matched::Registration
-                            },
-                            is_stale: false,
-                        };
-                        decided(typing, heard.is_pending())
-                    })
-                }
-                Check::RegisteredHosting => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    self.registered_hosting(network)
-                        .map(|typing| decided(typing, heard.is_pending()))
-                }
-                Check::RegisteredIsp => {
-                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                    self.registered_isp(network)
-                        .map(|typing| decided(typing, heard.is_pending()))
-                }
-            })
-            .unwrap_or_else(|| {
+        self.settled(address, network, lookups, &mut heard)
+            .unwrap_or_else(|| self.decide(address, lookups, &mut heard))
+    }
+
+    fn settled(
+        &self,
+        address: IpAddr,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Option<Classification<'static>> {
+        PRECEDENCE.iter().find_map(|row| match row.check {
+            Check::Local => self.local(address).map(Classification::Known),
+            Check::Listed(role) => self
+                .listed(address, role, row.ip_type)
+                .map(Classification::Known),
+            Check::Company(companies) => self
+                .company(network, companies, row.ip_type)
+                .map(Classification::Known),
+            Check::Mobile => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
-                decided(
-                    Typing {
-                        ip_type: IpType::Unknown,
-                        matched: Matched::Nothing,
-                        is_stale: self.is_network_list_stale(),
-                    },
-                    heard.is_pending(),
-                )
-            })
+                (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
+                    let typing = Typing {
+                        ip_type: IpType::Mobile,
+                        matched: if heard.named_mobile == Evidence::Yes {
+                            Matched::HostName
+                        } else {
+                            Matched::Registration
+                        },
+                        is_stale: false,
+                    };
+                    decided(typing, heard.is_pending())
+                })
+            }
+            Check::RegisteredHosting => {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                self.registered_hosting(network)
+                    .map(|typing| decided(typing, heard.is_pending()))
+            }
+            Check::RegisteredIsp => {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                self.registered_isp(network)
+                    .map(|typing| decided(typing, heard.is_pending()))
+            }
+        })
+    }
+
+    fn decide(
+        &self,
+        address: IpAddr,
+        lookups: &dyn LookupAnswers,
+        heard: &mut Option<Names>,
+    ) -> Classification<'static> {
+        let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+        decided(
+            Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: self.is_network_list_stale(),
+            },
+            heard.is_pending(),
+        )
     }
 
     fn names(address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
