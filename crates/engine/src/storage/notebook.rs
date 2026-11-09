@@ -1,18 +1,22 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
 
-use crate::StaticText;
 use crate::adapter::Choice;
-use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Row, Value};
-use crate::lists::hiding::{Rule, RuleBook, RuleId, Target};
-use crate::lists::ip_types::IpType;
-use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
-use crate::location::AsNumber;
-use crate::storage::columns::address;
+use crate::lists::hiding::{Rule, RuleId};
 
-const ADAPTER: &str = "adapter";
+mod lists;
+mod notes;
+mod rules;
+mod settings;
+
+pub(crate) use lists::Lists;
+pub(crate) use notes::Notes;
+pub(crate) use rules::Change as RuleChange;
+pub(crate) use rules::Rules;
+pub use rules::{RuleKey, RuleKind};
+pub(crate) use settings::Settings;
 
 const LAYOUT_1: &str = "
     CREATE TABLE peers(
@@ -96,6 +100,7 @@ const LAYOUT_4: &str = "
     ALTER TABLE members_by_text RENAME TO members;
 ";
 
+pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "settings"];
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -123,21 +128,6 @@ pub struct PeerNotes {
     pub label: Option<Stamped>,
     pub note: Option<Stamped>,
     pub lists: BTreeSet<String>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum RuleKind {
-    Address,
-    Block,
-    Network,
-    Organization,
-    Type,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct RuleKey {
-    kind: RuleKind,
-    pattern: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,10 +182,8 @@ impl From<DatabaseError> for EditError {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Change {
-    Label { peer: IpAddr, text: Option<Stamped> },
-    Note { peer: IpAddr, text: Option<Stamped> },
-    AddedToList { list: String, peer: IpAddr },
-    RemovedFromList { list: String, peer: IpAddr },
+    Note(notes::Change),
+    List(lists::Change),
     AddedRule(Rule),
     ChangedRule(Rule),
     RemovedRule(RuleId),
@@ -203,7 +191,10 @@ pub(crate) enum Change {
 }
 
 pub(crate) struct Loaded {
-    pub notebook: Notebook,
+    pub notes: Notes,
+    pub lists: Lists,
+    pub rules: Rules,
+    pub settings: Settings,
     pub skipped: usize,
 }
 
@@ -212,312 +203,48 @@ pub fn has_words(text: &str) -> bool {
     !text.trim().is_empty()
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Notebook {
-    peers: BTreeMap<IpAddr, PeerNotes>,
-    lists: BTreeSet<String>,
-    book: RuleBook,
-    choice: Choice,
+pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
+    let (notes, notes_skipped) = Notes::load(database)?;
+    let (lists, lists_skipped) = Lists::load(database)?;
+    let (rules, rules_skipped) = Rules::load(database)?;
+    let (settings, settings_skipped) = Settings::load(database)?;
+    Ok(Loaded {
+        notes,
+        lists,
+        rules,
+        settings,
+        skipped: notes_skipped + lists_skipped + rules_skipped + settings_skipped,
+    })
 }
 
-struct RuleKindEntry {
-    kind: RuleKind,
-    name: StaticText<'static>,
-    option: StaticText<'static>,
-    expects: fn() -> String,
-    parse: fn(&str) -> Option<Target>,
-    show: fn(&str) -> String,
+pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
+    database.transaction(|database| match edit {
+        Edit::Label { peer, text } => {
+            notes::write_label(database, *peer, text.as_ref().map(NonEmptyText::text))
+                .map(Change::Note)
+        }
+        Edit::Note { peer, text } => {
+            notes::write_note(database, *peer, text.as_ref().map(NonEmptyText::text))
+                .map(Change::Note)
+        }
+        Edit::AddToList { list, peer } => lists::add(database, list, *peer).map(Change::List),
+        Edit::RemoveFromList { list, peer } => {
+            lists::remove(database, list, *peer).map(Change::List)
+        }
+        Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
+    })
 }
 
-const RULE_KINDS: [RuleKindEntry; 5] = [
-    RuleKindEntry {
-        kind: RuleKind::Address,
-        name: "address",
-        option: "--hide-address",
-        expects: || "an IP address".to_owned(),
-        parse: |text| text.parse().ok().map(Target::Address),
-        show: |pattern| format!("address {pattern}"),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Block,
-        name: "block",
-        option: "--hide-block",
-        expects: || "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
-        parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
-        show: |pattern| format!("block {pattern}"),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Network,
-        name: "network",
-        option: "--hide-network",
-        expects: || "an AS number like AS46555".to_owned(),
-        parse: |text| {
-            text.strip_prefix(AS_PREFIX)
-                .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
-                .unwrap_or(text)
-                .parse::<u32>()
-                .ok()
-                .map(AsNumber)
-                .map(Target::Network)
-        },
-        show: |pattern| format!("network {pattern}"),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Organization,
-        name: "organization",
-        option: "--hide-organization",
-        expects: || "an organization's name".to_owned(),
-        parse: |text| (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned())),
-        show: |pattern| format!("organization {pattern}"),
-    },
-    RuleKindEntry {
-        kind: RuleKind::Type,
-        name: "type",
-        option: "--hide-type",
-        expects: || {
-            format!(
-                "one of {}",
-                IpType::ALL
-                    .iter()
-                    .map(|ip_type| ip_type.key())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        },
-        parse: |text| IpType::of(text).map(Target::Type),
-        show: |pattern| {
-            format!(
-                "type {}",
-                IpType::of(pattern).unwrap_or(IpType::Unknown).name()
-            )
-        },
-    },
-];
-
-impl RuleKind {
-    pub const ALL: [Self; 5] = [
-        Self::Address,
-        Self::Block,
-        Self::Network,
-        Self::Organization,
-        Self::Type,
-    ];
-
-    fn entry(self) -> &'static RuleKindEntry {
-        RULE_KINDS
-            .iter()
-            .find(|entry| entry.kind == self)
-            .unwrap_or(&RULE_KINDS[0])
-    }
-
-    #[must_use]
-    pub fn name(self) -> StaticText<'static> {
-        self.entry().name
-    }
-
-    #[must_use]
-    pub fn option(self) -> StaticText<'static> {
-        self.entry().option
-    }
-
-    #[must_use]
-    pub fn named(name: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|kind| kind.name().eq_ignore_ascii_case(name))
-    }
-
-    #[must_use]
-    pub fn of_option(option: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.option() == option)
-    }
-
-    #[must_use]
-    pub fn expects(self) -> String {
-        (self.entry().expects)()
-    }
+pub(crate) fn add_rule(database: &Database, key: &RuleKey) -> Result<Rule, EditError> {
+    rules::add(database, key)
 }
 
-impl RuleKey {
-    #[must_use]
-    pub fn of(target: &Target) -> Self {
-        let (kind, pattern) = match target {
-            Target::Address(address) => (RuleKind::Address, address.to_string()),
-            Target::Block(block) => (RuleKind::Block, block.to_string()),
-            Target::Network(network) => (
-                RuleKind::Network,
-                format!("{AS_PREFIX}{}", network.number()),
-            ),
-            Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
-            Target::Type(ip_type) => (RuleKind::Type, ip_type.key().to_owned()),
-        };
-        Self { kind, pattern }
-    }
-
-    #[must_use]
-    pub fn target(&self) -> Option<Target> {
-        (self.kind.entry().parse)(&self.pattern)
-    }
-
-    #[must_use]
-    pub fn parse(kind: RuleKind, text: &str) -> Option<(Self, Target)> {
-        let key = Self {
-            kind,
-            pattern: text.trim().to_owned(),
-        };
-        key.target().map(|target| (Self::of(&target), target))
-    }
-
-    #[must_use]
-    pub fn from_entry(entry: &str) -> Option<Self> {
-        let (kind, pattern) = entry.split_once(':')?;
-        Self::parse(RuleKind::named(kind)?, pattern).map(|(key, _)| key)
-    }
-
-    #[must_use]
-    pub fn entry(&self) -> String {
-        format!("{}:{}", self.kind.name(), self.pattern)
-    }
+pub(crate) fn change_rule(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
+    rules::change(database, id, is_on)
 }
 
-impl fmt::Display for RuleKey {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&(self.kind.entry().show)(&self.pattern))
-    }
-}
-
-impl Notebook {
-    #[must_use]
-    pub fn peer(&self, peer: IpAddr) -> Option<&PeerNotes> {
-        self.peers.get(&peer)
-    }
-
-    #[cfg(test)]
-    fn peers(&self) -> impl Iterator<Item = (IpAddr, &PeerNotes)> {
-        self.peers.iter().map(|(address, notes)| (*address, notes))
-    }
-
-    #[cfg(test)]
-    fn lists(&self) -> impl Iterator<Item = &str> {
-        self.lists.iter().map(String::as_str)
-    }
-
-    #[must_use]
-    pub fn rules(&self) -> &[Rule] {
-        self.book.rules()
-    }
-
-    #[must_use]
-    pub(crate) fn book(&self) -> &RuleBook {
-        &self.book
-    }
-
-    #[must_use]
-    pub fn choice(&self) -> &Choice {
-        &self.choice
-    }
-
-    pub(crate) fn load(database: &Database) -> Result<Loaded, DatabaseError> {
-        let mut notebook = Self::default();
-        let mut skipped = 0;
-        let peers = read(
-            database,
-            "SELECT address, label, note FROM peers WHERE label IS NOT NULL OR note IS NOT NULL",
-            &[],
-            |row| {
-                Ok((
-                    address(&row.required_text(0)?)?,
-                    stamped(row.text(1)?),
-                    stamped(row.text(2)?),
-                ))
-            },
-        )?;
-        skipped += peers.skipped;
-        for (peer, label, note) in peers.rows {
-            notebook.note_label(peer, label, note);
-        }
-        let lists = read(database, "SELECT name FROM lists", &[], |row| {
-            row.required_text(0)
-        })?;
-        skipped += lists.skipped;
-        notebook.lists.extend(lists.rows);
-        let members = read(database, "SELECT list, address FROM members", &[], |row| {
-            Ok((row.required_text(0)?, address(&row.required_text(1)?)?))
-        })?;
-        skipped += members.skipped;
-        for (list, peer) in members.rows {
-            notebook.add_to_list(peer, list);
-        }
-        let rules = read(
-            database,
-            "SELECT id, kind, value, is_on FROM rules ORDER BY id",
-            &[],
-            read_rule,
-        )?;
-        skipped += rules.skipped;
-        notebook.book = RuleBook::from_rules(rules.rows);
-        let settings = read(
-            database,
-            "SELECT value FROM settings WHERE name = ?",
-            &[Value::Text(ADAPTER)],
-            |row| row.required_text(0),
-        )?;
-        skipped += settings.skipped;
-        if let Some(id) = settings.rows.last() {
-            notebook.choice = Choice::parse(id);
-        }
-        Ok(Loaded { notebook, skipped })
-    }
-
-    pub(crate) fn apply(&mut self, change: Change) {
-        match change {
-            Change::Label { peer, text } => {
-                self.notes(peer).label = text;
-                self.forget_empty(peer);
-            }
-            Change::Note { peer, text } => {
-                self.notes(peer).note = text;
-                self.forget_empty(peer);
-            }
-            Change::AddedToList { list, peer } => {
-                self.lists.insert(list.clone());
-                self.add_to_list(peer, list);
-            }
-            Change::RemovedFromList { list, peer } => {
-                if let Some(notes) = self.peers.get_mut(&peer) {
-                    notes.lists.remove(&list);
-                }
-                self.forget_empty(peer);
-            }
-            Change::AddedRule(rule) => self.book.insert(rule),
-            Change::ChangedRule(rule) => self.book.update(&rule),
-            Change::RemovedRule(id) => self.book.remove(id),
-            Change::Chose(choice) => self.choice = choice,
-        }
-    }
-
-    fn note_label(&mut self, peer: IpAddr, label: Option<Stamped>, note: Option<Stamped>) {
-        let notes = self.notes(peer);
-        notes.label = label;
-        notes.note = note;
-    }
-
-    fn add_to_list(&mut self, peer: IpAddr, list: String) {
-        self.notes(peer).lists.insert(list);
-    }
-
-    fn notes(&mut self, peer: IpAddr) -> &mut PeerNotes {
-        self.peers.entry(peer).or_default()
-    }
-
-    fn forget_empty(&mut self, peer: IpAddr) {
-        let is_empty = self.peers.get(&peer).is_some_and(|notes| {
-            notes.label.is_none() && notes.note.is_none() && notes.lists.is_empty()
-        });
-        if is_empty {
-            self.peers.remove(&peer);
-        }
-    }
+pub(crate) fn remove_rule(database: &Database, id: RuleId) -> Result<RuleId, EditError> {
+    rules::remove(database, id)
 }
 
 struct Read<T> {
@@ -551,193 +278,15 @@ fn read<T>(
     Ok(found)
 }
 
-fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
-    let id = u64::try_from(row.required_integer(0)?)
-        .map_err(|_| DatabaseError::refused("the storage holds a hide rule without a number"))?;
-    let kind = RuleKind::named(&row.required_text(1)?).ok_or_else(|| {
-        DatabaseError::refused("the storage holds a hide rule of an unknown kind")
-    })?;
-    let key = RuleKey {
-        kind,
-        pattern: row.required_text(2)?,
-    };
-    let target = key.target().ok_or_else(|| {
-        DatabaseError::refused("the storage holds a hide rule Sniffer can't read")
-    })?;
-    Ok(Rule {
-        id: RuleId(id),
-        target,
-        is_on: row.required_integer(3)? != 0,
-    })
-}
-
-pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
-    database.transaction(|database| match edit {
-        Edit::Label { peer, text } => label(database, *peer, text.as_ref().map(NonEmptyText::text)),
-        Edit::Note { peer, text } => note(database, *peer, text.as_ref().map(NonEmptyText::text)),
-        Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
-        Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
-        Edit::Choose(choice) => choose(database, choice),
-    })
-}
-
-fn label(database: &Database, peer: IpAddr, text: Option<&str>) -> Result<Change, EditError> {
-    let text = written(text);
-    save_text(database, "label", peer, text.as_ref())?;
-    Ok(Change::Label { peer, text })
-}
-
-fn note(database: &Database, peer: IpAddr, text: Option<&str>) -> Result<Change, EditError> {
-    let text = written(text);
-    save_text(database, "note", peer, text.as_ref())?;
-    Ok(Change::Note { peer, text })
-}
-
-fn save_text(
-    database: &Database,
-    column: &str,
-    peer: IpAddr,
-    text: Option<&Stamped>,
-) -> Result<(), EditError> {
-    let sql = format!(
-        "INSERT INTO peers(address, {column}) VALUES (?, ?) \
-         ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}"
-    );
-    set(
-        database,
-        &sql,
-        peer,
-        text.map(|stamped| stamped.text.as_str()),
-    )?;
-    Ok(())
-}
-
-fn add_to_list(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
-    if !has_words(list) {
-        return Err(EditError::EmptyListName);
-    }
-    database
-        .prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?
-        .run(&[Value::Text(list)])?;
-    database
-        .prepare("INSERT OR IGNORE INTO members(list, address) VALUES (?, ?)")?
-        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
-    Ok(Change::AddedToList {
-        list: list.to_owned(),
-        peer,
-    })
-}
-
-fn remove_from_list(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
-    if !has_words(list) {
-        return Err(EditError::EmptyListName);
-    }
-    let count = database
-        .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
-        .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;
-    if count == 0 {
-        Err(EditError::NotOnList)
-    } else {
-        Ok(Change::RemovedFromList {
-            list: list.to_owned(),
-            peer,
-        })
-    }
-}
-
-pub(crate) fn add_rule(database: &Database, key: &RuleKey) -> Result<Rule, EditError> {
-    let mut added = None;
-    let outcome = database
-        .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, 1) RETURNING id, kind, value, is_on")?
-        .rows(
-            &[
-                Value::Text(key.kind.name()),
-                Value::Text(&key.pattern),
-            ],
-            |row| {
-                added = Some(read_rule(row)?);
-                Ok(())
-            },
-        );
-    match outcome {
-        Err(error) if error.is_constraint() => Err(EditError::DuplicateRule),
-        written => {
-            written?;
-            added.ok_or_else(|| EditError::Failed("the stored rule came back empty".to_owned()))
-        }
-    }
-}
-
-pub(crate) fn change_rule(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
-    let id = i64::try_from(id.0).map_err(|_| EditError::NoSuchRule)?;
-    let mut found = None;
-    let changed = database
-        .prepare("UPDATE rules SET is_on = ? WHERE id = ? RETURNING id, kind, value, is_on")?
-        .rows(
-            &[Value::Integer(i64::from(is_on)), Value::Integer(id)],
-            |row| {
-                found = Some(read_rule(row)?);
-                Ok(())
-            },
-        );
-    changed?;
-    found.ok_or(EditError::NoSuchRule)
-}
-
-pub(crate) fn remove_rule(database: &Database, id: RuleId) -> Result<RuleId, EditError> {
-    let number = i64::try_from(id.0).map_err(|_| EditError::NoSuchRule)?;
-    let removed = database
-        .prepare("DELETE FROM rules WHERE id = ?")?
-        .run(&[Value::Integer(number)])?;
-    if removed == 0 {
-        Err(EditError::NoSuchRule)
-    } else {
-        Ok(id)
-    }
-}
-
-fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
-    database
-        .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
-        .run(&[Value::Text(ADAPTER), Value::Text(&choice.to_string())])?;
-    Ok(Change::Chose(choice.clone()))
-}
-
-fn written(text: Option<&str>) -> Option<Stamped> {
-    text.map(|text| Stamped {
-        text: text.to_owned(),
-    })
-}
-
-fn set(
-    database: &Database,
-    sql: &str,
-    peer: IpAddr,
-    text: Option<&str>,
-) -> Result<(), DatabaseError> {
-    database.prepare(sql)?.run(&[
-        Value::Text(&peer.to_string()),
-        text.map_or(Value::Null, Value::Text),
-    ])?;
-    Ok(())
-}
-
-fn stamped(text: Option<String>) -> Option<Stamped> {
-    text.map(|text| Stamped { text })
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
     use std::fs;
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-
-    use proptest::prelude::*;
-    use proptest::test_runner::RngSeed;
+    use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
-        Edit, EditError, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, add_rule,
-        apply, change_rule, remove_rule,
+        Edit, EditError, Loaded, NonEmptyText, PeerNotes, RuleKey, RuleKind, Stamped, add_rule,
+        apply, change_rule, load, remove_rule,
     };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
@@ -756,16 +305,31 @@ mod tests {
         apply(database, change).map(|_| ())
     }
 
-    fn loaded(database: &Database) -> Notebook {
-        Notebook::load(database).expect("it reads back").notebook
+    fn opened(database: &Database) -> Loaded {
+        load(database).expect("it reads back")
     }
 
     fn key(kind: RuleKind, pattern: &str) -> RuleKey {
         RuleKey::parse(kind, pattern).expect("a rule").0
     }
 
-    fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, bool)> {
-        notebook
+    fn notes(loaded: &Loaded, peer: IpAddr) -> PeerNotes {
+        PeerNotes {
+            label: loaded.notes.label(peer).cloned(),
+            note: loaded.notes.note(peer).cloned(),
+            lists: loaded.lists.of(peer),
+        }
+    }
+
+    fn peers(loaded: &Loaded) -> Vec<IpAddr> {
+        let mut addresses: BTreeSet<IpAddr> = loaded.notes.peers().collect();
+        addresses.extend(loaded.lists.peers());
+        addresses.into_iter().collect()
+    }
+
+    fn kept(loaded: &Loaded) -> Vec<(RuleId, Target, bool)> {
+        loaded
+            .rules
             .rules()
             .iter()
             .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
@@ -804,10 +368,10 @@ mod tests {
         let hosting = add_rule(&database, &key(RuleKind::Type, "Hosting")).expect("a hosting rule");
         change_rule(&database, hosting.id, false).expect("a switched off rule");
         drop(database);
-        let notebook = loaded(&File::Notebook.open(scratch.path()).expect("it reopens"));
+        let loaded = opened(&File::Notebook.open(scratch.path()).expect("it reopens"));
         assert_eq!(
-            notebook.peer(FRIEND.into()),
-            Some(&PeerNotes {
+            notes(&loaded, FRIEND.into()),
+            PeerNotes {
                 label: Some(Stamped {
                     text: "Friend from GTA".to_owned()
                 }),
@@ -815,25 +379,22 @@ mod tests {
                     text: "Plays most evenings".to_owned()
                 }),
                 lists: BTreeSet::from(["Friends".to_owned()]),
-            })
+            }
+        );
+        assert_eq!(peers(&loaded), [STRANGER, FRIEND.into()]);
+        assert_eq!(
+            loaded.lists.names().collect::<Vec<_>>(),
+            ["Friends", "Watch"]
         );
         assert_eq!(
-            notebook
-                .peers()
-                .map(|(address, _)| address)
-                .collect::<Vec<_>>(),
-            [STRANGER, FRIEND.into()]
-        );
-        assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends", "Watch"]);
-        assert_eq!(
-            kept(&notebook),
+            kept(&loaded),
             [
                 (RuleId(1), Target::Network(AsNumber(13_335)), true),
                 (RuleId(2), Target::Type(IpType::Hosting), false),
             ]
         );
         assert_eq!(
-            notebook.choice(),
+            loaded.settings.choice(),
             &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
     }
@@ -871,22 +432,22 @@ mod tests {
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
-        let notebook = loaded(&database);
-        let friend = notebook.peer(FRIEND.into()).expect("the friend stays");
+        let loaded = opened(&database);
+        let friend = notes(&loaded, FRIEND.into());
         assert_eq!(friend.label, None);
         assert_eq!(
             friend.note.as_ref().map(|note| note.text.as_str()),
             Some("Kind")
         );
         assert_eq!(friend.lists, BTreeSet::from(["Friends".to_owned()]));
-        assert_eq!(notebook.peer(STRANGER), None);
+        assert_eq!(notes(&loaded, STRANGER), PeerNotes::default());
         assert_eq!(
-            notebook.choice(),
+            loaded.settings.choice(),
             &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
-        assert_eq!(loaded(&database).choice(), &Choice::Automatic);
+        assert_eq!(opened(&database).settings.choice(), &Choice::Automatic);
         assert_eq!(
             edit(
                 &database,
@@ -909,9 +470,9 @@ mod tests {
             ),
             Ok(())
         );
-        let notebook = loaded(&database);
-        assert_eq!(notebook.peer(FRIEND.into()), None);
-        assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends"]);
+        let loaded = opened(&database);
+        assert_eq!(notes(&loaded, FRIEND.into()), PeerNotes::default());
+        assert_eq!(loaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
     }
 
     #[test]
@@ -939,7 +500,7 @@ mod tests {
         let quiet = change_rule(&database, saved.id, false).expect("a switched rule");
         assert!(!quiet.is_on);
         assert_eq!(
-            kept(&loaded(&database)),
+            kept(&opened(&database)),
             [(
                 RuleId(1),
                 Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
@@ -955,7 +516,7 @@ mod tests {
             Err(EditError::NoSuchRule)
         );
         assert_eq!(remove_rule(&database, saved.id), Ok(saved.id));
-        assert_eq!(loaded(&database).rules(), []);
+        assert_eq!(opened(&database).rules.rules(), []);
         assert_eq!(
             edit(
                 &database,
@@ -995,7 +556,8 @@ mod tests {
         ] {
             add_rule(&database, &key(kind, pattern)).expect("a saved rule");
         }
-        let targets: Vec<Target> = loaded(&database)
+        let targets: Vec<Target> = opened(&database)
+            .rules
             .rules()
             .iter()
             .map(|rule| rule.target.clone())
@@ -1008,69 +570,6 @@ mod tests {
                 ),
                 Target::Organization("x".to_owned()),
             ]
-        );
-    }
-
-    #[test]
-    fn gives_every_rule_kind_its_own_table_entry() {
-        for kind in RuleKind::ALL {
-            assert_eq!(kind.entry().kind, kind);
-            assert_eq!(RuleKind::named(kind.name()), Some(kind));
-            assert_eq!(RuleKind::of_option(kind.option()), Some(kind));
-            assert!(kind.option().starts_with("--hide-"));
-        }
-    }
-
-    #[test]
-    fn reads_and_prints_every_rule_it_saves() {
-        let targets = [
-            Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
-            Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
-            Target::Network(AsNumber(46_555)),
-            Target::Organization("Example Hosting".to_owned()),
-            Target::Type(IpType::GameServer),
-        ];
-        for target in targets {
-            let key = RuleKey::of(&target);
-            assert_eq!(key.target(), Some(target));
-        }
-        assert_eq!(
-            RuleKey::of(&Target::Network(AsNumber(46_555))).entry(),
-            "network:AS46555"
-        );
-        for ip_type in IpType::ALL {
-            let target = Target::Type(ip_type);
-            let key = RuleKey::of(&target);
-            assert_eq!(key.entry(), format!("type:{}", ip_type.key()));
-            assert_eq!(
-                RuleKey::parse(RuleKind::Type, ip_type.name())
-                    .expect("a display name reads")
-                    .1,
-                target.clone()
-            );
-            assert_eq!(
-                RuleKey::parse(RuleKind::Type, ip_type.key())
-                    .expect("a kebab name reads")
-                    .1,
-                target
-            );
-        }
-        assert_eq!(
-            RuleKey::parse(RuleKind::Network, "46555")
-                .expect("a bare AS number reads")
-                .0
-                .entry(),
-            "network:AS46555"
-        );
-        assert_eq!(
-            RuleKey::from_entry("network:AS46555")
-                .expect("a confirmation reads")
-                .to_string(),
-            "network AS46555"
-        );
-        assert_eq!(
-            RuleKey::of(&Target::Type(IpType::GameServer)).to_string(),
-            "type Game server"
         );
     }
 
@@ -1223,16 +722,16 @@ mod tests {
                 Ok(0)
             );
         }
-        let loaded = Notebook::load(&database).expect("it reads back");
+        let loaded = load(&database).expect("it reads back");
         assert_eq!(
-            loaded.notebook.peer(FRIEND.into()),
-            Some(&PeerNotes {
+            notes(&loaded, FRIEND.into()),
+            PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
                 }),
                 note: None,
                 lists: BTreeSet::from(["Friends".to_owned()]),
-            })
+            }
         );
     }
 
@@ -1241,24 +740,24 @@ mod tests {
         let scratch = Scratch::new();
         fs::write(scratch.path().join("Sniffer.sqlite"), BAD_ROWS).expect("the fixture is written");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        let loaded = Notebook::load(&database).expect("it reads the good rows");
+        let loaded = load(&database).expect("it reads the good rows");
         assert_eq!(loaded.skipped, 5);
         assert_eq!(
-            loaded.notebook.peer(FRIEND.into()),
-            Some(&PeerNotes {
+            notes(&loaded, FRIEND.into()),
+            PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
                 }),
                 note: None,
                 lists: BTreeSet::from(["Friends".to_owned()]),
-            })
+            }
         );
-        assert_eq!(loaded.notebook.lists().collect::<Vec<_>>(), ["Friends"]);
+        assert_eq!(loaded.lists.names().collect::<Vec<_>>(), ["Friends"]);
         assert_eq!(
-            kept(&loaded.notebook),
+            kept(&loaded),
             [(RuleId(1), Target::Address(FRIEND.into()), true)]
         );
-        assert_eq!(loaded.notebook.choice(), &Choice::Automatic);
+        assert_eq!(loaded.settings.choice(), &Choice::Automatic);
     }
 
     #[test]
@@ -1271,9 +770,9 @@ mod tests {
                 .expect("an insert")
                 .run(&[Value::Text(kind), Value::Text(value)])
                 .expect("SQLite stores the row");
-            let loaded = Notebook::load(&database).expect("it skips the row");
+            let loaded = load(&database).expect("it skips the row");
             assert_eq!(loaded.skipped, 1);
-            assert_eq!(loaded.notebook.rules(), []);
+            assert_eq!(loaded.rules.rules(), []);
         }
     }
 
@@ -1288,9 +787,9 @@ mod tests {
             .expect("an insert")
             .run(&[])
             .expect("SQLite stores a negative number");
-        let loaded = Notebook::load(&database).expect("it skips the row");
+        let loaded = load(&database).expect("it skips the row");
         assert_eq!(loaded.skipped, 1);
-        assert_eq!(loaded.notebook.rules(), []);
+        assert_eq!(loaded.rules.rules(), []);
     }
 
     #[test]
@@ -1302,9 +801,9 @@ mod tests {
             .expect("an insert")
             .run(&[Value::Text("203.0.113.7.8")])
             .expect("SQLite stores any text");
-        let loaded = Notebook::load(&database).expect("it skips the row");
+        let loaded = load(&database).expect("it skips the row");
         assert_eq!(loaded.skipped, 1);
-        assert_eq!(loaded.notebook.peers().count(), 0);
+        assert_eq!(loaded.notes.peers().count(), 0);
     }
 
     #[test]
@@ -1316,9 +815,7 @@ mod tests {
                 .execute(&format!("DROP TABLE {table};"))
                 .expect("a broken file");
             assert_eq!(
-                Notebook::load(&database)
-                    .err()
-                    .map(|error| error.to_string()),
+                load(&database).err().map(|error| error.to_string()),
                 Some(format!("no such table: {table}"))
             );
         }
@@ -1357,53 +854,5 @@ mod tests {
             remove_rule(&database, RuleId(1)),
             Err(EditError::Failed("no such table: rules".to_owned()))
         );
-    }
-
-    fn fixed(cases: u32) -> ProptestConfig {
-        ProptestConfig {
-            cases,
-            rng_seed: RngSeed::Fixed(0),
-            failure_persistence: None,
-            ..ProptestConfig::default()
-        }
-    }
-
-    fn a_target() -> impl Strategy<Value = Target> {
-        prop_oneof![
-            prop_oneof![
-                any::<u32>().prop_map(|bits| IpAddr::V4(Ipv4Addr::from_bits(bits))),
-                any::<u128>().prop_map(|bits| IpAddr::V6(Ipv6Addr::from_bits(bits))),
-            ]
-            .prop_map(Target::Address),
-            prop_oneof![
-                (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv4Addr::from_bits(bits), prefix_length).expect("a block")
-                }),
-                (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| {
-                    AddressBlock::new(Ipv6Addr::from_bits(bits), prefix_length).expect("a block")
-                }),
-            ]
-            .prop_map(Target::Block),
-            any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
-            "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
-            prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
-        ]
-    }
-
-    proptest! {
-        #![proptest_config(fixed(256))]
-
-        #[test]
-        fn reads_back_every_rule_it_writes(target in a_target()) {
-            let key = RuleKey::of(&target);
-            prop_assert_eq!(key.target(), Some(target.clone()));
-            prop_assert_eq!(RuleKey::from_entry(&key.entry()), Some(key.clone()));
-        }
-
-        #[test]
-        fn reads_any_rule_text_without_panicking(kind in prop::sample::select(RuleKind::ALL.to_vec()), text in any::<String>()) {
-            let _ = RuleKey::parse(kind, &text);
-            let _ = RuleKey::from_entry(&text);
-        }
     }
 }

@@ -17,8 +17,8 @@ It only listens, and never sends, spoofs or redirects traffic.
 
 An IPv4 fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
 The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read.
-An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP Sniffer can't name as a peer is counted as a packet it can't read.
-A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names one: Sniffer reads the peer's IPv4 address and port from the peer's Teredo address, or, on a received packet, from the origin indication, and counts the rest as Teredo packets it can't read.
+An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP between two addresses that are not link-local or unique-local is counted as a packet Sniffer can't read.
+A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names a Teredo address that encodes a public IPv4 address: Sniffer reads the peer's IPv4 address and port from that address, and counts the rest as Teredo packets it can't read, since a received packet's origin indication names the relay that sent it to the server.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.

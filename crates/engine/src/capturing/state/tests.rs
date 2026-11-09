@@ -1,0 +1,791 @@
+use std::net::{IpAddr, Ipv4Addr};
+
+use crate::adapter::{CaptureAdapter, Origin};
+use crate::block::AddressBlock;
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
+use crate::datagram::{Datagram, Direction, Unread};
+use crate::message::Message;
+use crate::peers::{Admission, PEER_LIMIT};
+
+use super::{CaptureState, Closing, Run, RunNumber, Source, Transition};
+use crate::capturing::fixture::{
+    HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
+    from, listing, named, npcap, ready, run_of, running,
+};
+
+#[test]
+fn opens_a_run_with_the_adapter_that_captured_it() {
+    let network = AddressBlock::new(Ipv4Addr::new(192, 168, 18, 0), 24).expect("a block");
+    let run = Run {
+        number: RunNumber::of(4),
+        adapter: CaptureAdapter {
+            name: WIFI.to_owned(),
+            description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+            network,
+            origin: Origin::Chosen,
+        },
+    };
+    let opening = run.opening();
+    assert_eq!(opening.run, RunNumber::of(4));
+    assert_eq!(opening.origin, Origin::Chosen);
+    assert_eq!(opening.network, network);
+    assert_eq!(
+        opening.adapter.to_string(),
+        "{8EAF1B11-C398-4664-A300-6F4B82485CE5}"
+    );
+}
+
+#[test]
+fn answers_which_run_an_open_and_a_finished_capture_hold() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    assert!(capturing.state().is_over());
+    assert!(capturing.state().run().is_none());
+
+    capturing.start();
+    let statistics = Statistics {
+        received: 10,
+        dropped: 3,
+    };
+    let number = run_of(&capturing);
+    capturing.captured(number, &CaptureEvent::Statistics(statistics));
+    let state = capturing.state();
+    assert_eq!(state.live_run(), state.run());
+    assert_eq!(state.statistics(), Some(statistics));
+    assert!(state.failure().is_none());
+    assert!(!state.is_over());
+
+    let run = state.run().expect("a run").clone();
+    let paused = CaptureState::Paused { run: run.clone() };
+    assert_eq!(paused.run(), Some(&run));
+    assert!(paused.live_run().is_none());
+    assert!(paused.statistics().is_none());
+    assert!(!paused.is_over());
+
+    let failed = CaptureState::Failed {
+        run: run.clone(),
+        reason: CaptureFailure::Vanished,
+    };
+    assert_eq!(failed.run(), Some(&run));
+    assert!(failed.live_run().is_none());
+    assert!(failed.statistics().is_none());
+    assert_eq!(failed.failure(), Some(&CaptureFailure::Vanished));
+    assert!(failed.is_over());
+}
+
+#[test]
+fn stays_on_this_computer_and_offers_a_console_adapter_that_appears() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.start();
+    assert_eq!(capturing.offer(), None);
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert_eq!(running(&capturing), Some((RunNumber(1), WIFI.to_owned())));
+    assert_eq!(
+        capturing.offer().map(|offered| offered.name),
+        Some(HOTSPOT.to_owned())
+    );
+    capturing.start();
+    assert_eq!(
+        running(&capturing),
+        Some((RunNumber(2), HOTSPOT.to_owned()))
+    );
+    assert_eq!(capturing.offer(), None);
+}
+
+#[test]
+fn answers_one_snapshot_of_everything_a_frame_shows() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.follow_adapters(true);
+    capturing.start();
+    capturing.hold_peers(1);
+    let run = run_of(&capturing);
+    capturing.captured(run, &CaptureEvent::Unread(Unread::Ipv6));
+    capturing.captured(run, &CaptureEvent::Unread(Unread::Teredo));
+    capturing.captured(run, &datagram(Direction::Received));
+    capturing.captured(run, &datagram(Direction::Sent));
+    capturing.captured(
+        run,
+        &from(Ipv4Addr::new(74, 125, 250, 130), Direction::Sent),
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    let snapshot = capturing.snapshot();
+    assert_eq!(snapshot.npcap, Some(Ok(npcap())));
+    assert!(matches!(
+        &snapshot.source,
+        Source::Found(adapter) if adapter.name == HOTSPOT
+    ));
+    assert!(snapshot.is_following_adapters);
+    assert_eq!(
+        snapshot.offer.map(|offered| offered.name),
+        Some(HOTSPOT.to_owned())
+    );
+    assert!(matches!(
+        &snapshot.state,
+        CaptureState::Capturing { run: live, .. } if live.number == run
+    ));
+    assert_eq!(snapshot.peer_count, 1);
+    assert_eq!(snapshot.packets_before_console_sent, 1);
+    assert_eq!(snapshot.addresses_before_console_sent, 1);
+    assert_eq!(snapshot.left_out, 1);
+    assert_eq!(snapshot.unread_ipv6, 1);
+    assert_eq!(snapshot.unread_teredo, 1);
+}
+
+#[test]
+fn counts_the_packets_and_addresses_from_before_the_console_sends() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    for _ in 0..3 {
+        assert_eq!(
+            capturing.captured(RunNumber(1), &datagram(Direction::Received)),
+            Some(Admission::Unanswered)
+        );
+    }
+    for host in 0..1000_u32 {
+        let stranger = Ipv4Addr::from(0x5100_0000 + host);
+        assert_eq!(
+            capturing.captured(RunNumber(1), &from(stranger, Direction::Received)),
+            Some(Admission::Unanswered)
+        );
+    }
+    assert_eq!(capturing.peers().count(), 0);
+    let before = capturing.packets_before_console_sent();
+    assert_eq!((before.packets(), before.addresses()), (1003, 1001));
+    assert_eq!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        Some(Admission::Kept { is_new: true })
+    );
+    assert_eq!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Received)),
+        Some(Admission::Kept { is_new: false })
+    );
+    assert_eq!(
+        capturing
+            .peers()
+            .get(Ipv4Addr::from(PLAYER).into())
+            .map(|peer| (peer.sent.packets, peer.received.packets)),
+        Some((1, 1))
+    );
+    let after = capturing.packets_before_console_sent();
+    assert_eq!((after.packets(), after.addresses()), (1003, 1001));
+    capturing.start();
+    let restarted = capturing.packets_before_console_sent();
+    assert_eq!((restarted.packets(), restarted.addresses()), (0, 0));
+}
+
+#[test]
+fn bounds_the_addresses_it_counts_before_the_console_sends() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let first = 0x5100_0000_u32;
+    let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
+    for host in 0..=limit {
+        assert_eq!(
+            capturing.captured(
+                RunNumber(1),
+                &from(Ipv4Addr::from(first + host), Direction::Received)
+            ),
+            Some(Admission::Unanswered)
+        );
+    }
+    let counted = capturing.packets_before_console_sent();
+    assert_eq!(
+        (counted.packets(), counted.addresses()),
+        (u64::from(limit) + 1, PEER_LIMIT)
+    );
+}
+
+#[test]
+fn counts_what_it_cannot_read_and_starts_again_with_a_new_run() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert_eq!(
+        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Ipv6)),
+        None
+    );
+    assert_eq!(
+        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)),
+        None
+    );
+    assert_eq!(
+        capturing.captured(RunNumber(1), &CaptureEvent::Unread(Unread::Teredo)),
+        None
+    );
+    assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (1, 2));
+    assert_eq!(capturing.peers().count(), 0);
+    capturing.start();
+    assert_eq!((capturing.unread_ipv6(), capturing.unread_teredo()), (0, 0));
+}
+
+#[test]
+fn keeps_no_more_peers_than_its_limit() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let first = 0x5100_0000_u32;
+    let limit = u32::try_from(PEER_LIMIT).expect("the limit fits an address count");
+    for host in 0..limit {
+        assert_eq!(
+            capturing.captured(
+                RunNumber(1),
+                &from(Ipv4Addr::from(first + host), Direction::Sent)
+            ),
+            Some(Admission::Kept { is_new: true })
+        );
+    }
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from(Ipv4Addr::from(first + limit), Direction::Sent)
+        ),
+        Some(Admission::LeftOut)
+    );
+    assert_eq!(capturing.peers().count(), PEER_LIMIT);
+    let empty = capturing.packets_before_console_sent();
+    assert_eq!(
+        (empty.packets(), empty.addresses(), capturing.left_out()),
+        (0, 0, 1)
+    );
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from(Ipv4Addr::from(first + limit + 1), Direction::Received)
+        ),
+        Some(Admission::Unanswered)
+    );
+    let counted = capturing.packets_before_console_sent();
+    assert_eq!(
+        (counted.packets(), counted.addresses(), capturing.left_out()),
+        (1, 1, 1)
+    );
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from(Ipv4Addr::from(first), Direction::Received)
+        ),
+        Some(Admission::Kept { is_new: false })
+    );
+    capturing.start();
+    assert_eq!(capturing.left_out(), 0);
+}
+
+#[test]
+fn keeps_each_device_on_this_side_that_sends() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let console = Ipv4Addr::new(192, 168, 137, 23);
+    let phone = Ipv4Addr::new(192, 168, 137, 50);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    for (local, hardware, direction) in [
+        (console, sony, Direction::Sent),
+        (phone, random, Direction::Sent),
+        (console, sony, Direction::Sent),
+        (console, sony, Direction::Received),
+    ] {
+        assert!(
+            capturing
+                .captured(RunNumber(1), &from_device(local, hardware, direction))
+                .is_some()
+        );
+    }
+    assert_eq!(
+        capturing
+            .devices()
+            .iter()
+            .map(|device| (device.address, device.hardware))
+            .collect::<Vec<_>>(),
+        [(IpAddr::V4(console), sony), (IpAddr::V4(phone), random)]
+    );
+    assert_eq!(capturing.devices().count(), 2);
+    capturing.start();
+    assert!(capturing.devices().is_empty());
+}
+
+fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+    CaptureEvent::Datagram(Datagram {
+        local: IpAddr::V4(local),
+        hardware: Some(hardware),
+        direction,
+        bytes: 48,
+        ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
+    })
+}
+
+#[test]
+fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(
+        capturing
+            .captured(RunNumber(1), &datagram(Direction::Sent))
+            .is_some()
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Paused { run } if run.number == RunNumber(1)
+    ));
+    assert_eq!(capturing.peers().count(), 1);
+    assert_eq!(capturing.offer(), None);
+}
+
+#[test]
+fn resumes_when_the_hotspot_comes_back_on_another_adapter() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(
+        capturing
+            .captured(RunNumber(1), &datagram(Direction::Sent))
+            .is_some()
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME)));
+    assert_eq!(
+        running(&capturing),
+        Some((RunNumber(2), OTHER_HOTSPOT.to_owned()))
+    );
+    assert_eq!(capturing.peers().count(), 1);
+}
+
+#[test]
+fn follows_this_computer_onto_a_new_network() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.start();
+    let moved = [10, 0, 0, 5];
+    capturing.listed(Ok(listing(computer_adapters(moved, IDLE, IDLE), moved)));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Capturing { run, .. }
+            if run.number == RunNumber(2)
+                && run.adapter.network == AddressBlock::try_from("10.0.0.0/24").expect("a block")
+    ));
+}
+
+#[test]
+fn follows_this_computer_when_windows_routes_the_internet_through_another_adapter() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.start();
+    let cable = [192, 168, 1, 20];
+    let mut adapters = computer_adapters(HOME, IDLE, IDLE);
+    adapters.push(adapter(
+        "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}",
+        "Intel(R) Ethernet Connection (10) I219-LM",
+        cable,
+    ));
+    let transitions = capturing.listed(Ok(listing(adapters, cable)));
+    assert_eq!(
+        running(&capturing),
+        Some((
+            RunNumber(2),
+            "\\Device\\NPF_{2767E945-4140-4467-88D0-E01EE0481F21}".to_owned()
+        ))
+    );
+    assert!(matches!(
+        transitions.as_slice(),
+        [
+            Transition::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            }),
+            Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: false
+            }
+        ]
+    ));
+}
+
+#[test]
+fn follows_the_chosen_adapter_onto_a_new_network() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    capturing.choose(named(WIFI));
+    capturing.start();
+    let moved = [10, 0, 0, 5];
+    capturing.listed(Ok(listing(computer_adapters(moved, IDLE, IDLE), HOME)));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Capturing { run, .. }
+            if run.number == RunNumber(2)
+                && run.adapter.name == WIFI
+                && run.adapter.network == AddressBlock::try_from("10.0.0.0/24").expect("a block")
+    ));
+}
+
+#[test]
+fn a_new_choice_takes_effect_at_the_next_start() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.choose(named(WIFI));
+    assert_eq!(
+        running(&capturing),
+        Some((RunNumber(1), HOTSPOT.to_owned()))
+    );
+    capturing.start();
+    assert_eq!(running(&capturing), Some((RunNumber(2), WIFI.to_owned())));
+}
+
+#[test]
+fn a_failure_on_a_listed_adapter_waits_for_start() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.end(
+        RunNumber(1),
+        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        None,
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Npcap(Message::new("read error"))
+    ));
+    capturing.start();
+    assert_eq!(
+        running(&capturing),
+        Some((RunNumber(2), HOTSPOT.to_owned()))
+    );
+}
+
+#[test]
+fn a_failure_whose_adapter_then_vanishes_is_a_pause() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.end(
+        RunNumber(1),
+        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        None,
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert!(matches!(capturing.state(), CaptureState::Paused { .. }));
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert_eq!(
+        running(&capturing),
+        Some((RunNumber(2), HOTSPOT.to_owned()))
+    );
+}
+
+#[test]
+fn nothing_from_an_old_run_or_after_stop_changes_anything() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert_eq!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        None
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert_eq!(
+        capturing.captured(RunNumber(1), &datagram(Direction::Sent)),
+        None
+    );
+    assert_eq!(
+        capturing.end(
+            RunNumber(1),
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("late"))),
+            None,
+        ),
+        []
+    );
+    assert_eq!(run_of(&capturing), RunNumber(2));
+    capturing.stop();
+    assert_eq!(
+        capturing.captured(RunNumber(2), &datagram(Direction::Sent)),
+        None
+    );
+    assert_eq!(
+        capturing.end(
+            RunNumber(2),
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("later"))),
+            None,
+        ),
+        []
+    );
+    assert_eq!(capturing.peers().count(), 0);
+    assert_eq!(capturing.state(), &CaptureState::Stopped);
+}
+
+#[test]
+fn a_capture_that_ends_without_failing_is_a_failure() {
+    for end in [CaptureEnd::Finished, CaptureEnd::Stopped] {
+        let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+        capturing.start();
+        capturing.end(RunNumber(1), end, None);
+        assert!(matches!(
+            capturing.state(),
+            CaptureState::Failed { reason, .. } if *reason == CaptureFailure::EndedOnItsOwn
+        ));
+    }
+}
+
+#[test]
+fn each_run_starts_its_statistics_again() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    let statistics = Statistics {
+        received: 9,
+        dropped: 7,
+    };
+    assert_eq!(
+        capturing.captured(RunNumber(1), &CaptureEvent::Statistics(statistics)),
+        None
+    );
+    assert_eq!(capturing.captured(RunNumber(1), &CaptureEvent::Idle), None);
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Capturing { statistics: Some(latest), .. } if *latest == statistics
+    ));
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Capturing {
+            statistics: None,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn start_begins_a_new_list_and_stop_keeps_it() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(
+        capturing
+            .captured(RunNumber(1), &datagram(Direction::Sent))
+            .is_some()
+    );
+    capturing.stop();
+    assert_eq!(capturing.peers().count(), 1);
+    capturing.start();
+    assert_eq!(capturing.peers().count(), 0);
+}
+
+#[test]
+fn announces_a_new_list_apart_from_a_carried_on_one() {
+    let mut capturing = ready(computer_adapters(HOME, IDLE, IDLE));
+    assert!(matches!(
+        capturing.start().as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(1),
+                ..
+            },
+            is_new_list: true
+        }]
+    ));
+    let moved = [10, 0, 0, 5];
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(moved, IDLE, IDLE), moved)))
+            .as_slice(),
+        [
+            Transition::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            }),
+            Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: false
+            }
+        ]
+    ));
+    assert!(matches!(
+        capturing.start().as_slice(),
+        [
+            Transition::Closed(Closing {
+                run: RunNumber(2),
+                statistics: None
+            }),
+            Transition::Opened {
+                run: Run {
+                    number: RunNumber(3),
+                    ..
+                },
+                is_new_list: true
+            }
+        ]
+    ));
+    assert!(
+        capturing
+            .captured(RunNumber(3), &datagram(Direction::Sent))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_failed_open_that_loses_its_adapter_starts_a_new_list_when_it_returns() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(matches!(
+        capturing
+            .end(
+                RunNumber(1),
+                CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+                    "no thread"
+                ),))),
+                Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+            )
+            .as_slice(),
+        [Transition::Closed(Closing {
+            run: RunNumber(1),
+            statistics: None
+        })]
+    ));
+    assert_eq!(
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME))),
+        []
+    );
+    assert!(matches!(capturing.state(), CaptureState::Failed { .. }));
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME)))
+            .as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: true
+        }]
+    ));
+}
+
+#[test]
+fn a_capture_end_is_not_a_datagram_and_changes_nothing() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                "read error"
+            ))))
+        ),
+        None
+    );
+    assert!(matches!(capturing.state(), CaptureState::Capturing { .. }));
+}
+
+#[test]
+fn announces_a_run_that_fails_to_open_as_started_and_closed() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    let mut transitions = capturing.start();
+    transitions.extend(capturing.end(
+        RunNumber(1),
+        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+            "no thread",
+        )))),
+        Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+    ));
+    assert!(
+        matches!(
+            transitions.as_slice(),
+            [
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(1),
+                        ..
+                    },
+                    is_new_list: true
+                },
+                Transition::Closed(Closing {
+                    run: RunNumber(1),
+                    statistics: None
+                })
+            ]
+        ),
+        "{transitions:?}"
+    );
+}
+
+#[test]
+fn closes_a_paused_run_when_stopped_or_started_again() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)))
+            .as_slice(),
+        [Transition::Paused(Closing {
+            run: RunNumber(1),
+            statistics: None
+        })]
+    ));
+    let mut stopped = capturing.clone();
+    assert!(matches!(
+        stopped.stop().as_slice(),
+        [Transition::Closed(Closing {
+            run: RunNumber(1),
+            statistics: None
+        })]
+    ));
+    assert_eq!(
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME))),
+        []
+    );
+    assert!(matches!(
+        capturing.start().as_slice(),
+        [
+            Transition::Closed(Closing {
+                run: RunNumber(1),
+                statistics: None
+            }),
+            Transition::Opened {
+                run: Run {
+                    number: RunNumber(2),
+                    ..
+                },
+                is_new_list: true
+            }
+        ]
+    ));
+}
+
+#[test]
+fn a_resume_after_a_pause_carries_the_list_on() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME)))
+            .as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+    let transitions = capturing.end(
+        RunNumber(2),
+        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        None,
+    );
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Paused(Closing {
+            run: RunNumber(2),
+            statistics: None
+        })]
+    ));
+    let mut transitions = capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    transitions.extend(capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))));
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(3),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+}

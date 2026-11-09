@@ -4,19 +4,22 @@ use std::time::{Duration, Instant};
 
 use super::hosts::Hosts;
 use super::retries::Retries;
+use crate::http::{HostName, HttpsAddress};
 use crate::lookups::Bootstrap;
 use crate::service::Moment;
 
 pub(super) struct Waiting {
     pub(super) address: IpAddr,
     not_before: Instant,
+    host: Option<HostName>,
 }
 
 impl Waiting {
     pub(super) fn due(&self, bootstrap: &Bootstrap, hosts: &Hosts) -> Instant {
-        bootstrap
-            .base(self.address)
-            .and_then(|base| hosts.until(base.host()))
+        self.host
+            .as_ref()
+            .or_else(|| bootstrap.base(self.address).map(HttpsAddress::host))
+            .and_then(|host| hosts.until(host))
             .map_or(self.not_before, |until| until.max(self.not_before))
     }
 }
@@ -28,17 +31,24 @@ pub(super) struct Queue {
 }
 
 impl Queue {
-    pub(super) fn add(&mut self, address: IpAddr, not_before: Instant) {
+    pub(super) fn add(&mut self, address: IpAddr, not_before: Instant, host: Option<HostName>) {
         self.waiting.push_back(Waiting {
             address,
             not_before,
+            host,
         });
     }
 
-    pub(super) fn add_first(&mut self, address: IpAddr, not_before: Instant) {
+    pub(super) fn add_first(
+        &mut self,
+        address: IpAddr,
+        not_before: Instant,
+        host: Option<HostName>,
+    ) {
         self.waiting.push_front(Waiting {
             address,
             not_before,
+            host,
         });
     }
 
@@ -91,8 +101,8 @@ mod tests {
         let mut queue = Queue::default();
         assert!(queue.is_empty());
         assert_eq!(queue.next_time(), None);
-        queue.add(GOOGLE, now.instant + Duration::from_mins(1));
-        queue.add_first(CONSOLE, now.instant);
+        queue.add(GOOGLE, now.instant + Duration::from_mins(1), None);
+        queue.add_first(CONSOLE, now.instant, None);
         assert_eq!(queue.next_time(), Some(now.instant));
         assert_eq!(queue.due(now).map(|waiting| waiting.address), Some(CONSOLE));
         assert!(queue.due(now).is_none());

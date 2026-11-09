@@ -59,7 +59,6 @@ pub enum AddressReading {
     Ipv4Header,
     Ipv6Header,
     TeredoAddress,
-    OriginIndication,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,12 +88,12 @@ impl Unread {
             Some(NetSlice::Ipv6(ipv6)) => {
                 let header = ipv6.header();
                 let (source, destination) = (header.source_addr(), header.destination_addr());
-                let has_one_local = is_local_ipv6(source) != is_local_ipv6(destination);
+                let has_local = is_local_ipv6(source) || is_local_ipv6(destination);
                 match &packet.transport {
                     Some(TransportSlice::Udp(udp))
                         if header.next_header() == IpNumber::UDP
                             && !destination.is_multicast()
-                            && !has_one_local =>
+                            && !has_local =>
                     {
                         is_kept_port(udp.source_port(), udp.destination_port())
                             .then_some(Self::Ipv6)
@@ -748,7 +747,7 @@ pub(crate) mod tests {
             assert_eq!(read(&frame), None, "{peer:?} {direction}");
             assert_eq!(
                 Unread::of(&frame, LinkLayer::Ethernet, network()),
-                Some(Unread::Ipv6),
+                None,
                 "{peer:?} {direction}"
             );
         }
@@ -757,10 +756,7 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut packet, &[0; 10])
             .expect("the packet is built");
-        assert_eq!(
-            Unread::of(&packet, LinkLayer::Ip, network()),
-            Some(Unread::Ipv6)
-        );
+        assert_eq!(Unread::of(&packet, LinkLayer::Ip, network()), None);
         let public: [u8; 16] = [
             0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
         ];
@@ -916,29 +912,16 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn reads_the_origin_of_a_received_teredo_packet() {
+    fn counts_a_received_native_teredo_packet_with_an_origin_as_unread() {
         let console = teredo_address(SERVER, CONSOLE, 50_000);
         let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
         payload.extend(ipv6_packet(PLAYER_V6, console, (6672, 6672), 16));
         let received = teredo(SERVER, CONSOLE, (3544, 50_001), &payload);
+        assert_eq!(read(&received), None);
         assert_eq!(
-            read(&received).map(|datagram| (
-                datagram.remote,
-                datagram.reading,
-                datagram.ports,
-                datagram.direction
-            )),
-            Some((
-                IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
-                AddressReading::OriginIndication,
-                Ports {
-                    local: 50_001,
-                    remote: 337
-                },
-                Direction::Received
-            ))
+            Unread::of(&received, LinkLayer::Ethernet, network()),
+            Some(Unread::Teredo)
         );
-        assert_eq!(Unread::of(&received, LinkLayer::Ethernet, network()), None);
     }
 
     #[test]
@@ -1225,5 +1208,74 @@ pub(crate) mod tests {
         );
         assert_eq!(LinkLayer::of(pcap::Linktype(12)), Some(LinkLayer::Ip));
         assert_eq!(LinkLayer::of(pcap::Linktype::NULL), None);
+    }
+}
+
+#[cfg(test)]
+mod review_probes {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::SystemTime;
+
+    use etherparse::PacketBuilder;
+
+    use super::{Datagram, LinkLayer, Unread};
+    use crate::block::AddressBlock;
+    use crate::special::Registry;
+
+    const CONSOLE_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
+    const PC_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
+
+    fn network() -> AddressBlock {
+        AddressBlock::try_from("192.168.137.0/24").expect("a block")
+    }
+
+    #[test]
+    fn names_no_player_from_the_relay_an_origin_indication_names() {
+        let console: [u8; 16] = [
+            0x20, 0x01, 0, 0, 65, 54, 227, 120, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
+        ];
+        let native: [u8; 16] = [
+            0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
+        ];
+        let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
+        PacketBuilder::ipv6(native, console, 64)
+            .udp(6672, 6672)
+            .write(&mut payload, &[0; 16])
+            .expect("the packet is built");
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
+            .ipv4([65, 54, 227, 120], [192, 168, 137, 23], 64)
+            .udp(3544, 50_001)
+            .write(&mut frame, &payload)
+            .expect("the frame is built");
+        let special = Registry::built_in();
+        assert_eq!(
+            Datagram::read(
+                &frame,
+                LinkLayer::Ethernet,
+                network(),
+                SystemTime::UNIX_EPOCH,
+                &special
+            )
+            .map(|datagram| (datagram.remote, datagram.reading)),
+            None,
+            "RFC 4380 5.3.1: the origin of a native IPv6 source is the relay that sent it to the server"
+        );
+        assert_eq!(
+            Unread::of(&frame, LinkLayer::Ethernet, network()),
+            Some(Unread::Teredo)
+        );
+        let _ = IpAddr::V4(Ipv4Addr::LOCALHOST);
+    }
+
+    #[test]
+    fn probe_lan_dhcpv6_reply_is_not_an_unread_ipv6_peer() {
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
+            .ipv6(PC_V6, CONSOLE_V6, 64)
+            .udp(547, 546)
+            .write(&mut frame, &[0; 40])
+            .expect("the frame is built");
+        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
     }
 }

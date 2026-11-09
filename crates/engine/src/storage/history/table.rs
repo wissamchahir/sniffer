@@ -81,6 +81,7 @@ pub(crate) const LAYOUT_4: &str = "
     ALTER TABLE peers_by_text RENAME TO peers;
 ";
 
+pub(crate) const TABLES: &[&str] = &["joins", "peers", "sniffs"];
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
 pub(super) struct WrittenRun {

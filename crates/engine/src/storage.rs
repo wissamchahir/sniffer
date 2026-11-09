@@ -14,15 +14,19 @@ pub use files::FileFailure;
 #[cfg(test)]
 use files::{File, Unopened};
 pub use history::{PeerHistory, StoredJoin};
+use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
 pub use notebook::{
-    Edit, EditError, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
+    Edit, EditError, NonEmptyText, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use service::{Command, Event, Query, StorageService};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
-    pub notebook: Notebook,
+    pub(crate) notes: Notes,
+    pub(crate) lists: Lists,
+    pub(crate) rules: Rules,
+    pub(crate) settings: Settings,
     pub skipped: usize,
     pub notebook_problem: Option<Problem>,
     pub history_problem: Option<Problem>,
@@ -34,17 +38,32 @@ pub struct Stored {
 impl Stored {
     #[must_use]
     pub fn choice(&self) -> &Choice {
-        self.notebook.choice()
+        self.settings.choice()
     }
 
     #[must_use]
     pub fn notes(&self, peer: IpAddr) -> PeerNotes {
-        self.notebook.peer(peer).cloned().unwrap_or_default()
+        PeerNotes {
+            label: self.notes.label(peer).cloned(),
+            note: self.notes.note(peer).cloned(),
+            lists: self.lists.of(peer),
+        }
     }
 
     #[must_use]
     pub fn label(&self, peer: IpAddr) -> Option<&Stamped> {
-        self.notebook.peer(peer)?.label.as_ref()
+        self.notes.label(peer)
+    }
+
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::Note(change) => self.notes.apply(change),
+            Change::List(change) => self.lists.apply(change),
+            Change::AddedRule(rule) => self.rules.apply(RuleChange::Added(rule)),
+            Change::ChangedRule(rule) => self.rules.apply(RuleChange::Changed(rule)),
+            Change::RemovedRule(id) => self.rules.apply(RuleChange::Removed(id)),
+            Change::Chose(choice) => self.settings.apply(choice),
+        }
     }
 }
 
@@ -117,7 +136,7 @@ mod tests {
 
     fn kept(stored: &Stored) -> Vec<(RuleId, Target, bool)> {
         stored
-            .notebook
+            .rules
             .rules()
             .iter()
             .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
@@ -227,7 +246,7 @@ mod tests {
             }),
         };
         let (shown, hidden) = first.storage_handle().read(|stored| {
-            let sorted = stored.notebook.book().sort([
+            let sorted = stored.rules.book().sort([
                 peer(Ipv4Addr::new(192, 0, 2, 1), None),
                 peer(Ipv4Addr::new(81, 2, 69, 160), Some("Example Mobile")),
             ]);
@@ -333,12 +352,12 @@ mod tests {
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
         let (rules, shown, hidden) = second.storage_handle().read(|stored| {
             let rules = stored
-                .notebook
+                .rules
                 .rules()
                 .iter()
                 .map(|rule| (rule.id, rule.target.clone()))
                 .collect::<Vec<_>>();
-            let sorted = stored.notebook.book().sort([Observed {
+            let sorted = stored.rules.book().sort([Observed {
                 address: IpAddr::V6(FRIEND6),
                 network: None,
                 organization: None,
@@ -431,6 +450,66 @@ mod tests {
         assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
         assert!(folders.local().join("Sniffer.sqlite").is_file());
         assert!(!folders.roaming().join("Sniffer.sqlite").exists());
+    }
+
+    #[test]
+    fn keeps_a_label_in_the_roaming_log_when_a_move_stopped_after_the_main_file() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let live = scratch.path().join("Live");
+        let old = File::Notebook.open(&live).expect("the old notebook");
+        super::notebook::apply(&old, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.roaming().join(name))
+                .expect("a killed run's files");
+        }
+        drop(old);
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        std::fs::rename(
+            folders.roaming().join("Sniffer.sqlite"),
+            folders.local().join("Sniffer.sqlite"),
+        )
+        .expect("the first rename of the move");
+        let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
+        let kept = opened
+            .storage_handle()
+            .read(|stored| stored.label(FRIEND.into()).cloned());
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
+    fn keeps_a_label_when_the_roaming_log_move_fails_and_a_later_start_finishes_it() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let live = scratch.path().join("Live");
+        let old = File::Notebook.open(&live).expect("the old notebook");
+        super::notebook::apply(&old, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.roaming().join(name))
+                .expect("a killed run's files");
+        }
+        drop(old);
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        std::fs::create_dir(folders.local().join("Sniffer.sqlite-wal"))
+            .expect("a blocked roaming log");
+        let failed = sniffer(Ok(folders.clone()), TestCapture::opened());
+        assert!(matches!(
+            failed
+                .storage_handle()
+                .read(|stored| stored.notebook_problem.clone()),
+            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
+        ));
+        assert!(folders.roaming().join("Sniffer.sqlite").is_file());
+        assert!(failed.stop().is_ok());
+        std::fs::remove_dir(folders.local().join("Sniffer.sqlite-wal"))
+            .expect("the roaming log again");
+        let opened = sniffer(Ok(folders), TestCapture::opened());
+        let kept = opened
+            .storage_handle()
+            .read(|stored| stored.label(FRIEND.into()).cloned());
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
     }
 
     #[test]

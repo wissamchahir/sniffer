@@ -1,16 +1,17 @@
+mod render;
+
 use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
-use sniffer_engine::storage::{Edit, NonEmptyText, PeerHistory, PeerNotes, Query, has_words};
+use sniffer_engine::storage::{Edit, NonEmptyText, PeerHistory, Query, has_words};
 
 use crate::command::{
     ADAPTER_FLAG, ADD_FLAG, CommandFailure, Host, Options, PEER_FLAG, REMOVE_FLAG, Subcommand,
     TEXT_FLAG, options, unwritable, with_storage,
 };
-use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -99,13 +100,9 @@ impl TextKind {
     }
 
     fn done(self, peer: IpAddr, text: Option<&str>) -> String {
-        match (self, text) {
-            (Self::Label, Some(text)) => {
-                format!("Saved {peer}'s label, {}.", wording::shown(text))
-            }
-            (Self::Label, None) => format!("Cleared {peer}'s label."),
-            (Self::Note, Some(_)) => format!("Saved {peer}'s note."),
-            (Self::Note, None) => format!("Cleared {peer}'s note."),
+        match self {
+            Self::Label => render::label(peer, text),
+            Self::Note => render::note(peer, text),
         }
     }
 }
@@ -152,14 +149,14 @@ fn list(
                 list: (*list).to_owned(),
                 peer,
             },
-            format!("Added {peer} to {}.", wording::shown(list)),
+            render::added(peer, list),
         ),
         (None, Some(list)) => (
             Edit::RemoveFromList {
                 list: (*list).to_owned(),
                 peer,
             },
-            format!("Took {peer} off {}.", wording::shown(list)),
+            render::removed(peer, list),
         ),
         _ => {
             return Err(CommandFailure::Usage(format!(
@@ -181,10 +178,7 @@ fn choose(
         .filter(|given| has_words(given))
         .ok_or_else(|| CommandFailure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
     let choice = Choice::parse(given);
-    let done = match &choice {
-        Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
-        Choice::Chosen(id) => format!("Sniffer will capture on the adapter {id}."),
-    };
+    let done = render::chosen(&choice);
     save(host, Edit::Choose(choice), output, &done)
 }
 
@@ -192,58 +186,6 @@ fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, Co
     storage
         .history(query)
         .map_err(|problem| CommandFailure::Unable(problem.to_string()))
-}
-
-fn notes_of(peer: IpAddr, notes: &PeerNotes) -> Vec<String> {
-    let mut lines = vec![peer.to_string()];
-    lines.push(format!(
-        "Label: {}",
-        notes
-            .label
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |label| wording::shown(&label.text))
-    ));
-    lines.push(format!(
-        "Note: {}",
-        notes
-            .note
-            .as_ref()
-            .map_or_else(|| "none".to_owned(), |note| wording::shown(&note.text))
-    ));
-    let lists: Vec<String> = notes
-        .lists
-        .iter()
-        .map(|list| wording::shown(list))
-        .collect();
-    lines.push(format!(
-        "Lists: {}",
-        if lists.is_empty() {
-            "none".to_owned()
-        } else {
-            lists.join(", ")
-        }
-    ));
-    lines
-}
-
-fn history_of(found: Option<PeerHistory>) -> Vec<String> {
-    match found {
-        None => vec!["Never seen.".to_owned()],
-        Some(found) => {
-            let mut lines = vec![found.summary()];
-            lines.extend(found.joins.iter().map(|join| {
-                format!(
-                    "  Sniff {}, from {} to {}, sent {}, received {}",
-                    join.sniff,
-                    wording::utc(join.first),
-                    wording::utc(join.last),
-                    wording::traffic(join.sent),
-                    wording::traffic(join.received)
-                )
-            }));
-            lines
-        }
-    }
 }
 
 fn peer(
@@ -257,9 +199,8 @@ fn peer(
         let notes = storage
             .notes(peer)
             .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
-        let mut lines = notes_of(peer, &notes);
-        lines.extend(history_of(histories(storage, Query::Peer(peer))?.pop()));
-        Ok(lines.join("\n"))
+        let found = histories(storage, Query::Peer(peer))?.pop();
+        Ok(render::peer(peer, &notes, found))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -272,15 +213,7 @@ fn history(
     options(arguments, &[])?;
     let text = with_storage(host, |storage| {
         let found = histories(storage, Query::Everyone)?;
-        Ok(if found.is_empty() {
-            "Your history is empty.".to_owned()
-        } else {
-            found
-                .iter()
-                .map(|found| format!("{} {}", found.address, found.summary()))
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        Ok(render::history(&found))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }

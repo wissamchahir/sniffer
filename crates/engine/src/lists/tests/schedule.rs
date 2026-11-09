@@ -1,0 +1,355 @@
+use std::fs;
+use std::net::Ipv4Addr;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use super::fixtures::{Computer, PATIENCE, Refresher, unsubscribed};
+use crate::capture::CaptureEvent;
+use crate::capturing::{CaptureService, Capturing, Command, Subscription};
+use crate::connectivity::Reach;
+use crate::datagram::{Datagram, Direction};
+use crate::folders::FolderError;
+use crate::http::FetchError;
+use crate::lists::catalogue::CATALOGUE;
+use crate::lists::{Age, Failure, Lists, ListsProblem};
+use crate::service::{Changes, start};
+use crate::special::Registry;
+use crate::test_support::{Opening, Scratch, settle, until};
+
+#[test]
+fn fetches_what_is_due_at_each_launch() {
+    let computer = Computer::new();
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    let cloudflare = refresher.status("cloudflare");
+    assert_eq!((cloudflare.records, cloudflare.error), (Some(4), None));
+    assert!(matches!(cloudflare.age, Age::Updated(_)));
+    let nordvpn = refresher.status("nordvpn");
+    assert_eq!(nordvpn.age, Age::NotDownloadedYet);
+    assert!(matches!(
+        nordvpn.error,
+        Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
+    ));
+    let warp = refresher.status("cloudflare-warp");
+    assert_eq!(
+        (warp.age, warp.records, warp.error),
+        (Age::BuiltIn, Some(1), None)
+    );
+    assert_eq!(refresher.status("iana").records, Some(1));
+    assert_eq!(refresher.status("origin-asn").records, Some(1));
+    assert_eq!(refresher.status("user-country").records, Some(1));
+    let asked = computer.asked();
+    assert!(refresher.handle.stop().is_ok());
+    let again = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&again.changes, &again.handle, Lists::is_idle));
+    assert_eq!(again.status("cloudflare").records, Some(4));
+    assert!(settle(&again.changes, &again.handle, |lists| lists
+        .problem()
+        .is_none()));
+    let newest = computer.asked()[asked.len()..].to_vec();
+    assert!(
+        newest.iter().all(|(address, _)| [
+            "ips-v4",
+            "iana-ipv4-special",
+            "user-country",
+            "origin-asn"
+        ]
+        .iter()
+        .all(|kept| !address.contains(kept))),
+        "{newest:?}"
+    );
+    assert!(
+        newest
+            .iter()
+            .any(|(address, _)| address.contains("nordvpn")),
+        "{newest:?}"
+    );
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(again.handle.has_flushed());
+    assert_eq!(computer.asked().len(), asked.len() + newest.len());
+    assert!(
+        again
+            .handle
+            .read(|lists| lists.statuses().iter().all(|status| !status.is_fetching))
+    );
+    assert!(again.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn waits_for_windows_to_report_the_network_before_downloading() {
+    let computer = Computer {
+        reports: None,
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_loaded
+    ));
+    assert!(!refresher.handle.read(Lists::is_idle));
+    assert_eq!(computer.asked(), Vec::new());
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert!(
+        computer
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains("ips-v4"))
+    );
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn a_wake_with_nothing_to_do_does_not_ring() {
+    let computer = Computer {
+        has_folders: false,
+        ..Computer::new()
+    };
+    let refresher = Refresher::start_with(&computer, unsubscribed(), None, Duration::from_hours(1));
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert!(refresher.handle.has_flushed());
+    while refresher.changes.has_woken_within(Duration::ZERO) {}
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(refresher.handle.has_flushed());
+    assert!(!refresher.changes.has_woken_within(Duration::ZERO));
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn downloads_without_a_connectivity_watch() {
+    let computer = Computer {
+        reports: None,
+        has_no_watch: true,
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert!(
+        computer
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains("ips-v4"))
+    );
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn a_failed_list_retries_at_a_launch_without_a_connectivity_watch() {
+    let computer = Computer {
+        reports: None,
+        has_no_watch: true,
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert!(matches!(
+        refresher.status("nordvpn").error,
+        Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
+    ));
+    let asked = computer.asked().len();
+    assert!(refresher.handle.stop().is_ok());
+    let again = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&again.changes, &again.handle, Lists::is_idle));
+    let newest = computer.asked()[asked..].to_vec();
+    assert!(
+        newest
+            .iter()
+            .any(|(address, _)| address.contains("nordvpn")),
+        "{newest:?}"
+    );
+    assert!(again.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn retries_what_failed_once_the_network_comes_back() {
+    let computer = Computer::new();
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    let asked = computer.asked().len();
+    assert!(computer.has_rung(Reach::Offline));
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(
+        settle(&refresher.changes, &refresher.handle, Lists::is_idle)
+            && until(&refresher.changes, PATIENCE, || computer.asked().len()
+                > asked)
+    );
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn says_what_keeps_it_from_refreshing() {
+    let mut computer = Computer::new();
+    computer.has_folders = false;
+    let homeless = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&homeless.changes, &homeless.handle, |lists| {
+        matches!(lists.problem(), Some(ListsProblem::Folder(_)))
+            && lists.statuses().len() == CATALOGUE.len()
+    }));
+    assert!(homeless.handle.stop().is_ok());
+    computer.has_folders = true;
+    computer.can_exchange = false;
+    let offline = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&offline.changes, &offline.handle, |lists| {
+        lists.is_idle()
+            && lists
+                .statuses()
+                .iter()
+                .any(|status| matches!(status.error, Some(Failure::Fetch(FetchError::Stack(_)))))
+    }));
+    assert!(offline.handle.stop().is_ok());
+    computer.can_exchange = true;
+    let _ = fs::remove_dir_all(computer.root.path());
+    let stackless = Refresher::start(
+        &Computer {
+            root: Scratch::new(),
+            ..computer.clone()
+        },
+        unsubscribed(),
+        Some(1 << 50),
+    );
+    assert!(settle(&stackless.changes, &stackless.handle, |lists| {
+        lists.is_idle()
+            && lists
+                .statuses()
+                .iter()
+                .any(|status| matches!(status.error, Some(Failure::Unstarted(_))))
+    }));
+    assert!(stackless.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn says_when_it_cannot_watch_whether_the_pc_is_online() {
+    let computer = Computer {
+        has_no_watch: true,
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&refresher.changes, &refresher.handle, |lists| {
+        lists.is_idle() && matches!(lists.problem(), Some(ListsProblem::Unwatched))
+    }));
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn keeps_a_cache_folder_failure_whole_for_the_screen() {
+    let computer = Computer {
+        folders_problem: Some("a folder said \u{1b}[31mred".to_owned()),
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&refresher.changes, &refresher.handle, |lists| lists
+        .problem()
+        .is_some()));
+    let problem = refresher.handle.read(|lists| lists.problem().cloned());
+    assert!(matches!(
+        problem,
+        Some(ListsProblem::Folder(FolderError::Windows(reason)))
+            if reason == "a folder said \u{1b}[31mred"
+    ));
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn waits_for_a_capture_to_stop_before_a_large_download_and_stops_one_when_it_starts() {
+    let changes = Changes::default();
+    let computer = crate::test_support::TestCapture::with(
+        vec![crate::test_support::wi_fi()],
+        Opening::Delivers(vec![CaptureEvent::Datagram(Datagram {
+            direction: Direction::Received,
+            bytes: 120,
+            time: SystemTime::now(),
+            ..Datagram::sample(Ipv4Addr::new(185, 56, 65, 22).into())
+        })]),
+    );
+    let capture = start(Capturing::default(), &changes, move |publisher, mailbox| {
+        CaptureService::new(
+            publisher,
+            Box::new(computer),
+            mailbox,
+            Arc::new(Registry::built_in()),
+        )
+    })
+    .expect("the capture starts");
+    assert!(capture.has_sent(Command::start()));
+    assert!(until(&changes, PATIENCE, || capture.read(
+        |capturing| matches!(
+            capturing.state(),
+            crate::capturing::CaptureState::Capturing { .. }
+        )
+    )));
+    let mut computer = Computer::new();
+    computer.trickles = "ipverse".to_owned();
+    let commands = capture.commands();
+    let refresher = Refresher::start(
+        &computer,
+        Box::new(move |sink| {
+            assert!(commands.has_subscribed(Subscription::Feed(sink)));
+        }),
+        None,
+    );
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    let waiting = refresher.status("ipverse");
+    assert_eq!((waiting.is_fetching, waiting.error), (false, None));
+    assert!(capture.has_sent(Command::Stop));
+    assert!(until(&refresher.changes, PATIENCE, || computer
+        .asked()
+        .iter()
+        .any(|(address, _)| address.contains("ipverse"))));
+    assert!(capture.has_sent(Command::start()));
+    assert!(settle(&refresher.changes, &refresher.handle, |lists| lists
+        .is_idle()
+        && lists
+            .statuses()
+            .iter()
+            .any(|status| status.key == "ipverse"
+                && !status.is_fetching
+                && status.error == Some(Failure::Stopped))));
+    assert!(capture.has_sent(Command::Stop));
+    assert!(settle(&refresher.changes, &refresher.handle, |lists| {
+        lists
+            .statuses()
+            .iter()
+            .any(|status| status.key == "ipverse" && status.is_fetching)
+    }));
+    assert!(refresher.handle.stop().is_ok());
+    assert!(capture.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}

@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr};
 
-use super::ranges::Range;
 use crate::json::Json;
 use crate::lists::ip_types;
 
@@ -96,16 +95,10 @@ impl Registration {
     }
 
     #[must_use]
-    pub(crate) fn range(&self) -> Range {
-        Range {
-            first: self.first_address,
-            last: self.last_address,
-        }
-    }
-
-    #[must_use]
     pub fn has_address(&self, address: IpAddr) -> bool {
-        self.range().has_address(address)
+        self.first_address.is_ipv4() == self.last_address.is_ipv4()
+            && self.first_address.is_ipv4() == address.is_ipv4()
+            && (self.first_address..=self.last_address).contains(&address)
     }
 
     #[must_use]

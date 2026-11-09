@@ -5,17 +5,17 @@ Where each number comes from is in [measurements.md](measurements.md).
 
 ## What Sniffer sees
 
-| Limit                              | Because                                                                                                                                                                                               |
-| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An IPv6 peer needs one private end | Sniffer lists an IPv6 UDP peer only when one end is link-local or unique-local and the other is public                                                                                                |
-| Some Teredo packets only counted   | UDP port 3544 carries IPv6 in an IPv4 tunnel; Sniffer reads the peer from its Teredo address or a received origin indication, and counts the packets with neither                                     |
-| UDP only                           | TCP carries the store, logins and updates, not the game's peers                                                                                                                                       |
-| No ports 53 and 123                | They carry DNS and NTP                                                                                                                                                                                |
-| IPv4 fragments only                | A fragmented IPv4 datagram counts once, from its first fragment, which carries its ports. The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read |
-| No VLAN-tagged frames              | The reader refuses them                                                                                                                                                                               |
-| One adapter at a time              | A capture runs on one adapter                                                                                                                                                                         |
-| Ethernet and raw IP links only     | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                                                                 |
-| No packet contents kept            | Sniffer reads each packet's addresses, ports, size and time, and a Teredo packet's inner addresses and origin, and keeps no payload                                                                   |
+| Limit                              | Because                                                                                                                                                                                                                                           |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An IPv6 peer needs one private end | Sniffer lists an IPv6 UDP peer only when one end is link-local or unique-local and the other is public                                                                                                                                            |
+| Some Teredo packets only counted   | UDP port 3544 carries IPv6 in an IPv4 tunnel; Sniffer reads the peer from the public Teredo address its inner packet names, and counts the packets with none; a received origin indication names the relay that sent it to the server, not a peer |
+| UDP only                           | TCP carries the store, logins and updates, not the game's peers                                                                                                                                                                                   |
+| No ports 53 and 123                | They carry DNS and NTP                                                                                                                                                                                                                            |
+| IPv4 fragments only                | A fragmented IPv4 datagram counts once, from its first fragment, which carries its ports. The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read                                             |
+| No VLAN-tagged frames              | The reader refuses them                                                                                                                                                                                                                           |
+| One adapter at a time              | A capture runs on one adapter                                                                                                                                                                                                                     |
+| Ethernet and raw IP links only     | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                                                                                                             |
+| No packet contents kept            | Sniffer reads each packet's addresses, ports, size and time, and a Teredo packet's inner addresses, and keeps no payload                                                                                                                          |
 
 An IPv6 session between two public addresses shows none of its players, a Teredo session shows only the peers whose inner packets name an address Sniffer can read, and a relayed session shows the relay as one row and none of its players behind it.
 
@@ -90,7 +90,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 ## Storage
 
-- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `peer` and `history` refuse to run.
+- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `peer`, `history`, `choose` and `unhide` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
@@ -99,7 +99,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 ## Everything else
 
 - The beta is a command-line program, with no window.
-- Ctrl+C stops a command through the same shutdown as the end of a run, so it drains and saves what it holds, while a crash still loses up to the last second.
+- Ctrl+C stops a command through the same shutdown as the end of a run, so it drains and saves what it holds, while a crash loses up to the last second of a recording and up to the last 5 seconds of history.
 - A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
 - The City column says `Unknown` until DB-IP City Lite is downloaded, and a device shows no maker until the IEEE OUI list is downloaded.
 - From 19 January 2038, Npcap's 32-bit packet times turn negative, and Sniffer will drop every packet without a word.

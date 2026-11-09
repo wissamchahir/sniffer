@@ -111,6 +111,6 @@ This one comes from the real recording above, on this PC, where one number could
 Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
 A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
 `sniffer analyse FILE --save NEW` writes a uniquely named `NEW.part.*` file, then publishes it with a hard link, so an existing `NEW` is refused and keeps its bytes, and a failed save leaves no part and takes no name.
-A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still writes one.
+A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

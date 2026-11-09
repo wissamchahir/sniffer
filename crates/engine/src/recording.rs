@@ -826,6 +826,21 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_version_three_packet_with_one_end_of_each_family_as_ipv6() {
+        let mixed = Datagram {
+            remote: Ipv4Addr::new(162, 159, 207, 0).into(),
+            local: "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
+            reading: AddressReading::Ipv6Header,
+            ..datagram(Direction::Sent, 3478)
+        };
+        let line = Entry::Datagram(mixed).to_string();
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Datagram(mixed))]
+        );
+    }
+
+    #[test]
     fn writes_each_kind_of_entry_on_one_line_and_reads_it_back() {
         let entries = [
             (
@@ -1179,16 +1194,18 @@ mod tests {
 
     #[test]
     fn keeps_a_version_one_or_two_recording_to_ipv4() {
-        for (version, ipv4, ipv6) in [
+        for (version, ipv4, ipv6, mixed) in [
             (
                 1,
                 "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48",
                 "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48",
+                "1793999534.137643 sent [fd00::17]:57365 162.159.207.0:3478 48",
             ),
             (
                 2,
                 "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -",
                 "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -",
+                "1793999534.137643 sent [fd00::17]:57365 162.159.207.0:3478 48 -",
             ),
         ] {
             let text = format!("sniffer-recording {version}\n{ipv4}\n");
@@ -1196,12 +1213,14 @@ mod tests {
                 matches!(read(&text).as_slice(), [Ok(Entry::Datagram(_))]),
                 "{text}"
             );
-            let text = format!("sniffer-recording {version}\n{ipv6}\n");
-            assert_eq!(
-                read(&text),
-                [Err(ReadError::Unreadable { line: 2 })],
-                "{text}"
-            );
+            for refused in [ipv6, mixed] {
+                let text = format!("sniffer-recording {version}\n{refused}\n");
+                assert_eq!(
+                    read(&text),
+                    [Err(ReadError::Unreadable { line: 2 })],
+                    "{text}"
+                );
+            }
         }
     }
 
@@ -1328,6 +1347,7 @@ mod tests {
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6f:b9:01:02:03",
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28-6F-B9-01-02-03",
             "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:0G",
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:3",
             "1793999534.137643 note ",
             "1793999534.137643 statistics 1 530002",
             "1793999534.137643 statistics 1 530002 x",

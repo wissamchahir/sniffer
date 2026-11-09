@@ -456,11 +456,19 @@ impl Http {
         request: &Request<'_>,
         sink: &mut dyn Write,
     ) -> Result<Fetched, FetchError> {
+        self.fetch_and_host(request, sink).0
+    }
+
+    pub(crate) fn fetch_and_host(
+        &mut self,
+        request: &Request<'_>,
+        sink: &mut dyn Write,
+    ) -> (Result<Fetched, FetchError>, Option<HostName>) {
         if request
             .stop
             .is_some_and(|stop| stop.load(Ordering::Acquire))
         {
-            return Err(FetchError::Stopped);
+            return (Err(FetchError::Stopped), None);
         }
         let deadline = Instant::now().checked_add(request.budget);
         let condition = match request.conditional {
@@ -476,51 +484,66 @@ impl Http {
                 .collect(),
             budget: request.budget,
         };
+        let exchange = self.exchange.exchange(&outgoing);
         let Incoming {
             status,
             final_address,
             received,
             headers,
             mut body,
-        } = self
-            .exchange
-            .exchange(&outgoing)
-            .map_err(FetchError::Unreachable)?;
-        if HttpsAddress::parse(&final_address).is_err() {
-            return Err(FetchError::LeftHttps(final_address));
-        }
+        } = match exchange {
+            Ok(incoming) => incoming,
+            Err(reason) => return (Err(FetchError::Unreachable(reason)), None),
+        };
+        let Ok(answered) = HttpsAddress::parse(&final_address) else {
+            return (Err(FetchError::LeftHttps(final_address)), None);
+        };
+        let host = answered.host().clone();
         if is_overdue(deadline) {
-            return Err(FetchError::TimedOut);
+            return (Err(FetchError::TimedOut), Some(host));
         }
         match status {
-            NOT_MODIFIED if has_sent_a_validator => Ok(Fetched::Unchanged),
+            NOT_MODIFIED if has_sent_a_validator => (Ok(Fetched::Unchanged), Some(host)),
             OK => {
-                receive(
+                let received = receive(
                     &mut body,
                     headers.content_length,
                     request.ceiling,
                     sink,
                     deadline,
                     request.stop,
-                )?;
-                Ok(Fetched::Changed {
-                    validators: Validators {
-                        entity_tag: headers.entity_tag.filter(|tag| is_field_value(tag.text())),
-                        last_modified: headers
-                            .last_modified
-                            .filter(|date| is_field_value(date.text())),
-                    },
-                })
+                );
+                match received {
+                    Ok(_) => (
+                        Ok(Fetched::Changed {
+                            validators: Validators {
+                                entity_tag: headers
+                                    .entity_tag
+                                    .filter(|tag| is_field_value(tag.text())),
+                                last_modified: headers
+                                    .last_modified
+                                    .filter(|date| is_field_value(date.text())),
+                            },
+                        }),
+                        Some(host),
+                    ),
+                    Err(error) => (Err(error), Some(host)),
+                }
             }
-            status if is_unhandled_redirect(status) => Err(FetchError::RefusedRedirect),
+            status if is_unhandled_redirect(status) => {
+                (Err(FetchError::RefusedRedirect), Some(host))
+            }
             code => {
                 drop(body);
-                Err(FetchError::Status {
-                    code,
-                    wait: headers
-                        .retry_after
-                        .and_then(|text| wait_asked_for(text.text(), received)),
-                })
+                (
+                    Err(FetchError::Status {
+                        code,
+                        wait: headers
+                            .retry_after
+                            .and_then(|text| wait_asked_for(text.text(), received)),
+                    }),
+                    Some(host),
+                )
             }
         }
     }

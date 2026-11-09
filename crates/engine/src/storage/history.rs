@@ -17,9 +17,9 @@ use self::query::{JoinNumber, SniffNumber};
 use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
-pub(crate) use table::LAYOUTS;
 #[cfg(test)]
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3};
+pub(crate) use table::{LAYOUTS, TABLES};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 

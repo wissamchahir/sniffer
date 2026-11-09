@@ -1,0 +1,108 @@
+use std::io;
+
+use super::super::testing::{day, entry, ready};
+use super::load;
+use crate::cache::FileName;
+use crate::lists::catalogue::ListKind;
+use crate::lists::failure::Failure;
+use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
+use crate::message::Message;
+use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS};
+
+#[test]
+fn says_when_a_saved_list_cannot_be_read() {
+    let (_scratch, shelf, ..) = ready();
+    let origin = entry("origin-asn");
+    let name = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+    let mut staged = shelf.stage(&name).expect("the shelf stages");
+    io::Write::write_all(&mut staged, b"not a database").expect("the broken file writes");
+    staged
+        .written()
+        .expect("the broken file syncs")
+        .commit()
+        .expect("the broken file commits");
+    let problem = load(origin, &shelf, Some(&day("20200101")))
+        .err()
+        .expect("the broken file is named")
+        .recorded();
+    assert!(problem.contains("saved origin-asn list"), "{problem}");
+    assert!(problem.contains("GeoIP database"), "{problem}");
+    assert!(
+        load(origin, &shelf, Some(&day("20200102")))
+            .expect("a missing file is no problem")
+            .is_none()
+    );
+    let empty = FileName::new("cloudflare").expect("a file name");
+    let mut staged = shelf.stage(&empty).expect("the shelf stages");
+    io::Write::write_all(&mut staged, b"# nothing\n").expect("the empty file writes");
+    staged
+        .written()
+        .expect("the empty file syncs")
+        .commit()
+        .expect("the empty file commits");
+    assert_eq!(
+        load(entry("cloudflare"), &shelf, None).err(),
+        Some(Failure::Saved {
+            list: "cloudflare".to_owned(),
+            reason: Message::new("it holds no records"),
+        })
+    );
+}
+
+#[test]
+fn opens_each_kind_of_database_and_refuses_another_kind() {
+    let kinds = [
+        (ListKind::Countries, COUNTRIES),
+        (ListKind::Networks, NETWORKS),
+        (ListKind::Cities, CITIES),
+    ];
+    for (kind, fixture) in &kinds {
+        let index = kind.parse(fixture.to_vec()).expect("the fixture opens");
+        assert_eq!(index.records(), 1);
+        assert!(index.blocks().is_none());
+        for (other, wrong) in &kinds {
+            if !std::ptr::eq(fixture, wrong) {
+                assert!(other.parse(fixture.to_vec()).is_err());
+            }
+        }
+    }
+    assert!(ListKind::Cities.parse(b"not a database".to_vec()).is_err());
+    let registry =
+        ListKind::Special.parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec());
+    assert_eq!(registry.map(|index| index.records()), Ok(1));
+    assert!(
+        ListKind::Special
+            .parse(b"Prefix\n10.0.0.0/8\n".to_vec())
+            .is_err()
+    );
+    for (kind, list) in [
+        (
+            ListKind::HostingNetworks,
+            b"ASN,Entity\n1442,x\n".as_slice(),
+        ),
+        (ListKind::Shares, b"AS,% of Country\nAS1,0.50\n".as_slice()),
+        (
+            ListKind::Makers,
+            b"Registry,Assignment,Organization Name\nMA-L,286FB9,Nokia\n".as_slice(),
+        ),
+    ] {
+        assert_eq!(
+            kind.parse(list.to_vec()).map(|index| index.records()),
+            Ok(1)
+        );
+    }
+}
+
+#[test]
+fn counts_the_networks_a_database_holds_not_its_tree_nodes() {
+    let database = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+        .expect("the fixture opens");
+    assert_eq!(database.records(), 1);
+    assert_eq!(database.nodes(), 24);
+    let countries = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
+        .expect("the fixture opens");
+    assert_eq!(countries.records(), 1);
+    let cities = Cities::open(CITIES.to_vec()).expect("the fixture opens");
+    assert_eq!(cities.records(), 1);
+    assert_eq!(cities.nodes(), 24);
+}

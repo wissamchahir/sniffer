@@ -12,6 +12,7 @@ Nothing here ever leaves the PC.
 | Downloaded lists, RDAP and reverse DNS answers | `%LOCALAPPDATA%\Sniffer\Cache\`         | Fetched again        |
 
 An earlier version kept the notebook in `%APPDATA%\Sniffer`, and the first run of this version moves it to the local folder once, so your labels, lists, notes and hide rules survive.
+If a move stops part way, the next start finishes it, so the labels, lists, notes and hide rules left in its log still arrive.
 
 History keeps one entry per join, not one per peer per capture.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.

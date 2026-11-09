@@ -56,6 +56,7 @@ impl From<DatabaseError> for Unopened {
 
 const WRITE_AHEAD_LOG: &str = "-wal";
 const SHARED_MEMORY: &str = "-shm";
+const TABLE_NAMES: &str = "SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
 const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
 const HISTORY_APPLICATION: i64 = 0x534E_4648;
 
@@ -63,6 +64,7 @@ struct Filing<'text> {
     name: &'text str,
     application: i64,
     settings: &'text str,
+    tables: &'text [&'text str],
     layouts: &'text [&'text str],
 }
 
@@ -70,6 +72,7 @@ const NOTEBOOK: Filing<'static> = Filing {
     name: "Sniffer.sqlite",
     application: NOTEBOOK_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+    tables: crate::storage::notebook::TABLES,
     layouts: crate::storage::notebook::LAYOUTS,
 };
 
@@ -77,6 +80,7 @@ const HISTORY: Filing<'static> = Filing {
     name: "History.sqlite",
     application: HISTORY_APPLICATION,
     settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    tables: crate::storage::history::TABLES,
     layouts: crate::storage::history::LAYOUTS,
 };
 
@@ -104,8 +108,15 @@ impl File {
         self.filing().layouts
     }
 
+    fn tables<'tables>(self) -> &'tables [&'tables str] {
+        self.filing().tables
+    }
+
     pub(crate) fn open(self, folder: &Path) -> Result<Database, Unopened> {
         fs::create_dir_all(folder).map_err(|error| Unopened::File(error.into()))?;
+        if !folder.join(self.name()).exists() {
+            self.set_sidecars_aside(folder)?;
+        }
         let database = Database::open(&folder.join(self.name()))?;
         database.execute("PRAGMA locking_mode = EXCLUSIVE;")?;
         let found = read_integer(&database, "PRAGMA user_version")?;
@@ -116,10 +127,12 @@ impl File {
         }
         let is_marked = self.check(&database, found)?;
         database.execute(self.settings())?;
-        if !is_marked {
-            self.mark(&database)?;
-        }
-        migrate(&database, layouts, found)?;
+        migrate(
+            &database,
+            layouts,
+            found,
+            (!is_marked).then_some(self.application()),
+        )?;
         Ok(database)
     }
 
@@ -128,22 +141,31 @@ impl File {
         if application == self.application() {
             return Ok(true);
         }
-        if application != 0 {
-            return Err(self.other_programs_file());
-        }
-        let tables = read_integer(database, "SELECT count(*) FROM sqlite_schema")?;
-        if tables != 0 && version == 0 {
+        if application != 0 || !self.has_own_tables(database, version)? {
             return Err(self.other_programs_file());
         }
         Ok(false)
     }
 
-    fn other_programs_file(self) -> Unopened {
-        Unopened::Foreign(self.name().to_owned())
+    fn has_own_tables(self, database: &Database, version: i64) -> Result<bool, DatabaseError> {
+        let mut statement = database.prepare(TABLE_NAMES)?;
+        let mut found = Vec::new();
+        statement.rows(&[], |row| {
+            found.push(row.required_text(0)?);
+            Ok(())
+        })?;
+        if found.is_empty() {
+            return Ok(version == 0);
+        }
+        Ok(version != 0
+            && found
+                .iter()
+                .map(String::as_str)
+                .eq(self.tables().iter().copied()))
     }
 
-    fn mark(self, database: &Database) -> Result<(), DatabaseError> {
-        database.execute(&format!("PRAGMA application_id = {}", self.application()))
+    fn other_programs_file(self) -> Unopened {
+        Unopened::Foreign(self.name().to_owned())
     }
 
     pub(crate) fn set_aside(self, folder: &Path) -> Result<String, Unopened> {
@@ -166,14 +188,42 @@ impl File {
         Ok(kept)
     }
 
+    fn set_sidecars_aside(self, folder: &Path) -> Result<(), Unopened> {
+        let name = self.name();
+        let mut number = 1;
+        let mut kept = format!("{name}.corrupt");
+        while folder.join(format!("{kept}{WRITE_AHEAD_LOG}")).exists()
+            || folder.join(format!("{kept}{SHARED_MEMORY}")).exists()
+        {
+            number += 1;
+            kept = format!("{name}.corrupt{number}");
+        }
+        for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
+            let source = folder.join(format!("{name}{suffix}"));
+            if source.exists() {
+                fs::rename(&source, folder.join(format!("{kept}{suffix}")))
+                    .map_err(|error| Unopened::File(error.into()))?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
         fs::create_dir_all(into).map_err(|error| Unopened::File(error.into()))?;
-        if into.join(self.name()).exists() || !folder.join(self.name()).exists() {
+        let source = folder.join(self.name());
+        let target = into.join(self.name());
+        let is_arrived = target.exists();
+        if source.exists() && is_arrived {
             return Ok(());
         }
-        self.move_one(folder, into, "")?;
+        if !source.exists() && !is_arrived {
+            return Ok(());
+        }
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             self.move_one(folder, into, suffix)?;
+        }
+        if !is_arrived {
+            self.move_one(folder, into, "")?;
         }
         Ok(())
     }
@@ -181,8 +231,11 @@ impl File {
     fn move_one(self, folder: &Path, into: &Path, suffix: &str) -> Result<(), Unopened> {
         let source = folder.join(format!("{}{suffix}", self.name()));
         let target = into.join(format!("{}{suffix}", self.name()));
-        if target.exists() || !source.exists() {
+        if !source.exists() {
             return Ok(());
+        }
+        if target.exists() {
+            fs::remove_file(&target).map_err(|error| Unopened::File(error.into()))?;
         }
         if fs::rename(&source, &target).is_ok() {
             return Ok(());
@@ -197,8 +250,12 @@ pub(crate) fn migrate(
     database: &Database,
     layouts: &[&str],
     from: i64,
+    application: Option<i64>,
 ) -> Result<(), DatabaseError> {
     database.transaction(|database| {
+        if let Some(application) = application {
+            database.execute(&format!("PRAGMA application_id = {application}"))?;
+        }
         for (version, layout) in (1..)
             .zip(layouts)
             .skip_while(|(version, _)| *version <= from)
@@ -309,6 +366,68 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_foreign_file_at_an_older_layout_and_keeps_its_bytes() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Theirs");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let foreign = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
+        foreign
+            .execute("PRAGMA user_version = 1; CREATE TABLE theirs(number INTEGER);")
+            .expect("another program's file");
+        drop(foreign);
+        let before = std::fs::read(folder.join("Sniffer.sqlite")).expect("its bytes");
+        assert_eq!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Foreign("Sniffer.sqlite".to_owned()))
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite")).ok(),
+            Some(before)
+        );
+    }
+
+    #[test]
+    fn adopts_an_unmarked_notebook_with_sniffer_tables_and_migrates_it() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let old = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
+        old.execute(crate::storage::notebook::LAYOUTS[0])
+            .expect("layout one");
+        old.execute("PRAGMA user_version = 1;")
+            .expect("an old layout");
+        drop(old);
+        let database = File::Notebook
+            .open(&folder)
+            .expect("the old notebook opens");
+        assert_eq!(
+            read_integer(&database, "PRAGMA application_id"),
+            Ok(File::Notebook.application())
+        );
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    }
+
+    #[test]
+    fn leaves_a_notebook_unmarked_when_its_migration_fails() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        let old = Database::open(&folder.join("Sniffer.sqlite")).expect("a file");
+        old.execute(crate::storage::notebook::LAYOUTS[0])
+            .expect("layout one");
+        old.execute("PRAGMA user_version = 1; CREATE INDEX rules_with_id ON peers(address);")
+            .expect("an obstacle to the next layout");
+        drop(old);
+        assert!(matches!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Database(_))
+        ));
+        let database = Database::open(&folder.join("Sniffer.sqlite")).expect("it reopens");
+        assert_eq!(read_integer(&database, "PRAGMA application_id"), Ok(0));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(1));
+    }
+
+    #[test]
     fn only_one_opener_holds_a_file_at_a_time() {
         let scratch = Scratch::new();
         let first = File::Notebook
@@ -377,6 +496,24 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replaces_a_local_log_with_the_roaming_one_after_the_main_file_arrived() {
+        let scratch = Scratch::new();
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        std::fs::create_dir_all(&new).expect("the new folder");
+        std::fs::write(old.join("Sniffer.sqlite-wal"), "the roaming log").expect("the real log");
+        std::fs::write(new.join("Sniffer.sqlite"), "notebook").expect("the arrived notebook");
+        std::fs::write(new.join("Sniffer.sqlite-wal"), "a stray log").expect("a stray log");
+        File::Notebook.move_from(&old, &new).expect("the log moves");
+        assert_eq!(
+            std::fs::read(new.join("Sniffer.sqlite-wal")).ok(),
+            Some(b"the roaming log".to_vec())
+        );
+        assert!(!old.join("Sniffer.sqlite-wal").exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn moves_a_notebook_from_a_folder_it_cannot_write_to() {
@@ -422,31 +559,37 @@ mod tests {
     }
 
     #[test]
-    fn migrates_one_layout_at_a_time_and_keeps_the_last_good_one_when_the_next_fails() {
+    fn migrates_all_pending_layouts_or_none_when_one_fails() {
         let scratch = Scratch::new();
         let first = "CREATE TABLE words(number INTEGER PRIMARY KEY, word TEXT) STRICT;";
         let second = "INSERT INTO words(number, word) VALUES (1, 'one'); \
              ALTER TABLE words ADD COLUMN kept INTEGER NOT NULL DEFAULT 0;";
-        let database = Database::open(&scratch.path().join("words.sqlite")).expect("a file");
-        migrate(&database, &[first, second], 0).expect("it migrates");
-        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
-        assert_eq!(read_integer(&database, "SELECT count(*) FROM words"), Ok(1));
-        migrate(&database, &[first, second], 2).expect("nothing to do");
-        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
-
-        let broken = Database::open(&scratch.path().join("broken.sqlite")).expect("a file");
-        migrate(&broken, &[first], 0).expect("the first layout");
-        broken
-            .execute("INSERT INTO words(number, word) VALUES (7, 'seven');")
-            .expect("an old row");
         let failing = "CREATE TABLE later(number INTEGER); \
              INSERT INTO later VALUES (1); \
              LOOK AT nothing;";
-        assert!(migrate(&broken, &[first, failing], 1).is_err());
+        let database = Database::open(&scratch.path().join("words.sqlite")).expect("a file");
+        migrate(&database, &[first, second], 0, None).expect("it migrates");
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
+        assert_eq!(read_integer(&database, "SELECT count(*) FROM words"), Ok(1));
+        migrate(&database, &[first, second], 2, None).expect("nothing to do");
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(2));
+
+        let uncommitted =
+            Database::open(&scratch.path().join("uncommitted.sqlite")).expect("a file");
+        assert!(migrate(&uncommitted, &[first, failing], 0, None).is_err());
+        assert_eq!(read_integer(&uncommitted, "PRAGMA user_version"), Ok(0));
+        assert!(uncommitted.prepare("SELECT count(*) FROM words").is_err());
+
+        let broken = Database::open(&scratch.path().join("broken.sqlite")).expect("a file");
+        migrate(&broken, &[first], 0, None).expect("the first layout");
+        broken
+            .execute("INSERT INTO words(number, word) VALUES (7, 'seven');")
+            .expect("an old row");
+        assert!(migrate(&broken, &[first, failing], 1, None).is_err());
         assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(1));
         assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(1));
         assert!(broken.prepare("SELECT count(*) FROM later").is_err());
-        migrate(&broken, &[first, second], 1).expect("it migrates once the layout works");
+        migrate(&broken, &[first, second], 1, None).expect("it migrates once the layout works");
         assert_eq!(read_integer(&broken, "PRAGMA user_version"), Ok(2));
         assert_eq!(read_integer(&broken, "SELECT count(*) FROM words"), Ok(2));
     }
@@ -532,6 +675,67 @@ mod tests {
         );
         let database = File::Notebook.open(&folder).expect("a fresh notebook");
         assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+    }
+
+    #[test]
+    fn does_not_apply_the_old_log_and_keeps_it_beside_the_corrupt_file_when_its_move_stopped() {
+        use crate::storage::service::open_file;
+
+        let scratch = Scratch::new();
+        let live = scratch.path().join("Live");
+        let folder = scratch.path().join("Sniffer");
+        let old = File::Notebook.open(&live).expect("the old notebook");
+        old.execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend');")
+            .expect("a stored label");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folder.join(name)).expect("a killed run's files");
+        }
+        drop(old);
+        std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+        std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("a blocked log move");
+        assert!(File::Notebook.set_aside(&folder).is_err());
+        std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt-wal")).expect("the log again");
+        let (database, _) = open_file(File::Notebook, &folder);
+        let database = database.expect("a fresh notebook");
+        assert_eq!(
+            text(
+                &database,
+                "SELECT label FROM peers WHERE address = '203.0.113.7'"
+            ),
+            None
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt")).ok(),
+            Some(b"not a database".to_vec())
+        );
+        assert!(folder.join("Sniffer.sqlite.corrupt-wal").is_file());
+    }
+
+    #[test]
+    fn keeps_a_leftover_log_beside_an_earlier_corrupt_log() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(
+            folder.join("Sniffer.sqlite.corrupt"),
+            "an older corrupt file",
+        )
+        .expect("an older corrupt file");
+        std::fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "an older log")
+            .expect("an older log");
+        std::fs::write(folder.join("Sniffer.sqlite-wal"), "a leftover log")
+            .expect("a leftover log");
+        let database = File::Notebook.open(&folder).expect("a fresh notebook");
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
+            Some(b"an older log".to_vec())
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+            Some(b"a leftover log".to_vec())
+        );
     }
 
     #[test]
