@@ -79,7 +79,12 @@ mod tests {
         within: Duration,
         is_done: impl Fn(&Capturing) -> bool,
     ) -> bool {
-        has_settled_within(&sniffer.changes, &sniffer.capture, within, is_done)
+        has_settled_within(
+            sniffer.changes_handle(),
+            sniffer.capture_handle(),
+            within,
+            is_done,
+        )
     }
 
     fn listed() -> Sniffer {
@@ -121,7 +126,7 @@ mod tests {
         assert_ne!(adapters, []);
         assert_eq!(
             sniffer
-                .capture
+                .capture_handle()
                 .read(|capturing| capturing.adapters().to_vec()),
             adapters
         );
@@ -134,19 +139,26 @@ mod tests {
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");
         let expected = choose(&adapters, adapter::internet_address());
         assert!(expected.is_some());
-        assert_eq!(sniffer.capture.read(Capturing::automatic), expected);
+        assert_eq!(
+            sniffer.capture_handle().read(Capturing::automatic),
+            expected
+        );
     }
 
     #[test]
     fn follows_the_address_changes_windows_reports_with_npcap() {
         let sniffer = listed();
-        assert!(sniffer.capture.read(Capturing::is_following_adapters));
+        assert!(
+            sniffer
+                .capture_handle()
+                .read(Capturing::is_following_adapters)
+        );
     }
 
     #[test]
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
-        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
         assert!(has_settled(
             &sniffer,
             STATISTICS_INTERVAL * 2 + PATIENCE,

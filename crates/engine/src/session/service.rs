@@ -390,8 +390,10 @@ mod tests {
     }
 
     fn has_seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
-        let session = sniffer.session().expect("a session service");
-        is_done_within(&sniffer.changes, PATIENCE, || session.read(&is_done))
+        let session = sniffer.session_handle().expect("a session service");
+        is_done_within(sniffer.changes_handle(), PATIENCE, || {
+            session.read(&is_done)
+        })
     }
 
     fn peer(session: &Session) -> Option<(Kind, State)> {
@@ -418,7 +420,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
         sniffer
     }
 
@@ -443,10 +445,10 @@ mod tests {
         )
         .expect("the services start");
         let session = sniffer
-            .session()
+            .session_handle()
             .expect("the session starts with the others");
         assert_eq!(session.read(Session::phase), Phase::Idle);
-        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live));
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
@@ -476,7 +478,7 @@ mod tests {
             && state_of(session, PLAYER) == Some(State::Active)));
         assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
             == Some(State::Left)));
-        assert!(sniffer.capture.has_sent(Command::Stop));
+        assert!(sniffer.capture_handle().has_sent(Command::Stop));
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Closed));
     }
 
@@ -500,7 +502,7 @@ mod tests {
                 .packets
                 == 2)));
         let other = sniffer
-            .session()
+            .session_handle()
             .map(|session| session.read(|session| state_of(session, OTHER)));
         assert_eq!(other, Some(Some(State::Active)));
         let behind = Computer {
@@ -541,10 +543,10 @@ mod tests {
                 .received
                 .packets
                 == 2)));
-        let session = sniffer.session().expect("a session service");
+        let session = sniffer.session_handle().expect("a session service");
         let is_left = || session.read(|session| state_of(session, OTHER) == Some(State::Left));
         assert!(!is_done_within(
-            &sniffer.changes,
+            sniffer.changes_handle(),
             Duration::from_secs(1),
             is_left
         ));
@@ -653,7 +655,7 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
         assert!(has_seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
     }
@@ -679,8 +681,10 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(&sniffer.changes, PATIENCE, || computer.is_open()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(is_done_within(sniffer.changes_handle(), PATIENCE, || {
+            computer.is_open()
+        }));
         assert!(computer.has_delivered(packet(PLAYER, Direction::Sent, 60)));
         assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| peer(session)
@@ -692,9 +696,9 @@ mod tests {
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(is_done_within(&sniffer.changes, PATIENCE, || {
+        assert!(is_done_within(sniffer.changes_handle(), PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            *found = ask(&sniffer.storage, |reply| {
+            *found = ask(sniffer.storage_handle(), |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")
@@ -769,8 +773,10 @@ mod tests {
             }),
         )
         .expect("the services start");
-        assert!(sniffer.capture.has_sent(Command::start()));
-        assert!(is_done_within(&sniffer.changes, PATIENCE, || computer.is_open()));
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(is_done_within(sniffer.changes_handle(), PATIENCE, || {
+            computer.is_open()
+        }));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),
             heard(PLAYER, Direction::Received, 60),
@@ -785,17 +791,19 @@ mod tests {
         assert!(computer.has_delivered(CaptureEvent::Datagram(returning)));
         assert!(computer.has_delivered(CaptureEvent::Datagram(later)));
         assert!(computer.has_delivered(CaptureEvent::Unread(Unread::Ipv6)));
-        assert!(is_done_within(&sniffer.changes, PATIENCE, || sniffer
-            .capture
-            .read(|capturing| capturing.unread_ipv6() == 1)));
+        assert!(is_done_within(sniffer.changes_handle(), PATIENCE, || {
+            sniffer
+                .capture_handle()
+                .read(|capturing| capturing.unread_ipv6() == 1)
+        }));
         assert!(release.send(()).is_ok());
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(is_done_within(&sniffer.changes, PATIENCE, || {
+        assert!(is_done_within(sniffer.changes_handle(), PATIENCE, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            *found = ask(&sniffer.storage, |reply| {
+            *found = ask(sniffer.storage_handle(), |reply| {
                 StorageCommand::History(Query::Peer(PLAYER.into()), reply)
             })
             .expect("history answers")

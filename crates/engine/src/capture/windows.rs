@@ -425,13 +425,17 @@ pub(super) mod tests {
 
     fn ready(sniffer: &Sniffer) {
         assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+            sniffer.changes_handle(),
             PATIENCE,
             || sniffer
-                .capture
+                .capture_handle()
                 .read(|capturing| capturing.npcap().is_some())
         ));
-        assert!(sniffer.capture.has_sent(crate::capturing::Command::start()));
+        assert!(
+            sniffer
+                .capture_handle()
+                .has_sent(crate::capturing::Command::start())
+        );
     }
 
     fn capture_only(load: Load, shape: Shape) -> (Sniffer, Arc<AtomicU64>) {
@@ -494,22 +498,22 @@ pub(super) mod tests {
     impl Queues {
         fn backlogs(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
-                capture: sniffer.capture.backlog(),
-                storage: sniffer.storage.backlog(),
-                lookups: sniffer.lookups.backlog(),
-                lists: sniffer.lists.backlog(),
-                session: sniffer.session().map_or(0, Handle::backlog),
+                capture: sniffer.capture_handle().backlog(),
+                storage: sniffer.storage_handle().backlog(),
+                lookups: sniffer.lookups_handle().backlog(),
+                lists: sniffer.lists_handle().backlog(),
+                session: sniffer.session_handle().map_or(0, Handle::backlog),
                 recorder: recorder.backlog(),
             }
         }
 
         fn left_behind(sniffer: &Sniffer, recorder: &recorder::Recording) -> Self {
             Self {
-                capture: sniffer.capture.left_behind(),
-                storage: sniffer.storage.left_behind(),
-                lookups: sniffer.lookups.left_behind(),
-                lists: sniffer.lists.left_behind(),
-                session: sniffer.session().map_or(0, Handle::left_behind),
+                capture: sniffer.capture_handle().left_behind(),
+                storage: sniffer.storage_handle().left_behind(),
+                lookups: sniffer.lookups_handle().left_behind(),
+                lists: sniffer.lists_handle().left_behind(),
+                session: sniffer.session_handle().map_or(0, Handle::left_behind),
                 recorder: recorder.left_behind(),
             }
         }
@@ -603,9 +607,9 @@ pub(super) mod tests {
         let target = receiver.local_addr().expect("its address");
         let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
         assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+            sniffer.changes_handle(),
             PATIENCE,
-            || sniffer.capture.read(|capturing| matches!(
+            || sniffer.capture_handle().read(|capturing| matches!(
                 capturing.state(),
                 crate::capturing::CaptureState::Capturing {
                     statistics: Some(_),
@@ -629,7 +633,7 @@ pub(super) mod tests {
             std::thread::sleep(
                 (start + Duration::from_secs(second)).saturating_duration_since(Instant::now()),
             );
-            let (statistics, handled, peers) = sniffer.capture.read(|capturing| {
+            let (statistics, handled, peers) = sniffer.capture_handle().read(|capturing| {
                 let statistics = match capturing.state() {
                     crate::capturing::CaptureState::Capturing { statistics, .. } => *statistics,
                     _ => None,
@@ -673,10 +677,10 @@ pub(super) mod tests {
         let read = delivered.load(Ordering::Relaxed);
         assert!(read > 0, "{shape:?} read no datagram");
         assert!(crate::service::tests::is_done_within(
-            &sniffer.changes,
+            sniffer.changes_handle(),
             PATIENCE,
-            || sniffer.capture.read(handled) == read
-                && recorder.progress().datagrams == sniffer.capture.read(accepted)
+            || sniffer.capture_handle().read(handled) == read
+                && recorder.progress().datagrams == sniffer.capture_handle().read(accepted)
         ));
         largest.write("largest backlog", shape);
         left.write("left behind", shape);
@@ -705,12 +709,13 @@ pub(super) mod tests {
         let total = u64::from(CEILING_DATAGRAMS);
         let mut read_in = None;
         let mut most_behind = 0;
-        while sniffer.capture.read(handled) < total && start.elapsed() < CEILING_DEADLINE {
+        while sniffer.capture_handle().read(handled) < total && start.elapsed() < CEILING_DEADLINE {
             let read = delivered.load(Ordering::Relaxed);
             if read == total && read_in.is_none() {
                 read_in = Some(start.elapsed());
             }
-            most_behind = most_behind.max(read.saturating_sub(sniffer.capture.read(handled)));
+            most_behind =
+                most_behind.max(read.saturating_sub(sniffer.capture_handle().read(handled)));
             std::thread::sleep(Duration::from_millis(10));
         }
         let handled_in = start.elapsed();

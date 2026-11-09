@@ -134,6 +134,14 @@ pub struct Stopped {
     pub(crate) order: u64,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum Waited<T> {
+    Ready(T),
+    Stopped(Option<Stopped>),
+    Late,
+    Interrupted,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
 enum ServicePhase {

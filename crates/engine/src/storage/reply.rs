@@ -40,11 +40,11 @@ impl fmt::Display for ProblemFailure {
 impl From<Unopened> for Problem {
     fn from(unopened: Unopened) -> Self {
         match unopened {
-            Unopened::Held => Self::Held,
             Unopened::Newer { found, known } => Self::Newer { found, known },
-            Unopened::Corrupt => Self::Failed(ProblemFailure::Database(
-                "a storage file is unreadable".to_owned(),
-            )),
+            Unopened::Database(error) if error.is_busy() => Self::Held,
+            Unopened::Database(error) if error.is_corrupt() => Self::Failed(
+                ProblemFailure::Database("a storage file is unreadable".to_owned()),
+            ),
             Unopened::Database(error) => Self::Failed(ProblemFailure::Database(error.to_string())),
             Unopened::File(error) => Self::Failed(ProblemFailure::File(error)),
             Unopened::Foreign(name) => Self::Failed(ProblemFailure::Foreign(name)),

@@ -6,9 +6,10 @@ use crate::capturing::Feed;
 use crate::database::Database;
 use crate::datagram::Datagram;
 use crate::folders::{FolderError, Folders};
+use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, Loaded, Notebook};
+use crate::storage::notebook::{Change, Edit, Loaded, Notebook, RuleKey};
 
 use super::{history, notebook};
 
@@ -23,6 +24,10 @@ pub enum Query {
 
 pub enum Command {
     Edit(Edit, StorageReply<()>),
+    AddRule(Approved, StorageReply<RuleId>),
+    TurnRuleOn(RuleId, StorageReply<()>),
+    TurnRuleOff(RuleId, StorageReply<()>),
+    RemoveRule(RuleId, StorageReply<()>),
     History(Query, StorageReply<Vec<PeerHistory>>),
 }
 
@@ -104,6 +109,22 @@ impl Storage {
         Ok(notebook::apply(database, edit)?)
     }
 
+    fn add_rule(&self, approved: &Approved) -> Result<Rule, Problem> {
+        let database = self.notebook.as_ref().map_err(Clone::clone)?;
+        let key = RuleKey::of(approved.target());
+        Ok(notebook::add_rule(database, &key)?)
+    }
+
+    fn change_rule(&self, id: RuleId, is_on: bool) -> Result<Rule, Problem> {
+        let database = self.notebook.as_ref().map_err(Clone::clone)?;
+        Ok(notebook::change_rule(database, id, is_on)?)
+    }
+
+    fn remove_rule(&self, id: RuleId) -> Result<RuleId, Problem> {
+        let database = self.notebook.as_ref().map_err(Clone::clone)?;
+        Ok(notebook::remove_rule(database, id)?)
+    }
+
     fn history(&mut self, query: &Query, now: Moment) -> Result<Vec<PeerHistory>, Problem> {
         let database = self.history.as_ref().map_err(Clone::clone)?;
         self.recorder.save(database, now)?;
@@ -133,7 +154,7 @@ impl Storage {
 pub(super) fn open_file(file: File, folder: &Path) -> (Result<Database, Problem>, Option<Problem>) {
     match file.open(folder) {
         Ok(database) => (Ok(database), None),
-        Err(Unopened::Corrupt) => match file.set_aside(folder) {
+        Err(Unopened::Database(error)) if error.is_corrupt() => match file.set_aside(folder) {
             Ok(kept_as) => {
                 let warning = Problem::Corrupt {
                     file: file.name().to_owned(),
@@ -174,6 +195,20 @@ impl StorageService {
             }
         });
         Self { stored, storage }
+    }
+
+    fn apply(&mut self, change: Change) {
+        self.stored.update(|stored| stored.notebook.apply(change));
+    }
+
+    fn switch(&mut self, id: RuleId, is_on: bool, reply: StorageReply<()>) {
+        match self.storage.change_rule(id, is_on) {
+            Ok(rule) => {
+                self.apply(Change::ChangedRule(rule));
+                reply.send(Ok(()));
+            }
+            Err(problem) => reply.send(Err(problem)),
+        }
     }
 
     fn report(&mut self, health: &Health) {
@@ -218,7 +253,24 @@ impl Service for StorageService {
         match command {
             Command::Edit(edit, reply) => match self.storage.edit(&edit) {
                 Ok(change) => {
-                    self.stored.update(|stored| stored.notebook.apply(change));
+                    self.apply(change);
+                    reply.send(Ok(()));
+                }
+                Err(problem) => reply.send(Err(problem)),
+            },
+            Command::AddRule(approved, reply) => match self.storage.add_rule(&approved) {
+                Ok(rule) => {
+                    let id = rule.id;
+                    self.apply(Change::AddedRule(rule));
+                    reply.send(Ok(id));
+                }
+                Err(problem) => reply.send(Err(problem)),
+            },
+            Command::TurnRuleOn(id, reply) => self.switch(id, true, reply),
+            Command::TurnRuleOff(id, reply) => self.switch(id, false, reply),
+            Command::RemoveRule(id, reply) => match self.storage.remove_rule(id) {
+                Ok(id) => {
+                    self.apply(Change::RemovedRule(id));
                     reply.send(Ok(()));
                 }
                 Err(problem) => reply.send(Err(problem)),

@@ -6,7 +6,7 @@ use crate::StaticText;
 use crate::adapter::Choice;
 use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Row, Value};
-use crate::lists::hiding::{Rule, RuleId, Target};
+use crate::lists::hiding::{Rule, RuleBook, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::location::AsNumber;
@@ -141,22 +141,6 @@ pub struct RuleKey {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HideRule {
-    pub key: RuleKey,
-    pub is_on: bool,
-}
-
-impl HideRule {
-    fn values(&self) -> [Value<'_>; 3] {
-        [
-            Value::Text(self.key.kind.name()),
-            Value::Text(&self.key.pattern),
-            Value::Integer(i64::from(self.is_on)),
-        ]
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
     Label {
         peer: IpAddr,
@@ -173,11 +157,6 @@ pub enum Edit {
     RemoveFromList {
         list: String,
         peer: IpAddr,
-    },
-    AddRule(HideRule),
-    ChangeRule(HideRule),
-    DeleteRule {
-        key: RuleKey,
     },
     Choose(Choice),
 }
@@ -237,7 +216,7 @@ pub fn has_words(text: &str) -> bool {
 pub struct Notebook {
     peers: BTreeMap<IpAddr, PeerNotes>,
     lists: BTreeSet<String>,
-    rules: Vec<Rule>,
+    book: RuleBook,
     choice: Choice,
 }
 
@@ -425,7 +404,12 @@ impl Notebook {
 
     #[must_use]
     pub fn rules(&self) -> &[Rule] {
-        &self.rules
+        self.book.rules()
+    }
+
+    #[must_use]
+    pub(crate) fn book(&self) -> &RuleBook {
+        &self.book
     }
 
     #[must_use]
@@ -471,7 +455,7 @@ impl Notebook {
             read_rule,
         )?;
         skipped += rules.skipped;
-        notebook.rules.extend(rules.rows);
+        notebook.book = RuleBook::from_rules(rules.rows);
         let settings = read(
             database,
             "SELECT value FROM settings WHERE name = ?",
@@ -505,13 +489,9 @@ impl Notebook {
                 }
                 self.forget_empty(peer);
             }
-            Change::AddedRule(rule) => self.rules.push(rule),
-            Change::ChangedRule(rule) => {
-                if let Some(found) = self.rules.iter_mut().find(|found| found.id == rule.id) {
-                    found.is_on = rule.is_on;
-                }
-            }
-            Change::RemovedRule(id) => self.rules.retain(|rule| rule.id != id),
+            Change::AddedRule(rule) => self.book.insert(rule),
+            Change::ChangedRule(rule) => self.book.update(&rule),
+            Change::RemovedRule(id) => self.book.remove(id),
             Change::Chose(choice) => self.choice = choice,
         }
     }
@@ -597,9 +577,6 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         Edit::Note { peer, text } => note(database, *peer, text.as_ref().map(NonEmptyText::text)),
         Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
         Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
-        Edit::AddRule(rule) => add_rule(database, rule),
-        Edit::ChangeRule(rule) => change_rule(database, rule),
-        Edit::DeleteRule { key } => delete_rule(database, key),
         Edit::Choose(choice) => choose(database, choice),
     })
 }
@@ -668,51 +645,55 @@ fn remove_from_list(database: &Database, list: &str, peer: IpAddr) -> Result<Cha
     }
 }
 
-fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
+pub(crate) fn add_rule(database: &Database, key: &RuleKey) -> Result<Rule, EditError> {
     let mut added = None;
     let outcome = database
-        .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, ?) RETURNING id, kind, value, is_on")?
-        .rows(&rule.values(), |row| {
-            added = Some(read_rule(row)?);
-            Ok(())
-        });
+        .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, 1) RETURNING id, kind, value, is_on")?
+        .rows(
+            &[
+                Value::Text(key.kind.name()),
+                Value::Text(&key.pattern),
+            ],
+            |row| {
+                added = Some(read_rule(row)?);
+                Ok(())
+            },
+        );
     match outcome {
         Err(error) if error.is_constraint() => Err(EditError::DuplicateRule),
         written => {
             written?;
-            added
-                .map(Change::AddedRule)
-                .ok_or_else(|| EditError::Failed("the stored rule came back empty".to_owned()))
+            added.ok_or_else(|| EditError::Failed("the stored rule came back empty".to_owned()))
         }
     }
 }
 
-fn change_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
-    let [kind, pattern, is_on] = rule.values();
+pub(crate) fn change_rule(database: &Database, id: RuleId, is_on: bool) -> Result<Rule, EditError> {
+    let id = i64::try_from(id.0).map_err(|_| EditError::NoSuchRule)?;
     let mut found = None;
-    database
-        .prepare("UPDATE rules SET is_on = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, is_on")?
-        .rows(&[is_on, kind, pattern], |row| {
-            found = Some(read_rule(row)?);
-            Ok(())
-        })?;
-    found.map(Change::ChangedRule).ok_or(EditError::NoSuchRule)
-}
-
-fn delete_rule(database: &Database, key: &RuleKey) -> Result<Change, EditError> {
-    let mut removed = None;
-    database
-        .prepare("DELETE FROM rules WHERE kind = ? AND value = ? RETURNING id, kind, value, is_on")?
+    let changed = database
+        .prepare("UPDATE rules SET is_on = ? WHERE id = ? RETURNING id, kind, value, is_on")?
         .rows(
-            &[Value::Text(key.kind.name()), Value::Text(&key.pattern)],
+            &[Value::Integer(i64::from(is_on)), Value::Integer(id)],
             |row| {
-                removed = Some(read_rule(row)?);
+                found = Some(read_rule(row)?);
                 Ok(())
             },
-        )?;
-    removed
-        .map(|rule| Change::RemovedRule(rule.id))
-        .ok_or(EditError::NoSuchRule)
+        );
+    changed?;
+    found.ok_or(EditError::NoSuchRule)
+}
+
+pub(crate) fn remove_rule(database: &Database, id: RuleId) -> Result<RuleId, EditError> {
+    let number = i64::try_from(id.0).map_err(|_| EditError::NoSuchRule)?;
+    let removed = database
+        .prepare("DELETE FROM rules WHERE id = ?")?
+        .run(&[Value::Integer(number)])?;
+    if removed == 0 {
+        Err(EditError::NoSuchRule)
+    } else {
+        Ok(id)
+    }
 }
 
 fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
@@ -755,8 +736,8 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        Edit, EditError, HideRule, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped,
-        apply,
+        Edit, EditError, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, add_rule,
+        apply, change_rule, remove_rule,
     };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
@@ -779,40 +760,8 @@ mod tests {
         Notebook::load(database).expect("it reads back").notebook
     }
 
-    fn on_rule(kind: RuleKind, pattern: &str) -> HideRule {
-        HideRule {
-            key: RuleKey::parse(kind, pattern).expect("a rule").0,
-            is_on: true,
-        }
-    }
-
-    fn off_rule(kind: RuleKind, pattern: &str) -> HideRule {
-        HideRule {
-            is_on: false,
-            ..on_rule(kind, pattern)
-        }
-    }
-
-    #[test]
-    fn writes_each_stored_hide_rule_value() {
-        let rule = on_rule(RuleKind::Network, "AS13335");
-        assert_eq!(
-            rule.values(),
-            [
-                Value::Text(RuleKind::Network.name()),
-                Value::Text("AS13335"),
-                Value::Integer(1)
-            ]
-        );
-        let quiet = off_rule(RuleKind::Address, "203.0.113.7");
-        assert_eq!(
-            quiet.values(),
-            [
-                Value::Text(RuleKind::Address.name()),
-                Value::Text("203.0.113.7"),
-                Value::Integer(0)
-            ]
-        );
+    fn key(kind: RuleKind, pattern: &str) -> RuleKey {
+        RuleKey::parse(kind, pattern).expect("a rule").0
     }
 
     fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, bool)> {
@@ -844,8 +793,6 @@ mod tests {
                 list: "Watch".to_owned(),
                 peer: STRANGER,
             },
-            Edit::AddRule(on_rule(RuleKind::Network, "AS13335")),
-            Edit::AddRule(off_rule(RuleKind::Type, "Hosting")),
             Edit::Choose(Choice::Chosen(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
@@ -853,6 +800,9 @@ mod tests {
         for (seconds, change) in (1..).zip(changes) {
             assert_eq!(edit(&database, &change, seconds), Ok(()));
         }
+        add_rule(&database, &key(RuleKind::Network, "AS13335")).expect("a network rule");
+        let hosting = add_rule(&database, &key(RuleKind::Type, "Hosting")).expect("a hosting rule");
+        change_rule(&database, hosting.id, false).expect("a switched off rule");
         drop(database);
         let notebook = loaded(&File::Notebook.open(scratch.path()).expect("it reopens"));
         assert_eq!(
@@ -971,10 +921,7 @@ mod tests {
         database
             .execute("DROP TABLE rules;")
             .expect("a broken file");
-        let added = apply(
-            &database,
-            &Edit::AddRule(on_rule(RuleKind::Type, "Hosting")),
-        );
+        let added = add_rule(&database, &key(RuleKind::Type, "Hosting"));
         assert_eq!(
             added.err(),
             Some(EditError::Failed("no such table: rules".to_owned()))
@@ -985,14 +932,12 @@ mod tests {
     fn changes_and_deletes_only_rules_that_exist() {
         let scratch = Scratch::new("notebook-rules");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        let address = on_rule(RuleKind::Address, "203.0.113.7");
-        assert_eq!(edit(&database, &Edit::AddRule(address.clone()), 1), Ok(()));
-        assert_eq!(
-            edit(&database, &Edit::AddRule(address), 2),
-            Err(EditError::DuplicateRule)
-        );
-        let quiet = off_rule(RuleKind::Address, "203.0.113.7");
-        assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
+        let address = key(RuleKind::Address, "203.0.113.7");
+        let saved = add_rule(&database, &address).expect("a saved rule");
+        assert_eq!(saved.id, RuleId(1));
+        assert_eq!(add_rule(&database, &address), Err(EditError::DuplicateRule));
+        let quiet = change_rule(&database, saved.id, false).expect("a switched rule");
+        assert!(!quiet.is_on);
         assert_eq!(
             kept(&loaded(&database)),
             [(
@@ -1001,21 +946,15 @@ mod tests {
                 false
             )]
         );
-        let missing = on_rule(RuleKind::Block, "203.0.113.0/24");
         assert_eq!(
-            edit(&database, &Edit::ChangeRule(missing), 4),
+            change_rule(&database, RuleId(9), true),
             Err(EditError::NoSuchRule)
         );
-        let delete = |pattern: &str| Edit::DeleteRule {
-            key: RuleKey::parse(RuleKind::Address, pattern)
-                .expect("a rule")
-                .0,
-        };
         assert_eq!(
-            edit(&database, &delete("203.0.113.8"), 5),
+            remove_rule(&database, RuleId(9)),
             Err(EditError::NoSuchRule)
         );
-        assert_eq!(edit(&database, &delete("203.0.113.7"), 6), Ok(()));
+        assert_eq!(remove_rule(&database, saved.id), Ok(saved.id));
         assert_eq!(loaded(&database).rules(), []);
         assert_eq!(
             edit(
@@ -1054,10 +993,7 @@ mod tests {
             (RuleKind::Block, "198.51.100.0/24"),
             (RuleKind::Organization, "x"),
         ] {
-            assert_eq!(
-                edit(&database, &Edit::AddRule(on_rule(kind, pattern)), 8),
-                Ok(())
-            );
+            add_rule(&database, &key(kind, pattern)).expect("a saved rule");
         }
         let targets: Vec<Target> = loaded(&database)
             .rules()
@@ -1413,30 +1349,13 @@ mod tests {
         database
             .execute("DROP TABLE rules;")
             .expect("a broken file");
-        let key = RuleKey::parse(RuleKind::Address, "203.0.113.7")
-            .expect("a rule")
-            .0;
         assert_eq!(
-            apply(&database, &Edit::DeleteRule { key }).err(),
-            Some(EditError::Failed("no such table: rules".to_owned()))
+            change_rule(&database, RuleId(1), true),
+            Err(EditError::Failed("no such table: rules".to_owned()))
         );
-    }
-
-    #[test]
-    fn deleting_an_unreadable_rule_reports_a_storage_failure() {
-        let scratch = Scratch::new("notebook-delete-unreadable");
-        let database = File::Notebook.open(scratch.path()).expect("it opens");
-        database
-            .execute("INSERT INTO rules(id, kind, value, note, is_on) VALUES (-1, 'address', '203.0.113.7', NULL, 1);")
-            .expect("a bad rule");
-        let key = RuleKey::parse(RuleKind::Address, "203.0.113.7")
-            .expect("a rule")
-            .0;
         assert_eq!(
-            apply(&database, &Edit::DeleteRule { key }).err(),
-            Some(EditError::Failed(
-                "the storage holds a hide rule without a number".to_owned()
-            ))
+            remove_rule(&database, RuleId(1)),
+            Err(EditError::Failed("no such table: rules".to_owned()))
         );
     }
 

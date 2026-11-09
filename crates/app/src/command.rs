@@ -125,7 +125,7 @@ pub(crate) fn with_session<T>(
     let mut sniffer =
         Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
     #[cfg(all(windows, not(test)))]
-    interrupt::listen(&sniffer.changes.doorbell());
+    interrupt::listen(&sniffer.doorbell());
     let outcome = work(&mut sniffer);
     let stopped = sniffer.stop();
     #[cfg(all(windows, not(test)))]
@@ -336,8 +336,8 @@ pub(crate) mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::lists::hiding::Target;
-    use sniffer_engine::sniffer::{Parts, StorageOnly};
-    use sniffer_engine::storage::{Command as StorageCommand, Edit, HideRule, RuleKey, ask};
+    use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::test_support::approved;
 
     use sniffer_engine::message::Message;
     use sniffer_engine::service::{StartError, StartFailure};
@@ -694,18 +694,23 @@ pub(crate) mod tests {
         let folders = folder.folders();
         let address = "203.0.113.7";
         let peer = address.parse().expect("an address");
-        let rule = HideRule {
-            key: RuleKey::of(&Target::Address(peer)),
-            is_on: true,
-        };
-        let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
-        assert_eq!(
-            ask(&storage.storage, |reply| StorageCommand::Edit(
-                Edit::AddRule(rule),
-                reply
-            )),
-            Ok(())
-        );
+        let storage = Sniffer::assemble(
+            Parts {
+                capture: Box::new(TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(Vec::new()),
+                )),
+                folders: Ok(folders.clone()),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
+                lists: Arc::new(crate::lists::tests::Served),
+                network: Arc::new(crate::lists::tests::Unplugged),
+            },
+            None,
+        )
+        .expect("the engine opens");
+        storage
+            .add_rule(approved(Target::Address(peer)))
+            .expect("a saved rule");
         assert!(storage.stop().is_ok());
         let (release, gate) = mpsc::channel();
         let gate = Mutex::new(Some(gate));

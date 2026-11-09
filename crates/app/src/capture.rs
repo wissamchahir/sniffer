@@ -3,13 +3,10 @@ use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
-use sniffer_engine::capturing::{Capturing, Command as CaptureCommand, StartAnswer, StartRefusal};
+use sniffer_engine::capturing::{Capturing, StartAnswer, StartRefusal};
 use sniffer_engine::lists::Lists;
-use sniffer_engine::lists::hiding::RuleBook;
-use sniffer_engine::service::Reply;
-use sniffer_engine::session::Session;
+use sniffer_engine::service::Waited;
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::StoredRules;
 
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, adapter_choice,
@@ -47,19 +44,6 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
-fn stored(sniffer: &Sniffer) -> Choice {
-    sniffer.storage.read(|stored| stored.choice().clone())
-}
-
-fn has_seen_feeds(sniffer: &Sniffer, sent: u64) -> bool {
-    sniffer.session().is_none_or(|session| {
-        session
-            .read(Session::feeds_seen)
-            .saturating_add(session.left_behind())
-            >= sent
-    })
-}
-
 fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
@@ -82,23 +66,17 @@ fn settle_within(
         if !capturing.is_settled() || !is_done(capturing) {
             return None;
         }
-        if !has_seen_feeds(sniffer, capturing.feeds_sent()) && sniffer.died().is_none() {
+        if !sniffer.has_seen_feeds(capturing.feeds_sent()) && sniffer.died().is_none() {
             return None;
         }
         Some(Frame::of(capturing))
     };
-    if let Some(frame) = sniffer.capture.read(look) {
+    if let Some(frame) = sniffer.capture(look) {
         return Ok(frame);
     }
-    match waiting::until(
-        &sniffer.changes,
-        &sniffer.capture,
-        Some(deadline),
-        is_interrupted,
-        look,
-    ) {
-        waiting::Waited::Late => Err(CommandFailure::Unable(unsettled(patience))),
-        other => other.ready(STOPPED),
+    match sniffer.wait_capture(Some(deadline), is_interrupted, look) {
+        Waited::Late => Err(CommandFailure::Unable(unsettled(patience))),
+        other => waiting::ready(other, STOPPED),
     }
 }
 
@@ -116,31 +94,21 @@ fn await_started_within(
     choice: Option<&Choice>,
     patience: Duration,
 ) -> Result<Frame, CommandFailure> {
-    if let Some(choice) = choice {
-        sniffer
-            .capture
-            .has_sent(CaptureCommand::Choose(choice.clone()));
-    }
-    let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-    sniffer.capture.has_sent(CaptureCommand::Start(reply));
     let Some(deadline) = Instant::now().checked_add(patience) else {
         return Err(CommandFailure::Unable(unsettled(patience)));
     };
-    match waiting::answer(&answer, Some(deadline), is_interrupted) {
-        waiting::Waited::Ready(StartAnswer::Refused(StartRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
-            Some(deadline),
-            is_interrupted,
-            |_| None,
-        )
-        .ready(STOPPED),
-        waiting::Waited::Ready(StartAnswer::Started(_) | StartAnswer::Refused(_)) => {
-            Ok(sniffer.capture.read(Frame::of))
+    match sniffer.start_capture(choice, Some(deadline), is_interrupted) {
+        Waited::Ready(StartAnswer::Refused(StartRefusal::Stopped)) | Waited::Stopped(_) => {
+            waiting::ready(
+                sniffer.wait_capture(Some(deadline), is_interrupted, |_| None::<Frame>),
+                STOPPED,
+            )
         }
-        waiting::Waited::Late => Err(CommandFailure::Unable(unsettled(patience))),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+        Waited::Ready(StartAnswer::Started(_) | StartAnswer::Refused(_)) => {
+            Ok(sniffer.capture(Frame::of))
+        }
+        Waited::Late => Err(CommandFailure::Unable(unsettled(patience))),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
@@ -168,7 +136,7 @@ fn adapters(
     options(arguments, &[])?;
     with_engine(host, |sniffer| {
         settle(sniffer, host, |_| true)?;
-        let (frame, listing) = sniffer.capture.read(|capturing| {
+        let (frame, listing) = sniffer.capture(|capturing| {
             (
                 Frame::of(capturing),
                 display::adapters(capturing.adapters(), capturing.automatic().as_ref()),
@@ -198,15 +166,13 @@ fn status(
     with_engine(host, |sniffer| {
         let asked = adapter_choice(&options);
         if let Some(choice) = &asked {
-            sniffer
-                .capture
-                .has_sent(CaptureCommand::Choose(choice.clone()));
+            let _ = sniffer.choose(choice.clone());
         }
-        let choice = asked.unwrap_or_else(|| stored(sniffer));
+        let choice = asked.unwrap_or_else(|| sniffer.choice());
         let frame = settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
         write!(output, "{}", frame.render(frame.peer_count()))
             .map_err(|error| unwritable(&error))?;
-        if sniffer.capture.read(Capturing::can_start) {
+        if sniffer.capture(Capturing::can_start) {
             Ok(())
         } else {
             Err(CommandFailure::Reported)
@@ -242,20 +208,15 @@ fn start(
     sniffer: &Sniffer,
     choice: Option<&Choice>,
     host: &Host<'_>,
-) -> Result<RuleBook, CommandFailure> {
+) -> Result<(), CommandFailure> {
     await_started(sniffer, host.is_interrupted, choice)?;
-    let book = RuleBook::open(Box::new(
-        StoredRules::open(&sniffer.storage)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-    ))
-    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+    crate::storage::rules(sniffer)?;
     lists::wait_loaded(sniffer, host)?;
-    Ok(book)
+    Ok(())
 }
 
 fn show(
     sniffer: &Sniffer,
-    book: &RuleBook,
     frame: &Frame,
     output: &mut dyn Write,
     host: &Host<'_>,
@@ -263,8 +224,8 @@ fn show(
     shown: &mut Option<String>,
 ) -> Result<(), CommandFailure> {
     settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, |_| true)?;
-    let sightings = sniffer.sightings(book);
-    let locations = sniffer.lists.read(Lists::locations);
+    let sightings = sniffer.sightings();
+    let locations = sniffer.lists(Lists::locations);
     let rest = extra()?;
     let key = sightings::render(
         frame,
@@ -298,12 +259,12 @@ pub(crate) fn follow(
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
 ) -> Result<(), CommandFailure> {
-    let book = start(sniffer, choice, host)?;
-    let mut frame = sniffer.capture.read(Frame::of);
+    start(sniffer, choice, host)?;
+    let mut frame = sniffer.capture(Frame::of);
     let deadline = duration.map(deadline_after).transpose()?;
     let mut shown: Option<String> = None;
     loop {
-        show(sniffer, &book, &frame, output, host, extra, &mut shown)?;
+        show(sniffer, &frame, output, host, extra, &mut shown)?;
         stopped(sniffer)?;
         if frame.is_over() {
             break Err(CommandFailure::Reported);
@@ -316,11 +277,11 @@ pub(crate) fn follow(
         if wait.is_zero() {
             break Ok(());
         }
-        sniffer.changes.wait(wait);
+        sniffer.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
-        frame = sniffer.capture.read(Frame::of);
+        frame = sniffer.capture(Frame::of);
     }
 }
 
@@ -352,8 +313,8 @@ pub(crate) mod tests {
     use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
     use super::{
-        Frame, RuleBook, STARTUP_PATIENCE, StoredRules, await_started, await_started_within,
-        follow, has_seen_feeds, settle_within, show, stopped,
+        Frame, STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, show,
+        stopped,
     };
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
@@ -914,7 +875,7 @@ pub(crate) mod tests {
         .expect("the Sniffer starts");
         assert!(
             sniffer
-                .capture
+                .capture_commands()
                 .has_sent(CaptureCommand::Choose(Choice::Chosen(AdapterId::of(
                     WI_FI_ID
                 ))))
@@ -1140,9 +1101,7 @@ pub(crate) mod tests {
         )
         .expect("the Sniffer starts");
         drop(release);
-        let waited = crate::waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
+        let waited = sniffer.wait_capture(
             Some(Instant::now() + STARTUP_PATIENCE),
             &is_never_interrupted,
             |_| None::<()>,
@@ -1217,10 +1176,7 @@ pub(crate) mod tests {
         owner_reached
             .recv_timeout(PATIENCE)
             .expect("the session records the datagram");
-        assert!(!has_seen_feeds(
-            &sniffer,
-            sniffer.capture.read(Capturing::feeds_sent)
-        ));
+        assert!(!sniffer.has_seen_feeds(sniffer.capture(Capturing::feeds_sent)));
         assert!(
             settle_within(
                 &sniffer,
@@ -1291,11 +1247,7 @@ pub(crate) mod tests {
         owner_reached
             .recv_timeout(PATIENCE)
             .expect("the session records the datagram");
-        let frame = sniffer.capture.read(Frame::of);
-        let book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage).expect("the rules open"),
-        ))
-        .expect("the rule book opens");
+        let frame = sniffer.capture(Frame::of);
         let is_interrupted = || true;
         let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
         let mut extra = || Ok(String::new());
@@ -1306,20 +1258,11 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             is_interrupted: &is_interrupted,
         };
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         let mut output = Vec::new();
         let mut shown = None;
         assert_eq!(
-            show(
-                &sniffer,
-                &book,
-                &frame,
-                &mut output,
-                &host,
-                &mut extra,
-                &mut shown,
-            )
-            .err(),
+            show(&sniffer, &frame, &mut output, &host, &mut extra, &mut shown,).err(),
             Some(CommandFailure::Reported)
         );
         owner_release.send(()).expect("the session records");
@@ -1363,15 +1306,17 @@ pub(crate) mod tests {
         let missing = Choice::Chosen(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
         assert!(
             sniffer
-                .capture
+                .capture_commands()
                 .has_sent(CaptureCommand::Choose(missing.clone()))
         );
-        assert!(sniffer.capture.has_sent(CaptureCommand::CheckNpcap));
+        assert!(
+            sniffer
+                .capture_commands()
+                .has_sent(CaptureCommand::CheckNpcap)
+        );
         release.send(()).expect("the first Npcap check continues");
         assert_eq!(
-            crate::waiting::until(
-                &sniffer.changes,
-                &sniffer.capture,
+            sniffer.wait_capture(
                 Some(Instant::now() + Duration::from_secs(5)),
                 &is_never_interrupted,
                 |capturing| {
@@ -1382,7 +1327,7 @@ pub(crate) mod tests {
             ),
             crate::waiting::Waited::Ready(())
         );
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         let releaser = thread::spawn(move || {
             thread::sleep(Duration::from_millis(100));
             release.send(()).expect("the second Npcap check continues");

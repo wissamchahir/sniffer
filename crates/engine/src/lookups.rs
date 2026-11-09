@@ -458,7 +458,7 @@ mod tests {
     use crate::connectivity::{Link, Reach};
     use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
-    use crate::lists::hiding::{MemoryRules, RuleBook, Target};
+    use crate::lists::hiding::{Rule, RuleBook, RuleId, Target};
     use crate::lists::ip_types::{
         Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
     };
@@ -467,7 +467,6 @@ mod tests {
     use crate::service::Sink;
     use crate::special::{PublicAddress, Registry};
     use crate::test_support::GOOGLE;
-    use crate::test_support::approved;
 
     const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
@@ -768,12 +767,18 @@ mod tests {
                 Classification::Provisional(_)
             ));
         }
-        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
-        let rule = book
-            .add(approved(Target::Organization("Example Mobile".to_owned())))
-            .expect("a rule");
-        book.add(approved(Target::Type(IpType::GameServer)))
-            .expect("a rule");
+        let mut book = RuleBook::default();
+        let rule = RuleId(1);
+        for (id, target) in [
+            (rule, Target::Organization("Example Mobile".to_owned())),
+            (RuleId(2), Target::Type(IpType::GameServer)),
+        ] {
+            book.insert(Rule {
+                id,
+                target,
+                is_on: true,
+            });
+        }
         let sorted = book.sort([typed, waiting]);
         assert_eq!(
             sorted

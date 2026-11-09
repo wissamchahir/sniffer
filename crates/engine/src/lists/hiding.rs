@@ -1,4 +1,3 @@
-use std::fmt;
 use std::net::IpAddr;
 
 use super::Lists;
@@ -75,99 +74,15 @@ pub struct Rule {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RuleError {
-    NoSuchRule(RuleId),
-    DuplicateRule,
-    Unpublished(String),
-    Stopped,
-    Failed(String),
-}
-
-impl fmt::Display for RuleError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSuchRule(id) => write!(formatter, "no rule has the ID {}", id.0),
-            Self::DuplicateRule => formatter.write_str("That hide rule already exists."),
-            Self::Unpublished(key) => {
-                write!(formatter, "the saved rule for {key} isn't published")
-            }
-            Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
-            Self::Failed(reason) => formatter.write_str(reason),
-        }
-    }
-}
-
-pub trait RuleStore: Send {
-    fn rules(&self) -> Result<Vec<Rule>, RuleError>;
-
-    fn add(&mut self, target: Target) -> Result<Rule, RuleError>;
-
-    fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError>;
-
-    fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError>;
-
-    fn remove(&mut self, id: RuleId) -> Result<(), RuleError>;
-}
-
-#[cfg(test)]
-#[derive(Default)]
-pub struct MemoryRules {
-    rules: Vec<Rule>,
-    next: u64,
-}
-
-#[cfg(test)]
-impl RuleStore for MemoryRules {
-    fn rules(&self) -> Result<Vec<Rule>, RuleError> {
-        Ok(self.rules.clone())
-    }
-
-    fn add(&mut self, target: Target) -> Result<Rule, RuleError> {
-        self.next += 1;
-        let rule = Rule {
-            id: RuleId(self.next),
-            target,
-            is_on: true,
-        };
-        self.rules.push(rule.clone());
-        Ok(rule)
-    }
-
-    fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
-        self.set(id, true)
-    }
-
-    fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
-        self.set(id, false)
-    }
-
-    fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
-        let before = self.rules.len();
-        self.rules.retain(|rule| rule.id != id);
-        if self.rules.len() == before {
-            Err(RuleError::NoSuchRule(id))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-#[cfg(test)]
-impl MemoryRules {
-    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), RuleError> {
-        let rule = self
-            .rules
-            .iter_mut()
-            .find(|rule| rule.id == id)
-            .ok_or(RuleError::NoSuchRule(id))?;
-        rule.is_on = is_on;
-        Ok(())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approved {
     target: Target,
+}
+
+impl Approved {
+    #[must_use]
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -219,61 +134,33 @@ pub struct SortedPeers<'book> {
     pub hidden: Vec<(Observed, &'book Rule)>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuleBook {
-    store: Box<dyn RuleStore>,
     rules: Vec<Rule>,
 }
 
 impl RuleBook {
-    pub fn open(store: Box<dyn RuleStore>) -> Result<Self, RuleError> {
-        let rules = store.rules()?;
-        Ok(Self { store, rules })
-    }
-
-    #[cfg(test)]
-    fn following(store: Box<dyn RuleStore>) -> Self {
-        Self {
-            store,
-            rules: Vec::new(),
-        }
-    }
-
     #[must_use]
     pub fn rules(&self) -> &[Rule] {
         &self.rules
     }
 
-    pub fn add(&mut self, approved: Approved) -> Result<RuleId, RuleError> {
-        let rule = self.store.add(approved.target)?;
-        let id = rule.id;
+    pub(crate) fn from_rules(rules: Vec<Rule>) -> Self {
+        Self { rules }
+    }
+
+    pub(crate) fn insert(&mut self, rule: Rule) {
         self.rules.push(rule);
-        Ok(id)
     }
 
-    pub fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
-        self.set(id, true)
-    }
-
-    pub fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
-        self.set(id, false)
-    }
-
-    fn set(&mut self, id: RuleId, is_on: bool) -> Result<(), RuleError> {
-        if is_on {
-            self.store.turn_on(id)?;
-        } else {
-            self.store.turn_off(id)?;
+    pub(crate) fn update(&mut self, rule: &Rule) {
+        if let Some(found) = self.rules.iter_mut().find(|found| found.id == rule.id) {
+            found.is_on = rule.is_on;
         }
-        for rule in self.rules.iter_mut().filter(|rule| rule.id == id) {
-            rule.is_on = is_on;
-        }
-        Ok(())
     }
 
-    pub fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
-        self.store.remove(id)?;
+    pub(crate) fn remove(&mut self, id: RuleId) {
         self.rules.retain(|rule| rule.id != id);
-        Ok(())
     }
 }
 
@@ -290,10 +177,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
-    use super::{
-        MemoryRules, Observed, Proposal, Rule, RuleBook, RuleError, RuleId, RuleStore, Target,
-        Warned,
-    };
+    use super::{Observed, Proposal, Rule, RuleBook, RuleId, Target, Warned};
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
@@ -302,7 +186,6 @@ mod tests {
     };
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
-    use crate::test_support::approved;
     use crate::test_support::fixtures::NETWORKS;
 
     struct Registry(Answer<Registered>);
@@ -370,9 +253,13 @@ mod tests {
     }
 
     fn book(targets: Vec<Target>) -> RuleBook {
-        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("memory opens");
-        for target in targets {
-            book.add(approved(target)).expect("memory keeps it");
+        let mut book = RuleBook::default();
+        for (number, target) in (1..).zip(targets) {
+            book.insert(Rule {
+                id: RuleId(number),
+                target,
+                is_on: true,
+            });
         }
         book
     }
@@ -457,78 +344,23 @@ mod tests {
     #[test]
     fn keeps_a_rule_that_is_off_without_using_it() {
         let mut book = book(vec![Target::Address(Ipv4Addr::new(1, 1, 1, 1).into())]);
-        let peers = || vec![known_peer([1, 1, 1, 1], None, IpType::Isp)];
-        book.turn_off(RuleId(1)).expect("the rule exists");
+        let peer = || vec![known_peer([1, 1, 1, 1], None, IpType::Isp)];
+        let rule = book.rules().first().expect("the rule").clone();
+        book.update(&Rule {
+            is_on: false,
+            ..rule.clone()
+        });
         assert_eq!(
-            hidden_by(&book, peers()),
+            hidden_by(&book, peer()),
             vec![(Ipv4Addr::new(1, 1, 1, 1).into(), None)]
         );
         assert!(book.rules().iter().all(|rule| !rule.is_on));
-        book.turn_on(RuleId(1)).expect("the rule exists");
+        book.update(&rule);
         assert_eq!(
-            hidden_by(&book, peers()),
+            hidden_by(&book, peer()),
             vec![(Ipv4Addr::new(1, 1, 1, 1).into(), Some(RuleId(1)))]
         );
-        book.remove(RuleId(1)).expect("the rule exists");
-        assert_eq!(book.rules(), []);
-        assert_eq!(
-            book.turn_on(RuleId(1)),
-            Err(RuleError::NoSuchRule(RuleId(1)))
-        );
-        assert_eq!(
-            book.remove(RuleId(1)),
-            Err(RuleError::NoSuchRule(RuleId(1)))
-        );
-    }
-
-    struct Forgetful(MemoryRules);
-
-    impl RuleStore for Forgetful {
-        fn rules(&self) -> Result<Vec<Rule>, RuleError> {
-            Err(RuleError::Failed("the disk can't be read".to_owned()))
-        }
-
-        fn add(&mut self, target: Target) -> Result<Rule, RuleError> {
-            self.0.add(target)
-        }
-
-        fn turn_on(&mut self, id: RuleId) -> Result<(), RuleError> {
-            self.0.turn_on(id)
-        }
-
-        fn turn_off(&mut self, id: RuleId) -> Result<(), RuleError> {
-            self.0.turn_off(id)
-        }
-
-        fn remove(&mut self, id: RuleId) -> Result<(), RuleError> {
-            self.0.remove(id)
-        }
-    }
-
-    #[test]
-    fn follows_each_write_without_reading_the_store_back() {
-        assert_eq!(
-            RuleBook::open(Box::new(Forgetful(MemoryRules::default()))).err(),
-            Some(RuleError::Failed("the disk can't be read".to_owned()))
-        );
-        let mut book = RuleBook::following(Box::new(Forgetful(MemoryRules::default())));
-        let relay = || vec![known_peer([185, 56, 64, 1], None, IpType::Isp)];
-        let id = book
-            .add(approved(Target::Address(
-                Ipv4Addr::new(185, 56, 64, 1).into(),
-            )))
-            .expect("the store writes");
-        book.turn_off(id).expect("the store writes");
-        assert_eq!(
-            hidden_by(&book, relay()).first().map(|(_, rule)| *rule),
-            Some(None)
-        );
-        book.turn_on(id).expect("the store writes");
-        assert_eq!(
-            hidden_by(&book, relay()).first().map(|(_, rule)| *rule),
-            Some(Some(id))
-        );
-        book.remove(id).expect("the store writes");
+        book.remove(RuleId(1));
         assert_eq!(book.rules(), []);
     }
 
@@ -548,15 +380,9 @@ mod tests {
                 .contains(&company_network("Bungie", AsNumber(394_073)))
         );
         assert_eq!(warning(Target::Type(IpType::Hosting)), None);
-        let mut book = book(Vec::new());
-        assert_eq!(book.add(warned.confirm()), Ok(RuleId(1)));
         assert_eq!(
-            book.rules(),
-            [Rule {
-                id: RuleId(1),
-                target: Target::Network(AsNumber(46_555)),
-                is_on: true,
-            }]
+            warned.confirm().target(),
+            &Target::Network(AsNumber(46_555))
         );
     }
 
@@ -657,30 +483,6 @@ mod tests {
             waiting.classification,
             Classification::Provisional(_)
         ));
-    }
-
-    #[test]
-    fn says_each_rule_failure_in_a_sentence() {
-        let words: Vec<String> = [
-            RuleError::NoSuchRule(RuleId(9)),
-            RuleError::DuplicateRule,
-            RuleError::Unpublished("AS13335".to_owned()),
-            RuleError::Stopped,
-            RuleError::Failed("Sniffer couldn't use its storage: disk I/O error".to_owned()),
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        assert_eq!(
-            words,
-            [
-                "no rule has the ID 9",
-                "That hide rule already exists.",
-                "the saved rule for AS13335 isn't published",
-                "Sniffer's storage service stopped.",
-                "Sniffer couldn't use its storage: disk I/O error",
-            ]
-        );
     }
 
     #[test]

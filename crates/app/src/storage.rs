@@ -2,10 +2,9 @@ use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::sniffer::StorageOnly;
-use sniffer_engine::storage::{
-    Command as StorageCommand, Edit, NonEmptyText, PeerHistory, PeerNotes, Query, ask, has_words,
-};
+use sniffer_engine::lists::hiding::Rule;
+use sniffer_engine::sniffer::{Sniffer, StorageOnly};
+use sniffer_engine::storage::{Edit, NonEmptyText, PeerHistory, PeerNotes, Query, has_words};
 
 use crate::command::{
     ADAPTER_FLAG, ADD_FLAG, CommandFailure, Host, Options, PEER_FLAG, REMOVE_FLAG, Subcommand,
@@ -52,6 +51,12 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
+pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
+    sniffer
+        .rules()
+        .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+}
+
 fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
     let given = options
         .get(PEER_FLAG)
@@ -68,7 +73,8 @@ fn save(
     done: &str,
 ) -> Result<(), CommandFailure> {
     with_storage(host, |storage| {
-        ask(&storage.storage, |reply| StorageCommand::Edit(edit, reply))
+        storage
+            .edit(edit)
             .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
         writeln!(output, "{done}").map_err(|error| unwritable(&error))
     })
@@ -183,10 +189,9 @@ fn choose(
 }
 
 fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, CommandFailure> {
-    ask(&storage.storage, |reply| {
-        StorageCommand::History(query, reply)
-    })
-    .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+    storage
+        .history(query)
+        .map_err(|problem| CommandFailure::Unable(problem.to_string()))
 }
 
 fn notes_of(peer: IpAddr, notes: &PeerNotes) -> Vec<String> {
@@ -249,12 +254,9 @@ fn peer(
     let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
     let text = with_storage(host, |storage| {
-        let (notes, unavailable) = storage
-            .storage
-            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
-        if let Some(problem) = unavailable {
-            return Err(CommandFailure::Unable(problem.to_string()));
-        }
+        let notes = storage
+            .notes(peer)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
         let mut lines = notes_of(peer, &notes);
         lines.extend(history_of(histories(storage, Query::Peer(peer))?.pop()));
         Ok(lines.join("\n"))
@@ -298,10 +300,10 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
     use sniffer_engine::folders::Folders;
-    use sniffer_engine::lists::hiding::{RuleBook, RuleId};
+    use sniffer_engine::lists::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
+    use sniffer_engine::storage::{Command as StorageCommand, Problem, Query, StorageReply};
     use sniffer_engine::test_support::WI_FI_ID;
 
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
@@ -751,8 +753,8 @@ mod tests {
                 },
             ));
             sniffer
-                .storage
-                .has_sent(super::StorageCommand::History(super::Query::Everyone, busy));
+                .storage_commands()
+                .has_sent(StorageCommand::History(Query::Everyone, busy));
             is_started
                 .recv_timeout(Duration::from_secs(5))
                 .expect("the storage thread takes the query");
@@ -791,11 +793,7 @@ mod tests {
             None,
         )
         .expect("the engine opens");
-        let mut book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage).expect("a notebook"),
-        ))
-        .expect("a book");
-        book.turn_off(RuleId(1)).expect("the rule exists");
+        sniffer.turn_rule_off(RuleId(1)).expect("the rule exists");
         assert!(sniffer.stop().is_ok());
         let event = CaptureEvent::Datagram(Datagram {
             ports: sniffer_engine::datagram::Ports {

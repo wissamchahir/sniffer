@@ -3,14 +3,11 @@ use std::net::IpAddr;
 use std::time::Instant;
 
 use sniffer_engine::location::Place;
-use sniffer_engine::lookups::{
-    Answers, Command as LookupCommand, LookUpAnswer, LookUpRefusal, Lookup, Registration,
-};
-use sniffer_engine::service::Reply;
+use sniffer_engine::lookups::{Answers, LookUpAnswer, LookUpRefusal, Lookup, Registration};
+use sniffer_engine::service::Waited;
 use sniffer_engine::sniffer::Sniffer;
 
 use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
-use crate::waiting;
 
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 const LABEL_WIDTH: usize = 18;
@@ -59,8 +56,8 @@ fn look_up(
     }
     crate::lists::wait_loaded(sniffer, host)?;
     let answers = read_answers(sniffer, address)?;
-    let place = sniffer.lists.read(|lists| lists.place(address));
-    if let Some(problem) = sniffer.lookups.read(|lookups| lookups.problem().cloned()) {
+    let place = sniffer.lists(|lists| lists.place(address));
+    if let Some(problem) = sniffer.lookups(|lookups| lookups.problem().cloned()) {
         writeln!(output, "{}", crate::wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }
@@ -72,8 +69,7 @@ fn look_up(
 
 fn read_answers(sniffer: &Sniffer, address: IpAddr) -> Result<Answers, CommandFailure> {
     sniffer
-        .lookups
-        .read(|lookups| lookups.answers(address))
+        .lookups(|lookups| lookups.answers(address))
         .ok_or_else(|| stop_failure(sniffer))
 }
 
@@ -98,34 +94,21 @@ fn request_within(
     address: IpAddr,
     deadline: Option<Instant>,
 ) -> Result<LookupRequest, CommandFailure> {
-    let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-    sniffer
-        .lookups
-        .has_sent(LookupCommand::LookUp(address, reply));
-    match waiting::answer(&answer, deadline, host.is_interrupted) {
-        waiting::Waited::Ready(
+    match sniffer.look_up(address, deadline, host.is_interrupted) {
+        Waited::Ready(
             LookUpAnswer::Queued | LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown),
         ) => Ok(LookupRequest::Waiting),
-        waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {
+        Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {
             Ok(LookupRequest::NotPublic)
         }
-        waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
-        | waiting::Waited::Stopped(_) => {
-            match waiting::until(
-                &sniffer.changes,
-                &sniffer.lookups,
-                deadline,
-                host.is_interrupted,
-                |_| None::<()>,
-            ) {
-                waiting::Waited::Interrupted => Err(CommandFailure::Reported),
-                waiting::Waited::Ready(())
-                | waiting::Waited::Stopped(_)
-                | waiting::Waited::Late => Err(stop_failure(sniffer)),
+        Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped)) | Waited::Stopped(_) => {
+            match sniffer.wait_lookups(deadline, host.is_interrupted, |_| None::<()>) {
+                Waited::Interrupted => Err(CommandFailure::Reported),
+                Waited::Ready(()) | Waited::Stopped(_) | Waited::Late => Err(stop_failure(sniffer)),
             }
         }
-        waiting::Waited::Late => Err(stop_failure(sniffer)),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+        Waited::Late => Err(stop_failure(sniffer)),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
@@ -134,26 +117,20 @@ fn wait_settled(
     host: &Host<'_>,
     addresses: &[IpAddr],
 ) -> Result<(), CommandFailure> {
-    match waiting::until(
-        &sniffer.changes,
-        &sniffer.lookups,
-        None,
-        host.is_interrupted,
-        |lookups| {
-            addresses
-                .iter()
-                .all(|address| {
-                    lookups
-                        .answers(*address)
-                        .as_ref()
-                        .is_some_and(Answers::is_settled)
-                })
-                .then_some(())
-        },
-    ) {
-        waiting::Waited::Ready(()) => Ok(()),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
-        waiting::Waited::Stopped(_) | waiting::Waited::Late => Err(stop_failure(sniffer)),
+    match sniffer.wait_lookups(None, host.is_interrupted, |lookups| {
+        addresses
+            .iter()
+            .all(|address| {
+                lookups
+                    .answers(*address)
+                    .as_ref()
+                    .is_some_and(Answers::is_settled)
+            })
+            .then_some(())
+    }) {
+        Waited::Ready(()) => Ok(()),
+        Waited::Interrupted => Err(CommandFailure::Reported),
+        Waited::Stopped(_) | Waited::Late => Err(stop_failure(sniffer)),
     }
 }
 
@@ -248,7 +225,7 @@ mod tests {
     use crate::command::CommandFailure;
     use crate::command::Host;
     use crate::command::tests::{run_creating, run_creating_with};
-    use crate::waiting::{Waited, until};
+    use crate::waiting::Waited;
     use sniffer_engine::test_support::{GOOGLE as GOOGLE_IPV4, Page, ServedPages};
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -770,9 +747,7 @@ mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let lists = until(
-            &sniffer.changes,
-            &sniffer.lists,
+        let lists = sniffer.wait_lists(
             Some(Instant::now() + Duration::from_secs(5)),
             &is_never_interrupted,
             |_| None::<()>,
@@ -782,9 +757,7 @@ mod tests {
             "{lists:?}"
         );
         drop(release);
-        let lookups = until(
-            &sniffer.changes,
-            &sniffer.lookups,
+        let lookups = sniffer.wait_lookups(
             Some(Instant::now() + Duration::from_secs(5)),
             &is_never_interrupted,
             |_| None::<()>,
@@ -854,12 +827,12 @@ mod tests {
             create: &crate::recording::create,
             is_interrupted: &is_interrupted,
         };
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         assert_eq!(
             request_within(&sniffer, &host, GOOGLE, None).err(),
             Some(CommandFailure::Reported)
         );
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         assert_eq!(
             wait_settled(&sniffer, &host, &[GOOGLE]).err(),
             Some(CommandFailure::Reported)

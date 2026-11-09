@@ -41,16 +41,12 @@ mod tests {
 
     fn frame_of(computer: TestCapture) -> Frame {
         let sniffer = Sniffer::assemble(computer.parts(), None).expect("the Sniffer starts");
-        let waited = waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
+        let waited = sniffer.wait_capture(
             Some(Instant::now() + Duration::from_secs(5)),
             &|| false,
             |capturing| capturing.is_settled().then_some(Frame::of(capturing)),
         );
-        let frame = waited
-            .ready("the capture stopped")
-            .expect("the capture settles");
+        let frame = waiting::ready(waited, "the capture stopped").expect("the capture settles");
         assert!(sniffer.stop().is_ok());
         frame
     }

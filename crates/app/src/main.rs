@@ -43,3 +43,48 @@ fn main() -> std::process::ExitCode {
     eprintln!("Sniffer runs on Windows 11.");
     std::process::ExitCode::FAILURE
 }
+
+#[cfg(test)]
+mod tests {
+    const SOURCES: [(&str, &str); 19] = [
+        ("capture.rs", include_str!("capture.rs")),
+        ("command.rs", include_str!("command.rs")),
+        ("display.rs", include_str!("display.rs")),
+        ("frame.rs", include_str!("frame.rs")),
+        ("interrupt.rs", include_str!("interrupt.rs")),
+        ("lists.rs", include_str!("lists.rs")),
+        ("lookups.rs", include_str!("lookups.rs")),
+        ("main.rs", include_str!("main.rs")),
+        ("recording.rs", include_str!("recording.rs")),
+        ("recording/analyse.rs", include_str!("recording/analyse.rs")),
+        ("recording/record.rs", include_str!("recording/record.rs")),
+        ("session.rs", include_str!("session.rs")),
+        ("sightings.rs", include_str!("sightings.rs")),
+        ("storage.rs", include_str!("storage.rs")),
+        ("table.rs", include_str!("table.rs")),
+        ("test_support.rs", include_str!("test_support.rs")),
+        ("waiting.rs", include_str!("waiting.rs")),
+        ("windows.rs", include_str!("windows.rs")),
+        ("wording.rs", include_str!("wording.rs")),
+    ];
+
+    const FIELDS: [&str; 6] = [
+        "changes", "capture", "storage", "lookups", "lists", "session",
+    ];
+
+    #[test]
+    fn every_app_command_goes_through_a_sniffer_method() {
+        for (name, source) in SOURCES {
+            for field in FIELDS {
+                let needle = format!("sniffer.{field}");
+                for (position, _) in source.match_indices(&needle) {
+                    let rest = source.get(position + needle.len()..).unwrap_or_default();
+                    assert!(
+                        rest.starts_with('(') || rest.starts_with('_'),
+                        "{name} reads Sniffer's {field} field, not one of its methods"
+                    );
+                }
+            }
+        }
+    }
+}

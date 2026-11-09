@@ -14,9 +14,7 @@ pub(crate) enum File {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Unopened {
-    Held,
     Newer { found: i64, known: i64 },
-    Corrupt,
     Database(DatabaseError),
     File(FileFailure),
     Foreign(String),
@@ -52,13 +50,7 @@ impl fmt::Display for FileFailure {
 
 impl From<DatabaseError> for Unopened {
     fn from(error: DatabaseError) -> Self {
-        if error.is_busy() {
-            Self::Held
-        } else if error.is_corrupt() {
-            Self::Corrupt
-        } else {
-            Self::Database(error)
-        }
+        Self::Database(error)
     }
 }
 
@@ -232,6 +224,7 @@ mod tests {
     use super::{File, FileFailure, Unopened, migrate, read_integer};
     use crate::database::Database;
     use crate::database::tests::Scratch;
+    use crate::storage::{Problem, ProblemFailure};
 
     fn text(database: &Database, sql: &str) -> Option<String> {
         let mut found = None;
@@ -322,14 +315,44 @@ mod tests {
             .open(scratch.path())
             .expect("the first opener");
         assert_eq!(
-            File::Notebook.open(scratch.path()).err(),
-            Some(Unopened::Held)
+            File::Notebook.open(scratch.path()).err().map(Problem::from),
+            Some(Problem::Held)
         );
         drop(first);
         let again = File::Notebook
             .open(scratch.path())
             .expect("it opens once the first lets go");
         assert_eq!(read_integer(&again, "SELECT count(*) FROM peers"), Ok(0));
+    }
+
+    #[test]
+    fn keeps_each_database_failure_reason_in_one_variant() {
+        let scratch = Scratch::new("files-database-reason");
+        let held = File::Notebook
+            .open(scratch.path())
+            .expect("the first opener");
+        let busy = File::Notebook.open(scratch.path()).err();
+        drop(held);
+        assert!(matches!(
+            busy.as_ref(),
+            Some(Unopened::Database(error)) if error.is_busy()
+        ));
+        assert_eq!(busy.map(Problem::from), Some(Problem::Held));
+
+        let corrupt = scratch.path().join("corrupt");
+        std::fs::create_dir_all(&corrupt).expect("a folder");
+        std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
+        let broken = File::Notebook.open(&corrupt).err();
+        assert!(matches!(
+            broken.as_ref(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
+        assert_eq!(
+            broken.map(Problem::from),
+            Some(Problem::Failed(ProblemFailure::Database(
+                "a storage file is unreadable".to_owned()
+            )))
+        );
     }
 
     #[test]
@@ -460,7 +483,10 @@ mod tests {
         let corrupt = scratch.path().join("corrupt");
         std::fs::create_dir_all(&corrupt).expect("a folder");
         std::fs::write(corrupt.join("Sniffer.sqlite"), "not a database").expect("a broken file");
-        assert_eq!(File::Notebook.open(&corrupt).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&corrupt).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
     }
 
     #[test]
@@ -471,7 +497,10 @@ mod tests {
         for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
             std::fs::write(folder.join(name), "not a database").expect("a broken file");
         }
-        assert_eq!(File::Notebook.open(&folder).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
         for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
             std::fs::remove_file(folder.join(name)).ok();
             std::fs::write(folder.join(name), "not a database").expect("a broken file");
@@ -493,7 +522,10 @@ mod tests {
         assert!(!folder.join("Sniffer.sqlite").exists());
         std::fs::write(folder.join("Sniffer.sqlite"), "not a database either")
             .expect("a broken file");
-        assert_eq!(File::Notebook.open(&folder).err(), Some(Unopened::Corrupt));
+        assert!(matches!(
+            File::Notebook.open(&folder).err(),
+            Some(Unopened::Database(error)) if error.is_corrupt()
+        ));
         assert_eq!(
             File::Notebook.set_aside(&folder),
             Ok("Sniffer.sqlite.corrupt2".to_owned())

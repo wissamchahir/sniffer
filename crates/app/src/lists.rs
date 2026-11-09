@@ -7,11 +7,11 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::hiding::{Proposal, RuleBook, Target};
-use sniffer_engine::lists::{Age, Command as ListsCommand, ListStatus, Lists, Trial, TrialAnswer};
+use sniffer_engine::lists::{Age, ListStatus, Lists, Trial, TrialAnswer};
 use sniffer_engine::location::Locations;
-use sniffer_engine::service::{Reply, Stopped};
+use sniffer_engine::service::{Stopped, Waited};
 use sniffer_engine::sniffer::Sniffer;
-use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
+use sniffer_engine::storage::{RuleKey, RuleKind};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
@@ -82,7 +82,7 @@ fn lists(
             Some((key, from)) => trial_within(sniffer, host, key, from, deadline)?,
             None => None,
         };
-        Ok(sniffer.lists.read(|lists| {
+        Ok(sniffer.lists(|lists| {
             let trial = if asked.is_some() {
                 trial.as_ref()
             } else {
@@ -101,27 +101,15 @@ fn trial_within(
     from: &HttpsAddress,
     deadline: Option<Instant>,
 ) -> Result<Option<Trial>, CommandFailure> {
-    let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
-    sniffer.lists.has_sent(ListsCommand::Try {
-        key: key.to_owned(),
-        from: from.clone(),
-        reply,
-    });
-    match waiting::answer(&answer, deadline, host.is_interrupted) {
-        waiting::Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
-        waiting::Waited::Ready(TrialAnswer::Stopped) | waiting::Waited::Stopped(_) => {
-            waiting::until(
-                &sniffer.changes,
-                &sniffer.lists,
-                deadline,
-                host.is_interrupted,
-                |_| None::<()>,
-            )
-            .ready(LISTS_STOPPED)
-            .map(|()| None)
-        }
-        waiting::Waited::Late => Ok(None),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+    match sniffer.try_list(key, from, deadline, host.is_interrupted) {
+        Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
+        Waited::Ready(TrialAnswer::Stopped) | Waited::Stopped(_) => waiting::ready(
+            sniffer.wait_lists(deadline, host.is_interrupted, |_| None::<()>),
+            LISTS_STOPPED,
+        )
+        .map(|()| None),
+        Waited::Late => Ok(None),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
@@ -161,27 +149,22 @@ fn collect(
     let started = await_started(sniffer, host.is_interrupted, Some(choice))?;
     if !started.snapshot.state.is_over() {
         let deadline = Some(deadline_after(longest)?);
-        let _ = waiting::until(
-            &sniffer.changes,
-            &sniffer.capture,
-            deadline,
-            host.is_interrupted,
-            |capturing| capturing.state().failure().is_some().then_some(()),
-        );
+        let _ = sniffer.wait_capture(deadline, host.is_interrupted, |capturing| {
+            capturing.state().failure().is_some().then_some(())
+        });
     }
     stopped(sniffer)?;
-    Ok(sniffer.capture.read(Frame::of))
+    Ok(sniffer.capture(Frame::of))
 }
 
 fn report(
     sniffer: &Sniffer,
-    book: &RuleBook,
     frame: &Frame,
     locations: &Locations,
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let sightings = sniffer.sightings(book);
+    let sightings = sniffer.sightings();
     let text = sightings::render(
         frame,
         &sightings,
@@ -206,16 +189,12 @@ fn capture_types(
     let approvals = approvals(&options, &confirmed)?;
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
-        let mut book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage)
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-        ))
-        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+        crate::storage::rules(sniffer)?;
         wait_loaded(sniffer, host)?;
-        let locations = sniffer.lists.read(Lists::locations);
-        approve(&mut book, approvals, confirmed, &locations)?;
+        let locations = sniffer.lists(Lists::locations);
+        approve(sniffer, approvals, confirmed, &locations)?;
         let frame = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &book, &frame, &locations, output, host)?;
+        report(sniffer, &frame, &locations, output, host)?;
         if frame.snapshot.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
@@ -247,25 +226,14 @@ fn unhide(
         ))
     })?;
     with_engine(host, |sniffer| {
-        if let Some(problem) = sniffer
-            .storage
-            .read(|stored| stored.notebook_problem.clone())
-        {
-            return Err(CommandFailure::Unable(problem.to_string()));
-        }
-        let mut book = RuleBook::open(Box::new(
-            StoredRules::open(&sniffer.storage)
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
-        ))
-        .map_err(|error| CommandFailure::Unable(error.to_string()))?;
-        let id = book
-            .rules()
+        let id = crate::storage::rules(sniffer)?
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
             .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
-        book.remove(id)
-            .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+        sniffer
+            .remove_rule(id)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
         writeln!(output, "The rule for {key} hides no peer from now on.")
             .map_err(|error| unwritable(&error))
     })
@@ -330,7 +298,7 @@ fn confirmed<'given>(options: &Options<'given>) -> Vec<&'given str> {
 }
 
 fn approve(
-    book: &mut RuleBook,
+    sniffer: &Sniffer,
     approvals: Vec<Approval>,
     confirmed: Vec<&str>,
     locations: &Locations,
@@ -369,20 +337,20 @@ fn approve(
                 )));
             }
         };
-        match book
-            .rules()
+        match crate::storage::rules(sniffer)?
             .iter()
             .find(|kept| kept.target == approval.target)
         {
             Some(kept) if kept.is_on => {}
             Some(kept) => {
-                let id = kept.id;
-                book.turn_on(id)
-                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+                sniffer
+                    .turn_rule_on(kept.id)
+                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
             }
             None => {
-                book.add(approved)
-                    .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+                sniffer
+                    .add_rule(approved)
+                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
             }
         }
     }
@@ -419,25 +387,18 @@ fn wait(
     deadline: Option<Instant>,
     is_done: impl Fn(&Lists) -> bool,
 ) -> Result<ListWaited, CommandFailure> {
-    if !sniffer.lists.is_running() {
-        return Ok(ListWaited::Stopped(sniffer.lists.died()));
-    }
-    match waiting::until(
-        &sniffer.changes,
-        &sniffer.lists,
-        deadline,
-        host.is_interrupted,
-        |lists| is_done(lists).then_some(()),
-    ) {
-        waiting::Waited::Ready(()) => Ok(ListWaited::Done),
-        waiting::Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
-        waiting::Waited::Late => Ok(ListWaited::TimedOut),
-        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
+    match sniffer.wait_lists(deadline, host.is_interrupted, |lists| {
+        is_done(lists).then_some(())
+    }) {
+        Waited::Ready(()) => Ok(ListWaited::Done),
+        Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
+        Waited::Late => Ok(ListWaited::TimedOut),
+        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
 pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), CommandFailure> {
-    if !sniffer.lists.read(Lists::is_loaded) || !sniffer.lists.is_running() {
+    if !sniffer.lists(Lists::is_loaded) || !sniffer.is_lists_running() {
         wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
     }
     Ok(())
@@ -1802,12 +1763,16 @@ pub(crate) mod tests {
         .expect("the Sniffer starts");
         let (reply, answer) =
             sniffer_engine::service::Reply::channel(sniffer_engine::lists::TrialAnswer::Stopped);
-        assert!(sniffer.lists.has_sent(sniffer_engine::lists::Command::Try {
-            key: "cloudflare".to_owned(),
-            from:
-                HttpsAddress::parse("https://www.cloudflare.com/ips-v4").expect("an HTTPS address"),
-            reply,
-        }));
+        assert!(
+            sniffer
+                .lists_commands()
+                .has_sent(sniffer_engine::lists::Command::Try {
+                    key: "cloudflare".to_owned(),
+                    from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
+                        .expect("an HTTPS address"),
+                    reply,
+                })
+        );
         assert!(matches!(
             answer.recv_timeout(Duration::from_secs(5)),
             Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
@@ -1875,7 +1840,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             is_interrupted: &is_always_interrupted,
         };
-        sniffer.changes.doorbell().ring();
+        sniffer.doorbell().ring();
         assert_eq!(
             wait(&sniffer, &host, None, |_| false),
             Err(crate::command::CommandFailure::Reported)
@@ -1915,9 +1880,7 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let waited = crate::waiting::until(
-            &sniffer.changes,
-            &sniffer.lists,
+        let waited = sniffer.wait_lists(
             Some(Instant::now() + Duration::from_secs(5)),
             &is_never_interrupted,
             |_| None::<()>,
