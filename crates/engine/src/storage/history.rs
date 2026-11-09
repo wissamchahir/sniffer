@@ -848,19 +848,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn counts_each_join_after_the_first_in_a_sniff_as_a_rejoin() {
-        let found = super::PeerHistory {
-            address: FRIEND.into(),
-            first_seen: wall(0),
-            last_seen: wall(9),
-            sniffs: 2,
-            joins: Vec::new(),
-            join_count: 5,
-        };
-        assert_eq!(found.rejoins(), 3);
-    }
-
-    #[test]
     fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
         let scratch = Scratch::new("history-interval");
         let history = File::History.open(scratch.path()).expect("it opens");

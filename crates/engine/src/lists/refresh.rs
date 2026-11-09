@@ -913,20 +913,26 @@ mod tests {
             last_modified: None,
         };
         let (mut http, heard) = answering(304, b"");
-        assert!(matches!(
-            refresh(
-                &order(entry("mullvad"), 566, &stop, &validators),
-                &mut http,
-                &shelf
-            ),
-            Ok(Refreshed::Unchanged)
-        ));
+        let refreshed = refresh(
+            &order(entry("mullvad"), 566, &stop, &validators),
+            &mut http,
+            &shelf,
+        );
+        assert!(matches!(&refreshed, Ok(Refreshed::Unchanged)));
         assert_eq!(
             heard.lock().expect("the log is readable").as_slice(),
             [vec![Header::IfNoneMatch("\"seven\"".to_owned())]]
         );
         assert_eq!(shelf.names().expect("the shelf lists"), []);
-        assert!(changed(Ok(Refreshed::Unchanged)).is_none());
+        assert!(kept(refreshed).is_none());
+        assert!(
+            changed(refresh(
+                &order(entry("mullvad"), 566, &stop, &validators),
+                &mut http,
+                &shelf
+            ))
+            .is_none()
+        );
     }
 
     #[test]
@@ -1357,7 +1363,6 @@ mod tests {
             refresh(&held, &mut http, &shelf),
             Err(Failure::Unparsed(_))
         ));
-        assert!(kept(Ok(Refreshed::Unchanged)).is_none());
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
     }
 

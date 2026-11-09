@@ -56,6 +56,7 @@ fn filled(count: u32) -> Peers {
 #[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
 fn measures_the_memory_each_peer_holds() {
     const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 1_998_864;
+    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 121;
     const CEILING_DIVISOR: usize = 20;
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [
@@ -70,9 +71,11 @@ fn measures_the_memory_each_peer_holds() {
         let most = MOST_HELD.load(Ordering::Relaxed) - before;
         let snapshot = peers.clone();
         let with_snapshot = HELD.load(Ordering::Relaxed) - before;
-        println!(
-            "{count:>5}  {held:>10}  {:>14}  {most:>23}  {with_snapshot:>16}",
-            held / usize::try_from(count).expect("a count")
+        let per_peer = held / usize::try_from(count).expect("a count");
+        println!("{count:>5}  {held:>10}  {per_peer:>14}  {most:>23}  {with_snapshot:>16}");
+        assert!(
+            per_peer <= BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC,
+            "{per_peer} at {count}"
         );
         if count == u32::try_from(PEER_LIMIT).expect("the limit fits") {
             assert!(

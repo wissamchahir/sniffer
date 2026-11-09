@@ -152,7 +152,7 @@ mod tests {
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     #[derive(Clone, Default)]
     struct Pc {

@@ -333,7 +333,6 @@ pub(crate) mod tests {
     use std::thread;
     use std::time::{Duration, SystemTime};
 
-    use sniffer_engine::capture::STATISTICS_INTERVAL;
     use sniffer_engine::lists::hiding::Target;
     use sniffer_engine::sniffer::{Parts, StorageOnly};
     use sniffer_engine::storage::{Command as StorageCommand, Edit, HideRule, RuleKey, ask};
@@ -353,7 +352,7 @@ pub(crate) mod tests {
         pub(crate) errors: String,
     }
 
-    const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
+    const PATIENCE: Duration = sniffer_engine::test_support::PATIENCE;
 
     pub(crate) fn now() -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)

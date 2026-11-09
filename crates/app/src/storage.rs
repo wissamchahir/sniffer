@@ -301,6 +301,7 @@ mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
+    use sniffer_engine::test_support::WI_FI_ID;
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
@@ -527,6 +528,22 @@ mod tests {
         assert_eq!(
             scratch.run(&["status"]).output,
             fresh.run(&["status"]).output
+        );
+        let chosen = scratch.run(&["choose", "--adapter", WI_FI_ID]);
+        assert_eq!(chosen.code, 0);
+        assert_eq!(
+            chosen.output,
+            format!("Sniffer will capture on the adapter {WI_FI_ID}.\n")
+        );
+        assert_eq!(chosen.errors, "");
+        let watched = scratch.run_on(&["watch", "--for", "1"], Vec::new());
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched
+                .output
+                .contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\n"),
+            "{}",
+            watched.output
         );
     }
 

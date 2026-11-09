@@ -14,6 +14,9 @@ A number comes from a real capture, a measurement or a published source, and the
 | A first fragment                                          | Fragment offset 0                                      | RFC 791                                                                                                                                                                                                                  |
 | How often `watch` and the statistics refresh              | 1 second                                               | Chosen                                                                                                                                                                                                                   |
 | How long a command waits for the capture service to start | 30 seconds                                             | Chosen, so a blocked Npcap call fails with a message instead of hanging                                                                                                                                                  |
+| How long a test waits for one step                        | 5 seconds, five statistics intervals                   | Chosen, so a slow machine still sees five ticks before a test gives up                                                                                                                                                   |
+| How long the flood test drains                            | 10 seconds after the blast                             | Chosen, so the backlog measured at the end has time to clear                                                                                                                                                             |
+| The flood test's ceiling deadline                         | 60 seconds                                             | Chosen, above the 10-second blast and the measured handling rate                                                                                                                                                         |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
@@ -49,33 +52,73 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
 | Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks                                    |
+| IEEE names that are not makers         | IEEE Registration Authority and Private   | The IEEE OUI registry uses them for assignments, not device makers              |
+
+### Each list's measured size
+
+Each size was measured on 2026-11-09 from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
+A page entry has a size for its page and a size for the file behind it.
+
+| List                 | Measured bytes |
+| -------------------- | -------------- |
+| iana                 | 2,445          |
+| steam                | 28,807         |
+| nordvpn              | 326,310        |
+| mullvad              | 294,007        |
+| pia                  | 183,075        |
+| ivpn                 | 73,754         |
+| windscribe           | 233,861        |
+| google-vpn           | 573,332        |
+| aws                  | 2,753,473      |
+| google-cloud         | 117,975        |
+| azure page           | 128,294        |
+| azure file           | 4,570,790      |
+| oracle               | 236,787        |
+| digitalocean         | 53,286         |
+| linode               | 192,744        |
+| vultr                | 21,039         |
+| cloudflare           | 230            |
+| cloudflare-v6        | 104            |
+| fastly               | 451            |
+| starlink             | 160,844        |
+| ipverse              | 70,098,296     |
+| brianhama            | 24,159         |
+| apnic                | 3,884,963      |
+| user-country page    | 7,844,864      |
+| user-country file    | 84             |
+| origin-asn page      | 10,604,740     |
+| origin-asn file      | 82             |
+| dbip-city-lite       | 60,125,343     |
+| ieee-oui             | 3,870,579      |
 
 ## Lookups
 
-| Number                                                           | Value                                         | From                                                                                                                                   |
-| ---------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| The RDAP bootstrap file's ceiling                                | 22,516 bytes                                  | 4 times IANA's file, measured at 5,629 bytes                                                                                           |
-| An RDAP answer's ceiling                                         | 73,904 bytes                                  | 4 times the largest answer measured, 18,476 bytes from RIPE                                                                            |
-| Time between two LACNIC requests                                 | 6 seconds                                     | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                                                    |
-| RIPE's pause after it answers 429                                | Until midnight UTC                            | RIPE's docs, since RIPE sends no `Retry-After`                                                                                         |
-| How long an RDAP answer is kept                                  | 24 hours                                      | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                                                                 |
-| How long a hostname is kept                                      | Its DNS record's lifetime                     | RFC 2181                                                                                                                               |
-| Retries after a failed lookup                                    | 1 minute, doubling up to 6 hours              | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                                                   |
-| Requests one answer per range saves                              | 21 of 144                                     | 144 saved RDAP answers from the IP-type sample, 6 addresses per carrier network, measured on 2026-11-06; they name 123 distinct ranges |
-| Addresses a reused parent range answers with the parent's record | 6 of 144                                      | The same sample: 3 parent ranges each hold a more specific answer, so a parent fetched first answers 6 addresses with its record       |
-| A DNS query's timeout                                            | 10 seconds                                    | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts                                   |
-| The longest hostname, and label                                  | 253 and 63 characters                         | DNS's limits                                                                                                                           |
+| Number                                                           | Value                                                                            | From                                                                                                                                   |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| The RDAP bootstrap file's ceiling                                | 22,516 bytes                                                                     | 4 times IANA's file, measured at 5,629 bytes                                                                                           |
+| An RDAP answer's ceiling                                         | 73,904 bytes                                                                     | 4 times the largest answer measured, 18,476 bytes from RIPE                                                                            |
+| Time between two LACNIC requests                                 | 6 seconds                                                                        | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                                                    |
+| RIPE's pause after it answers 429                                | Until midnight UTC                                                               | RIPE's docs, since RIPE sends no `Retry-After`                                                                                         |
+| How long an RDAP answer is kept                                  | 24 hours                                                                         | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                                                                 |
+| How long a hostname is kept                                      | Its DNS record's lifetime                                                        | RFC 2181                                                                                                                               |
+| Retries after a failed lookup                                    | 1 minute, doubling up to 6 hours                                                 | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                                                   |
+| Requests one answer per range saves                              | 21 of 144                                                                        | 144 saved RDAP answers from the IP-type sample, 6 addresses per carrier network, measured on 2026-11-06; they name 123 distinct ranges |
+| Addresses a reused parent range answers with the parent's record | 6 of 144                                                                         | The same sample: 3 parent ranges each hold a more specific answer, so a parent fetched first answers 6 addresses with its record       |
+| A DNS query's timeout                                            | 10 seconds                                                                       | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts                                   |
+| The longest hostname, and label                                  | 253 and 63 characters                                                            | DNS's limits                                                                                                                           |
+| Characters stripped from registry text                           | Every Unicode format control (Cf) and the line and paragraph separators (Zl, Zp) | Unicode Character Database, General_Category, Unicode 16.0                                                                             |
 
 ## Storage and downloads
 
-| Number                          | Value                                       | From                                                                                                                           |
-| ------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| How often history is saved      | Within 5 seconds of a change                | Chosen                                                                                                                         |
-| The longest line in a recording | 16,384 bytes                                | Chosen, so a note holds several pages of text while an endless line stays bounded, and a note is cut at 16,351 bytes           |
-| The longest cache file name     | 255 characters                              | Microsoft's page on the maximum path length                                                                                    |
-| An RDAP request's budget        | 30 seconds                                  | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
-| A list request's budget         | 1 hour                                      | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.63 Mbit/s                                            |
-| A Windows HTTP stage's patience | 30 seconds, or the request's shorter budget | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
+| Number                          | Value                                                                                          | From                                                                                                                           |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| How often history is saved      | Within 5 seconds of a change                                                                   | Chosen                                                                                                                         |
+| The longest line in a recording | 16,384 bytes                                                                                   | Chosen, so a note holds several pages of text while an endless line stays bounded, and a note is cut at 16,351 bytes           |
+| The longest cache file name     | 255 characters                                                                                 | Microsoft's page on the maximum path length                                                                                    |
+| An RDAP request's budget        | 30 seconds                                                                                     | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
+| An HTTP date's year window      | 1900 to 9999, and a two-digit year more than 50 years ahead reads as the most recent past year | RFC 9110 section 5.6.7 for the two-digit rule, and the year window chosen                                                      |
+| A list request's budget         | 1 hour                                                                                         | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.63 Mbit/s                                            |
+| A Windows HTTP stage's patience | 30 seconds, or the request's shorter budget                                                    | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
 
 ## IP types
 

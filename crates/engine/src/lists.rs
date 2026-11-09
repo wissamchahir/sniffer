@@ -1004,7 +1004,7 @@ pub(crate) mod tests {
         assert_eq!(credits.len(), 3);
     }
 
-    const PATIENCE: Duration = Duration::from_secs(10);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
     const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
@@ -1031,6 +1031,7 @@ pub(crate) mod tests {
         pub(crate) can_exchange: bool,
         has_folders: bool,
         folders_problem: Option<String>,
+        retry_after: Option<(String, String)>,
     }
 
     impl Pc {
@@ -1058,6 +1059,7 @@ pub(crate) mod tests {
                 can_exchange: true,
                 has_folders: true,
                 folders_problem: None,
+                retry_after: None,
             }
         }
 
@@ -1174,40 +1176,52 @@ pub(crate) mod tests {
                     .is_some_and(|panics| address.contains(panics)),
                 "the fetch gave up"
             );
-            let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
-                trickling if trickling.contains(self.0.trickles.as_str()) => {
-                    (200, Box::new(Trickle))
-                }
-                _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
-                _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
-                _ if address.contains("example.com/one") => {
-                    (200, Box::new(b"10.0.0.0/8\n".as_slice()))
-                }
-                _ if address.contains("example.com/hostile") => (
-                    200,
-                    Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
-                ),
-                _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
-                _ if address.contains("example.com/none") => {
-                    (200, Box::new(b"# nothing\n".as_slice()))
-                }
-                _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
-                _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
-                _ if address.contains("checksum/user-country.mmdb.sha256") => {
-                    (200, Box::new(io::Cursor::new(published(COUNTRIES))))
-                }
-                _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
-                _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
-                    (200, Box::new(io::Cursor::new(published(NETWORKS))))
-                }
-                _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
-                _ => (404, Box::new(io::empty())),
+            let (status, body, headers): (u16, Box<dyn Read>, Headers) = if let Some((key, wait)) =
+                &self.0.retry_after
+                && address.contains(key)
+            {
+                let headers = Headers {
+                    retry_after: Some(wait.clone()),
+                    ..Headers::default()
+                };
+                (429, Box::new(io::empty()), headers)
+            } else {
+                let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
+                    trickling if trickling.contains(self.0.trickles.as_str()) => {
+                        (200, Box::new(Trickle))
+                    }
+                    _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
+                    _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
+                    _ if address.contains("example.com/one") => {
+                        (200, Box::new(b"10.0.0.0/8\n".as_slice()))
+                    }
+                    _ if address.contains("example.com/hostile") => (
+                        200,
+                        Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
+                    ),
+                    _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
+                    _ if address.contains("example.com/none") => {
+                        (200, Box::new(b"# nothing\n".as_slice()))
+                    }
+                    _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
+                    _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
+                    _ if address.contains("checksum/user-country.mmdb.sha256") => {
+                        (200, Box::new(io::Cursor::new(published(COUNTRIES))))
+                    }
+                    _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
+                    _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
+                        (200, Box::new(io::Cursor::new(published(NETWORKS))))
+                    }
+                    _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
+                    _ => (404, Box::new(io::empty())),
+                };
+                (status, body, Headers::default())
             };
             Ok(Incoming {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                headers: Headers::default(),
+                headers,
                 body,
             })
         }
@@ -1630,6 +1644,63 @@ pub(crate) mod tests {
         assert!(problem.contains("ledger"), "{problem}");
         assert!(problem.contains("read"), "{problem}");
         assert!(pc.shelf().join("ledger.tsv").is_dir());
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn says_when_the_lists_ledger_cannot_be_saved() {
+        let pc = Pc::new("unsaveable-ledger");
+        fs::create_dir_all(pc.shelf().join(ledger::LOCK))
+            .expect("a folder where the ledger lock belongs");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| lists.problem().is_some() && lists.is_idle()));
+        let problem = refresher
+            .handle
+            .read(|lists| lists.problem().map(str::to_owned))
+            .unwrap_or_default();
+        assert!(
+            problem.contains("couldn't save its list ledger"),
+            "{problem}"
+        );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn waits_for_the_retry_after_a_list_server_sends() {
+        let mut pc = Pc::new("retry-after");
+        pc.retry_after = Some(("cloudflare".to_owned(), "120".to_owned()));
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(
+            refresher.settle(|lists| lists.statuses().iter().any(|status| {
+                status.key == "cloudflare" && !status.is_fetching && status.error.is_some()
+            }))
+        );
+        let retry = refresher
+            .handle
+            .read(|lists| {
+                let index = CATALOGUE
+                    .iter()
+                    .position(|entry| entry.key == "cloudflare")
+                    .expect("a list");
+                lists
+                    .shelved
+                    .get(index)
+                    .and_then(|shelved| shelved.memory().retry)
+            })
+            .expect("the list waits to retry");
+        let now = SystemTime::now();
+        assert!(
+            retry.not_before >= now + Duration::from_secs(100),
+            "{:?}",
+            retry.not_before
+        );
+        assert!(
+            retry.not_before <= now + Duration::from_secs(130),
+            "{:?}",
+            retry.not_before
+        );
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&pc.root);
     }

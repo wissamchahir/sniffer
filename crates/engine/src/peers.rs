@@ -157,7 +157,7 @@ impl Roster {
     pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {
         match self.peers.record(datagram, self.limit) {
             Admission::Kept { is_new } => {
-                self.devices.record(datagram, self.limit);
+                self.devices.record(datagram);
                 Admission::Kept { is_new }
             }
             Admission::Unanswered => {
@@ -400,7 +400,7 @@ mod tests {
     }
 
     #[test]
-    fn bounds_the_devices_by_the_same_limit() {
+    fn keeps_a_peers_new_hardware_address() {
         let mut roster = Roster::holding(1);
         let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
         let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
@@ -412,6 +412,6 @@ mod tests {
             roster.record(from_device([74, 125, 250, 129], random, Direction::Sent, 2)),
             Admission::Kept { is_new: false }
         );
-        assert_eq!(roster.devices().count(), 1);
+        assert_eq!(roster.devices().count(), 2);
     }
 }

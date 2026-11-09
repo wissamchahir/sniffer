@@ -94,6 +94,7 @@ pub(super) mod tests {
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::sniffer::{Parts, SessionParts, Sniffer};
     use crate::special::Registry;
+    use crate::test_support::PATIENCE;
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
@@ -131,9 +132,7 @@ pub(super) mod tests {
             move |event| sender.send(event).is_ok(),
         )
         .expect("the capture thread starts");
-        let event = receiver
-            .recv_timeout(Duration::from_secs(5))
-            .expect("an event");
+        let event = receiver.recv_timeout(PATIENCE).expect("an event");
         assert!(
             matches!(event, CaptureEvent::Ended(CaptureEnd::Failed(_))),
             "{event:?}"
@@ -189,7 +188,7 @@ pub(super) mod tests {
         )
         .expect("the capture thread starts");
         assert_eq!(
-            receiver.recv_timeout(Duration::from_secs(5)).ok(),
+            receiver.recv_timeout(PATIENCE).ok(),
             Some(CaptureEvent::Ended(CaptureEnd::Failed(
                 CaptureFailure::UnreadableLink(0)
             )))
@@ -425,7 +424,7 @@ pub(super) mod tests {
     fn ready(sniffer: &Sniffer) {
         assert!(crate::service::tests::until(
             &sniffer.changes,
-            Duration::from_secs(5),
+            PATIENCE,
             || sniffer
                 .capture
                 .read(|capturing| capturing.npcap().is_some())
@@ -603,7 +602,7 @@ pub(super) mod tests {
         let (sniffer, delivered, recorder, scratch) = full_engine(Load::Loopback, shape);
         assert!(crate::service::tests::until(
             &sniffer.changes,
-            Duration::from_secs(5),
+            PATIENCE,
             || sniffer.capture.read(|capturing| matches!(
                 capturing.state(),
                 crate::capturing::CaptureState::Capturing {
@@ -673,7 +672,7 @@ pub(super) mod tests {
         assert!(read > 0, "{shape:?} read no datagram");
         assert!(crate::service::tests::until(
             &sniffer.changes,
-            Duration::from_secs(5),
+            PATIENCE,
             || sniffer.capture.read(handled) == read
                 && recorder.progress().datagrams == sniffer.capture.read(accepted)
         ));
@@ -691,6 +690,7 @@ pub(super) mod tests {
     }
 
     const CEILING_DATAGRAMS: u32 = 5_000_000;
+    const CEILING_DEADLINE: Duration = Duration::from_secs(60);
 
     fn ceiling(shape: Shape) {
         let (sniffer, delivered) = capture_only(
@@ -703,7 +703,7 @@ pub(super) mod tests {
         let total = u64::from(CEILING_DATAGRAMS);
         let mut read_in = None;
         let mut most_behind = 0;
-        while sniffer.capture.read(handled) < total && start.elapsed() < Duration::from_secs(60) {
+        while sniffer.capture.read(handled) < total && start.elapsed() < CEILING_DEADLINE {
             let read = delivered.load(Ordering::Relaxed);
             if read == total && read_in.is_none() {
                 read_in = Some(start.elapsed());

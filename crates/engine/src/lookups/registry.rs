@@ -238,6 +238,12 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_base_that_already_asks_a_question() {
+        let base = address("https://rdap.example.net/registry?format=json");
+        assert_eq!(Job::registration(&base, Ipv4Addr::new(8, 8, 8, 8)), None);
+    }
+
+    #[test]
     fn refuses_a_base_that_carries_a_public_ipv4_address() {
         for text in [
             "https://rdap.arin.net/registry/ip/8.8.8.8",

@@ -331,7 +331,7 @@ mod tests {
     const BETWEEN_COMPRESSED_AND_DECODED_BOOTSTRAP: Ceiling = Ceiling(1_000);
     const WINHTTP_CALLBACK_FLAG_HANDLES: u32 =
         WINHTTP_CALLBACK_STATUS_HANDLE_CREATED | WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING;
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn address(text: &str) -> HttpsAddress {
         HttpsAddress::parse(text).expect("the test address is HTTPS")

@@ -1132,6 +1132,7 @@ mod tests {
             "109.56.0.2.mobile.3.dk",
             "x.coucou-networks.fr.",
             "a-mbb-b.example.net",
+            "myvzw.com",
         ] {
             assert!(names_a_mobile_line(name), "{name}");
         }

@@ -459,10 +459,12 @@ mod tests {
                 "{network}"
             );
         }
-        for share in ["1.234", "-1.00", "1.", ".5", "", "1e2"] {
+        for share in ["1.234", "-1.00", "1.", ".5", "", "1e2", "42949672960.00"] {
             let row = format!("AS,% of Country\nAS1,{share}\n");
             assert!(super::shares(row.as_bytes()).is_err(), "{share}");
         }
+        let too_whole = format!("AS,% of Country\nAS1,{}.00\n", u32::MAX / 100 + 1);
+        assert!(super::shares(too_whole.as_bytes()).is_err(), "{too_whole}");
         let whole = super::shares(b"AS,% of Country\nAS1,3\nAS2,0.5\n").expect("a report");
         assert_eq!(
             (

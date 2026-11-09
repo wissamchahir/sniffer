@@ -596,20 +596,23 @@ mod tests {
     fn a_saved_label_is_published_before_the_reply_and_kept_after_a_restart() {
         let scratch = Scratch::new("service-label");
         let first = sniffer(Ok(folders(&scratch)), OnePc::quiet());
-        assert_eq!(
-            ask(&first.storage, |reply| Command::Edit(
-                label("Friend"),
-                reply
-            )),
-            Ok(())
-        );
-        let published = first.storage.read(|stored| {
-            stored
-                .notebook
-                .peer(FRIEND.into())
-                .and_then(|notes| notes.label.clone())
-        });
-        assert_eq!(published.map(|label| label.text), Some("Friend".to_owned()));
+        let (published, heard) = mpsc::channel();
+        let view = first.storage.view();
+        let reply = StorageReply::to(Sink::new(move |_answer| {
+            published
+                .send(view.read(|stored| {
+                    stored
+                        .notebook
+                        .peer(FRIEND.into())
+                        .and_then(|notes| notes.label.clone())
+                }))
+                .is_ok()
+        }));
+        assert!(first.storage.send(Command::Edit(label("Friend"), reply)));
+        let at_reply = heard
+            .recv_timeout(crate::test_support::PATIENCE)
+            .expect("the reply arrives");
+        assert_eq!(at_reply.map(|label| label.text), Some("Friend".to_owned()));
         let refused = ask(&first.storage, |reply| {
             Command::Edit(
                 Edit::AddToList {

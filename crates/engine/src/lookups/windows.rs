@@ -302,6 +302,15 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_local_name_from_the_hosts_file_without_a_lifetime() {
+        let local = ask(&Question::Address("localhost".to_owned()));
+        assert!(
+            matches!(&local, DnsReply::Addresses { addresses, lifetime } if addresses.contains(&Ipv4Addr::LOCALHOST) && lifetime.is_zero()),
+            "{local:?}"
+        );
+    }
+
+    #[test]
     fn gives_a_failure_for_a_name_windows_refuses_to_ask() {
         let refused = ask(&Question::Address("a".repeat(300)));
         assert!(matches!(refused, DnsReply::Failed(_)), "{refused:?}");

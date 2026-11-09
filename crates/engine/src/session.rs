@@ -813,6 +813,30 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_before_a_start_opens_the_run() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        );
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        assert_eq!(session.phase(), Phase::Idle);
+        session.apply(crate::recording::RunLifecycle::Resumed);
+        assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
+    }
+
+    #[test]
+    fn a_close_before_a_start_leaves_the_run_idle() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        );
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        assert_eq!(session.phase(), Phase::Idle);
+        session.apply(crate::recording::RunLifecycle::Closed);
+        assert_eq!(session.phase(), Phase::Idle);
+    }
+
+    #[test]
     fn a_pause_stops_every_timer_and_shows_peers_as_paused() {
         let mut session = session();
         assert_eq!(session.next_change(), None);

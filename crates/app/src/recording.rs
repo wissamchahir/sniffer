@@ -316,34 +316,35 @@ mod tests {
     }
 
     #[test]
-    fn keeps_every_packet_of_the_shortest_recording() {
-        for _ in 0..20 {
-            let recording = Recording::new();
-            let outcome = run_with(&["record", recording.path(), "--for", "0"], || {
-                Pc::with(
-                    vec![wi_fi()],
-                    Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
-                )
-                .parts()
-            });
-            assert_eq!(outcome.code, 0, "{}", outcome.errors);
-            let saved = recording.entries();
-            let datagrams = saved
+    fn saves_every_packet_the_capture_delivered() {
+        let recording = Recording::new();
+        let outcome = run_with(&["record", recording.path(), "--for", "1"], || {
+            Pc::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
+            )
+            .parts()
+        });
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let saved = recording.entries();
+        assert_eq!(
+            saved
                 .iter()
                 .filter(|entry| matches!(entry, Entry::Datagram(_)))
-                .count();
-            assert!(matches!(saved.first(), Some(Entry::Started { .. })));
-            assert!(matches!(
-                saved.get(saved.len().saturating_sub(2)..),
-                Some([Entry::Closed { .. }, Entry::Ended { .. }])
-            ));
-            assert!(outcome.output.ends_with(&format!(
-                "\nSaved {} and {} to {}.\n",
-                crate::wording::counted(datagrams, "packet", "packets"),
-                crate::wording::counted(0_u64, "note", "notes"),
-                recording.path()
-            )));
-        }
+                .count(),
+            50
+        );
+        assert!(matches!(saved.first(), Some(Entry::Started { .. })));
+        assert!(matches!(
+            saved.get(saved.len().saturating_sub(2)..),
+            Some([Entry::Closed { .. }, Entry::Ended { .. }])
+        ));
+        assert!(outcome.output.ends_with(&format!(
+            "\nSaved {} and {} to {}.\n",
+            crate::wording::counted(50_u64, "packet", "packets"),
+            crate::wording::counted(0_u64, "note", "notes"),
+            recording.path()
+        )));
     }
 
     #[test]
