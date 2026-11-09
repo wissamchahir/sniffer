@@ -87,7 +87,7 @@ Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `
 
 ## The session numbers file
 
-`sniffer analyse FILE --numbers NEW` saves the report's last section alone, for `sniffer watch --numbers NEW`.
+`sniffer analyse FILE --save NEW` saves the report's last section alone, for `sniffer watch --numbers NEW`.
 This one comes from the real recording above, on this PC, where one number could be measured.
 
 ```text
@@ -108,6 +108,6 @@ This one comes from the real recording above, on this PC, where one number could
 
 Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
 A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
-`sniffer analyse FILE --numbers NEW` writes `NEW.part` and renames it to `NEW`, and refuses a `NEW` that already exists, so a failed save never leaves a half file or takes a name.
+`sniffer analyse FILE --save NEW` writes `NEW.part` and renames it to `NEW`, and refuses a `NEW` that already exists, so a failed save never leaves a half file or takes a name.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

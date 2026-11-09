@@ -189,7 +189,7 @@ fn watch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
     let choice = chosen(&options);
     let session = options
         .get(NUMBERS_FLAG)
-        .map(|report| session::measured(report))
+        .map(session::measured)
         .transpose()?;
     with_session(host, session, |sniffer| {
         follow(
@@ -744,7 +744,7 @@ pub(crate) mod tests {
         let analysed = run_without_engine(&[
             "analyse",
             &recording.to_string_lossy(),
-            "--numbers",
+            "--save",
             &numbers.to_string_lossy(),
         ]);
         assert_eq!(analysed.code, 0, "{}", analysed.errors);

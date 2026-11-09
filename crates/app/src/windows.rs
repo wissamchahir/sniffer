@@ -14,12 +14,8 @@ use crate::recording;
 pub(crate) fn main() -> ExitCode {
     interrupt::reset();
     install();
-    let arguments: Vec<String> = std::env::args_os()
-        .skip(1)
-        .map(|argument| argument.to_string_lossy().into_owned())
-        .collect();
-    ExitCode::from(command::run(
-        &arguments,
+    ExitCode::from(command::main(
+        std::env::args_os().skip(1),
         &mut io::stdout(),
         &mut io::stderr(),
         &Host {

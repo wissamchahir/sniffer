@@ -3,7 +3,7 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use crate::adapter::{AdapterId, Choice};
+use crate::adapter::Choice;
 use crate::block::AddressBlock;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId, Target};
@@ -12,7 +12,6 @@ use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
 use crate::storage::columns::{address, millis, time};
 
 const ADAPTER: &str = "adapter";
-const DEVICE: &str = "\\DEVICE\\NPF_";
 
 const LAYOUT_1: &str = "
     CREATE TABLE peers(
@@ -406,11 +405,7 @@ impl Notebook {
         )?;
         skipped += settings.skipped;
         if let Some(id) = settings.rows.last() {
-            notebook.choice = if id.as_str() == Choice::AUTOMATIC_WORD {
-                Choice::Automatic
-            } else {
-                Choice::Named(AdapterId::of(id))
-            };
+            notebook.choice = Choice::parse(id);
         }
         Ok(Loaded { notebook, skipped })
     }
@@ -655,13 +650,9 @@ fn delete_rule(database: &Database, key: &RuleKey) -> Result<Change, EditError> 
 }
 
 fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
-    let id = match choice {
-        Choice::Automatic => Choice::AUTOMATIC_WORD.to_owned(),
-        Choice::Named(id) => format!("{DEVICE}{id}"),
-    };
     database
         .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
-        .run(&[Value::Text(ADAPTER), Value::Text(&id)])?;
+        .run(&[Value::Text(ADAPTER), Value::Text(&choice.to_string())])?;
     Ok(Change::Chose(choice.clone()))
 }
 
@@ -861,9 +852,7 @@ mod tests {
                 peer: STRANGER,
                 text: Some(String::new()),
             },
-            Edit::Choose(Choice::Named(AdapterId::of(
-                "\\Device\\NPF_\\Device\\NPF_{X}",
-            ))),
+            Edit::Choose(Choice::Named(AdapterId::of("{8EAF1B11-C398}"))),
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
@@ -878,7 +867,7 @@ mod tests {
         assert_eq!(notebook.peer(STRANGER), None);
         assert_eq!(
             notebook.choice(),
-            &Choice::Named(AdapterId::of("\\Device\\NPF_\\Device\\NPF_{X}"))
+            &Choice::Named(AdapterId::of("{8EAF1B11-C398}"))
         );
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));

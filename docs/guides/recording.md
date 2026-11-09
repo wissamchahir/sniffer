@@ -44,7 +44,7 @@ One evening's recording at the console can measure every number the peer rules n
 
 Without an `idle` stretch, Quiet after and Left after come out the same, and the session model refuses them.
 Ctrl+C ends the recording through Sniffer's shutdown, so it keeps every packet and note it holds and writes its end line.
-Name each recording without an address in its name, and `sniffer analyse FILE --numbers NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
+Name each recording without an address in its name, and `sniffer analyse FILE --save NEW` then saves its session numbers, which name no address, for `sniffer watch --numbers NEW`.
 
 ## The format
 
@@ -77,7 +77,7 @@ A gap is measured only between two packets of one live stretch, so a pause never
 Sizes and gaps are summed up in five numbers, the minimum, the quartiles, the median and the maximum, each at the nearest rank.
 
 Its last section, `## Session numbers`, holds every number the peer rules need, each with how many samples it came from and how it was measured, and names no address.
-`--numbers NEW` saves that section alone to a new file.
+`--save NEW` saves that section alone to a new file.
 The six notes cut the recording into stretches, and each number is the longest or shortest of what happened inside the right ones, so no number rests on a threshold.
 
 | Number          | Measured as                                                                                                                               |
