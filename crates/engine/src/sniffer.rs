@@ -372,7 +372,7 @@ mod tests {
     use crate::http::Exchange;
     use crate::lists::Lists;
     use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
-    use crate::lists::ip_types::Classification;
+    use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Pc;
     use crate::location::{AsNumber, Locations};
     use crate::lookups::Command as LookupCommand;
@@ -656,13 +656,11 @@ mod tests {
         let mut book = book;
         let warned = confirm(RuleBook::propose(
             Target::Network(AsNumber(46_555)),
-            None,
             &Locations::built_in(),
         ));
         book.add(warned).expect("the warned rule is added");
         let approved = confirm(RuleBook::propose(
             Target::Address(GOOGLE.into()),
-            None,
             &Locations::built_in(),
         ));
         book.add(approved).expect("the rule is added");
@@ -707,7 +705,14 @@ mod tests {
             .iter()
             .find(|row| row.address == player)
             .expect("the IPv6 peer");
-        assert_eq!(row.classification, Classification::unknown());
+        assert_eq!(
+            row.classification,
+            Classification::Provisional(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            })
+        );
         assert!(row.place.is_none());
         assert!(row.hostname.is_none());
         assert!(row.label.is_none());
@@ -715,7 +720,6 @@ mod tests {
         assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
         let approved = confirm(RuleBook::propose(
             Target::Address(player),
-            None,
             &Locations::built_in(),
         ));
         book.add(approved).expect("the rule is added");
@@ -816,7 +820,11 @@ mod tests {
         }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-        assert!(sniffer.lookups.send(LookupCommand::LookUp(GOOGLE, reply)));
+        assert!(
+            sniffer
+                .lookups
+                .send(LookupCommand::LookUp(GOOGLE.into(), reply))
+        );
         assert!(until(&sniffer.changes, Duration::from_secs(1), || {
             sniffer
                 .lookups
@@ -841,7 +849,7 @@ mod tests {
         let pc = Pc::new("sniffer-one-root");
         let fake = Fake::answering(&[
             ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-            ("dns.google", addresses(&[GOOGLE])),
+            ("dns.google", addresses(&[GOOGLE.into()])),
         ]);
         let parts = || Parts {
             capture: Box::new(one_pc()),
@@ -868,7 +876,11 @@ mod tests {
         assert!(sniffer.capture.send(Command::start()));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-        assert!(sniffer.lookups.send(LookupCommand::LookUp(GOOGLE, reply)));
+        assert!(
+            sniffer
+                .lookups
+                .send(LookupCommand::LookUp(GOOGLE.into(), reply))
+        );
         assert!(until(&sniffer.changes, Duration::from_secs(10), || {
             sniffer.lookups.read(|lookups| {
                 lookups
@@ -911,7 +923,11 @@ mod tests {
         }));
         let (reply, _) =
             crate::service::Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
-        assert!(again.lookups.send(LookupCommand::LookUp(GOOGLE, reply)));
+        assert!(
+            again
+                .lookups
+                .send(LookupCommand::LookUp(GOOGLE.into(), reply))
+        );
         assert!(until(&again.changes, Duration::from_secs(10), || {
             again.lookups.read(|lookups| {
                 lookups

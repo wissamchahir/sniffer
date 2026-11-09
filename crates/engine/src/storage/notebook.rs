@@ -125,7 +125,6 @@ pub struct RuleKey {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HideRule {
     pub key: RuleKey,
-    pub note: Option<String>,
     pub is_on: bool,
 }
 
@@ -423,7 +422,7 @@ impl Notebook {
         }
         let rules = read(
             database,
-            "SELECT id, kind, value, note, is_on FROM rules ORDER BY id",
+            "SELECT id, kind, value, is_on FROM rules ORDER BY id",
             &[],
             read_rule,
         )?;
@@ -465,7 +464,6 @@ impl Notebook {
             Change::AddedRule(rule) => self.rules.push(rule),
             Change::ChangedRule(rule) => {
                 if let Some(found) = self.rules.iter_mut().find(|found| found.id == rule.id) {
-                    found.note = rule.note;
                     found.is_on = rule.is_on;
                 }
             }
@@ -545,8 +543,7 @@ fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
     Ok(Rule {
         id: RuleId(id),
         target,
-        note: row.text(3)?,
-        is_on: row.required_integer(4)? != 0,
+        is_on: row.required_integer(3)? != 0,
     })
 }
 
@@ -650,7 +647,7 @@ fn remove_from_list(database: &Database, list: &str, peer: IpAddr) -> Result<Cha
 fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
     let mut added = None;
     let outcome = database
-        .prepare("INSERT INTO rules(kind, value, note, is_on) VALUES (?, ?, ?, ?) RETURNING id, kind, value, note, is_on")?
+        .prepare("INSERT INTO rules(kind, value, is_on) VALUES (?, ?, ?) RETURNING id, kind, value, is_on")?
         .rows(&rule_values(rule), |row| {
             added = Some(read_rule(row)?);
             Ok(())
@@ -667,11 +664,11 @@ fn add_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
 }
 
 fn change_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError> {
-    let [kind, pattern, note, is_on] = rule_values(rule);
+    let [kind, pattern, is_on] = rule_values(rule);
     let mut found = None;
     database
-        .prepare("UPDATE rules SET note = ?, is_on = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on")?
-        .rows(&[note, is_on, kind, pattern], |row| {
+        .prepare("UPDATE rules SET is_on = ? WHERE kind = ? AND value = ? RETURNING id, kind, value, is_on")?
+        .rows(&[is_on, kind, pattern], |row| {
             found = Some(read_rule(row)?);
             Ok(())
         })?;
@@ -681,9 +678,7 @@ fn change_rule(database: &Database, rule: &HideRule) -> Result<Change, EditError
 fn delete_rule(database: &Database, key: &RuleKey) -> Result<Change, EditError> {
     let mut removed = None;
     database
-        .prepare(
-            "DELETE FROM rules WHERE kind = ? AND value = ? RETURNING id, kind, value, note, is_on",
-        )?
+        .prepare("DELETE FROM rules WHERE kind = ? AND value = ? RETURNING id, kind, value, is_on")?
         .rows(
             &[Value::Text(key.kind.name()), Value::Text(&key.pattern)],
             |row| {
@@ -725,11 +720,10 @@ fn set(
     Ok(())
 }
 
-fn rule_values(rule: &HideRule) -> [Value<'_>; 4] {
+fn rule_values(rule: &HideRule) -> [Value<'_>; 3] {
     [
         Value::Text(rule.key.kind.name()),
         Value::Text(&rule.key.pattern),
-        rule.note.as_deref().map_or(Value::Null, Value::Text),
         Value::Integer(i64::from(rule.is_on)),
     ]
 }
@@ -780,26 +774,25 @@ mod tests {
         Notebook::load(database).expect("it reads back").notebook
     }
 
-    fn on_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
+    fn on_rule(kind: RuleKind, pattern: &str) -> HideRule {
         HideRule {
             key: RuleKey::parse(kind, pattern).expect("a rule").0,
-            note: note.map(str::to_owned),
             is_on: true,
         }
     }
 
-    fn off_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
+    fn off_rule(kind: RuleKind, pattern: &str) -> HideRule {
         HideRule {
             is_on: false,
-            ..on_rule(kind, pattern, note)
+            ..on_rule(kind, pattern)
         }
     }
 
-    fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, Option<String>, bool)> {
+    fn kept(notebook: &Notebook) -> Vec<(RuleId, Target, bool)> {
         notebook
             .rules()
             .iter()
-            .map(|rule| (rule.id, rule.target.clone(), rule.note.clone(), rule.is_on))
+            .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
             .collect()
     }
 
@@ -824,8 +817,8 @@ mod tests {
                 list: "Watch".to_owned(),
                 peer: STRANGER,
             },
-            Edit::AddRule(on_rule(RuleKind::Network, "AS13335", Some("Cloudflare"))),
-            Edit::AddRule(off_rule(RuleKind::Type, "Hosting", None)),
+            Edit::AddRule(on_rule(RuleKind::Network, "AS13335")),
+            Edit::AddRule(off_rule(RuleKind::Type, "Hosting")),
             Edit::Choose(Choice::Named(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
@@ -860,13 +853,8 @@ mod tests {
         assert_eq!(
             kept(&notebook),
             [
-                (
-                    RuleId(1),
-                    Target::Network(AsNumber(13_335)),
-                    Some("Cloudflare".to_owned()),
-                    true
-                ),
-                (RuleId(2), Target::Type(IpType::Hosting), None, false),
+                (RuleId(1), Target::Network(AsNumber(13_335)), true),
+                (RuleId(2), Target::Type(IpType::Hosting), false),
             ]
         );
         assert_eq!(
@@ -960,7 +948,7 @@ mod tests {
             .expect("a broken file");
         let added = apply(
             &database,
-            &Edit::AddRule(on_rule(RuleKind::Type, "Hosting", None)),
+            &Edit::AddRule(on_rule(RuleKind::Type, "Hosting")),
             at(1),
         );
         assert_eq!(
@@ -973,24 +961,23 @@ mod tests {
     fn changes_and_deletes_only_rules_that_exist() {
         let scratch = Scratch::new("notebook-rules");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        let address = on_rule(RuleKind::Address, "203.0.113.7", None);
+        let address = on_rule(RuleKind::Address, "203.0.113.7");
         assert_eq!(edit(&database, &Edit::AddRule(address.clone()), 1), Ok(()));
         assert_eq!(
             edit(&database, &Edit::AddRule(address), 2),
             Err(EditError::DuplicateRule)
         );
-        let quiet = off_rule(RuleKind::Address, "203.0.113.7", Some("A server"));
+        let quiet = off_rule(RuleKind::Address, "203.0.113.7");
         assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
         assert_eq!(
             kept(&loaded(&database)),
             [(
                 RuleId(1),
                 Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
-                Some("A server".to_owned()),
                 false
             )]
         );
-        let missing = on_rule(RuleKind::Block, "203.0.113.0/24", None);
+        let missing = on_rule(RuleKind::Block, "203.0.113.0/24");
         assert_eq!(
             edit(&database, &Edit::ChangeRule(missing), 4),
             Err(EditError::NoSuchRule)
@@ -1044,7 +1031,7 @@ mod tests {
             (RuleKind::Organization, "x"),
         ] {
             assert_eq!(
-                edit(&database, &Edit::AddRule(on_rule(kind, pattern, None)), 8),
+                edit(&database, &Edit::AddRule(on_rule(kind, pattern)), 8),
                 Ok(())
             );
         }
@@ -1315,7 +1302,7 @@ mod tests {
         assert_eq!(loaded.notebook.lists().collect::<Vec<_>>(), ["Friends"]);
         assert_eq!(
             kept(&loaded.notebook),
-            [(RuleId(1), Target::Address(FRIEND.into()), None, true)]
+            [(RuleId(1), Target::Address(FRIEND.into()), true)]
         );
         assert_eq!(loaded.notebook.choice(), &Choice::Automatic);
     }

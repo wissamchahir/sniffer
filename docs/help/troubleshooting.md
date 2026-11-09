@@ -56,7 +56,7 @@ The Session column says `Unmeasured` until you give `sniffer watch --numbers REP
 | `Couldn't look up: The registry didn't answer in time`                    | The registry didn't finish its answer within 30 seconds                                            |
 | `Couldn't look up: Windows didn't answer the DNS query within 10 seconds` | Windows' DNS client didn't answer within 10 seconds, and Sniffer tries again later                 |
 | `Couldn't look up: Sniffer couldn't open Windows' HTTP stack: REASON`     | Windows refused its HTTP stack, so RDAP lookups can't run, and Sniffer doesn't retry               |
-| `ADDRESS is not a public IPv4 address.`                                   | `sniffer details` looks up public addresses only                                                   |
+| `ADDRESS is not a public IP address.`                                     | `sniffer details` looks up public addresses only                                                   |
 
 A lookup that may pass tries again after 1 minute, then waits twice as long each time, up to 6 hours.
 One that can't pass, such as an address no registry lists or a Windows HTTP stack that won't open, is not retried.

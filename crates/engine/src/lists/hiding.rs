@@ -66,14 +66,13 @@ pub struct RuleId(pub u64);
 pub struct Rule {
     pub id: RuleId,
     pub target: Target,
-    pub note: Option<String>,
     pub is_on: bool,
 }
 
 pub trait RuleStore: Send {
     fn rules(&self) -> Result<Vec<Rule>, String>;
 
-    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String>;
+    fn add(&mut self, target: Target) -> Result<Rule, String>;
 
     fn turn_on(&mut self, id: RuleId) -> Result<(), String>;
 
@@ -95,12 +94,11 @@ impl RuleStore for MemoryRules {
         Ok(self.rules.clone())
     }
 
-    fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
+    fn add(&mut self, target: Target) -> Result<Rule, String> {
         self.next += 1;
         let rule = Rule {
             id: RuleId(self.next),
             target,
-            note,
             is_on: true,
         };
         self.rules.push(rule.clone());
@@ -142,7 +140,6 @@ impl MemoryRules {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Approved {
     target: Target,
-    note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -211,7 +208,7 @@ impl RuleBook {
     }
 
     pub fn add(&mut self, approved: Approved) -> Result<RuleId, String> {
-        let rule = self.store.add(approved.target, approved.note)?;
+        let rule = self.store.add(approved.target)?;
         let id = rule.id;
         self.rules.push(rule);
         Ok(id)
@@ -328,7 +325,7 @@ mod tests {
     }
 
     fn approved(target: Target) -> Approved {
-        match RuleBook::propose(target, Some("noise".to_owned()), &Locations::built_in()) {
+        match RuleBook::propose(target, &Locations::built_in()) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         }
@@ -453,8 +450,8 @@ mod tests {
             Err("the disk can't be read".to_owned())
         }
 
-        fn add(&mut self, target: Target, note: Option<String>) -> Result<Rule, String> {
-            self.0.add(target, note)
+        fn add(&mut self, target: Target) -> Result<Rule, String> {
+            self.0.add(target)
         }
 
         fn turn_on(&mut self, id: RuleId) -> Result<(), String> {
@@ -503,7 +500,7 @@ mod tests {
     #[test]
     fn warns_before_a_rule_hides_a_game_company_network() {
         let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, None, &locations) {
+        let warning = |target| match RuleBook::propose(target, &locations) {
             Proposal::Warn(warned) => Some(warned),
             Proposal::Clear(_) => None,
         };
@@ -528,7 +525,6 @@ mod tests {
             [Rule {
                 id: RuleId(1),
                 target: Target::Network(AsNumber(46_555)),
-                note: None,
                 is_on: true,
             }]
         );
@@ -537,7 +533,7 @@ mod tests {
     #[test]
     fn warns_before_a_rule_hides_a_block_of_a_game_company_network() {
         let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, None, &locations) {
+        let warning = |target| match RuleBook::propose(target, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };
@@ -558,11 +554,11 @@ mod tests {
         locations.set_networks(Arc::new(networks));
         let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
         assert!(matches!(
-            RuleBook::propose(Target::Block(relay), None, &locations),
+            RuleBook::propose(Target::Block(relay), &locations),
             Proposal::Clear(_)
         ));
         assert!(matches!(
-            RuleBook::propose(Target::Block(relay), None, &Locations::built_in()),
+            RuleBook::propose(Target::Block(relay), &Locations::built_in()),
             Proposal::Warn(_)
         ));
     }
@@ -570,7 +566,7 @@ mod tests {
     #[test]
     fn warns_before_a_rule_hides_a_game_company_address() {
         let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, None, &locations) {
+        let warning = |target| match RuleBook::propose(target, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };
@@ -584,7 +580,7 @@ mod tests {
     #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
         let locations = Locations::built_in();
-        let warning = |target| match RuleBook::propose(target, None, &locations) {
+        let warning = |target| match RuleBook::propose(target, &locations) {
             Proposal::Warn(warned) => Some(warned.networks),
             Proposal::Clear(_) => None,
         };

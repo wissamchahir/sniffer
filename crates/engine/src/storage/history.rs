@@ -752,9 +752,50 @@ pub(crate) mod tests {
         assert!(everyone(&history).is_err());
     }
 
+    #[test]
+    fn keeps_unsaved_counts_after_the_peer_count_cannot_be_saved() {
+        let scratch = Scratch::new("history-count-failed");
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let clock = Clock::new();
+        let mut recorder = HistoryRecorder::default();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(real_run()),
+            clock.at(0),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Sent, 10, 1),
+            clock.at(1),
+        );
+        recorder
+            .save(&history, clock.at(6))
+            .expect("the first save");
+        feed(
+            &mut recorder,
+            &history,
+            &datagram(FRIEND, Direction::Received, 20, 7),
+            clock.at(7),
+        );
+        refuse_counts(&history);
+        assert!(recorder.save(&history, clock.at(12)).is_err());
+        assert!(is_failing(&recorder));
+        make_room(&history);
+        recorder.save(&history, clock.at(18)).expect("it saves now");
+        assert_eq!(joins(&history), 1);
+    }
+
     fn refuse_joins(history: &Database) {
         history
             .execute("CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
+            .expect("a full disk");
+    }
+
+    fn refuse_counts(history: &Database) {
+        history
+            .execute("CREATE TRIGGER refuse BEFORE INSERT ON peers BEGIN SELECT RAISE(ABORT, 'disk full'); END;")
             .expect("a full disk");
     }
 

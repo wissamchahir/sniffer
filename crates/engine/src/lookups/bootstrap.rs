@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use crate::block::AddressBlock;
 use crate::http::{AddressError, HttpsAddress};
@@ -6,7 +6,7 @@ use crate::json::Json;
 
 use super::registry;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bootstrap {
     prefixes: Vec<(AddressBlock, HttpsAddress)>,
     refusals: Vec<(AddressBlock, AddressError)>,
@@ -25,7 +25,7 @@ impl Bootstrap {
             let base = texts
                 .iter()
                 .filter_map(|text| registry::base(text).ok())
-                .find(|base| registry::rdap(base, Ipv4Addr::UNSPECIFIED).is_some());
+                .find(|base| registry::rdap(base, IpAddr::V4(Ipv4Addr::UNSPECIFIED)).is_some());
             let Some(base) = base else {
                 if let Some(refusal) = texts.iter().find_map(|text| registry::base(text).err()) {
                     for block in blocks
@@ -55,8 +55,21 @@ impl Bootstrap {
         (!prefixes.is_empty()).then_some(Self { prefixes, refusals })
     }
 
+    pub(crate) fn merge(&mut self, other: Self) {
+        for (block, base) in other.prefixes {
+            if !self.prefixes.iter().any(|(known, _)| *known == block) {
+                self.prefixes.push((block, base));
+            }
+        }
+        for (block, refusal) in other.refusals {
+            if !self.refusals.iter().any(|(known, _)| *known == block) {
+                self.refusals.push((block, refusal));
+            }
+        }
+    }
+
     #[must_use]
-    pub fn base(&self, address: Ipv4Addr) -> Option<&HttpsAddress> {
+    pub fn base(&self, address: IpAddr) -> Option<&HttpsAddress> {
         self.prefixes
             .iter()
             .filter(|(block, _)| block.contains(address))
@@ -65,7 +78,7 @@ impl Bootstrap {
     }
 
     #[must_use]
-    pub fn refusal(&self, address: Ipv4Addr) -> Option<AddressError> {
+    pub fn refusal(&self, address: IpAddr) -> Option<AddressError> {
         self.refusals
             .iter()
             .filter(|(block, _)| block.contains(address))
@@ -76,7 +89,7 @@ impl Bootstrap {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
 
     use super::Bootstrap;
     use crate::http::{AddressError, HttpsAddress};
@@ -99,10 +112,16 @@ pub(crate) mod tests {
         ])
     }
 
-    fn base(bootstrap: Option<&Bootstrap>, address: [u8; 4]) -> Option<&str> {
-        bootstrap?
-            .base(Ipv4Addr::from(address))
-            .map(HttpsAddress::text)
+    fn base(bootstrap: Option<&Bootstrap>, address: IpAddr) -> Option<&str> {
+        bootstrap?.base(address).map(HttpsAddress::text)
+    }
+
+    fn ipv4(address: [u8; 4]) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from(address))
+    }
+
+    fn ipv6(address: &str) -> IpAddr {
+        address.parse().expect("an address")
     }
 
     #[test]
@@ -115,18 +134,68 @@ pub(crate) mod tests {
             (&["193.0.0.0/16"], &["https://rdap.db.ripe.net/"]),
         ]));
         assert_eq!(
-            base(bootstrap.as_ref(), [8, 8, 8, 8]),
+            base(bootstrap.as_ref(), ipv4([8, 8, 8, 8])),
             Some("https://rdap.arin.net/registry/")
         );
         assert_eq!(
-            base(bootstrap.as_ref(), [193, 0, 6, 139]),
+            base(bootstrap.as_ref(), ipv4([193, 0, 6, 139])),
             Some("https://rdap.db.ripe.net/")
         );
         assert_eq!(
-            base(bootstrap.as_ref(), [193, 1, 0, 1]),
+            base(bootstrap.as_ref(), ipv4([193, 1, 0, 1])),
             Some("https://rdap.arin.net/registry/")
         );
-        assert_eq!(base(bootstrap.as_ref(), [1, 1, 1, 1]), None);
+        assert_eq!(base(bootstrap.as_ref(), ipv4([1, 1, 1, 1])), None);
+    }
+
+    #[test]
+    fn sends_an_ipv6_address_to_the_registry_of_its_longest_matching_prefix() {
+        let bootstrap = Bootstrap::read(&file(&[
+            (
+                &["2001:4200::/23", "2c00::/12"],
+                &["https://rdap.afrinic.net/rdap/"],
+            ),
+            (&["2c00::/16"], &["https://rdap.example.net/rdap/"]),
+        ]));
+        assert_eq!(
+            base(bootstrap.as_ref(), ipv6("2c00::1")),
+            Some("https://rdap.example.net/rdap/")
+        );
+        assert_eq!(
+            base(bootstrap.as_ref(), ipv6("2c01::1")),
+            Some("https://rdap.afrinic.net/rdap/")
+        );
+        assert_eq!(base(bootstrap.as_ref(), ipv4([8, 8, 8, 8])), None);
+    }
+
+    #[test]
+    fn serves_each_family_from_the_file_it_came_in() {
+        let mut bootstrap = Bootstrap::read(&file(&[(
+            &["8.0.0.0/8"],
+            &["https://rdap.arin.net/registry/"],
+        )]))
+        .expect("the IPv4 file");
+        let ipv6_file = Bootstrap::read(&file(&[(
+            &["2001:4860::/32"],
+            &["https://rdap.arin.net/registry/"],
+        )]))
+        .expect("the IPv6 file");
+        bootstrap.merge(ipv6_file);
+        assert_eq!(
+            base(Some(&bootstrap), ipv6("2001:4860:4860::8888")),
+            Some("https://rdap.arin.net/registry/")
+        );
+        assert_eq!(
+            base(Some(&bootstrap), ipv4([8, 8, 8, 8])),
+            Some("https://rdap.arin.net/registry/")
+        );
+        let repeated = Bootstrap::read(&file(&[(&["8.0.0.0/8"], &["https://rdap.db.ripe.net/"])]))
+            .expect("a second IPv4 file");
+        bootstrap.merge(repeated);
+        assert_eq!(
+            base(Some(&bootstrap), ipv4([8, 8, 8, 8])),
+            Some("https://rdap.arin.net/registry/")
+        );
     }
 
     #[test]
@@ -143,11 +212,11 @@ pub(crate) mod tests {
             (&["not a block", "1.0.0.0/33"], &["https://rdap.apnic.net/"]),
         ]));
         assert_eq!(
-            base(bootstrap.as_ref(), [196, 216, 2, 1]),
+            base(bootstrap.as_ref(), ipv4([196, 216, 2, 1])),
             Some("https://rdap.afrinic.net/rdap/")
         );
-        assert_eq!(base(bootstrap.as_ref(), [200, 160, 2, 3]), None);
-        assert_eq!(base(bootstrap.as_ref(), [1, 1, 1, 1]), None);
+        assert_eq!(base(bootstrap.as_ref(), ipv4([200, 160, 2, 3])), None);
+        assert_eq!(base(bootstrap.as_ref(), ipv4([1, 1, 1, 1])), None);
         let odd = object(vec![(
             "services",
             Json::List(vec![text("a service"), Json::List(vec![])]),
@@ -166,18 +235,18 @@ pub(crate) mod tests {
             ],
         )]));
         assert_eq!(
-            base(bootstrap.as_ref(), [8, 8, 8, 8]),
+            base(bootstrap.as_ref(), ipv4([8, 8, 8, 8])),
             Some("https://rdap.arin.net/registry/")
         );
         let unqueryable = Bootstrap::read(&file(&[
             (&["9.0.0.0/8"], &["https://rdap.example.net/?source=iana"]),
             (&["8.0.0.0/8"], &["https://rdap.arin.net/registry/"]),
         ]));
-        assert_eq!(base(unqueryable.as_ref(), [9, 0, 0, 0]), None);
+        assert_eq!(base(unqueryable.as_ref(), ipv4([9, 0, 0, 0])), None);
         assert_eq!(
             unqueryable
                 .as_ref()
-                .and_then(|bootstrap| bootstrap.refusal(Ipv4Addr::new(9, 0, 0, 0))),
+                .and_then(|bootstrap| bootstrap.refusal(ipv4([9, 0, 0, 0]))),
             None
         );
     }
@@ -189,22 +258,25 @@ pub(crate) mod tests {
             (&["196.0.0.0/8"], &["http://rdap.afrinic.net/rdap/"]),
             (&["193.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
         ]));
-        let refusal = |address: [u8; 4]| {
+        let refusal = |address: IpAddr| {
             bootstrap
                 .as_ref()
-                .and_then(|bootstrap| bootstrap.refusal(Ipv4Addr::from(address)))
+                .and_then(|bootstrap| bootstrap.refusal(address))
         };
         assert_eq!(
-            refusal([8, 8, 8, 8]),
+            refusal(ipv4([8, 8, 8, 8])),
             Some(AddressError::CarriesAPublicAddress)
         );
-        assert_eq!(refusal([196, 216, 2, 1]), Some(AddressError::NotHttps));
         assert_eq!(
-            base(bootstrap.as_ref(), [193, 0, 6, 139]),
+            refusal(ipv4([196, 216, 2, 1])),
+            Some(AddressError::NotHttps)
+        );
+        assert_eq!(
+            base(bootstrap.as_ref(), ipv4([193, 0, 6, 139])),
             Some("https://rdap.db.ripe.net/")
         );
-        assert_eq!(refusal([193, 0, 6, 139]), None);
-        assert_eq!(refusal([1, 1, 1, 1]), None);
+        assert_eq!(refusal(ipv4([193, 0, 6, 139])), None);
+        assert_eq!(refusal(ipv4([1, 1, 1, 1])), None);
     }
 
     #[test]
@@ -217,7 +289,7 @@ pub(crate) mod tests {
             (&["8.0.0.0/8"], &["https://rdap.db.ripe.net/"]),
         ]));
         assert_eq!(
-            base(repeated.as_ref(), [8, 8, 8, 8]),
+            base(repeated.as_ref(), ipv4([8, 8, 8, 8])),
             Some("https://rdap.arin.net/registry/")
         );
     }

@@ -11,7 +11,7 @@ mod windows;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 use crate::connectivity::Link;
 use crate::http::{AddressError, Ceiling, FetchError};
@@ -22,7 +22,7 @@ use crate::special::Registry;
 use ranges::Ranges;
 
 pub use bootstrap::Bootstrap;
-pub use hostname::{DnsReply, Hostname, Question};
+pub use hostname::{DnsReply, Family, Hostname, Question};
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
@@ -193,7 +193,7 @@ pub(crate) enum LookupAdmission {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lookups {
-    found: HashMap<Ipv4Addr, StoredAnswers>,
+    found: HashMap<IpAddr, StoredAnswers>,
     registrations: Ranges<Registration>,
     link: Link,
     problem: Option<String>,
@@ -201,8 +201,8 @@ pub struct Lookups {
 
 impl Lookups {
     #[must_use]
-    pub fn answers(&self, address: Ipv4Addr) -> Option<Answers> {
-        let found = self.found.get(&address)?;
+    pub fn answers(&self, address: impl Into<IpAddr>) -> Option<Answers> {
+        let found = self.found.get(&address.into())?;
         Some(Answers {
             registration: self.shown(&found.registration),
             hostname: self.shown(&found.hostname),
@@ -225,7 +225,12 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn admission(&self, address: Ipv4Addr, special: &Registry) -> LookupAdmission {
+    pub(crate) fn admission(
+        &self,
+        address: impl Into<IpAddr>,
+        special: &Registry,
+    ) -> LookupAdmission {
+        let address = address.into();
         if !special.is_public(address) {
             LookupAdmission::NotPublic
         } else if self.is_known(address) {
@@ -236,16 +241,22 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn is_known(&self, address: Ipv4Addr) -> bool {
-        self.found.contains_key(&address)
+    pub(crate) fn is_known(&self, address: impl Into<IpAddr>) -> bool {
+        self.found.contains_key(&address.into())
     }
 
     #[must_use]
-    pub(crate) fn can_admit(&self, address: Ipv4Addr, special: &Registry) -> bool {
+    pub(crate) fn can_admit(&self, address: impl Into<IpAddr>, special: &Registry) -> bool {
         self.admission(address, special) == LookupAdmission::Open
     }
 
-    pub(crate) fn admit(&mut self, address: Ipv4Addr, kept: KeptAnswers, special: &Registry) {
+    pub(crate) fn admit(
+        &mut self,
+        address: impl Into<IpAddr>,
+        kept: KeptAnswers,
+        special: &Registry,
+    ) {
+        let address = address.into();
         if !self.can_admit(address, special) {
             return;
         }
@@ -275,25 +286,26 @@ impl Lookups {
         );
     }
 
-    pub(crate) fn work_registration(&mut self, address: Ipv4Addr, pending: Pending) {
-        if let Some(answers) = self.found.get_mut(&address) {
+    pub(crate) fn work_registration(&mut self, address: impl Into<IpAddr>, pending: Pending) {
+        if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.registration = StoredAnswer::Pending(pending);
         }
     }
 
-    pub(crate) fn work_hostname(&mut self, address: Ipv4Addr, pending: Pending) {
-        if let Some(answers) = self.found.get_mut(&address) {
+    pub(crate) fn work_hostname(&mut self, address: impl Into<IpAddr>, pending: Pending) {
+        if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.hostname = StoredAnswer::Pending(pending);
         }
     }
 
-    pub(crate) fn fail_registration(&mut self, address: Ipv4Addr, reason: LookupFailure) {
-        if let Some(answers) = self.found.get_mut(&address) {
+    pub(crate) fn fail_registration(&mut self, address: impl Into<IpAddr>, reason: LookupFailure) {
+        if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.registration = StoredAnswer::Failed(reason);
         }
     }
 
-    pub(crate) fn registration(&self, address: Ipv4Addr) -> Option<Settled<Registration>> {
+    pub(crate) fn registration(&self, address: impl Into<IpAddr>) -> Option<Settled<Registration>> {
+        let address = address.into();
         match self
             .found
             .get(&address)
@@ -311,9 +323,10 @@ impl Lookups {
 
     pub(crate) fn settle_registration(
         &mut self,
-        address: Ipv4Addr,
+        address: impl Into<IpAddr>,
         settled: Settled<Registration>,
     ) {
+        let address = address.into();
         if let Settled::Found(registration) = &settled {
             self.registrations
                 .insert(registration.range(), registration.clone());
@@ -332,8 +345,12 @@ impl Lookups {
         }
     }
 
-    pub(crate) fn settle_hostname(&mut self, address: Ipv4Addr, settled: Settled<Hostname>) {
-        if let Some(answers) = self.found.get_mut(&address) {
+    pub(crate) fn settle_hostname(
+        &mut self,
+        address: impl Into<IpAddr>,
+        settled: Settled<Hostname>,
+    ) {
+        if let Some(answers) = self.found.get_mut(&address.into()) {
             answers.hostname = StoredAnswer::Settled(settled);
         }
     }
@@ -351,11 +368,12 @@ impl Lookups {
     }
 
     #[must_use]
-    pub fn answered(&self, addresses: impl IntoIterator<Item = Ipv4Addr>) -> Answered {
+    pub fn answered(&self, addresses: impl IntoIterator<Item = impl Into<IpAddr>>) -> Answered {
         Answered(
             addresses
                 .into_iter()
                 .filter_map(|address| {
+                    let address = address.into();
                     let answers = self.answers(address)?;
                     let host_name = answer(answers.hostname, |hostname| match hostname {
                         Hostname::Verified(name) => Named {
@@ -386,13 +404,10 @@ struct Named {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Answered(HashMap<Ipv4Addr, (Answer<Named>, Answer<Registered>)>);
+pub struct Answered(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
 
 impl ip_types::LookupAnswers for Answered {
     fn host_name(&self, address: IpAddr) -> Answer<ip_types::HostName<'_>> {
-        let IpAddr::V4(address) = address else {
-            return Answer::Nothing;
-        };
         match self.0.get(&address).map(|(host_name, _)| host_name) {
             Some(Answer::Found(named)) => Answer::Found(ip_types::HostName {
                 name: &named.name,
@@ -405,9 +420,6 @@ impl ip_types::LookupAnswers for Answered {
     }
 
     fn registered(&self, address: IpAddr) -> Answer<&Registered> {
-        let IpAddr::V4(address) = address else {
-            return Answer::Nothing;
-        };
         lent(self.0.get(&address).map(|(_, registered)| registered))
     }
 }
@@ -553,10 +565,27 @@ mod tests {
         Registry::built_in()
     }
 
+    #[test]
+    fn admits_a_public_ipv6_address_and_refuses_a_local_one() {
+        let public = IpAddr::V6(
+            "2001:4860:4860::8888"
+                .parse::<Ipv6Addr>()
+                .expect("an address"),
+        );
+        let mut lookups = Lookups::default();
+        assert!(lookups.can_admit(public, &special()));
+        lookups.admit(public, KeptAnswers::default(), &special());
+        assert!(!lookups.can_admit(public, &special()));
+        for local in ["fe80::1", "fc00::1", "::1", "::", "ff02::1", "2001:db8::1"] {
+            let address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
+            assert!(!lookups.can_admit(address, &special()), "{local}");
+        }
+    }
+
     fn heard() -> Answered {
         let registration = Registration {
-            first: MOBILE,
-            last: MOBILE,
+            first: IpAddr::V4(MOBILE),
+            last: IpAddr::V4(MOBILE),
             name: Some("EXAMPLE-NET".to_owned()),
             organization: Some("Example Mobile".to_owned()),
             country: None,
@@ -659,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    fn says_nothing_about_an_ipv6_address_until_a_lookup_reads_one() {
+    fn waits_for_an_address_of_either_family_until_a_lookup_reads_it() {
         let answered = heard();
         let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
         assert_eq!(
@@ -667,9 +696,50 @@ mod tests {
                 answered.host_name(IpAddr::V6(address)),
                 answered.registered(IpAddr::V6(address)),
             ),
-            (Answer::Nothing, Answer::Nothing)
+            (Answer::Waiting, Answer::Waiting)
         );
         let lists = Lists::default();
+        assert_eq!(
+            lists.classify_on(address, lists.network(address), &answered),
+            Classification::Provisional(Typing {
+                ip_type: IpType::Unknown,
+                matched: Matched::Nothing,
+                is_stale: false,
+            })
+        );
+        let registration = Registration {
+            first: IpAddr::V6(address),
+            last: IpAddr::V6(address),
+            name: Some("EXAMPLE-NET".to_owned()),
+            organization: Some("Example Mobile".to_owned()),
+            country: None,
+            abuse: None,
+            remarks: Vec::new(),
+        };
+        let mut lookups = Lookups::default();
+        lookups.admit(address, KeptAnswers::default(), &special());
+        lookups.set_link(Link::Up);
+        lookups.settle_registration(address, Settled::Found(registration));
+        lookups.settle_hostname(
+            address,
+            Settled::Found(Hostname::Verified("host.example.net".to_owned())),
+        );
+        let answered = lookups.answered([address]);
+        assert_eq!(
+            answered.host_name(IpAddr::V6(address)),
+            Answer::Found(HostName {
+                name: "host.example.net",
+                is_verified: true,
+            })
+        );
+        assert_eq!(
+            answered.registered(IpAddr::V6(address)),
+            Answer::Found(&Registered {
+                name: Some("EXAMPLE-NET".to_owned()),
+                remarks: Vec::new(),
+                organization: Some("Example Mobile".to_owned()),
+            })
+        );
         assert_eq!(
             lists.classify_on(address, lists.network(address), &answered),
             Classification::Known(Typing {
@@ -703,7 +773,7 @@ mod tests {
         }
         let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
         let locations = Locations::built_in();
-        let approve = |target| match RuleBook::propose(target, None, &locations) {
+        let approve = |target| match RuleBook::propose(target, &locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         };
@@ -845,8 +915,8 @@ mod tests {
         let second = Ipv4Addr::new(8, 8, 8, 9);
         let third = Ipv4Addr::new(8, 8, 8, 10);
         let registration = Registration {
-            first: Ipv4Addr::new(8, 8, 8, 0),
-            last: Ipv4Addr::new(8, 8, 8, 255),
+            first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+            last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             country: None,
@@ -908,7 +978,7 @@ mod tests {
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let (sender, receiver) = mpsc::channel();
         UnpluggedLookups.resolve(
-            &Question::Pointer(GOOGLE),
+            &Question::Pointer(IpAddr::V4(GOOGLE)),
             Sink::new(move |reply| sender.send(reply).is_ok()),
         );
         assert!(matches!(receiver.try_recv(), Ok(DnsReply::Failed(_))));

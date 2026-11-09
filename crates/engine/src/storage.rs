@@ -107,11 +107,7 @@ mod tests {
     }
 
     fn approve(target: Target) -> crate::lists::hiding::Approved {
-        match RuleBook::propose(
-            target,
-            Some("Kept".to_owned()),
-            &crate::location::Locations::built_in(),
-        ) {
+        match RuleBook::propose(target, &crate::location::Locations::built_in()) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned) => warned.confirm(),
         }
@@ -156,7 +152,7 @@ mod tests {
         let kept = |book: &RuleBook| {
             book.rules()
                 .iter()
-                .map(|rule| (rule.id, rule.target.clone(), rule.note.clone(), rule.is_on))
+                .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
                 .collect::<Vec<_>>()
         };
         let before = kept(&book);
@@ -166,15 +162,14 @@ mod tests {
             StoredRules::open(&second.storage).expect("a notebook"),
         ))
         .expect("a book");
-        let note = Some("Kept".to_owned());
         assert_eq!(kept(&book), before);
         assert_eq!(
             before,
             [
-                (ids[1], targets[1].clone(), note.clone(), false),
-                (ids[2], targets[2].clone(), note.clone(), true),
-                (ids[3], targets[3].clone(), note.clone(), true),
-                (ids[4], targets[4].clone(), note, true),
+                (ids[1], targets[1].clone(), false),
+                (ids[2], targets[2].clone(), true),
+                (ids[3], targets[3].clone(), true),
+                (ids[4], targets[4].clone(), true),
             ]
         );
         let added = book

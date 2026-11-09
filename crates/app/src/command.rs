@@ -692,7 +692,6 @@ pub(crate) mod tests {
         let peer = address.parse().expect("an address");
         let rule = HideRule {
             key: RuleKey::of(&Target::Address(peer)),
-            note: None,
             is_on: true,
         };
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");

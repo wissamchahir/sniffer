@@ -1,4 +1,4 @@
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::hostname::HOSTNAME_LIFETIME;
@@ -99,7 +99,7 @@ impl Kept {
 
     pub(crate) fn hostname(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         now: SystemTime,
     ) -> Option<Settled<Hostname>> {
         let text = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
@@ -121,7 +121,7 @@ impl Kept {
 
     pub(crate) fn registration(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         now: SystemTime,
     ) -> Option<Settled<Registration>> {
         let names: Vec<FileName> = self.registrations.covering(address).cloned().collect();
@@ -137,7 +137,7 @@ impl Kept {
 
     pub(crate) fn keep_hostname(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         hostname: &Settled<Hostname>,
         lifetime: Duration,
         now: SystemTime,
@@ -160,7 +160,7 @@ impl Kept {
 
     pub(crate) fn keep_registration(
         &mut self,
-        address: Ipv4Addr,
+        address: IpAddr,
         registration: &Settled<Registration>,
         now: SystemTime,
     ) {
@@ -257,7 +257,7 @@ fn expiry(text: &str) -> Option<SystemTime> {
         .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
 }
 
-fn read_registration(text: &str, address: Ipv4Addr) -> Option<Settled<Registration>> {
+fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration>> {
     let lines = lines(text);
     if lines == [(KeptAnswer::Nothing.word(), "")] {
         return Some(Settled::Nothing);
@@ -328,11 +328,12 @@ fn found_lines(found: &Registration) -> Vec<String> {
 fn registration_file(name: &FileName) -> Option<(Range, FileName)> {
     let rest = name.text().strip_prefix("registration-")?;
     if let Some((first, last)) = rest.split_once('-') {
-        let first: Ipv4Addr = first.parse().ok()?;
-        let last: Ipv4Addr = last.parse().ok()?;
-        (first <= last).then(|| (Range { first, last }, name.clone()))
+        let first = address_from_text(first)?;
+        let last = address_from_text(last)?;
+        (first.is_ipv4() == last.is_ipv4() && first <= last)
+            .then(|| (Range { first, last }, name.clone()))
     } else {
-        let address: Ipv4Addr = rest.parse().ok()?;
+        let address = address_from_text(rest)?;
         Some((
             Range {
                 first: address,
@@ -344,11 +345,32 @@ fn registration_file(name: &FileName) -> Option<(Range, FileName)> {
 }
 
 fn range_name(range: Range) -> Option<FileName> {
-    FileName::new(&format!("registration-{}-{}", range.first, range.last))
+    FileName::new(&format!(
+        "registration-{}-{}",
+        address_text(range.first),
+        address_text(range.last)
+    ))
 }
 
-fn name(kind: &str, address: Ipv4Addr) -> Option<FileName> {
-    FileName::new(&format!("{kind}-{address}"))
+fn name(kind: &str, address: IpAddr) -> Option<FileName> {
+    FileName::new(&format!("{kind}-{}", address_text(address)))
+}
+
+fn address_text(address: IpAddr) -> String {
+    match address {
+        IpAddr::V4(address) => address.to_string(),
+        IpAddr::V6(address) => format!("{:032x}", address.to_bits()),
+    }
+}
+
+fn address_from_text(text: &str) -> Option<IpAddr> {
+    if let Ok(address) = text.parse::<IpAddr>() {
+        return Some(address);
+    }
+    (text.len() == 32)
+        .then(|| u128::from_str_radix(text, 16).ok())
+        .flatten()
+        .map(|bits| IpAddr::V6(Ipv6Addr::from_bits(bits)))
 }
 
 fn lines(text: &str) -> Vec<(&str, &str)> {
@@ -359,7 +381,7 @@ fn lines(text: &str) -> Vec<(&str, &str)> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::path::PathBuf;
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use std::{env, fs, process};
@@ -368,7 +390,9 @@ pub(crate) mod tests {
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::lookups::{Hostname, Registration, Settled};
-    use crate::test_support::GOOGLE;
+    use crate::test_support::GOOGLE as GOOGLE_IPV4;
+
+    const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
     const NOW: Duration = Duration::from_mins(29_375_000);
 
     pub(crate) struct Scratch(pub(crate) PathBuf);
@@ -406,14 +430,18 @@ pub(crate) mod tests {
         }
     }
 
+    fn ipv4(address: [u8; 4]) -> IpAddr {
+        IpAddr::V4(Ipv4Addr::from(address))
+    }
+
     fn at(seconds: Duration) -> SystemTime {
         UNIX_EPOCH + seconds
     }
 
     fn google() -> Registration {
         Registration {
-            first: Ipv4Addr::new(8, 8, 8, 0),
-            last: Ipv4Addr::new(8, 8, 8, 255),
+            first: ipv4([8, 8, 8, 0]),
+            last: ipv4([8, 8, 8, 255]),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             country: Some("US".to_owned()),
@@ -444,7 +472,7 @@ pub(crate) mod tests {
             kept.hostname(GOOGLE, later),
             Some(Settled::Found(Hostname::Verified("dns.google".to_owned())))
         );
-        let other = Ipv4Addr::new(1, 2, 3, 4);
+        let other = ipv4([1, 2, 3, 4]);
         kept.keep_registration(other, &Settled::Nothing, now);
         kept.keep_hostname(
             other,
@@ -459,7 +487,7 @@ pub(crate) mod tests {
                 "spoofed.example".to_owned()
             )))
         );
-        let bare = Ipv4Addr::new(9, 9, 9, 9);
+        let bare = ipv4([9, 9, 9, 9]);
         let unnamed = Registration {
             first: bare,
             last: bare,
@@ -534,7 +562,7 @@ pub(crate) mod tests {
             day,
             now,
         );
-        let neighbour = Ipv4Addr::new(8, 8, 8, 9);
+        let neighbour = ipv4([8, 8, 8, 9]);
         let later = at(NOW + Duration::from_hours(1));
         assert_eq!(
             kept.registration(neighbour, later),
@@ -551,6 +579,62 @@ pub(crate) mod tests {
                 FileName::new("hostname-8.8.8.8").expect("a plain name"),
                 FileName::new("registration-8.8.8.0-8.8.8.255").expect("a plain name")
             ]
+        );
+    }
+
+    #[test]
+    fn keeps_an_ipv6_answer_under_a_file_name_windows_can_hold() {
+        let scratch = Scratch::new("ipv6");
+        let mut kept = Kept::new(scratch.shelf(), at(NOW));
+        let now = at(NOW);
+        let peer = IpAddr::V6(
+            "2001:4860:4860::8888"
+                .parse::<Ipv6Addr>()
+                .expect("an address"),
+        );
+        let registration = Registration {
+            first: IpAddr::V6("2001:4860::".parse().expect("a block")),
+            last: IpAddr::V6(
+                "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"
+                    .parse()
+                    .expect("a block"),
+            ),
+            name: Some("GOOGLE".to_owned()),
+            organization: Some("Google LLC".to_owned()),
+            country: None,
+            abuse: None,
+            remarks: vec![],
+        };
+        kept.keep_registration(peer, &Settled::Found(registration.clone()), now);
+        kept.keep_hostname(
+            peer,
+            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
+            Duration::from_secs(72_883),
+            now,
+        );
+        let later = at(NOW + Duration::from_hours(1));
+        assert_eq!(
+            kept.registration(peer, later),
+            Some(Settled::Found(registration.clone()))
+        );
+        assert_eq!(
+            kept.hostname(peer, later),
+            Some(Settled::Found(Hostname::Verified("dns.google".to_owned())))
+        );
+        assert_eq!(
+            scratch.shelf().names().expect("the names"),
+            [
+                FileName::new("hostname-20014860486000000000000000008888").expect("a plain name"),
+                FileName::new(
+                    "registration-20014860000000000000000000000000-20014860ffffffffffffffffffffffff"
+                )
+                .expect("a plain name")
+            ]
+        );
+        let mut restarted = Kept::new(scratch.shelf(), at(NOW));
+        assert_eq!(
+            restarted.registration(peer, later),
+            Some(Settled::Found(registration))
         );
     }
 
@@ -654,18 +738,18 @@ pub(crate) mod tests {
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         for address in [
             GOOGLE,
-            Ipv4Addr::new(8, 8, 4, 4),
-            Ipv4Addr::new(8, 8, 8, 9),
-            Ipv4Addr::new(1, 1, 1, 1),
+            ipv4([8, 8, 4, 4]),
+            ipv4([8, 8, 8, 9]),
+            ipv4([1, 1, 1, 1]),
         ] {
             assert_eq!(kept.hostname(address, now), None, "{address}");
         }
         for address in [
             GOOGLE,
-            Ipv4Addr::new(8, 8, 4, 4),
-            Ipv4Addr::new(1, 1, 1, 1),
-            Ipv4Addr::new(9, 9, 9, 9),
-            Ipv4Addr::new(2, 2, 2, 2),
+            ipv4([8, 8, 4, 4]),
+            ipv4([1, 1, 1, 1]),
+            ipv4([9, 9, 9, 9]),
+            ipv4([2, 2, 2, 2]),
         ] {
             assert_eq!(kept.registration(address, now), None, "{address}");
         }

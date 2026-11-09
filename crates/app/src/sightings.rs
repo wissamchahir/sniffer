@@ -531,7 +531,6 @@ mod tests {
         let rule = Rule {
             id: RuleId(1),
             target: Target::Address(Ipv4Addr::new(198, 51, 100, 7).into()),
-            note: None,
             is_on: true,
         };
         let mut hidden = sighting([198, 51, 100, 7], None);
@@ -661,7 +660,6 @@ mod tests {
         let rule = Rule {
             id: RuleId(1),
             target: Target::Organization("Org\nStorage: fake".to_owned()),
-            note: None,
             is_on: true,
         };
         let mut hidden = sighting([1, 1, 1, 1], None);

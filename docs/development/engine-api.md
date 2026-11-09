@@ -263,7 +263,7 @@ sniffer.storage.read(|stored| {
 | -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerNotes` | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                     |
 | `storage::Stamped`   | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                    |
-| `storage::HideRule`  | `key: RuleKey`, `note: Option<String>`, `is_on`                                                                                                                                                                                                                                  |
+| `storage::HideRule`  | `key: RuleKey`, `is_on`                                                                                                                                                                                                                                                          |
 | `storage::RuleKind`  | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                            |
 | `storage::Problem`   | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(String)`; `Stopped`; its `Display` is a sentence to show the user |
 | `storage::EditError` | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                           |
@@ -389,7 +389,7 @@ if let Some(session) = sniffer.session() {
 ## Lookups
 
 `sniffer.lookups` is a `Handle<lookups::LookupService>`.
-It looks up each public IPv4 address the capture feeds it, by RDAP through IANA's bootstrap file, where one answer serves every address in its registered range, and by reverse DNS through Windows, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
+It looks up each public address the capture feeds it, by RDAP through IANA's bootstrap files, where one answer serves every address in its registered range, and by reverse DNS through Windows in the `in-addr.arpa` or `ip6.arpa` zone, keeps the answers in `%LOCALAPPDATA%\Sniffer\Cache\lookups`, retries a failure that may pass after 1 minute, doubling up to 6 hours, and waits while the PC is offline.
 A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 
@@ -417,7 +417,7 @@ if let Some(answers) = answers {
 | `lookups::Registration`  | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`     |
 | `lookups::Hostname`      | `Verified(String)`, `Unverified(String)`                                                                                                     |
 
-`Command::LookUp(Ipv4Addr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
+`Command::LookUp(IpAddr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
 It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
 `Lookups::problem()` says why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use.
@@ -469,7 +469,7 @@ use sniffer_engine::storage::StoredRules;
 
 let mut book = RuleBook::open(Box::new(StoredRules::open(&sniffer.storage)?))?;
 let locations = sniffer.lists.read(|lists| lists.locations());
-match RuleBook::propose(Target::Block(block), Some("my router's neighbours".to_owned()), &locations) {
+match RuleBook::propose(Target::Block(block), &locations) {
     Proposal::Clear(approved) => { book.add(approved)?; }
     Proposal::Warn(warned) => { /* say a Game server network carries relays and players; then */ book.add(warned.confirm())?; }
 }
@@ -477,12 +477,12 @@ let observed: Vec<_> = peers.iter().map(|peer| sniffer.lists.read(|lists| lists.
 let sorted = book.sort(observed);          // sorted.shown, and sorted.hidden with the rule that hid each
 ```
 
-| Type               | Values                                                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)`                |
-| `hiding::Rule`     | `id: RuleId`, `target`, `note`, `is_on`                                                                                               |
-| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, note, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
-| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                        |
+| Type               | Values                                                                                                                          |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)`          |
+| `hiding::Rule`     | `id: RuleId`, `target`, `is_on`                                                                                                 |
+| `hiding::RuleBook` | `open(Box<dyn RuleStore>)`, `rules()`, `propose(target, locations)`, `add`, `switch(id, is_on)`, `remove(id)`, `sort(observed)` |
+| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                                  |
 
 ## One read of a peer
 

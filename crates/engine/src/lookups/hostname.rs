@@ -1,5 +1,5 @@
 use std::collections::VecDeque;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::Duration;
 
 const LONGEST_NAME: usize = 253;
@@ -12,21 +12,47 @@ pub enum Hostname {
     Verified(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Family {
+    Ipv4,
+    Ipv6,
+}
+
+impl Family {
+    #[must_use]
+    pub fn of(address: IpAddr) -> Self {
+        match address {
+            IpAddr::V4(_) => Self::Ipv4,
+            IpAddr::V6(_) => Self::Ipv6,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Question {
-    Pointer(Ipv4Addr),
-    Address(String),
+    Pointer(IpAddr),
+    Address { name: String, family: Family },
 }
 
 impl Question {
     #[must_use]
     pub fn name(&self) -> String {
         match self {
-            Self::Pointer(address) => {
+            Self::Pointer(IpAddr::V4(address)) => {
                 let [first, second, third, fourth] = address.octets();
                 format!("{fourth}.{third}.{second}.{first}.in-addr.arpa")
             }
-            Self::Address(name) => name.clone(),
+            Self::Pointer(IpAddr::V6(address)) => {
+                let labels: Vec<String> = address
+                    .octets()
+                    .iter()
+                    .rev()
+                    .flat_map(|byte| [byte & 0xf, byte >> 4])
+                    .map(|nibble| format!("{nibble:x}"))
+                    .collect();
+                format!("{}.ip6.arpa", labels.join("."))
+            }
+            Self::Address { name, .. } => name.clone(),
         }
     }
 }
@@ -38,7 +64,7 @@ pub enum DnsReply {
         lifetime: Duration,
     },
     Addresses {
-        addresses: Vec<Ipv4Addr>,
+        addresses: Vec<IpAddr>,
         lifetime: Duration,
     },
     Missing {
@@ -50,10 +76,10 @@ pub enum DnsReply {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Resolution {
     Pointer {
-        peer: Ipv4Addr,
+        peer: IpAddr,
     },
     Address {
-        peer: Ipv4Addr,
+        peer: IpAddr,
         name: String,
         lifetime: Duration,
         remaining: VecDeque<String>,
@@ -74,19 +100,19 @@ pub(crate) enum LookupProgress {
         question: Question,
     },
     Done {
-        peer: Ipv4Addr,
+        peer: IpAddr,
         hostname: Option<Hostname>,
         lifetime: Duration,
     },
     Failed {
-        peer: Ipv4Addr,
+        peer: IpAddr,
         reason: String,
     },
 }
 
 impl Resolution {
     #[must_use]
-    pub(crate) fn pointer(peer: Ipv4Addr) -> LookupProgress {
+    pub(crate) fn pointer(peer: IpAddr) -> LookupProgress {
         LookupProgress::Ask {
             resolution: Self::Pointer { peer },
             question: Question::Pointer(peer),
@@ -167,11 +193,14 @@ impl Resolution {
     }
 }
 
-fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> LookupProgress {
+fn start_names(peer: IpAddr, lifetime: Duration, names: &[String]) -> LookupProgress {
     let mut remaining = valid_names(names);
     if let Some(name) = remaining.pop_front() {
         LookupProgress::Ask {
-            question: Question::Address(name.clone()),
+            question: Question::Address {
+                name: name.clone(),
+                family: Family::of(peer),
+            },
             resolution: Resolution::Address {
                 peer,
                 name,
@@ -201,14 +230,17 @@ fn failed_fallback(fallback: Option<Fallback>, reason: String) -> Fallback {
 }
 
 fn continue_names(
-    peer: Ipv4Addr,
+    peer: IpAddr,
     lifetime: Duration,
     mut remaining: VecDeque<String>,
     fallback: Fallback,
 ) -> LookupProgress {
     if let Some(name) = remaining.pop_front() {
         return LookupProgress::Ask {
-            question: Question::Address(name.clone()),
+            question: Question::Address {
+                name: name.clone(),
+                family: Family::of(peer),
+            },
             resolution: Resolution::Address {
                 peer,
                 name,
@@ -250,7 +282,7 @@ pub(crate) enum Section {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Data {
     Name(String),
-    Address(Ipv4Addr),
+    Address(IpAddr),
     Authority { minimum: u32 },
     Other,
 }
@@ -264,7 +296,7 @@ impl Data {
         }
     }
 
-    fn address(&self) -> Option<Ipv4Addr> {
+    fn address(&self) -> Option<IpAddr> {
         match self {
             Self::Address(address) => Some(*address),
             Self::Name(_) | Self::Authority { .. } | Self::Other => None,
@@ -323,7 +355,7 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                         .collect(),
                     lifetime,
                 },
-                Question::Address(_) => DnsReply::Addresses {
+                Question::Address { .. } => DnsReply::Addresses {
                     addresses: answers
                         .iter()
                         .filter_map(|record| record.data.address())
@@ -383,17 +415,19 @@ fn is_label(label: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
     use super::{
-        Data, DnsRecord, DnsReply, Fallback, HOSTNAME_LIFETIME, Hostname, LookupProgress, Question,
-        Resolution, Section, Status, reply,
+        Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, Hostname, LookupProgress,
+        Question, Resolution, Section, Status, reply,
     };
 
-    use crate::test_support::GOOGLE;
+    use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
-    const ELSEWHERE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
+    const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
+    const PLAYER_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0x567, 0x89ab));
+    const ELSEWHERE: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
     const DAY: Duration = Duration::from_secs(72_883);
     const MINUTE: Duration = Duration::from_secs(59);
 
@@ -404,7 +438,7 @@ mod tests {
         }
     }
 
-    fn addresses(addresses: &[Ipv4Addr], lifetime: Duration) -> DnsReply {
+    fn addresses(addresses: &[IpAddr], lifetime: Duration) -> DnsReply {
         DnsReply::Addresses {
             addresses: addresses.to_vec(),
             lifetime,
@@ -422,7 +456,11 @@ mod tests {
             record(Section::Answer, Data::Address(GOOGLE), 59),
             record(Section::Answer, Data::Authority { minimum: 60 }, 3600),
             record(Section::Answer, Data::Name("dns.google".to_owned()), 72_883),
-            record(Section::Other, Data::Address(Ipv4Addr::new(9, 9, 9, 9)), 1),
+            record(
+                Section::Other,
+                Data::Address(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))),
+                1,
+            ),
         ];
         assert_eq!(
             reply(Status::Answered, &records, &Question::Pointer(GOOGLE)),
@@ -435,7 +473,10 @@ mod tests {
             reply(
                 Status::Answered,
                 &records,
-                &Question::Address("dns.google".to_owned())
+                &Question::Address {
+                    name: "dns.google".to_owned(),
+                    family: Family::Ipv4
+                }
             ),
             DnsReply::Addresses {
                 addresses: vec![GOOGLE],
@@ -519,12 +560,29 @@ mod tests {
     #[test]
     fn asks_the_reverse_zone_with_the_address_backwards_and_a_name_as_given() {
         assert_eq!(
-            Question::Pointer(Ipv4Addr::new(193, 0, 6, 139)).name(),
+            Question::Pointer(IpAddr::V4(Ipv4Addr::new(193, 0, 6, 139))).name(),
             "139.6.0.193.in-addr.arpa"
         );
         assert_eq!(
-            Question::Address("dns.google".to_owned()).name(),
+            Question::Address {
+                name: "dns.google".to_owned(),
+                family: Family::Ipv4
+            }
+            .name(),
             "dns.google"
+        );
+    }
+
+    #[test]
+    fn reads_the_reverse_name_of_an_ipv6_address() {
+        assert_eq!(
+            Question::Pointer(IpAddr::V6(
+                "2001:db8::567:89ab"
+                    .parse::<Ipv6Addr>()
+                    .expect("an address")
+            ))
+            .name(),
+            "b.a.9.8.7.6.5.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.8.b.d.0.1.0.0.2.ip6.arpa"
         );
     }
 
@@ -555,7 +613,10 @@ mod tests {
                     remaining: VecDeque::from(["b.example".to_owned(), "dns.google".to_owned()]),
                     fallback: None
                 },
-                question: Question::Address("a.example".to_owned())
+                question: Question::Address {
+                    name: "a.example".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
     }
@@ -573,7 +634,10 @@ mod tests {
                     remaining: VecDeque::new(),
                     fallback: None
                 },
-                question: Question::Address("dns.google".to_owned())
+                question: Question::Address {
+                    name: "dns.google".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
         let long_label = "a".repeat(64);
@@ -637,15 +701,37 @@ mod tests {
             first,
             LookupProgress::Ask {
                 resolution: verifying.clone(),
-                question: Question::Address("dns.google".to_owned())
+                question: Question::Address {
+                    name: "dns.google".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
-        let back = addresses(&[Ipv4Addr::new(8, 8, 4, 4), GOOGLE], MINUTE);
+        let back = addresses(&[IpAddr::V4(Ipv4Addr::new(8, 8, 4, 4)), GOOGLE], MINUTE);
         assert_eq!(
             verifying.advance(back),
             LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Verified("dns.google".to_owned())),
+                lifetime: MINUTE
+            }
+        );
+    }
+
+    #[test]
+    fn verifies_an_ipv6_name_whose_addresses_point_back() {
+        let verifying = Resolution::Address {
+            peer: PLAYER_V6,
+            name: "host.example".to_owned(),
+            lifetime: DAY,
+            remaining: VecDeque::new(),
+            fallback: None,
+        };
+        assert_eq!(
+            verifying.advance(addresses(&[PLAYER_V6], MINUTE)),
+            LookupProgress::Done {
+                peer: PLAYER_V6,
+                hostname: Some(Hostname::Verified("host.example".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -732,7 +818,10 @@ mod tests {
             next,
             LookupProgress::Ask {
                 resolution: verifying.clone(),
-                question: Question::Address("dns.google".to_owned())
+                question: Question::Address {
+                    name: "dns.google".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
         assert_eq!(
@@ -769,7 +858,10 @@ mod tests {
             next,
             LookupProgress::Ask {
                 resolution: failed.clone(),
-                question: Question::Address("b.example".to_owned())
+                question: Question::Address {
+                    name: "b.example".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
         assert_eq!(
@@ -803,7 +895,10 @@ mod tests {
             next,
             LookupProgress::Ask {
                 resolution: missing.clone(),
-                question: Question::Address("b.example".to_owned())
+                question: Question::Address {
+                    name: "b.example".to_owned(),
+                    family: Family::Ipv4
+                }
             }
         );
         let unverified = LookupProgress::Done {
@@ -858,7 +953,10 @@ mod tests {
             reply(
                 Status::Answered,
                 &[record(Section::Answer, Data::Address(GOOGLE), u32::MAX)],
-                &Question::Address("dns.google".to_owned())
+                &Question::Address {
+                    name: "dns.google".to_owned(),
+                    family: Family::Ipv4
+                }
             ),
             DnsReply::Addresses {
                 addresses: vec![GOOGLE],

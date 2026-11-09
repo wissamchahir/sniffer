@@ -320,7 +320,7 @@ fn approve(
 ) -> Result<(), CommandFailure> {
     let mut confirmed = confirmed;
     for approval in approvals {
-        let approved = match RuleBook::propose(approval.target.clone(), None, locations) {
+        let approved = match RuleBook::propose(approval.target.clone(), locations) {
             Proposal::Clear(approved) => approved,
             Proposal::Warn(warned)
                 if confirmed.iter().any(|confirmed| {
@@ -510,7 +510,7 @@ fn tried(trial: &Trial) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::{self, Read};
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant, SystemTime};
@@ -717,8 +717,8 @@ pub(crate) mod tests {
                     names: vec![MOBILE_NAME.to_owned()],
                     lifetime: Duration::from_mins(1),
                 },
-                Question::Address(_) => DnsReply::Addresses {
-                    addresses: vec![MOBILE_ADDRESS],
+                Question::Address { .. } => DnsReply::Addresses {
+                    addresses: vec![IpAddr::V4(MOBILE_ADDRESS)],
                     lifetime: Duration::from_mins(1),
                 },
             });

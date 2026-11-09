@@ -80,14 +80,7 @@ impl Sniffer {
         peers: &HashMap<IpAddr, Peer>,
         devices: &[Device],
     ) -> Sightings<'book> {
-        let ipv4: Vec<Ipv4Addr> = addresses
-            .iter()
-            .filter_map(|address| match address {
-                IpAddr::V4(address) => Some(*address),
-                IpAddr::V6(_) => None,
-            })
-            .collect();
-        let (answered, hostnames) = self.answers(&ipv4);
+        let (answered, hostnames) = self.answers(addresses);
         let (observed, places, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
@@ -120,10 +113,7 @@ impl Sniffer {
                     place: places.get(&observed.address).cloned(),
                     classification: observed.classification,
                     organization: observed.organization,
-                    hostname: match observed.address {
-                        IpAddr::V4(address) => hostnames.get(&address).cloned(),
-                        IpAddr::V6(_) => None,
-                    },
+                    hostname: hostnames.get(&observed.address).cloned(),
                     label: labels.get(&observed.address).cloned(),
                     hidden_by,
                     session: session
@@ -138,10 +128,10 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[Ipv4Addr]) -> (Answered, HashMap<Ipv4Addr, Hostname>) {
+    fn answers(&self, addresses: &[IpAddr]) -> (Answered, HashMap<IpAddr, Hostname>) {
         self.lookups.read(|lookups| {
             let answered = lookups.answered(addresses.iter().copied());
-            let hostnames: HashMap<Ipv4Addr, Hostname> = addresses
+            let hostnames: HashMap<IpAddr, Hostname> = addresses
                 .iter()
                 .filter_map(|address| match lookups.answers(*address)?.hostname {
                     Lookup::Found(hostname) => Some((*address, hostname)),
