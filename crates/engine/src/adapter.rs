@@ -301,8 +301,8 @@ mod tests {
     fn reads_each_choice_from_the_text_it_writes() {
         for choice in [
             Choice::Automatic,
-            Choice::Named(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}")),
-            Choice::Named(AdapterId::of(
+            Choice::Chosen(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}")),
+            Choice::Chosen(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}",
             )),
         ] {

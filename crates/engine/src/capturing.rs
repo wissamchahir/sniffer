@@ -428,7 +428,7 @@ impl Capturing {
             Environment::Listed { listing, .. } => match &self.choice {
                 Choice::Automatic => choose(&listing.adapters, listing.internet_address)
                     .map_or(Source::Absent(Absence::NoAdapter), Source::Found),
-                Choice::Named(id) => match chosen(&listing.adapters, id) {
+                Choice::Chosen(id) => match chosen(&listing.adapters, id) {
                     Ok(adapter) => Source::Found(adapter),
                     Err(absence) => Source::Absent(absence),
                 },
@@ -1242,7 +1242,7 @@ mod tests {
 
         let absent_id = AdapterId::of("{00000000-0000-0000-0000-000000000000}");
         let mut unknown = ready(computer_adapters(HOME, SHARED, IDLE));
-        unknown.choose(Choice::Named(absent_id.clone()));
+        unknown.choose(Choice::Chosen(absent_id.clone()));
         assert_eq!(
             unknown.start_run().0,
             StartAnswer::Refused(StartRefusal::UnknownAdapter(absent_id))
@@ -1254,7 +1254,7 @@ mod tests {
             description: "Bluetooth Device (Personal Area Network)".to_owned(),
             addresses: Vec::new(),
         }]);
-        addressless.choose(Choice::Named(wifi_id.clone()));
+        addressless.choose(Choice::Chosen(wifi_id.clone()));
         assert_eq!(
             addressless.start_run().0,
             StartAnswer::Refused(StartRefusal::AdapterWithoutAddress(wifi_id))
@@ -1681,7 +1681,7 @@ mod tests {
     }
 
     fn named(name: &str) -> Choice {
-        Choice::Named(AdapterId::of(name))
+        Choice::Chosen(AdapterId::of(name))
     }
 
     #[test]

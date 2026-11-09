@@ -298,7 +298,7 @@ pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailu
     })
 }
 
-pub(crate) fn chosen(options: &Options<'_>) -> Option<Choice> {
+pub(crate) fn adapter_choice(options: &Options<'_>) -> Option<Choice> {
     options.get(ADAPTER_FLAG).map(Choice::parse)
 }
 

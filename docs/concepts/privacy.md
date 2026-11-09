@@ -20,7 +20,7 @@ Sniffer sends nothing to check the internet connection, since Windows tells it w
 | Reverse DNS    | The DNS servers Windows uses                                       | Yes, as its `in-addr.arpa` or `ip6.arpa` name | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept as long as its record allows |
 | Its check      | The DNS servers Windows uses                                       | No, only the name it got back                 | After each reverse DNS answer, to check that the name points back                                         |
 
-Sniffer looks up each public IPv4 address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
+Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.
 While the PC is offline, Sniffer looks nothing up, and asks again when it is back.
 A registry that sends Sniffer on to another registry shows that one the address too.

@@ -16,7 +16,7 @@ use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 use crate::capture::{await_started, stopped};
 use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
-    TRY_FLAG, chosen, deadline_after, options, seconds, unwritable, with_engine,
+    TRY_FLAG, adapter_choice, deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
@@ -38,13 +38,13 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         name: "type",
         usage: "sniffer type ADDRESS...",
         summary: "Prints each IPv4 address's IP type and whose list matched",
-        run: type_of,
+        run: classify,
     },
     Subcommand {
         name: "types",
         usage: "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]",
         summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type",
-        run: types,
+        run: capture_types,
     },
     Subcommand {
         name: "unhide",
@@ -125,7 +125,7 @@ fn trial_within(
     }
 }
 
-fn type_of(
+fn classify(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
@@ -147,7 +147,7 @@ fn type_of(
         wait_loaded(sniffer, host)?;
         settle(sniffer, host, addresses.iter().copied())?;
         let sightings = sniffer.sightings_of(&addresses);
-        Ok(sightings::typed_rows(&sightings))
+        Ok(sightings::classification_rows(&sightings))
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -192,7 +192,7 @@ fn report(
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn types(
+fn capture_types(
     arguments: &[String],
     output: &mut dyn Write,
     host: &Host<'_>,
@@ -204,7 +204,7 @@ fn types(
         .ok_or_else(|| CommandFailure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
     let approvals = approvals(&options, &confirmed)?;
-    let choice = chosen(&options).unwrap_or(Choice::Automatic);
+    let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(
             StoredRules::open(&sniffer.storage)
@@ -247,7 +247,10 @@ fn unhide(
         ))
     })?;
     with_engine(host, |sniffer| {
-        if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
+        if let Some(problem) = sniffer
+            .storage
+            .read(|stored| stored.notebook_problem.clone())
+        {
             return Err(CommandFailure::Unable(problem.to_string()));
         }
         let mut book = RuleBook::open(Box::new(

@@ -6,7 +6,7 @@ use crate::devices::Device;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::Place;
-use crate::lookups::{Answered, Hostname, Lookup};
+use crate::lookups::{AnswerSet, Lookup, ResolvedHostname};
 use crate::peers::{Peer, Traffic};
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
@@ -33,7 +33,7 @@ pub struct Sighting<'book> {
     pub place: Option<Place>,
     pub classification: Classification<'static>,
     pub organization: Option<String>,
-    pub hostname: Option<Hostname>,
+    pub hostname: Option<ResolvedHostname>,
     pub label: Option<String>,
     pub hidden_by: Option<&'book Rule>,
     pub session: Option<SessionSighting>,
@@ -128,10 +128,10 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[IpAddr]) -> (Answered, HashMap<IpAddr, Hostname>) {
+    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, ResolvedHostname>) {
         self.lookups.read(|lookups| {
             let answered = lookups.answered(addresses.iter().copied());
-            let hostnames: HashMap<IpAddr, Hostname> = addresses
+            let hostnames: HashMap<IpAddr, ResolvedHostname> = addresses
                 .iter()
                 .filter_map(|address| match lookups.answers(*address)?.hostname {
                     Lookup::Found(hostname) => Some((*address, hostname)),
@@ -147,7 +147,7 @@ impl Sniffer {
     fn listed(
         &self,
         addresses: &[IpAddr],
-        answered: &Answered,
+        answered: &AnswerSet,
         devices: &[Device],
     ) -> (Vec<Observed>, HashMap<IpAddr, Place>, Vec<DeviceSighting>) {
         self.lists.read(|lists| {
@@ -180,9 +180,9 @@ impl Sniffer {
                 })
                 .collect();
             let problems: Vec<Problem> = stored
-                .unavailable
+                .notebook_problem
                 .iter()
-                .chain(&stored.history)
+                .chain(&stored.history_problem)
                 .chain(&stored.warnings)
                 .cloned()
                 .collect();

@@ -137,6 +137,26 @@ impl Memory {
         }
     }
 
+    #[cfg(test)]
+    fn confirmed_at(moment: SystemTime) -> Self {
+        Self {
+            confirmed: Some(moment),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(test)]
+    fn with_retry(mut self, retry: Retry) -> Self {
+        self.retry = Some(retry);
+        self
+    }
+
+    #[cfg(test)]
+    fn with_stamp(mut self, stamp: Stamp) -> Self {
+        self.stamp = Some(stamp);
+        self
+    }
+
     pub(crate) fn with_error(mut self, error: Failure) -> Self {
         self.error = Some(error);
         self
@@ -308,10 +328,7 @@ mod tests {
     }
 
     fn confirmed(seconds: u64) -> Memory {
-        Memory {
-            confirmed: Some(at(seconds)),
-            ..Memory::default()
-        }
+        Memory::confirmed_at(at(seconds))
     }
 
     fn month(name: &str) -> Month {
@@ -386,11 +403,9 @@ mod tests {
 
     #[test]
     fn a_success_confirms_the_list_and_clears_its_wait_and_error() {
-        let mut memory = Memory {
-            retry: Some(waiting(NOW + 60)),
-            error: Some(Failure::Stored("the server answered 503".to_owned())),
-            ..Memory::default()
-        };
+        let mut memory = Memory::default()
+            .with_retry(waiting(NOW + 60))
+            .with_error(Failure::Stored("the server answered 503".to_owned()));
         memory.succeeded(at(NOW));
         assert_eq!(memory.confirmed, Some(at(NOW)));
         assert_eq!(memory.retry, None);
@@ -437,10 +452,7 @@ mod tests {
 
     #[test]
     fn a_stopped_download_keeps_its_wait_and_says_why_it_stopped() {
-        let mut memory = Memory {
-            retry: Some(waiting(NOW + 60)),
-            ..Memory::default()
-        };
+        let mut memory = Memory::default().with_retry(waiting(NOW + 60));
         memory.stopped();
         assert_eq!(memory.error.as_ref(), Some(&Failure::Stopped));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
@@ -448,10 +460,7 @@ mod tests {
 
     #[test]
     fn a_returned_network_clears_every_wait() {
-        let mut memory = Memory {
-            retry: Some(waiting(NOW + 60)),
-            ..Memory::default()
-        };
+        let mut memory = Memory::default().with_retry(waiting(NOW + 60));
         memory.network_returned();
         assert_eq!(memory.retry, None);
     }
@@ -464,38 +473,28 @@ mod tests {
         assert!(!daily.is_due(&confirmed(NOW - 23 * HOUR), now));
         assert!(daily.is_due(&confirmed(NOW - DAY), now));
         assert!(daily.is_due(&confirmed(NOW + HOUR), now));
-        let waiting = Memory {
-            retry: Some(waiting(NOW + 60)),
-            ..confirmed(NOW - 2 * DAY)
-        };
+        let waiting = Memory::confirmed_at(at(NOW - 2 * DAY)).with_retry(waiting(NOW + 60));
         assert!(!daily.is_due(&waiting, now));
         assert!(daily.is_due(&waiting, at(NOW + 60)));
-        let ahead = Memory {
-            retry: Some(retry(None, None, daily, at(NOW + 4 * 365 * DAY))),
-            ..confirmed(NOW - 2 * DAY)
-        };
+        let ahead = Memory::confirmed_at(at(NOW - 2 * DAY)).with_retry(retry(
+            None,
+            None,
+            daily,
+            at(NOW + 4 * 365 * DAY),
+        ));
         assert!(daily.is_due(&ahead, now));
         assert!(!Every::Never.is_due(&Memory::default(), now));
         assert!(Every::Month.is_due(&Memory::default(), now));
         assert!(Every::Month.is_due(
-            &Memory {
-                stamp: Some(Stamp::Month(month("2026-10"))),
-                ..Memory::default()
-            },
+            &Memory::default().with_stamp(Stamp::Month(month("2026-10"))),
             now
         ));
         assert!(!Every::Month.is_due(
-            &Memory {
-                stamp: Some(Stamp::Month(month("2026-11"))),
-                ..Memory::default()
-            },
+            &Memory::default().with_stamp(Stamp::Month(month("2026-11"))),
             now
         ));
         assert!(Every::Month.is_due(
-            &Memory {
-                stamp: Some(Stamp::Day("20261107".to_owned())),
-                ..Memory::default()
-            },
+            &Memory::default().with_stamp(Stamp::Day("20261107".to_owned())),
             now
         ));
     }
@@ -511,17 +510,11 @@ mod tests {
         assert!(!Every::Never.is_stale(&confirmed(0), now));
         assert!(!Every::Month.is_stale(&Memory::default(), now));
         assert!(!Every::Month.is_stale(
-            &Memory {
-                stamp: Some(Stamp::Month(month("2026-09"))),
-                ..Memory::default()
-            },
+            &Memory::default().with_stamp(Stamp::Month(month("2026-09"))),
             now
         ));
         assert!(Every::Month.is_stale(
-            &Memory {
-                stamp: Some(Stamp::Month(month("2026-08"))),
-                ..Memory::default()
-            },
+            &Memory::default().with_stamp(Stamp::Month(month("2026-08"))),
             now
         ));
     }
@@ -633,10 +626,7 @@ mod tests {
         assert_eq!(
             start(
                 entry("cloudflare"),
-                &Memory {
-                    retry: Some(waiting(NOW + 60)),
-                    ..Memory::default()
-                },
+                &Memory::default().with_retry(waiting(NOW + 60)),
                 DownloadState::Ready
             ),
             None
@@ -657,9 +647,9 @@ mod tests {
                 .position(|entry| entry.key == key)
                 .expect("a list")
         };
-        memories[position("ipverse")].retry = Some(waiting(NOW + 60));
-        memories[position("nordvpn")].retry = Some(waiting(NOW + 120));
-        memories[position("mullvad")].retry = Some(waiting(NOW - 1));
+        memories[position("ipverse")] = Memory::default().with_retry(waiting(NOW + 60));
+        memories[position("nordvpn")] = Memory::default().with_retry(waiting(NOW + 120));
+        memories[position("mullvad")] = Memory::default().with_retry(waiting(NOW - 1));
         let lists = || CATALOGUE.iter().zip(&memories);
         assert_eq!(
             next_wake(lists(), DownloadState::Ready, now),

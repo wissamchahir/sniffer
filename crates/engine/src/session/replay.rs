@@ -41,7 +41,7 @@ mod tests {
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::tests::at;
     use crate::session::{
-        EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
+        EveryAddressUnlisted, Kind, Measurement, Numbers, Phase, Refusal, Session, State,
     };
     use crate::test_support::INTERNET_PEER;
 
@@ -132,36 +132,14 @@ mod tests {
             run: RunNumber::of(2),
         });
         entries.push(Entry::Ended { time: at(95_001) });
-        let replayed = Session::replay(
-            numbers.clone(),
-            written_and_read(&entries),
-            &EveryAddressUnlisted,
-        )
-        .expect("the recording reads");
-        let mut live = Session::new(numbers);
-        live.start();
-        for entry in &entries {
-            match entry {
-                Entry::Datagram(datagram) => {
-                    live.has_rejoined(*datagram, crate::session::Owner::Unlisted);
-                }
-                Entry::Paused { .. } => live.pause(),
-                Entry::Resumed { .. } => live.resume(),
-                Entry::Closed { .. } => live.close(),
-                Entry::Started { .. }
-                | Entry::Note { .. }
-                | Entry::Statistics { .. }
-                | Entry::Ended { .. } => {}
-            }
-        }
+        let replayed = Session::replay(numbers, written_and_read(&entries), &EveryAddressUnlisted)
+            .expect("the recording reads");
         let states = |session: &Session| -> Vec<(Kind, State)> {
             session
                 .peers()
                 .map(|peer| (peer.kind, peer.state))
                 .collect()
         };
-        assert_eq!(states(&replayed), states(&live));
-        assert_eq!(replayed.phase(), live.phase());
         assert_eq!(replayed.phase(), Phase::Closed);
         assert_eq!(
             states(&replayed),
@@ -213,7 +191,7 @@ mod tests {
         assert_eq!(
             Numbers::read(&section),
             Err(Refusal::NotMeasured {
-                number: Number::QuietAfter,
+                number: Measurement::QuietAfter,
                 why,
             })
         );

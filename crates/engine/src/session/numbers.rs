@@ -18,7 +18,7 @@ pub(crate) const PEERS_SUFFIX: &str = " peers";
 pub(crate) const BYTES_SUFFIX: &str = " bytes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Number {
+pub enum Measurement {
     QuietAfter,
     LeftAfter,
     PacketsToShow,
@@ -31,7 +31,7 @@ pub enum Number {
     RelayingAbove,
 }
 
-impl Number {
+impl Measurement {
     pub(crate) const ALL: [Self; 10] = [
         Self::QuietAfter,
         Self::LeftAfter,
@@ -46,7 +46,7 @@ impl Number {
     ];
 }
 
-impl fmt::Display for Number {
+impl fmt::Display for Measurement {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::QuietAfter => "Quiet after",
@@ -128,7 +128,7 @@ pub struct Numbers {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Contradiction {
-    Zero(Number),
+    Zero(Measurement),
     QuietNotBeforeLeft,
     TogetherCountUnderTwo,
     HalfTheVoice,
@@ -169,9 +169,9 @@ pub enum Refusal {
     Unreadable(String),
     Unknown(String),
     Repeated(String),
-    Missing(Number),
-    NotMeasured { number: Number, why: String },
-    NoSamples(Number),
+    Missing(Measurement),
+    NotMeasured { number: Measurement, why: String },
+    NoSamples(Measurement),
     Contradicts(Contradiction),
 }
 
@@ -211,7 +211,7 @@ enum Section {
 
 struct Lines<'report> {
     recording: Option<&'report str>,
-    numbers: HashMap<Number, &'report str>,
+    numbers: HashMap<Measurement, &'report str>,
 }
 
 impl<'report> Lines<'report> {
@@ -244,7 +244,7 @@ impl<'report> Lines<'report> {
         let is_new = if name == RECORDING {
             self.recording.replace(rest).is_none()
         } else {
-            let number = Number::ALL
+            let number = Measurement::ALL
                 .into_iter()
                 .find(|number| number.to_string() == name)
                 .ok_or_else(|| Refusal::Unknown(name.to_owned()))?;
@@ -280,7 +280,7 @@ impl<'report> Lines<'report> {
 
     fn measured<T>(
         &self,
-        number: Number,
+        number: Measurement,
         read: impl Fn(&str) -> Option<T>,
     ) -> Result<Option<Measured<T>>, Refusal> {
         let line = *self.numbers.get(&number).ok_or(Refusal::Missing(number))?;
@@ -323,17 +323,17 @@ impl<'report> Lines<'report> {
 
     fn required<T>(
         &self,
-        number: Number,
+        number: Measurement,
         read: impl Fn(&str) -> Option<T>,
     ) -> Result<Measured<T>, Refusal> {
         self.measured(number, read)?.ok_or(Refusal::Missing(number))
     }
 }
 
-fn is_number_required(number: Number) -> bool {
+fn is_number_required(number: Measurement) -> bool {
     !matches!(
         number,
-        Number::VoiceSmallest | Number::VoiceLargest | Number::RelayingAbove
+        Measurement::VoiceSmallest | Measurement::VoiceLargest | Measurement::RelayingAbove
     )
 }
 
@@ -357,18 +357,23 @@ impl Numbers {
     pub fn read(report: &str) -> Result<Self, Refusal> {
         let lines = Lines::of(report)?;
         let recording = lines.recording()?;
-        let quiet_after = lines.required(Number::QuietAfter, seconds)?;
-        let left_after = lines.required(Number::LeftAfter, seconds)?;
-        let packets_to_show =
-            lines.required(Number::PacketsToShow, |text| amount(text, PACKETS_SUFFIX))?;
-        let stream_gap = lines.required(Number::StreamGap, seconds)?;
-        let stream_lasts = lines.required(Number::StreamLasts, seconds)?;
-        let together_within = lines.required(Number::TogetherWithin, seconds)?;
-        let together_count =
-            lines.required(Number::TogetherCount, |text| amount(text, PEERS_SUFFIX))?;
-        let smallest = lines.measured(Number::VoiceSmallest, |text| amount(text, BYTES_SUFFIX))?;
-        let largest = lines.measured(Number::VoiceLargest, |text| amount(text, BYTES_SUFFIX))?;
-        let relaying_above = lines.measured(Number::RelayingAbove, times)?;
+        let quiet_after = lines.required(Measurement::QuietAfter, seconds)?;
+        let left_after = lines.required(Measurement::LeftAfter, seconds)?;
+        let packets_to_show = lines.required(Measurement::PacketsToShow, |text| {
+            amount(text, PACKETS_SUFFIX)
+        })?;
+        let stream_gap = lines.required(Measurement::StreamGap, seconds)?;
+        let stream_lasts = lines.required(Measurement::StreamLasts, seconds)?;
+        let together_within = lines.required(Measurement::TogetherWithin, seconds)?;
+        let together_count = lines.required(Measurement::TogetherCount, |text| {
+            amount(text, PEERS_SUFFIX)
+        })?;
+        let smallest = lines.measured(Measurement::VoiceSmallest, |text| {
+            amount(text, BYTES_SUFFIX)
+        })?;
+        let largest =
+            lines.measured(Measurement::VoiceLargest, |text| amount(text, BYTES_SUFFIX))?;
+        let relaying_above = lines.measured(Measurement::RelayingAbove, times)?;
         let voice = match (smallest, largest) {
             (Some(smallest), Some(largest)) => Some(Voice { smallest, largest }),
             (None, None) => None,
@@ -397,17 +402,17 @@ impl Numbers {
 
     fn contradiction(&self) -> Option<Contradiction> {
         let durations = [
-            (Number::QuietAfter, &self.quiet_after),
-            (Number::LeftAfter, &self.left_after),
-            (Number::StreamGap, &self.stream_gap),
-            (Number::StreamLasts, &self.stream_lasts),
-            (Number::TogetherWithin, &self.together_within),
+            (Measurement::QuietAfter, &self.quiet_after),
+            (Measurement::LeftAfter, &self.left_after),
+            (Measurement::StreamGap, &self.stream_gap),
+            (Measurement::StreamLasts, &self.stream_lasts),
+            (Measurement::TogetherWithin, &self.together_within),
         ];
         let zero = durations
             .iter()
             .find(|(_, measured)| measured.amount.is_zero())
             .map(|(number, _)| *number)
-            .or_else(|| (self.packets_to_show.amount == 0).then_some(Number::PacketsToShow));
+            .or_else(|| (self.packets_to_show.amount == 0).then_some(Measurement::PacketsToShow));
         let left_after = self.left_after.amount;
         let switch = self
             .stream_lasts
@@ -488,7 +493,7 @@ impl Numbers {
 pub(crate) mod tests {
     use std::time::Duration;
 
-    use super::{Contradiction, HEADING, Number, Numbers, RecordingFacts, Refusal};
+    use super::{Contradiction, HEADING, Measurement, Numbers, RecordingFacts, Refusal};
 
     pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -643,7 +648,7 @@ Prose the model skips.
 
     #[test]
     fn names_each_missing_number() {
-        for number in Number::ALL {
+        for number in Measurement::ALL {
             assert_eq!(
                 Numbers::read(&report_with(&number.to_string(), None)),
                 Err(Refusal::Missing(number)),
@@ -766,12 +771,12 @@ Prose the model skips.
             (
                 "Stream gap",
                 "0 s, from 6 streams, how",
-                Contradiction::Zero(Number::StreamGap),
+                Contradiction::Zero(Measurement::StreamGap),
             ),
             (
                 "Packets to show",
                 "0 packets, from 6 addresses, how",
-                Contradiction::Zero(Number::PacketsToShow),
+                Contradiction::Zero(Measurement::PacketsToShow),
             ),
             (
                 "Quiet after",
@@ -836,7 +841,7 @@ Prose the model skips.
             Some((212, 212))
         );
         let messages: Vec<String> = [
-            Contradiction::Zero(Number::QuietAfter),
+            Contradiction::Zero(Measurement::QuietAfter),
             Contradiction::QuietNotBeforeLeft,
             Contradiction::TogetherCountUnderTwo,
             Contradiction::HalfTheVoice,

@@ -164,11 +164,11 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
             registration(|found| match &found.name {
                 Some(name) => format!(
                     "{} - {} ({})",
-                    found.first,
-                    found.last,
+                    found.first_address,
+                    found.last_address,
                     crate::wording::shown(name)
                 ),
-                None => format!("{} - {}", found.first, found.last),
+                None => format!("{} - {}", found.first_address, found.last_address),
             }),
         ),
         (
@@ -221,8 +221,8 @@ mod tests {
     use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
-        Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question,
-        Registration,
+        Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
+        ResolvedHostname,
     };
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
@@ -360,8 +360,8 @@ mod tests {
 
     fn google() -> Registration {
         Registration {
-            first: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
-            last: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
+            first_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 0)),
+            last_address: IpAddr::V4(Ipv4Addr::new(8, 8, 8, 255)),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             abuse: Some("network-abuse@google.com".to_owned()),
@@ -373,7 +373,7 @@ mod tests {
     fn shows_every_detail_of_a_peer_once_both_lookups_answer() {
         let answers = Answers {
             registration: Lookup::Found(google()),
-            hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
+            hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
         };
         let place = Place {
             region: Some("Île-de-France".to_owned()),
@@ -393,8 +393,8 @@ mod tests {
                 .expect("an address"),
         );
         let registration = Registration {
-            first: IpAddr::V6("2001:4860::".parse().expect("a block")),
-            last: IpAddr::V6(
+            first_address: IpAddr::V6("2001:4860::".parse().expect("a block")),
+            last_address: IpAddr::V6(
                 "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"
                     .parse()
                     .expect("a block"),
@@ -403,7 +403,7 @@ mod tests {
         };
         let answers = Answers {
             registration: Lookup::Found(registration),
-            hostname: Lookup::Found(Hostname::Verified("dns.google".to_owned())),
+            hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
         };
         assert_eq!(
             render(peer, &answers, None),
@@ -453,7 +453,9 @@ mod tests {
         };
         let answers = Answers {
             registration: Lookup::Found(registration),
-            hostname: Lookup::Found(Hostname::Verified("dns.google\nHostname".to_owned())),
+            hostname: Lookup::Found(ResolvedHostname::Verified(
+                "dns.google\nHostname".to_owned(),
+            )),
         };
         let text = render(GOOGLE, &answers, None);
         for expected in [
@@ -476,7 +478,7 @@ mod tests {
         };
         let answers = Answers {
             registration: Lookup::Found(unnamed),
-            hostname: Lookup::Found(Hostname::Unverified("spoofed.example".to_owned())),
+            hostname: Lookup::Found(ResolvedHostname::Unverified("spoofed.example".to_owned())),
         };
         assert!(render(GOOGLE, &answers, None).contains("8.8.8.0 - 8.8.8.255\n"));
         assert!(render(GOOGLE, &answers, None).contains("spoofed.example, not verified"));

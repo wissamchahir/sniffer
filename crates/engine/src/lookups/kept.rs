@@ -3,7 +3,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::hostname::HOSTNAME_LIFETIME;
 use super::ranges::{Range, Ranges};
-use super::{Hostname, Registration, Settled};
+use super::{Registration, ResolvedHostname, Settled};
 use crate::cache::{Durability, FileName, Shelf};
 
 const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
@@ -101,7 +101,7 @@ impl Kept {
         &mut self,
         address: IpAddr,
         now: SystemTime,
-    ) -> Option<Settled<Hostname>> {
+    ) -> Option<Settled<ResolvedHostname>> {
         let text = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
         let lines = lines(&text);
         let [(word, saved)] = lines.as_slice() else {
@@ -110,11 +110,11 @@ impl Kept {
         match (KeptAnswer::named(word)?, *saved) {
             (KeptAnswer::Nothing, "") => Some(Settled::Nothing),
             (KeptAnswer::Verified, name) => {
-                Some(Settled::Found(Hostname::Verified(name.to_owned())))
+                Some(Settled::Found(ResolvedHostname::Verified(name.to_owned())))
             }
-            (KeptAnswer::Unverified, name) => {
-                Some(Settled::Found(Hostname::Unverified(name.to_owned())))
-            }
+            (KeptAnswer::Unverified, name) => Some(Settled::Found(ResolvedHostname::Unverified(
+                name.to_owned(),
+            ))),
             (KeptAnswer::Nothing, _) => None,
         }
     }
@@ -138,15 +138,15 @@ impl Kept {
     pub(crate) fn keep_hostname(
         &mut self,
         address: IpAddr,
-        hostname: &Settled<Hostname>,
+        hostname: &Settled<ResolvedHostname>,
         lifetime: Duration,
         now: SystemTime,
     ) {
         let line = match hostname {
-            Settled::Found(Hostname::Verified(name)) => {
+            Settled::Found(ResolvedHostname::Verified(name)) => {
                 format!("{} {name}", KeptAnswer::Verified.word())
             }
-            Settled::Found(Hostname::Unverified(name)) => {
+            Settled::Found(ResolvedHostname::Unverified(name)) => {
                 format!("{} {name}", KeptAnswer::Unverified.word())
             }
             Settled::Nothing => KeptAnswer::Nothing.word().to_owned(),
@@ -312,8 +312,8 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
         }
     }
     let found = Registration {
-        first: first?,
-        last: last?,
+        first_address: first?,
+        last_address: last?,
         name,
         organization,
         country,
@@ -325,8 +325,8 @@ fn read_registration(text: &str, address: IpAddr) -> Option<Settled<Registration
 
 fn found_lines(found: &Registration) -> Vec<String> {
     [
-        Some(format!("{} {}", Key::First.word(), found.first)),
-        Some(format!("{} {}", Key::Last.word(), found.last)),
+        Some(format!("{} {}", Key::First.word(), found.first_address)),
+        Some(format!("{} {}", Key::Last.word(), found.last_address)),
         found
             .name
             .as_ref()
@@ -417,9 +417,9 @@ pub(crate) mod tests {
     use std::{env, fs, process};
 
     use super::{Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL};
-    use crate::cache::{FileName, Shelf};
+    use crate::cache::{Durability, FileName, Shelf};
     use crate::folders::Folders;
-    use crate::lookups::{Hostname, Registration, Settled};
+    use crate::lookups::{Registration, ResolvedHostname, Settled};
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -440,9 +440,10 @@ pub(crate) mod tests {
         }
 
         fn write(&self, name: &str, text: &str) {
-            let folder = self.folder();
-            fs::create_dir_all(&folder).expect("the shelf folder is made");
-            fs::write(folder.join(name), text).expect("the record is written");
+            let name = FileName::new(name).expect("a plain name");
+            self.shelf()
+                .put(&name, text.as_bytes(), Durability::Synced)
+                .expect("the record is written");
         }
 
         fn folder(&self) -> PathBuf {
@@ -470,8 +471,8 @@ pub(crate) mod tests {
 
     fn google() -> Registration {
         Registration {
-            first: ipv4([8, 8, 8, 0]),
-            last: ipv4([8, 8, 8, 255]),
+            first_address: ipv4([8, 8, 8, 0]),
+            last_address: ipv4([8, 8, 8, 255]),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
             country: Some("US".to_owned()),
@@ -489,7 +490,7 @@ pub(crate) mod tests {
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         kept.keep_hostname(
             GOOGLE,
-            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
+            &Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
             day,
             now,
         );
@@ -500,27 +501,29 @@ pub(crate) mod tests {
         );
         assert_eq!(
             kept.hostname(GOOGLE, later),
-            Some(Settled::Found(Hostname::Verified("dns.google".to_owned())))
+            Some(Settled::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            )))
         );
         let other = ipv4([1, 2, 3, 4]);
         kept.keep_registration(other, &Settled::Nothing, now);
         kept.keep_hostname(
             other,
-            &Settled::Found(Hostname::Unverified("spoofed.example".to_owned())),
+            &Settled::Found(ResolvedHostname::Unverified("spoofed.example".to_owned())),
             day,
             now,
         );
         assert_eq!(kept.registration(other, later), Some(Settled::Nothing));
         assert_eq!(
             kept.hostname(other, later),
-            Some(Settled::Found(Hostname::Unverified(
+            Some(Settled::Found(ResolvedHostname::Unverified(
                 "spoofed.example".to_owned()
             )))
         );
         let bare = ipv4([9, 9, 9, 9]);
         let unnamed = Registration {
-            first: bare,
-            last: bare,
+            first_address: bare,
+            last_address: bare,
             ..Registration::default()
         };
         kept.keep_registration(bare, &Settled::Found(unnamed.clone()), now);
@@ -588,7 +591,7 @@ pub(crate) mod tests {
         kept.keep_registration(GOOGLE, &Settled::Found(google()), now);
         kept.keep_hostname(
             GOOGLE,
-            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
+            &Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
             day,
             now,
         );
@@ -623,8 +626,8 @@ pub(crate) mod tests {
                 .expect("an address"),
         );
         let registration = Registration {
-            first: IpAddr::V6("2001:4860::".parse().expect("a block")),
-            last: IpAddr::V6(
+            first_address: IpAddr::V6("2001:4860::".parse().expect("a block")),
+            last_address: IpAddr::V6(
                 "2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"
                     .parse()
                     .expect("a block"),
@@ -638,7 +641,7 @@ pub(crate) mod tests {
         kept.keep_registration(peer, &Settled::Found(registration.clone()), now);
         kept.keep_hostname(
             peer,
-            &Settled::Found(Hostname::Verified("dns.google".to_owned())),
+            &Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
             Duration::from_secs(72_883),
             now,
         );
@@ -649,7 +652,9 @@ pub(crate) mod tests {
         );
         assert_eq!(
             kept.hostname(peer, later),
-            Some(Settled::Found(Hostname::Verified("dns.google".to_owned())))
+            Some(Settled::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            )))
         );
         assert_eq!(
             scratch.shelf().names().expect("the names"),
@@ -674,8 +679,8 @@ pub(crate) mod tests {
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         let now = at(NOW);
         let narrow = Registration {
-            first: GOOGLE,
-            last: GOOGLE,
+            first_address: GOOGLE,
+            last_address: GOOGLE,
             organization: Some("Narrow".to_owned()),
             ..google()
         };

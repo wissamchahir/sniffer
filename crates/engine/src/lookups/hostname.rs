@@ -7,7 +7,7 @@ const LONGEST_LABEL: usize = 63;
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Hostname {
+pub enum ResolvedHostname {
     Unverified(String),
     Verified(String),
 }
@@ -101,7 +101,7 @@ pub(crate) enum LookupProgress {
     },
     Done {
         peer: IpAddr,
-        hostname: Option<Hostname>,
+        hostname: Option<ResolvedHostname>,
         lifetime: Duration,
     },
     Failed {
@@ -150,7 +150,7 @@ impl Resolution {
                 if addresses.contains(&peer) {
                     return LookupProgress::Done {
                         peer,
-                        hostname: Some(Hostname::Verified(name)),
+                        hostname: Some(ResolvedHostname::Verified(name)),
                         lifetime: shortest,
                     };
                 }
@@ -253,7 +253,7 @@ fn continue_names(
     match fallback {
         Fallback::Unverified { name, lifetime } => LookupProgress::Done {
             peer,
-            hostname: Some(Hostname::Unverified(name)),
+            hostname: Some(ResolvedHostname::Unverified(name)),
             lifetime,
         },
         Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
@@ -419,8 +419,8 @@ pub(crate) mod tests {
     use std::time::Duration;
 
     use super::{
-        Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, Hostname, LookupProgress,
-        Question, Resolution, Section, Status, reply,
+        Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, LookupProgress, Question,
+        Resolution, ResolvedHostname, Section, Status, reply,
     };
 
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -713,7 +713,7 @@ pub(crate) mod tests {
             verifying.advance(back),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Verified("dns.google".to_owned())),
+                hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -732,7 +732,7 @@ pub(crate) mod tests {
             verifying.advance(addresses(&[PLAYER_V6])),
             LookupProgress::Done {
                 peer: PLAYER_V6,
-                hostname: Some(Hostname::Verified("host.example".to_owned())),
+                hostname: Some(ResolvedHostname::Verified("host.example".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -751,7 +751,7 @@ pub(crate) mod tests {
             elsewhere.advance(addresses(&[ELSEWHERE])),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Unverified("spoofed.example".to_owned())),
+                hostname: Some(ResolvedHostname::Unverified("spoofed.example".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -766,7 +766,7 @@ pub(crate) mod tests {
             nowhere.advance(DnsReply::Missing { lifetime: MINUTE }),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Unverified("gone.example".to_owned())),
+                hostname: Some(ResolvedHostname::Unverified("gone.example".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -829,7 +829,7 @@ pub(crate) mod tests {
             verifying.advance(addresses(&[GOOGLE])),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Verified("dns.google".to_owned())),
+                hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -869,7 +869,7 @@ pub(crate) mod tests {
             failed.advance(DnsReply::Failed("DNS status 9002".to_owned())),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Unverified("a.example".to_owned())),
+                hostname: Some(ResolvedHostname::Unverified("a.example".to_owned())),
                 lifetime: MINUTE
             }
         );
@@ -904,7 +904,7 @@ pub(crate) mod tests {
         );
         let unverified = LookupProgress::Done {
             peer: GOOGLE,
-            hostname: Some(Hostname::Unverified("b.example".to_owned())),
+            hostname: Some(ResolvedHostname::Unverified("b.example".to_owned())),
             lifetime: MINUTE,
         };
         assert_eq!(
@@ -917,7 +917,7 @@ pub(crate) mod tests {
             missing.advance(addresses(&[ELSEWHERE])),
             LookupProgress::Done {
                 peer: GOOGLE,
-                hostname: Some(Hostname::Unverified("b.example".to_owned())),
+                hostname: Some(ResolvedHostname::Unverified("b.example".to_owned())),
                 lifetime: MINUTE
             }
         );

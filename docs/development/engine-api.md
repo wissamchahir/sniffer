@@ -79,7 +79,7 @@ sniffer.capture.read(|capturing| {
     let state = capturing.state();              // &CaptureState
     let adapters = capturing.adapters();        // &[Adapter], every adapter Npcap can capture on
     let automatic = capturing.automatic();      // Option<CaptureAdapter>, Automatic's pick
-    let choice = capturing.choice();            // &Choice, Automatic or Named(AdapterId)
+    let choice = capturing.choice();            // &Choice, Automatic or Chosen(AdapterId)
     let source = capturing.source();            // Source: what the capture would use now, and why
     let can_start = capturing.can_start();      // whether Command::Start would start a run now
     let is_settled = capturing.is_settled();    // whether Npcap and the adapters are known
@@ -120,7 +120,7 @@ Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(
 | `adapter::Origin`           | `Console(Sharing)`, `ThisComputer`, `Chosen`, with `Display` giving "Mobile Hotspot", "Internet Connection Sharing", "This PC" and "Your choice"          |
 | `adapter::Sharing`          | `MobileHotspot`, `InternetConnectionSharing`                                                                                                              |
 | `adapter::AdapterId`        | the adapter's Windows ID, the GUID in its Npcap name, shown with `Display`; `AdapterId::of(name)` puts it in capitals and drops the `\Device\NPF_` prefix |
-| `adapter::Choice`           | `Automatic` (the default), `Named(AdapterId)`                                                                                                             |
+| `adapter::Choice`           | `Automatic` (the default), `Chosen(AdapterId)`                                                                                                            |
 
 A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choose`.
 
@@ -148,7 +148,7 @@ use sniffer_engine::capturing::{Command, StartAnswer, StartRefusal};
 use sniffer_engine::service::Reply;
 
 let (reply, answer) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
-sniffer.capture.has_sent(Command::Choose(Choice::Named(AdapterId::of(&adapter.name))));
+sniffer.capture.has_sent(Command::Choose(Choice::Chosen(AdapterId::of(&adapter.name))));
 sniffer.capture.has_sent(Command::Start(reply));
 let run = match answer.recv_timeout(std::time::Duration::from_secs(30)) {
     Ok(StartAnswer::Started(run)) => Some(run),
@@ -239,21 +239,20 @@ History records itself from the capture feed; a window only reads it.
 
 `storage::Stored` is the published state:
 
-| Field                          | Meaning                                                                    |
-| ------------------------------ | -------------------------------------------------------------------------- |
-| `notebook: Notebook`           | labels, notes, your own lists, hide rules and the adapter choice, as saved |
-| `skipped: usize`               | how many saved rows Sniffer couldn't read when it opened the notebook      |
-| `unavailable: Option<Problem>` | why `Sniffer.sqlite` can't be used, if it can't                            |
-| `history: Option<Problem>`     | why `History.sqlite` can't be used, or why the last save failed            |
-| `final_save: Option<Problem>`  | why the last save before the stop failed                                   |
-| `warnings: Vec<Problem>`       | problems that left storage working, such as a file Sniffer set aside       |
-| `saved: Option<SystemTime>`    | when the save timer last saved history                                     |
+| Field                                 | Meaning                                                                    |
+| ------------------------------------- | -------------------------------------------------------------------------- |
+| `notebook: Notebook`                  | labels, notes, your own lists, hide rules and the adapter choice, as saved |
+| `skipped: usize`                      | how many saved rows Sniffer couldn't read when it opened the notebook      |
+| `notebook_problem: Option<Problem>`   | why `Sniffer.sqlite` can't be used, if it can't                            |
+| `history_problem: Option<Problem>`    | why `History.sqlite` can't be used, or why the last save failed            |
+| `final_save_problem: Option<Problem>` | why the last save before the stop failed                                   |
+| `warnings: Vec<Problem>`              | problems that left storage working, such as a file Sniffer set aside       |
+| `saved: Option<SystemTime>`           | when the save timer last saved history                                     |
 
 ```rust
 sniffer.storage.read(|stored| {
     let label = stored.notebook.peer(address).and_then(|notes| notes.label.as_ref()).map(|label| label.text.clone());
     let rules = stored.notebook.rules().to_vec();     // Vec<HideRule>
-    let lists: Vec<String> = stored.notebook.lists().map(str::to_owned).collect();
     let choice = stored.notebook.choice().clone();    // the remembered adapter Choice
 });
 ```
@@ -261,11 +260,11 @@ sniffer.storage.read(|stored| {
 | Type                      | Fields                                                                                                                                                                                                                                                                                   |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                             |
-| `storage::Stamped`        | `text`, `changed: SystemTime`                                                                                                                                                                                                                                                            |
+| `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                   |
 | `storage::HideRule`       | `key: RuleKey`, `is_on`                                                                                                                                                                                                                                                                  |
 | `storage::RuleKind`       | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                                    |
 | `storage::Problem`        | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::ProblemFailure` | `Database(String)`, a SQLite failure; `File(FileFailure)`, an `io::Error` and its kind; `Foreign(String)`, another program's file; or `Refused(String)`, an edit the storage refused                                                                                                     |
+| `storage::ProblemFailure` | `Database(String)`, a SQLite failure; `File(FileFailure)`, a file error's kind and text; `Foreign(String)`, another program's file; or `Refused(String)`, an edit the storage refused                                                                                                    |
 | `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                                   |
 
 ### Commands
@@ -366,16 +365,14 @@ let sniffer = Sniffer::assemble(
 
 `sniffer.session()` is then `Some(&Handle<SessionService>)`, published as `session::Session`.
 `assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
-`Session::peer(address)`, `phase()` and `numbers()` read one peer, the session's phase and the numbers in use.
 `Session::feeds_seen()` counts the feed items the session has recorded, and `Capturing::feeds_sent()` counts the ones the capture has delivered, so a reader can wait until a frame's feed has been seen before it reads the session.
+`Sniffer::sightings` joins each peer's session state, and a row's `session` field says its `kind`, `state` and `rejoins`.
 
 ```rust
-if let Some(session) = sniffer.session() {
-    session.read(|session| {
-        for peer in session.peers() {
-            // peer.address, peer.kind, peer.state, peer.rejoins, peer.latest, peer.earlier
-        }
-    });
+let sightings = sniffer.sightings(&book);
+for row in &sightings.rows {
+    let Some(session) = row.session else { continue };
+    // session.kind, session.state, session.rejoins
 }
 ```
 
@@ -398,28 +395,29 @@ A final failure, such as an address no registry lists, is not retried.
 These two are the only calls that ever send a peer's address anywhere.
 
 ```rust
-use sniffer_engine::lookups::{Hostname, Lookup};
+use sniffer_engine::lookups::{Lookup, ResolvedHostname};
 
 let answers = sniffer.lookups.read(|lookups| lookups.answers(address));   // Option<Answers>
 if let Some(answers) = answers {
     if let Lookup::Found(registration) = &answers.registration {
-        // registration.organization, registration.first, registration.last, registration.name,
+        // registration.organization, registration.first_address, registration.last_address,
+        // registration.name,
         // registration.country, registration.abuse, registration.remarks
     }
-    if let Lookup::Found(Hostname::Verified(name)) = &answers.hostname {
+    if let Lookup::Found(ResolvedHostname::Verified(name)) = &answers.hostname {
         // a name whose forward lookup returns the address
     }
 }
 ```
 
-| Type                     | Values                                                                                                                                       |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lookups::Answers`       | `registration: Lookup<Registration>`, `hostname: Lookup<Hostname>`                                                                           |
-| `lookups::Lookup<T>`     | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)` |
-| `lookups::Pending`       | `Queued`; `InFlight`; `Retrying { reason: LookupFailure }`, shown with ", trying again"                                                      |
-| `lookups::LookupFailure` | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(REASON)`; `Display` writes the sentence the screen shows       |
-| `lookups::Registration`  | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`     |
-| `lookups::Hostname`      | `Verified(String)`, `Unverified(String)`                                                                                                     |
+| Type                        | Values                                                                                                                                       |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                   |
+| `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)` |
+| `lookups::Pending`          | `Queued`; `InFlight`; `Retrying { reason: LookupFailure }`, shown with ", trying again"                                                      |
+| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(REASON)`; `Display` writes the sentence the screen shows       |
+| `lookups::Registration`     | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`     |
+| `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                     |
 
 `Command::LookUp(IpAddr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
 It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
@@ -435,7 +433,7 @@ Its published state is `lists::Lists`.
 ```rust
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched};
 
-let answered = sniffer.lookups.read(|lookups| lookups.answered(addresses.iter().copied()));         // lookups::Answered, the RDAP and DNS answers so far
+let answered = sniffer.lookups.read(|lookups| lookups.answered(addresses.iter().copied()));         // lookups::AnswerSet, the RDAP and DNS answers so far
 let observed = sniffer.lists.read(|lists| lists.observe(address, &answered));
 let classification = observed.classification;
 let typing = classification.typing();
@@ -446,18 +444,18 @@ let is_final = matches!(classification, Classification::Known(_));              
 | Type                       | Values                                                                                                                                      |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
-| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type |
+| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `Hostname`, `Registration`, `Nothing`: whose data decided the type |
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
-| `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                          |
+| `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `hostname(address)` and `registered(address)`                           |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal, with `Display` writing the sentence the screen shows.
-`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `capturing::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
-`lookups::Answered` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
+`lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
 ## Hiding peers
 

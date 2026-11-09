@@ -314,7 +314,7 @@ impl Sniffer {
         outcomes.push(self.lookups.finish());
         outcomes.push(self.lists.finish());
         outcomes.push(self.storage.finish());
-        let saved = storage.read(|stored| stored.final_save.clone());
+        let saved = storage.read(|stored| stored.final_save_problem.clone());
         let stopped = outcomes
             .into_iter()
             .filter_map(Result::err)
@@ -351,7 +351,10 @@ impl StorageOnly {
     pub fn stop(self) -> Result<(), StopError> {
         let saved = self.storage.view();
         let outcome = self.storage.finish().err();
-        stop_error(saved.read(|stored| stored.final_save.clone()), outcome)
+        stop_error(
+            saved.read(|stored| stored.final_save_problem.clone()),
+            outcome,
+        )
     }
 }
 
@@ -406,7 +409,7 @@ mod tests {
     }
 
     fn has_found_hostname(sniffer: &Sniffer, hostname: &str) -> bool {
-        let found = crate::lookups::Hostname::Verified(hostname.to_owned());
+        let found = crate::lookups::ResolvedHostname::Verified(hostname.to_owned());
         is_done_within(&sniffer.changes, Duration::from_secs(10), || {
             sniffer.lookups.read(|lookups| {
                 lookups

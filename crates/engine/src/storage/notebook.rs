@@ -746,6 +746,7 @@ fn stamped(text: Option<String>) -> Option<Stamped> {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
+    use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
@@ -759,10 +760,11 @@ mod tests {
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
-    use crate::storage::files::{File, number};
+    use crate::storage::files::{File, read_integer};
     use crate::test_support::FRIEND;
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
+    const BAD_ROWS: &[u8] = include_bytes!("../../tests/fixtures/notebook-bad-rows.sqlite");
 
     fn edit(database: &Database, change: &Edit, _seconds: u64) -> Result<(), EditError> {
         apply(database, change).map(|_| ())
@@ -817,7 +819,7 @@ mod tests {
             },
             Edit::AddRule(on_rule(RuleKind::Network, "AS13335")),
             Edit::AddRule(off_rule(RuleKind::Type, "Hosting")),
-            Edit::Choose(Choice::Named(AdapterId::of(
+            Edit::Choose(Choice::Chosen(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
         ];
@@ -855,7 +857,7 @@ mod tests {
         );
         assert_eq!(
             notebook.choice(),
-            &Choice::Named(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
     }
 
@@ -888,7 +890,7 @@ mod tests {
                 peer: STRANGER,
                 text: NonEmptyText::parse(" \t\n"),
             },
-            Edit::Choose(Choice::Named(AdapterId::of("{8EAF1B11-C398}"))),
+            Edit::Choose(Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))),
         ] {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
@@ -903,7 +905,7 @@ mod tests {
         assert_eq!(notebook.peer(STRANGER), None);
         assert_eq!(
             notebook.choice(),
-            &Choice::Named(AdapterId::of("{8EAF1B11-C398}"))
+            &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
         );
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
@@ -1127,13 +1129,13 @@ mod tests {
             .expect("old rules");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
-            number(&database, "PRAGMA application_id"),
+            read_integer(&database, "PRAGMA application_id"),
             Ok(File::Notebook.application())
         );
         assert_eq!(
-            number(
+            read_integer(
                 &database,
                 "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
             ),
@@ -1173,7 +1175,7 @@ mod tests {
                  VALUES ('address', '203.0.113.7', NULL, 1);",
             )
             .expect("a new rule");
-        assert_eq!(number(&database, "SELECT max(id) FROM rules"), Ok(3));
+        assert_eq!(read_integer(&database, "SELECT max(id) FROM rules"), Ok(3));
     }
 
     #[test]
@@ -1193,15 +1195,15 @@ mod tests {
             .expect("a layout two rule");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         assert_eq!(
-            number(
+            read_integer(
                 &database,
                 "SELECT count(*) FROM pragma_table_info('rules') WHERE name = 'changed'"
             ),
             Ok(0)
         );
-        assert_eq!(number(&database, "SELECT count(*) FROM rules"), Ok(1));
+        assert_eq!(read_integer(&database, "SELECT count(*) FROM rules"), Ok(1));
         let mut rule = None;
         database
             .prepare("SELECT id, kind, value, note, is_on FROM rules")
@@ -1246,10 +1248,10 @@ mod tests {
             .expect("a layout three notebook");
         drop(database);
         let database = File::Notebook.open(scratch.path()).expect("it upgrades");
-        assert_eq!(number(&database, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&database, "PRAGMA user_version"), Ok(5));
         for column in ["label_changed", "note_changed"] {
             assert_eq!(
-                number(
+                read_integer(
                     &database,
                     &format!(
                         "SELECT count(*) FROM pragma_table_info('peers') WHERE name = '{column}'"
@@ -1274,23 +1276,8 @@ mod tests {
     #[test]
     fn skips_and_counts_a_bad_row_in_every_table() {
         let scratch = Scratch::new("notebook-bad-rows");
+        fs::write(scratch.path().join("Sniffer.sqlite"), BAD_ROWS).expect("the fixture is written");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        database
-            .execute(&format!(
-                "INSERT INTO peers(address, label) VALUES ('{}', 'Friend'); \
-                 INSERT INTO peers(address, label) VALUES ('{}', 'Bad'); \
-                 INSERT INTO lists(name) VALUES ('Friends'); \
-                 INSERT INTO lists(name) VALUES (CAST(x'ff' AS TEXT)); \
-                 INSERT INTO members(list, address) VALUES ('Friends', '{}'); \
-                 INSERT INTO members(list, address) VALUES ('Friends', -1); \
-                 INSERT INTO rules(kind, value, note, is_on) VALUES ('address', '203.0.113.7', NULL, 1); \
-                 INSERT INTO rules(kind, value, note, is_on) VALUES ('colour', 'red', NULL, 1); \
-                 INSERT INTO settings(name, value) VALUES ('adapter', CAST(x'ff' AS TEXT));",
-                "203.0.113.7",
-                "not an address",
-                "203.0.113.7",
-            ))
-            .expect("the rows");
         let loaded = Notebook::load(&database).expect("it reads the good rows");
         assert_eq!(loaded.skipped, 5);
         assert_eq!(

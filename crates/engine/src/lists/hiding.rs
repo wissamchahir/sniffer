@@ -230,6 +230,14 @@ impl RuleBook {
         Ok(Self { store, rules })
     }
 
+    #[cfg(test)]
+    fn following(store: Box<dyn RuleStore>) -> Self {
+        Self {
+            store,
+            rules: Vec::new(),
+        }
+    }
+
     #[must_use]
     pub fn rules(&self) -> &[Rule] {
         &self.rules
@@ -289,7 +297,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
-        Answer, Classification, CompanyNetwork, HostName, IpType, LookupAnswers, Matched,
+        Answer, Classification, CompanyNetwork, Hostname, IpType, LookupAnswers, Matched,
         Registered, Typing,
     };
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
@@ -300,7 +308,7 @@ mod tests {
     struct Registry(Answer<Registered>);
 
     impl LookupAnswers for Registry {
-        fn host_name(&self, _address: IpAddr) -> Answer<HostName<'_>> {
+        fn hostname(&self, _address: IpAddr) -> Answer<Hostname<'_>> {
             Answer::Nothing
         }
 
@@ -503,10 +511,7 @@ mod tests {
             RuleBook::open(Box::new(Forgetful(MemoryRules::default()))).err(),
             Some(RuleError::Failed("the disk can't be read".to_owned()))
         );
-        let mut book = RuleBook {
-            store: Box::new(Forgetful(MemoryRules::default())),
-            rules: Vec::new(),
-        };
+        let mut book = RuleBook::following(Box::new(Forgetful(MemoryRules::default())));
         let relay = || vec![known_peer([185, 56, 64, 1], None, IpType::Isp)];
         let id = book
             .add(approved(Target::Address(

@@ -2,7 +2,7 @@ use super::report::{MeasuredValue, Outcome, how};
 use super::timeline::{Activity, Span, Timeline, is_in_play, segments};
 use crate::analysis::{Facts, Owner, Packet, Series};
 use crate::datagram::Direction;
-use crate::session::Number;
+use crate::session::Measurement;
 
 fn is_player(series: &Series) -> bool {
     series.owner == Owner::Unlisted
@@ -24,7 +24,7 @@ fn pairs(packets: &[&Packet]) -> impl Iterator<Item = (u64, u64)> {
     packets
         .iter()
         .zip(packets.iter().skip(1))
-        .filter(|(first, second)| first.stretch == second.stretch)
+        .filter(|(first, second)| first.run == second.run)
         .map(|(first, second)| (first.time, second.time))
 }
 
@@ -110,7 +110,7 @@ fn measured(
 }
 
 #[must_use]
-pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
+pub fn measure(facts: &Facts) -> Vec<(Measurement, Outcome)> {
     let timeline = Timeline {
         segments: segments(&facts.notes),
     };
@@ -128,24 +128,34 @@ pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
     let stream_lasts = stream_lasts(facts, &timeline, stream_gap.value);
     let (within, together) = together(facts, &timeline);
     let voice = voice(facts, &timeline);
-    Number::ALL
+    Measurement::ALL
         .into_iter()
         .map(|name| {
             let outcome = match name {
-                Number::QuietAfter => measured(&quiet, MeasuredValue::Seconds, "gaps", "players"),
-                Number::LeftAfter => measured(&left, MeasuredValue::Seconds, "gaps", "players"),
-                Number::PacketsToShow => packets_to_show(facts, &timeline),
-                Number::StreamGap => {
-                    measured(&stream_gap, MeasuredValue::Seconds, "gaps", "relay streams")
+                Measurement::QuietAfter => {
+                    measured(&quiet, MeasuredValue::Microseconds, "gaps", "players")
                 }
-                Number::StreamLasts => stream_lasts.clone(),
-                Number::TogetherWithin => {
-                    measured(&within, MeasuredValue::Seconds, "silent peers", "joins")
+                Measurement::LeftAfter => {
+                    measured(&left, MeasuredValue::Microseconds, "gaps", "players")
                 }
-                Number::TogetherCount => together.clone(),
-                Number::VoiceSmallest => voice.0.clone(),
-                Number::VoiceLargest => voice.1.clone(),
-                Number::RelayingAbove => Outcome::NotMeasured(how(name).to_owned()),
+                Measurement::PacketsToShow => packets_to_show(facts, &timeline),
+                Measurement::StreamGap => measured(
+                    &stream_gap,
+                    MeasuredValue::Microseconds,
+                    "gaps",
+                    "relay streams",
+                ),
+                Measurement::StreamLasts => stream_lasts.clone(),
+                Measurement::TogetherWithin => measured(
+                    &within,
+                    MeasuredValue::Microseconds,
+                    "silent peers",
+                    "joins",
+                ),
+                Measurement::TogetherCount => together.clone(),
+                Measurement::VoiceSmallest => voice.0.clone(),
+                Measurement::VoiceLargest => voice.1.clone(),
+                Measurement::RelayingAbove => Outcome::NotMeasured(how(name).to_owned()),
             };
             (name, outcome)
         })
@@ -219,7 +229,7 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
         let mut bursts = Vec::new();
         let mut start: Option<u64> = None;
         for (first, second) in at_home.iter().zip(at_home.iter().skip(1)) {
-            let is_steady = first.stretch == second.stretch
+            let is_steady = first.run == second.run
                 && timeline.run(first.time) == timeline.run(second.time)
                 && second.time.saturating_sub(first.time) <= stream_gap;
             if is_steady {
@@ -233,7 +243,7 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
     }
     measured(
         &longest,
-        MeasuredValue::Seconds,
+        MeasuredValue::Microseconds,
         "burst lengths",
         "company addresses",
     )

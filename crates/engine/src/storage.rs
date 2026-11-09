@@ -23,16 +23,13 @@ pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use rules::StoredRules;
 pub use service::{Command, Event, Query, StorageService};
 
-#[cfg(test)]
-use self::service::Storage;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stored {
     pub notebook: Notebook,
     pub skipped: usize,
-    pub unavailable: Option<Problem>,
-    pub history: Option<Problem>,
-    pub final_save: Option<Problem>,
+    pub notebook_problem: Option<Problem>,
+    pub history_problem: Option<Problem>,
+    pub final_save_problem: Option<Problem>,
     pub saved: Option<SystemTime>,
     pub warnings: Vec<Problem>,
 }
@@ -183,7 +180,7 @@ mod tests {
             organization: organization.map(str::to_owned),
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
-                matched: Matched::HostName,
+                matched: Matched::Hostname,
                 is_stale: false,
             }),
         };
@@ -310,7 +307,7 @@ mod tests {
             organization: None,
             classification: Classification::Known(Typing {
                 ip_type: IpType::Isp,
-                matched: Matched::HostName,
+                matched: Matched::Hostname,
                 is_stale: false,
             }),
         }]);
@@ -338,7 +335,9 @@ mod tests {
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         assert_eq!(opened.storage.read(|stored| stored.skipped), 1);
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             None
         );
         let published = |sniffer: &Sniffer| {
@@ -366,7 +365,9 @@ mod tests {
         let folders = folders(&scratch);
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             None
         );
         assert!(folders.local().join("Sniffer.sqlite").is_file());
@@ -413,11 +414,13 @@ mod tests {
         let first = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         let second = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
-            second.storage.read(|stored| stored.unavailable.clone()),
+            second
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Held)
         );
         assert_eq!(
-            second.storage.read(|stored| stored.history.clone()),
+            second.storage.read(|stored| stored.history_problem.clone()),
             Some(Problem::Held)
         );
         assert_eq!(
@@ -461,10 +464,15 @@ mod tests {
             .expect("a newer file");
         let opened = sniffer(Ok(folders(&scratch)), TestCapture::opened());
         assert_eq!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened
+                .storage
+                .read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Newer { found: 9, known: 5 })
         );
-        assert_eq!(opened.storage.read(|stored| stored.history.clone()), None);
+        assert_eq!(
+            opened.storage.read(|stored| stored.history_problem.clone()),
+            None
+        );
     }
 
     #[test]
@@ -477,7 +485,7 @@ mod tests {
         let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
         let (unavailable, warnings) = opened
             .storage
-            .read(|stored| (stored.unavailable.clone(), stored.warnings.clone()));
+            .read(|stored| (stored.notebook_problem.clone(), stored.warnings.clone()));
         assert_eq!(unavailable, None);
         assert_eq!(
             warnings,
@@ -543,7 +551,7 @@ mod tests {
         std::fs::write(folders.local(), "a file where the folder goes").expect("a file");
         let opened = sniffer(Ok(folders), TestCapture::opened());
         assert!(matches!(
-            opened.storage.read(|stored| stored.unavailable.clone()),
+            opened.storage.read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
         ));
     }
@@ -556,7 +564,7 @@ mod tests {
         );
         let problem = Problem::NoFolders("Element not found.".to_owned());
         assert_eq!(
-            lost.storage.read(|stored| stored.unavailable.clone()),
+            lost.storage.read(|stored| stored.notebook_problem.clone()),
             Some(problem.clone())
         );
         assert_eq!(
@@ -569,7 +577,7 @@ mod tests {
     fn an_unnamed_folder_failure_does_not_read_as_a_missing_appdata_folder() {
         let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
         assert_eq!(
-            lost.storage.read(|stored| stored.unavailable.clone()),
+            lost.storage.read(|stored| stored.notebook_problem.clone()),
             Some(Problem::Failed(ProblemFailure::Refused(
                 "Sniffer's cache files have no names".to_owned()
             )))
@@ -738,37 +746,49 @@ mod tests {
     #[test]
     fn a_packet_after_a_failed_save_leaves_the_problem_standing() {
         let scratch = Scratch::new("service-failed-save");
-        let mut storage = super::Storage::open(Ok(folders(&scratch)));
-        let clock = crate::storage::history::tests::Clock::new();
-        let run = crate::storage::history::tests::real_run();
-        let packet = crate::storage::history::tests::datagram(FRIEND, Direction::Sent, 10, 1);
-        assert_eq!(
-            storage.hear(&Feed::Started(run.clone()), clock.at(0)),
-            Some(super::history::Health::Clean)
-        );
-        assert_eq!(storage.hear(&packet, clock.at(1)), None);
-        storage
-            .history
-            .as_ref()
-            .map(|history| history.execute("DROP TABLE joins;"))
-            .expect("history is open")
+        let folders = folders(&scratch);
+        let database = File::History.open(folders.local()).expect("history opens");
+        database
+            .execute("DROP TABLE joins;")
             .expect("a broken file");
-        assert!(storage.save(clock.at(6)).is_err());
-        assert_eq!(storage.hear(&packet, clock.at(7)), None);
-        assert!(matches!(
-            storage.health(),
-            super::history::Health::Failing { .. }
+        drop(database);
+        let changes = Changes::default();
+        let (sender, receiver) = mpsc::channel::<Sink<Event>>();
+        let watching = start(
+            Stored::default(),
+            &changes.doorbell(),
+            move |publisher, mailbox| {
+                sender
+                    .send(mailbox.sink(|event| event))
+                    .expect("the test takes the sink");
+                StorageService::new(publisher, Ok(folders))
+            },
+        )
+        .expect("the storage service starts");
+        let events = receiver.recv().expect("a sink");
+        let run = crate::storage::history::tests::real_run();
+        let packet = || Event::Datagram {
+            datagram: datagram_at(FRIEND, Direction::Sent, 10),
+            is_join_start: false,
+        };
+        assert!(events.has_delivered(Event::Feed(Feed::Started(run.clone()))));
+        assert!(events.has_delivered(packet()));
+        assert!(events.has_delivered(Event::Feed(Feed::Paused(Closing {
+            run: run.number,
+            statistics: None,
+        }))));
+        assert!(has_settled_within(
+            &changes,
+            &watching,
+            Duration::from_secs(1),
+            |stored| matches!(stored.history_problem.clone(), Some(Problem::Failed(_)))
         ));
+        assert!(events.has_delivered(packet()));
         assert!(matches!(
-            storage.hear(
-                &Feed::Paused(Closing {
-                    run: run.number,
-                    statistics: None
-                }),
-                clock.at(8)
-            ),
-            Some(super::history::Health::Failing { .. })
+            watching.read(|stored| stored.history_problem.clone()),
+            Some(Problem::Failed(_))
         ));
+        assert!(watching.stop().is_ok());
     }
 
     #[test]
@@ -810,14 +830,14 @@ mod tests {
             &changes,
             Duration::from_secs(1),
             || matches!(
-                watching.read(|stored| stored.history.clone()),
+                watching.read(|stored| stored.history_problem.clone()),
                 Some(Problem::Failed(_))
             )
         ));
         assert!(events.has_delivered(Event::Feed(Feed::Resumed(run))));
         assert!(changes.has_woken_within(Duration::from_secs(1)));
         assert!(matches!(
-            watching.read(|stored| stored.history.clone()),
+            watching.read(|stored| stored.history_problem.clone()),
             Some(Problem::Failed(_))
         ));
         assert!(watching.stop().is_ok());

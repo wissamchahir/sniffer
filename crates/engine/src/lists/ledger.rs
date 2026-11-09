@@ -532,6 +532,7 @@ mod tests {
             refusal.contains("Sniffer couldn't save its list ledger"),
             "{refusal}"
         );
+        assert!(!refusal.contains("another Sniffer"), "{refusal}");
         let _ = fs::remove_dir_all(&root);
     }
 }

@@ -17,7 +17,7 @@ use crate::session::Owner;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packet {
-    pub stretch: u32,
+    pub run: u32,
     pub time: u64,
     pub direction: Direction,
     pub bytes: u16,
@@ -115,13 +115,13 @@ fn microseconds(time: SystemTime) -> u64 {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Stretching {
+enum RunCounter {
     Before,
     Open { since: u64, number: u32 },
     Closed { number: u32 },
 }
 
-impl Stretching {
+impl RunCounter {
     fn number(self) -> u32 {
         match self {
             Self::Before => 0,
@@ -153,7 +153,7 @@ impl Stretching {
 struct Tally<'locate> {
     facts: Facts,
     index: HashMap<IpAddr, usize>,
-    stretching: Stretching,
+    run_counter: RunCounter,
     runs: Runs,
     locate: &'locate dyn Fn(IpAddr) -> Location,
 }
@@ -166,11 +166,11 @@ impl Tally<'_> {
         self.facts.last = Some(self.facts.last.map_or(time, |last| last.max(time)));
         match lifecycle {
             Some(RunLifecycle::Started | RunLifecycle::Resumed) => {
-                let closed = self.stretching.open(time);
+                let closed = self.run_counter.open(time);
                 self.close(closed);
             }
             Some(RunLifecycle::Paused | RunLifecycle::Closed) => {
-                let closed = self.stretching.close(time);
+                let closed = self.run_counter.close(time);
                 self.close(closed);
             }
             None => {}
@@ -209,7 +209,7 @@ impl Tally<'_> {
         });
         if let Some(series) = series.get_mut(index) {
             series.packets.push(Packet {
-                stretch: self.stretching.number(),
+                run: self.run_counter.number(),
                 time: microseconds(datagram.time),
                 direction: datagram.direction,
                 bytes: datagram.bytes,
@@ -237,7 +237,7 @@ pub fn gather(
             series: Vec::new(),
         },
         index: HashMap::new(),
-        stretching: Stretching::Before,
+        run_counter: RunCounter::Before,
         runs: Runs::new(),
         locate,
     };
@@ -256,12 +256,12 @@ pub fn gather(
         }
     }
     let last = tally.facts.last.unwrap_or_default();
-    let closed = tally.stretching.close(last);
+    let closed = tally.run_counter.close(last);
     tally.close(closed);
     for series in &mut tally.facts.series {
         series
             .packets
-            .sort_by_key(|packet| (packet.stretch, packet.time));
+            .sort_by_key(|packet| (packet.run, packet.time));
     }
     Ok(tally.facts)
 }
@@ -272,7 +272,7 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
     let mut gaps = Vec::new();
     if let Some(mut previous) = counted.next() {
         for packet in counted {
-            if packet.stretch == previous.stretch {
+            if packet.run == previous.run {
                 gaps.push((previous.time, packet.time));
             }
             previous = packet;
@@ -285,7 +285,7 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Ending, Facts, Owner, Packet, Spread, Stretching, gaps, gather, owner};
+    use super::{Ending, Facts, Owner, Packet, RunCounter, Spread, gaps, gather, owner};
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::Direction;
@@ -362,18 +362,18 @@ pub(crate) mod tests {
     pub(crate) const STARTED: &str = "started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}";
 
     #[test]
-    fn numbers_each_stretch_once_and_closes_it_once() {
-        let mut stretching = Stretching::Before;
-        assert_eq!(stretching.number(), 0);
-        assert_eq!(stretching.close(10), None);
-        assert_eq!(stretching.number(), 0);
-        assert_eq!(stretching.open(10), None);
-        assert_eq!(stretching.number(), 1);
-        assert_eq!(stretching.open(20), Some(10));
-        assert_eq!(stretching.number(), 3);
-        assert_eq!(stretching.close(25), Some(5));
-        assert_eq!(stretching.number(), 4);
-        assert_eq!(stretching.close(30), None);
+    fn numbers_each_run_once_and_closes_it_once() {
+        let mut run_counter = RunCounter::Before;
+        assert_eq!(run_counter.number(), 0);
+        assert_eq!(run_counter.close(10), None);
+        assert_eq!(run_counter.number(), 0);
+        assert_eq!(run_counter.open(10), None);
+        assert_eq!(run_counter.number(), 1);
+        assert_eq!(run_counter.open(20), Some(10));
+        assert_eq!(run_counter.number(), 3);
+        assert_eq!(run_counter.close(25), Some(5));
+        assert_eq!(run_counter.number(), 4);
+        assert_eq!(run_counter.close(30), None);
     }
 
     #[test]
@@ -393,7 +393,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn gathers_each_peers_packets_in_time_order_within_each_stretch() {
+    fn gathers_each_peers_packets_in_time_order_within_each_run() {
         let text = recording(&[
             line(0, STARTED),
             packet(1500, "received", PLAYER, 120),
@@ -443,7 +443,7 @@ pub(crate) mod tests {
             .iter()
             .map(|packet| {
                 (
-                    packet.stretch,
+                    packet.run,
                     packet.time - 1_793_999_000_000_000,
                     packet.bytes,
                 )
@@ -538,8 +538,8 @@ pub(crate) mod tests {
 
     #[test]
     fn measures_no_gap_across_a_pause() {
-        let at = |stretch, time| Packet {
-            stretch,
+        let at = |run, time| Packet {
+            run,
             time,
             direction: Direction::Received,
             bytes: 48,

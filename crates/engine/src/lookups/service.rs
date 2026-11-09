@@ -135,6 +135,7 @@ pub struct LookupService {
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     link: Link,
+    has_link_changed_since_fetch: bool,
     hostnames: Queue,
     resolution: Option<Resolution>,
     courier: Result<Sender<Job>, String>,
@@ -168,6 +169,7 @@ impl LookupService {
             special,
             watch: None,
             link: Link::Unsure,
+            has_link_changed_since_fetch: false,
             hostnames: Queue::default(),
             resolution: None,
             courier: Err(String::new()),
@@ -291,6 +293,9 @@ impl LookupService {
                 lookups.work_registration(address, Pending::InFlight);
             });
         }
+        if is_sent {
+            self.has_link_changed_since_fetch = false;
+        }
         self.is_fetching = is_sent;
     }
 
@@ -326,15 +331,19 @@ impl LookupService {
 
     fn fetched(&mut self, fetch: Fetch, now: Moment) {
         self.is_fetching = false;
+        let has_link_changed = self.has_link_changed_since_fetch;
+        self.has_link_changed_since_fetch = false;
         match &fetch.job {
-            Job::Bootstrap { family, .. } => self.bootstrap_fetched(*family, fetch.outcome, now),
+            Job::Bootstrap { family, .. } => {
+                self.bootstrap_fetched(*family, fetch.outcome, now, has_link_changed);
+            }
             Job::Registration { peer, .. } => {
                 let address = *peer;
                 let host = fetch.job.host().to_owned();
                 let spaced = now.instant + spacing(&host);
                 let paused = self.paused.entry(host.clone()).or_insert(spaced);
                 *paused = (*paused).max(spaced);
-                self.registration_fetched(address, &host, fetch.outcome, now);
+                self.registration_fetched(address, &host, fetch.outcome, now, has_link_changed);
             }
         }
         self.fetch_next(now);
@@ -345,6 +354,7 @@ impl LookupService {
         family: Family,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
+        has_link_changed: bool,
     ) {
         let read = outcome
             .as_ref()
@@ -357,7 +367,7 @@ impl LookupService {
             self.bootstrap_retries.remove(&family);
             return;
         }
-        if !self.link.can_download() {
+        if !self.link.can_download() || has_link_changed {
             return;
         }
         let wait = match &outcome {
@@ -398,6 +408,7 @@ impl LookupService {
         host: &str,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
+        has_link_changed: bool,
     ) {
         match outcome {
             Ok(bytes) => self.registration_answer(address, host, &bytes, now),
@@ -411,7 +422,9 @@ impl LookupService {
             {
                 self.registration_refused(address, host, code, wait, now);
             }
-            Err(_) if !self.link.can_download() => self.waiting_again(address, now),
+            Err(_) if !self.link.can_download() || has_link_changed => {
+                self.waiting_again(address, now);
+            }
             Err(error) => self.registration_failed(address, LookupFailure::from(error), now),
         }
     }
@@ -555,6 +568,9 @@ impl LookupService {
     }
 
     fn link(&mut self, link: Link, now: Moment) {
+        if self.link != link {
+            self.has_link_changed_since_fetch = true;
+        }
         self.link = link;
         let _ = self.lookups.update_if(
             |lookups| !lookups.has_link(link),
@@ -688,8 +704,8 @@ pub(crate) mod tests {
     use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
-        Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Lookups, Pending,
-        Question, Registration, UnpluggedLookups,
+        Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
+        Registration, ResolvedHostname, UnpluggedLookups,
     };
     use crate::network::Network;
     use crate::retry;
@@ -723,6 +739,7 @@ pub(crate) mod tests {
         pub(crate) reach: Shared<(Option<Sink<Reach>>, Option<Reach>)>,
         pub(crate) has_no_watch: bool,
         pub(crate) goes_offline_on: Option<String>,
+        pub(crate) has_early_reconnect: bool,
         pub(crate) panics_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
@@ -741,8 +758,18 @@ pub(crate) mod tests {
     impl Exchange for Exchanging {
         fn exchange(&mut self, outgoing: &Outgoing<'_>) -> Result<Incoming<'_>, String> {
             let address = outgoing.address().text().to_owned();
+            let is_first_fetch = !self
+                .fake
+                .fetched
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .iter()
+                .any(|seen| seen == &address);
             if self.fake.goes_offline_on.as_ref() == Some(&address) {
                 self.fake.set_reach(Reach::Offline);
+                if self.fake.has_early_reconnect && is_first_fetch {
+                    self.fake.set_reach(Reach::Internet);
+                }
             }
             assert!(
                 self.fake.panics_on.as_ref() != Some(&address),
@@ -966,10 +993,12 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.has_delivered(GOOGLE);
+        assert!(running.peers.has_delivered(GOOGLE));
         running.peers.has_delivered(GOOGLE);
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
@@ -1001,15 +1030,17 @@ pub(crate) mod tests {
             "Google LLC"
         ) && answers
             .hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         assert_eq!(
             running
                 .handle
                 .read(|lookups| lookups.answers(GOOGLE_V6))
                 .map(|answers| answers.registration),
             Some(Lookup::Found(Registration {
-                first: ipv6("2001:4860::"),
-                last: ipv6("2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"),
+                first_address: ipv6("2001:4860::"),
+                last_address: ipv6("2001:4860:ffff:ffff:ffff:ffff:ffff:ffff"),
                 name: Some("GOOGLE".to_owned()),
                 organization: Some("Google LLC".to_owned()),
                 country: None,
@@ -1063,7 +1094,7 @@ pub(crate) mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.handle.has_sent(Command::look_up(elsewhere)));
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Unverified(
+            == Lookup::Found(ResolvedHostname::Unverified(
                 "spoofed.example".to_owned()
             ))));
         assert!(has_settled(&running, elsewhere, |answers| answers.hostname
@@ -1560,6 +1591,32 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn retries_at_once_when_the_network_returns_before_a_fetch_answers() {
+        for dropped in [IANA, ARIN] {
+            let fake = Fake {
+                goes_offline_on: Some(dropped.to_owned()),
+                has_early_reconnect: true,
+                ..Fake::default()
+            };
+            if dropped == ARIN {
+                bootstrap(&fake);
+            }
+            let running = run(&fake);
+            fake.set_reach(Reach::Internet);
+            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+            assert!(
+                is_done_within(&running.changes, Duration::from_secs(1), || fake
+                    .fetched()
+                    .iter()
+                    .filter(|address| *address == dropped)
+                    .count()
+                    == 2),
+                "{dropped}"
+            );
+        }
+    }
+
+    #[test]
     fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
         let fake = Fake {
             shelf_problem: Some("Windows named no folder".to_owned()),
@@ -1603,7 +1660,7 @@ pub(crate) mod tests {
             .registration
             == Lookup::Nothing
             && answers.hostname
-                == Lookup::Found(Hostname::Verified(
+                == Lookup::Found(ResolvedHostname::Verified(
                     "dns.google".to_owned()
                 ))));
         let again = Fake {
@@ -1617,7 +1674,7 @@ pub(crate) mod tests {
             .registration
             == Lookup::Nothing
             && answers.hostname
-                == Lookup::Found(Hostname::Verified(
+                == Lookup::Found(ResolvedHostname::Verified(
                     "dns.google".to_owned()
                 ))));
         assert_eq!(again.asked(), Vec::<String>::new());
@@ -1646,7 +1703,9 @@ pub(crate) mod tests {
         fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&running, GOOGLE, |answers| answers.hostname
-            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
+            == Lookup::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            ))));
         let problem = running
             .handle
             .read(|lookups| lookups.problem().map(str::to_owned));
@@ -1718,7 +1777,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
         }
@@ -1742,7 +1803,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
         }
@@ -1764,7 +1827,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Verified("dns.google".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Verified(
+                        "dns.google".to_owned()
+                    ))),
                 "{order:?}"
             );
             assert_eq!(
@@ -1790,7 +1855,9 @@ pub(crate) mod tests {
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
                 has_settled(&running, GOOGLE, |answers| answers.hostname
-                    == Lookup::Found(Hostname::Unverified("a.example".to_owned()))),
+                    == Lookup::Found(ResolvedHostname::Unverified(
+                        "a.example".to_owned()
+                    ))),
                 "{order:?}"
             );
         }

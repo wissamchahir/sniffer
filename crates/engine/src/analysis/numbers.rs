@@ -13,7 +13,7 @@ mod tests {
     use super::{MeasuredValue, Outcome, measure, section};
     use crate::analysis::RecordingName;
     use crate::analysis::tests::{PLAYER, RELAY, STARTED, VOICE, facts, line, packet, recording};
-    use crate::session::Number;
+    use crate::session::Measurement;
     use crate::session::Numbers;
 
     const STRAY: Ipv4Addr = Ipv4Addr::new(5, 5, 5, 5);
@@ -67,11 +67,11 @@ mod tests {
         ])
     }
 
-    fn outcome(name: Number) -> Outcome {
+    fn outcome(name: Measurement) -> Outcome {
         found(&evening(), name)
     }
 
-    fn value(name: Number) -> Option<(MeasuredValue, usize, String)> {
+    fn value(name: Measurement) -> Option<(MeasuredValue, usize, String)> {
         match outcome(name) {
             Outcome::Measured {
                 value,
@@ -83,53 +83,58 @@ mod tests {
     }
 
     #[test]
-    fn measures_each_number_inside_the_stretches_the_notes_mark() {
+    fn measures_each_number_inside_the_runes_the_notes_mark() {
         let expected = [
             (
-                Number::QuietAfter,
-                MeasuredValue::Seconds(500_000),
+                Measurement::QuietAfter,
+                MeasuredValue::Microseconds(500_000),
                 2,
                 "gaps of 1 players",
             ),
             (
-                Number::LeftAfter,
-                MeasuredValue::Seconds(1_100_000),
+                Measurement::LeftAfter,
+                MeasuredValue::Microseconds(1_100_000),
                 4,
                 "gaps of 1 players",
             ),
             (
-                Number::PacketsToShow,
+                Measurement::PacketsToShow,
                 MeasuredValue::Packets(2),
                 2,
                 "unlisted addresses at home",
             ),
             (
-                Number::StreamGap,
-                MeasuredValue::Seconds(300_000),
+                Measurement::StreamGap,
+                MeasuredValue::Microseconds(300_000),
                 2,
                 "gaps of 1 relay streams",
             ),
             (
-                Number::StreamLasts,
-                MeasuredValue::Seconds(200_000),
+                Measurement::StreamLasts,
+                MeasuredValue::Microseconds(200_000),
                 2,
                 "burst lengths of 1 company addresses",
             ),
             (
-                Number::TogetherWithin,
-                MeasuredValue::Seconds(850_000),
+                Measurement::TogetherWithin,
+                MeasuredValue::Microseconds(850_000),
                 2,
                 "silent peers of 1 joins",
             ),
-            (Number::TogetherCount, MeasuredValue::Peers(2), 1, "joins"),
             (
-                Number::VoiceSmallest,
+                Measurement::TogetherCount,
+                MeasuredValue::Peers(2),
+                1,
+                "joins",
+            ),
+            (
+                Measurement::VoiceSmallest,
                 MeasuredValue::Bytes(120),
                 3,
                 "packets of party chat",
             ),
             (
-                Number::VoiceLargest,
+                Measurement::VoiceLargest,
                 MeasuredValue::Bytes(160),
                 3,
                 "packets of party chat",
@@ -142,7 +147,7 @@ mod tests {
                 "{name}"
             );
         }
-        assert_eq!(value(Number::RelayingAbove), None);
+        assert_eq!(value(Measurement::RelayingAbove), None);
     }
 
     #[test]
@@ -167,12 +172,12 @@ mod tests {
         assert_eq!(numbers.recording().length, Duration::from_secs(10));
         assert_eq!(numbers.recording().packets, 28);
         for (number, measured, microseconds, samples) in [
-            (Number::QuietAfter, numbers.quiet_after(), 500_000, 2),
-            (Number::LeftAfter, numbers.left_after(), 1_100_000, 4),
-            (Number::StreamGap, numbers.stream_gap(), 300_000, 2),
-            (Number::StreamLasts, numbers.stream_lasts(), 200_000, 2),
+            (Measurement::QuietAfter, numbers.quiet_after(), 500_000, 2),
+            (Measurement::LeftAfter, numbers.left_after(), 1_100_000, 4),
+            (Measurement::StreamGap, numbers.stream_gap(), 300_000, 2),
+            (Measurement::StreamLasts, numbers.stream_lasts(), 200_000, 2),
             (
-                Number::TogetherWithin,
+                Measurement::TogetherWithin,
                 numbers.together_within(),
                 850_000,
                 2,
@@ -185,8 +190,8 @@ mod tests {
             );
         }
         for (number, measured, amount, samples) in [
-            (Number::PacketsToShow, numbers.packets_to_show(), 2, 2),
-            (Number::TogetherCount, numbers.together_count(), 2, 1),
+            (Measurement::PacketsToShow, numbers.packets_to_show(), 2, 2),
+            (Measurement::TogetherCount, numbers.together_count(), 2, 1),
         ] {
             assert_eq!(
                 (measured.amount(), measured.samples()),
@@ -253,7 +258,7 @@ mod tests {
         assert!(evening.contains("note party on\n1793999004.4"));
         let measured = measure(&facts(&evening));
         assert!(measured.contains(&(
-            Number::TogetherCount,
+            Measurement::TogetherCount,
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
@@ -263,8 +268,7 @@ mod tests {
     }
 
     #[test]
-    fn takes_the_relay_packet_from_the_playing_stretch_and_counts_a_peer_that_sent_before_the_join()
-    {
+    fn takes_the_relay_packet_from_the_playing_run_and_counts_a_peer_that_sent_before_the_join() {
         let evening = inserted(
             4000,
             "note joining",
@@ -275,15 +279,15 @@ mod tests {
             ),
         );
         assert_eq!(
-            found(&evening, Number::TogetherWithin),
+            found(&evening, Measurement::TogetherWithin),
             Outcome::Measured {
-                value: MeasuredValue::Seconds(850_000),
+                value: MeasuredValue::Microseconds(850_000),
                 count: 3,
                 counted: "silent peers of 1 joins".to_owned()
             }
         );
         assert_eq!(
-            found(&evening, Number::TogetherCount),
+            found(&evening, Measurement::TogetherCount),
             Outcome::Measured {
                 value: MeasuredValue::Peers(3),
                 count: 1,
@@ -321,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn measures_no_join_without_a_playing_stretch_and_its_relay() {
+    fn measures_no_join_without_a_playing_run_and_its_relay() {
         let text = recording(&[
             line(0, STARTED),
             line(1000, "note joining"),
@@ -347,12 +351,12 @@ mod tests {
         assert!(
             measured
                 .iter()
-                .any(|(name, outcome)| *name == Number::TogetherCount
+                .any(|(name, outcome)| *name == Measurement::TogetherCount
                     && matches!(outcome, Outcome::NotMeasured(_)))
         );
     }
 
-    fn found(text: &str, name: Number) -> Outcome {
+    fn found(text: &str, name: Measurement) -> Outcome {
         measure(&facts(text))
             .into_iter()
             .find(|(measured, _)| *measured == name)
@@ -368,12 +372,12 @@ mod tests {
     }
 
     #[test]
-    fn keeps_a_playing_stretch_whole_when_party_chat_starts_inside_it() {
+    fn keeps_a_playing_run_whole_when_party_chat_starts_inside_it() {
         let evening = inserted(6500, "note idle", &line(5400, "note party on"));
         assert_eq!(
-            found(&evening, Number::StreamGap),
+            found(&evening, Measurement::StreamGap),
             Outcome::Measured {
-                value: MeasuredValue::Seconds(300_000),
+                value: MeasuredValue::Microseconds(300_000),
                 count: 2,
                 counted: "gaps of 1 relay streams".to_owned()
             }
@@ -396,9 +400,9 @@ mod tests {
             line(3000, "closed 1"),
         ]);
         assert_eq!(
-            found(&text, Number::QuietAfter),
+            found(&text, Measurement::QuietAfter),
             Outcome::Measured {
-                value: MeasuredValue::Seconds(200_000),
+                value: MeasuredValue::Microseconds(200_000),
                 count: 1,
                 counted: "gaps of 1 players".to_owned()
             }
@@ -419,9 +423,9 @@ mod tests {
             line(4000, "closed 1"),
         ]);
         assert_eq!(
-            found(&text, Number::LeftAfter),
+            found(&text, Measurement::LeftAfter),
             Outcome::Measured {
-                value: MeasuredValue::Seconds(100_000),
+                value: MeasuredValue::Microseconds(100_000),
                 count: 1,
                 counted: "gaps of 1 players".to_owned()
             }
@@ -432,7 +436,7 @@ mod tests {
     fn ends_party_chat_at_party_off() {
         let evening = inserted(4000, "note joining", &packet(3600, "received", VOICE, 40));
         assert_eq!(
-            found(&evening, Number::VoiceSmallest),
+            found(&evening, Measurement::VoiceSmallest),
             Outcome::Measured {
                 value: MeasuredValue::Bytes(120),
                 count: 3,
@@ -445,7 +449,7 @@ mod tests {
     fn hears_nothing_at_the_moment_the_next_session_starts() {
         let evening = inserted(9000, "note home", &packet(9000, "received", FIRST, 90));
         assert_eq!(
-            found(&evening, Number::TogetherCount),
+            found(&evening, Measurement::TogetherCount),
             Outcome::Measured {
                 value: MeasuredValue::Peers(2),
                 count: 1,
