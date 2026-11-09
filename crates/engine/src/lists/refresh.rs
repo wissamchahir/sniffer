@@ -479,12 +479,8 @@ mod tests {
     use crate::lists::index::{Blocks, Range};
     use crate::lists::upkeep::{Month, Stamp};
     use crate::location::{Cities, Database, Layout};
-
-    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
-    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("../location/test-countries.mmdb");
-    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
-    const FIXTURE_CITIES: &[u8] = include_bytes!("test-cities.mmdb");
-    const NOW: u64 = 1_794_052_800;
+    use crate::test_support::NOW;
+    use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
 
     #[derive(Clone)]
     struct Answer {
@@ -667,8 +663,7 @@ mod tests {
     #[test]
     fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         let validators = Validators::default();
-        let database =
-            || parse(&Kind::Networks, FIXTURE_NETWORKS.to_vec()).expect("the fixture opens");
+        let database = || parse(&Kind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
         let built = database().built();
         let held = |records, built| Held {
             validators: &validators,
@@ -985,9 +980,9 @@ mod tests {
     #[test]
     fn opens_each_kind_of_database_and_refuses_another_kind() {
         let kinds = [
-            (Kind::Countries, FIXTURE_COUNTRIES),
-            (Kind::Networks, FIXTURE_NETWORKS),
-            (Kind::Cities, FIXTURE_CITIES),
+            (Kind::Countries, COUNTRIES),
+            (Kind::Networks, NETWORKS),
+            (Kind::Cities, CITIES),
         ];
         for (kind, fixture) in &kinds {
             let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
@@ -1023,13 +1018,13 @@ mod tests {
     #[test]
     fn counts_the_networks_a_database_holds_not_its_tree_nodes() {
         let database =
-            Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
+            Database::open(NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
         assert_eq!(database.records(), 1);
         assert_eq!(database.nodes(), 24);
-        let countries = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
-            .expect("the fixture opens");
+        let countries =
+            Database::open(COUNTRIES.to_vec(), Layout::Countries).expect("the fixture opens");
         assert_eq!(countries.records(), 1);
-        let cities = Cities::open(FIXTURE_CITIES.to_vec()).expect("the fixture opens");
+        let cities = Cities::open(CITIES.to_vec()).expect("the fixture opens");
         assert_eq!(cities.records(), 1);
         assert_eq!(cities.nodes(), 24);
     }
@@ -1038,9 +1033,9 @@ mod tests {
     fn refuses_a_database_older_than_the_one_in_use() {
         let scratch = Scratch::new("older");
         let shelf = scratch.shelf();
-        let index = parse(&Kind::Networks, FIXTURE_NETWORKS.to_vec()).expect("the fixture opens");
-        assert_eq!(index.built(), 1_794_052_800);
-        let cities = parse(&Kind::Cities, FIXTURE_CITIES.to_vec()).expect("the fixture opens");
+        let index = parse(&Kind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
+        assert_eq!(index.built(), NOW);
+        let cities = parse(&Kind::Cities, CITIES.to_vec()).expect("the fixture opens");
         assert_eq!(cities.built(), 1_793_491_200);
         let iana = entry("iana");
         let stop = AtomicBool::new(false);
@@ -1114,8 +1109,8 @@ mod tests {
         let validators = Validators::default();
         let origin = entry("origin-asn");
         let (mut http, _) = serving(vec![
-            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
-            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+            ("sha256", answer(200, &published(NETWORKS))),
+            ("latest/origin-asn", answer(200, NETWORKS)),
         ]);
         let mut held = order(origin, 0, &stop, &validators);
         let old = day("20261101");
@@ -1125,8 +1120,8 @@ mod tests {
         let held_stamp = day("20261106");
         newer.held.stamp = Some(&held_stamp);
         let (mut http, _) = serving(vec![
-            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
-            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+            ("sha256", answer(200, &published(NETWORKS))),
+            ("latest/origin-asn", answer(200, NETWORKS)),
         ]);
         let refreshed = refresh(&newer, &mut http, &shelf);
         let (stamp, kept) = kept(refreshed).expect("the database is kept");
@@ -1147,7 +1142,7 @@ mod tests {
         assert_eq!(shelf.names().expect("the shelf lists").len(), 1);
         let (mut http, _) = serving(vec![
             ("sha256", answer(200, &published(b"another file"))),
-            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+            ("latest/origin-asn", answer(200, NETWORKS)),
         ]);
         assert_eq!(
             refresh(&newer, &mut http, &shelf).err(),
@@ -1171,8 +1166,8 @@ mod tests {
         let stop = AtomicBool::new(false);
         let validators = Validators::default();
         let (mut http, _) = serving(vec![
-            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
-            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+            ("sha256", answer(200, &published(NETWORKS))),
+            ("latest/origin-asn", answer(200, NETWORKS)),
         ]);
         let mut order = order(entry("origin-asn"), 0, &stop, &validators);
         order.digest = &refusing_digest;
@@ -1192,15 +1187,15 @@ mod tests {
         let origin = entry("origin-asn");
         let old = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
         let mut staged = shelf.stage(&old).expect("the shelf stages");
-        io::Write::write_all(&mut staged, FIXTURE_NETWORKS).expect("the old file writes");
+        io::Write::write_all(&mut staged, NETWORKS).expect("the old file writes");
         staged
             .written()
             .expect("the old file syncs")
             .commit()
             .expect("the old file commits");
         let (mut http, _) = serving(vec![
-            ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
-            ("latest/origin-asn", answer(200, FIXTURE_NETWORKS)),
+            ("sha256", answer(200, &published(NETWORKS))),
+            ("latest/origin-asn", answer(200, NETWORKS)),
         ]);
         let mut held = order(origin, 1, &stop, &validators);
         let old_stamp = day("20200101");
@@ -1219,7 +1214,7 @@ mod tests {
         let validators = Validators::default();
         let cities = entry("dbip-city-lite");
         let mut packed = GzEncoder::new(Vec::new(), Compression::default());
-        io::Write::write_all(&mut packed, FIXTURE_CITIES).expect("the fixture packs");
+        io::Write::write_all(&mut packed, CITIES).expect("the fixture packs");
         let packed = packed.finish().expect("the fixture packs");
         let (mut http, _) = serving(vec![
             ("2026-11", answer(404, b"")),
@@ -1262,7 +1257,7 @@ mod tests {
             Err(Failure::Unpacked(_))
         ));
         let mut countries = GzEncoder::new(Vec::new(), Compression::default());
-        io::Write::write_all(&mut countries, FIXTURE_COUNTRIES).expect("the fixture packs");
+        io::Write::write_all(&mut countries, COUNTRIES).expect("the fixture packs");
         let countries = countries.finish().expect("the fixture packs");
         let (mut http, _) = serving(vec![("2026-11", answer(200, &countries))]);
         assert!(matches!(
@@ -1312,7 +1307,7 @@ mod tests {
             (
                 "origin-asn",
                 vec![
-                    ("sha256", answer(200, &published(FIXTURE_NETWORKS))),
+                    ("sha256", answer(200, &published(NETWORKS))),
                     ("latest/origin-asn", answer(503, b"")),
                 ],
             ),

@@ -350,13 +350,10 @@ mod tests {
         Location, Locations, Network, Place, continents,
     };
     use crate::block::AddressBlock;
-
-    const FIXTURE_COUNTRIES: &[u8] = include_bytes!("location/test-countries.mmdb");
-    const FIXTURE_NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
-    const FIXTURE_CITIES: &[u8] = include_bytes!("lists/test-cities.mmdb");
-    const FIXTURE_COUNTRIES_V6: &[u8] = include_bytes!("location/test-countries-v6.mmdb");
-    const FIXTURE_NETWORKS_V6: &[u8] = include_bytes!("location/test-networks-v6.mmdb");
-    const FIXTURE_CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
+    use crate::test_support::INTERNET_PEER;
+    use crate::test_support::fixtures::{
+        CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
+    };
 
     fn located(
         locations: &Locations,
@@ -376,7 +373,7 @@ mod tests {
     #[test]
     fn locates_the_country_continent_and_network_of_a_public_address() {
         assert_eq!(
-            Locations::built_in().locate(Ipv4Addr::new(74, 125, 250, 129)),
+            Locations::built_in().locate(INTERNET_PEER),
             Location {
                 country: Some(Country {
                     code: "US".to_owned(),
@@ -448,7 +445,7 @@ mod tests {
             before.network_number(address),
             was.network.as_ref().map(|network| network.number)
         );
-        let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
+        let networks = Database::open(NETWORKS.to_vec(), Layout::Networks)
             .expect("the fixture is an ASN database");
         refreshed.set_networks(Arc::new(networks));
         let after = refreshed.locate(address);
@@ -461,7 +458,7 @@ mod tests {
         );
         assert_eq!(refreshed.network_number(address), Some(64_500));
         assert_eq!(after.country, was.country);
-        let countries = Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
+        let countries = Database::open(COUNTRIES.to_vec(), Layout::Countries)
             .expect("the fixture is a country database");
         refreshed.set_countries(Arc::new(countries));
         assert_eq!(
@@ -484,11 +481,11 @@ mod tests {
         let first = Locations::built_in();
         let mut second = Locations::built_in();
         second.set_networks(Arc::new(
-            Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
+            Database::open(NETWORKS.to_vec(), Layout::Networks)
                 .expect("the fixture is an ASN database"),
         ));
         second.set_countries(Arc::new(
-            Database::open(FIXTURE_COUNTRIES.to_vec(), Layout::Countries)
+            Database::open(COUNTRIES.to_vec(), Layout::Countries)
                 .expect("the fixture is a country database"),
         ));
         let address = Ipv4Addr::new(1, 2, 3, 4);
@@ -508,7 +505,7 @@ mod tests {
     fn places_an_address_in_its_region_and_city() {
         let mut locations = Locations::built_in();
         locations.set_cities(Arc::new(
-            Cities::open(FIXTURE_CITIES.to_vec()).expect("the fixture is a city database"),
+            Cities::open(CITIES.to_vec()).expect("the fixture is a city database"),
         ));
         assert_eq!(
             locations.place(Ipv4Addr::new(1, 2, 3, 4)),
@@ -525,15 +522,15 @@ mod tests {
     fn locates_the_country_network_and_city_of_an_ipv6_address() {
         let mut locations = Locations::built_in();
         locations.set_countries(Arc::new(
-            Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+            Database::open(COUNTRIES_V6.to_vec(), Layout::Countries)
                 .expect("the fixture is a country database"),
         ));
         locations.set_networks(Arc::new(
-            Database::open(FIXTURE_NETWORKS_V6.to_vec(), Layout::Networks)
+            Database::open(NETWORKS_V6.to_vec(), Layout::Networks)
                 .expect("the fixture is an ASN database"),
         ));
         locations.set_cities(Arc::new(
-            Cities::open(FIXTURE_CITIES_V6.to_vec()).expect("the fixture is a city database"),
+            Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database"),
         ));
         let address = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
         assert_eq!(
@@ -566,13 +563,13 @@ mod tests {
     #[test]
     fn refuses_a_download_that_is_not_the_same_kind_of_database() {
         for (download, layout) in [
-            (FIXTURE_NETWORKS, Layout::Countries),
-            (FIXTURE_COUNTRIES, Layout::Networks),
+            (NETWORKS, Layout::Countries),
+            (COUNTRIES, Layout::Networks),
             (b"not a database".as_slice(), Layout::Countries),
         ] {
             assert!(Database::open(download.to_vec(), layout).is_err());
         }
-        let version_six = Database::open(FIXTURE_COUNTRIES_V6.to_vec(), Layout::Countries)
+        let version_six = Database::open(COUNTRIES_V6.to_vec(), Layout::Countries)
             .expect("a version 6 country database is the same kind of database");
         assert_eq!(version_six.built(), 1_794_052_800);
         assert_eq!(version_six.records(), 1);

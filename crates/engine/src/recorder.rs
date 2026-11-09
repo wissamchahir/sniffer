@@ -427,8 +427,8 @@ mod tests {
     use crate::recording::{Entry, entries, first_line};
     use crate::service::tests::until;
     use crate::sniffer::{Parts, Sniffer};
+    use crate::test_support::THIS_PC;
 
-    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
 
     fn scratch() -> PathBuf {

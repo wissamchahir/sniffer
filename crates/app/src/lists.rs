@@ -479,10 +479,10 @@ pub(crate) mod tests {
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
+    use sniffer_engine::test_support::fixtures::CLOUDFLARE;
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
-    const CLOUDFLARE: &[u8] = b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
     const BOOTSTRAP: &[u8] =

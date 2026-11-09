@@ -265,6 +265,7 @@ mod tests {
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
+    use crate::test_support::INTERNET_PEER;
 
     const THIS_PC: &str = include_str!("../tests/recordings/this-pc.txt");
     static RECORDINGS_WRITTEN: AtomicUsize = AtomicUsize::new(0);
@@ -846,7 +847,7 @@ mod tests {
         assert_eq!(
             events,
             [CaptureEvent::Datagram(Datagram {
-                remote: Ipv4Addr::new(74, 125, 250, 129),
+                remote: INTERNET_PEER,
                 reading: AddressReading::Ipv4Header,
                 local: Ipv4Addr::new(192, 168, 18, 17),
                 hardware: None,

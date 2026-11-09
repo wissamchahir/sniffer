@@ -139,7 +139,8 @@ mod tests {
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
-    use sniffer_engine::recording::{Entry, entries};
+    use sniffer_engine::recording::{Entry, entries, first_line};
+    use sniffer_engine::test_support::INTERNET_PEER;
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{
@@ -179,7 +180,7 @@ mod tests {
 
     fn datagram() -> Datagram {
         Datagram {
-            remote: std::net::Ipv4Addr::new(74, 125, 250, 129),
+            remote: INTERNET_PEER,
             reading: AddressReading::Ipv4Header,
             local: std::net::Ipv4Addr::new(192, 168, 18, 17),
             hardware: None,
@@ -364,18 +365,23 @@ mod tests {
         }
     }
 
-    const EVENING: &str = "sniffer-recording 1\n\
-        1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}\n\
-        1793999001.000000 note home\n\
-        1793999001.100000 sent 192.168.137.23:6672 81.2.0.1:6672 60\n\
-        1793999001.200000 received 192.168.137.23:6672 81.2.0.1:6672 60\n\
-        1793999002.000000 closed 1\n\
-        1793999002.000000 ended\n";
+    fn evening() -> String {
+        format!(
+            "{}\n\
+             1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n\
+             1793999001.000000 note home\n\
+             1793999001.100000 sent 192.168.137.23:6672 81.2.0.1:6672 60 -\n\
+             1793999001.200000 received 192.168.137.23:6672 81.2.0.1:6672 60 -\n\
+             1793999002.000000 closed 1\n\
+             1793999002.000000 ended\n",
+            first_line()
+        )
+    }
 
     #[test]
     fn prints_the_report_of_a_recording_and_saves_its_numbers() {
         let recording = Recording::new();
-        fs::write(&recording.0, EVENING).expect("the recording is written");
+        fs::write(&recording.0, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
@@ -422,7 +428,7 @@ mod tests {
                 )
             )
         );
-        fs::write(&recording.0, EVENING).expect("the recording is written");
+        fs::write(&recording.0, evening()).expect("the recording is written");
         let taken = run_without_engine(&["analyse", recording.path(), "--save", recording.path()]);
         assert_eq!(taken.code, 1);
         assert!(taken.errors.starts_with(&format!(
@@ -431,7 +437,7 @@ mod tests {
         )));
         assert_eq!(
             fs::read_to_string(&recording.0).expect("the recording"),
-            EVENING
+            evening()
         );
         let usage = run_without_engine(&["analyse"]);
         assert_eq!(usage.code, 2);
@@ -445,7 +451,7 @@ mod tests {
     #[test]
     fn says_when_a_run_line_names_another_run() {
         let recording = Recording::new();
-        fs::write(&recording.0, EVENING.replace("closed 1", "closed 2"))
+        fs::write(&recording.0, evening().replace("closed 1", "closed 2"))
             .expect("the recording is written");
         let wrong_run = run_without_engine(&["analyse", recording.path()]);
         assert_eq!(
@@ -460,7 +466,7 @@ mod tests {
         );
         fs::write(
             &recording.0,
-            "sniffer-recording 1\n1793999000.000000 closed 1\n",
+            format!("{}\n1793999000.000000 closed 1\n", first_line()),
         )
         .expect("the recording is written");
         let no_run = run_without_engine(&["analyse", recording.path()]);
@@ -496,7 +502,7 @@ mod tests {
     #[test]
     fn saves_the_numbers_to_a_temporary_file_and_leaves_nothing_when_it_fails() {
         let recording = Recording::new();
-        fs::write(&recording.0, EVENING).expect("the recording is written");
+        fs::write(&recording.0, evening()).expect("the recording is written");
         let numbers = Recording::new();
         let part = format!("{}.part", numbers.path());
         let outcome = run_without_engine_creating(

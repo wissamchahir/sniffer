@@ -446,6 +446,7 @@ mod tests {
     use crate::network::Network;
     use crate::service::Sink;
     use crate::special::Registry;
+    use crate::test_support::GOOGLE;
 
     const MOBILE: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const FIXED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 161);
@@ -835,7 +836,7 @@ mod tests {
 
     #[test]
     fn one_answer_serves_every_address_in_its_range() {
-        let first = Ipv4Addr::new(8, 8, 8, 8);
+        let first = GOOGLE;
         let second = Ipv4Addr::new(8, 8, 8, 9);
         let third = Ipv4Addr::new(8, 8, 8, 10);
         let registration = Registration {
@@ -902,7 +903,7 @@ mod tests {
         assert_eq!(receiver.try_recv(), Ok(Reach::Offline));
         let (sender, receiver) = mpsc::channel();
         Unplugged.resolve(
-            &Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)),
+            &Question::Pointer(GOOGLE),
             Sink::new(move |reply| sender.send(reply).is_ok()),
         );
         assert!(matches!(receiver.try_recv(), Ok(Reply::Failed(_))));

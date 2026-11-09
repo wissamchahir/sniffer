@@ -934,6 +934,10 @@ mod tests {
             HttpsAddress::parse("https://data.iana.org:65536/rdap/ipv4.json"),
             Err(AddressError::NotHttps)
         );
+        assert_eq!(
+            HttpsAddress::parse("https://data.iana.org:+443/rdap/ipv4.json"),
+            Err(AddressError::NotHttps)
+        );
     }
 
     #[test]

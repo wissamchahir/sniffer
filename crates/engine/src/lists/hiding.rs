@@ -255,8 +255,8 @@ mod tests {
         Answer, Classification, HostName, IpType, Lookups, Matched, Registered, Typing,
     };
     use crate::location::{Database, Layout, Locations};
-
-    const FIXTURE_NETWORKS: &[u8] = include_bytes!("../location/test-networks.mmdb");
+    use crate::test_support::GOOGLE;
+    use crate::test_support::fixtures::NETWORKS;
 
     struct Registry(Answer<Registered>);
 
@@ -357,7 +357,7 @@ mod tests {
                 (Ipv4Addr::new(203, 0, 113, 9).into(), Some(RuleId(2))),
                 (Ipv4Addr::new(3, 5, 140, 1).into(), Some(RuleId(3))),
                 (Ipv4Addr::new(9, 9, 9, 9).into(), Some(RuleId(4))),
-                (Ipv4Addr::new(8, 8, 8, 8).into(), Some(RuleId(5))),
+                (GOOGLE.into(), Some(RuleId(5))),
             ]
         );
     }
@@ -505,7 +505,7 @@ mod tests {
     #[test]
     fn decides_a_block_from_the_locations_it_is_given() {
         let mut locations = Locations::built_in();
-        let networks = Database::open(FIXTURE_NETWORKS.to_vec(), Layout::Networks)
+        let networks = Database::open(NETWORKS.to_vec(), Layout::Networks)
             .expect("the fixture is an ASN database");
         locations.set_networks(Arc::new(networks));
         let relay = AddressBlock::try_from("104.255.104.0/24").expect("a block");
@@ -530,10 +530,7 @@ mod tests {
             warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
             Some(vec![("Rockstar".to_owned(), 46_555)])
         );
-        assert_eq!(
-            warning(Target::Address(Ipv4Addr::new(8, 8, 8, 8).into())),
-            None
-        );
+        assert_eq!(warning(Target::Address(GOOGLE.into())), None);
     }
 
     #[test]
@@ -604,10 +601,7 @@ mod tests {
             remarks: Vec::new(),
             organization: None,
         };
-        let observed = Lists::default().observe(
-            Ipv4Addr::new(8, 8, 8, 8),
-            &Registry(Answer::Found(registered)),
-        );
+        let observed = Lists::default().observe(GOOGLE, &Registry(Answer::Found(registered)));
         assert_eq!(observed.organization.as_deref(), Some("GOGL"));
         let book = book(vec![
             Target::Organization("Rockstar".to_owned()),

@@ -278,8 +278,8 @@ mod tests {
     use crate::lists::catalogue::{CATALOGUE, Entry, Every, Kind, Source};
     use crate::lists::failure::Failure;
     use crate::retry as retry_policy;
+    use crate::test_support::NOW;
 
-    const NOW: u64 = 1_794_052_800;
     const HOUR: u64 = 60 * 60;
     const DAY: u64 = 24 * HOUR;
 

@@ -434,18 +434,19 @@ Its published state is `lists::Lists`.
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched};
 
 let answered = sniffer.lookups.read(|lookups| lookups.answered(addresses.iter().copied()));         // lookups::Answered, the RDAP and DNS answers so far
-let classification = sniffer.lists.read(|lists| lists.classify(address, &answered));
+let observed = sniffer.lists.read(|lists| lists.observe(address, &answered));
+let classification = observed.classification;
 let typing = classification.typing();
 // typing.ip_type: IpType, typing.matched: Matched, typing.is_stale: bool
 let is_final = matches!(classification, Classification::Known(_));                   // Provisional while lookups wait
 ```
 
-| Type                       | Values                                                                                                                                      |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
-| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type |
-| `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
-| `ip_types::Lookups`        | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
+| Type                       | Values                                                                                                                                        |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                              |
+| `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type   |
+| `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                   |
+| `ip_types::Lookups`        | the trait that `Lists::observe` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                    |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.

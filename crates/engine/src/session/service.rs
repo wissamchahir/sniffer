@@ -133,8 +133,7 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{Anchor, EveryAddressUnlisted};
-    use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
-    use crate::block::AddressBlock;
+    use crate::adapter::{Adapter, CaptureAdapter};
     use crate::capture::CaptureEvent;
     use crate::capturing::{CaptureSystem, Command, Feed};
     use crate::database::tests::Scratch;
@@ -149,8 +148,8 @@ mod tests {
     use crate::sniffer::{Parts, SessionParts, Sniffer};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
+    use crate::test_support::THIS_PC;
 
-    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
     const PATIENCE: Duration = Duration::from_secs(5);
@@ -191,14 +190,7 @@ mod tests {
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            let adapter = Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            };
+            let adapter = crate::test_support::wi_fi();
             Ok(self
                 .is_present
                 .load(Ordering::Acquire)
@@ -300,14 +292,7 @@ mod tests {
         }
 
         fn list_adapters(&self) -> Result<Vec<Adapter>, String> {
-            Ok(vec![Adapter {
-                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
-                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
-                addresses: vec![InterfaceAddress {
-                    address: THIS_PC,
-                    network: AddressBlock::new(THIS_PC, 24).expect("a block"),
-                }],
-            }])
+            Ok(vec![crate::test_support::wi_fi()])
         }
 
         fn internet_address(&self) -> Option<IpAddr> {

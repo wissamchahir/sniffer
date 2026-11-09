@@ -602,11 +602,9 @@ pub(crate) mod tests {
     use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
     use crate::storage::files::{File, number};
-    use crate::test_support::{Opening, TestCapture};
+    use crate::test_support::{FRIEND, Opening, THIS_PC, TestCapture};
 
-    const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
-    const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 
     pub(crate) struct OnePc;
 

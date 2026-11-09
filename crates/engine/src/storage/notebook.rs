@@ -719,8 +719,8 @@ mod tests {
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::storage::files::{File, number};
+    use crate::test_support::FRIEND;
 
-    const FRIEND: IpAddr = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7));
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
 
     fn at(seconds: u64) -> SystemTime {
@@ -757,16 +757,16 @@ mod tests {
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         let changes = [
             Edit::Label {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Friend from GTA".to_owned()),
             },
             Edit::Note {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Plays most evenings".to_owned()),
             },
             Edit::AddToList {
                 list: "Friends".to_owned(),
-                peer: FRIEND,
+                peer: FRIEND.into(),
             },
             Edit::AddToList {
                 list: "Watch".to_owned(),
@@ -784,7 +784,7 @@ mod tests {
         drop(database);
         let notebook = loaded(&File::Notebook.open(scratch.path()).expect("it reopens"));
         assert_eq!(
-            notebook.peer(FRIEND),
+            notebook.peer(FRIEND.into()),
             Some(&PeerNotes {
                 label: Some(Stamped {
                     text: "Friend from GTA".to_owned(),
@@ -802,7 +802,7 @@ mod tests {
                 .peers()
                 .map(|(address, _)| address)
                 .collect::<Vec<_>>(),
-            [STRANGER, FRIEND]
+            [STRANGER, FRIEND.into()]
         );
         assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends", "Watch"]);
         assert_eq!(
@@ -829,19 +829,19 @@ mod tests {
         let database = File::Notebook.open(scratch.path()).expect("it opens");
         for change in [
             Edit::Label {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Friend".to_owned()),
             },
             Edit::Note {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Kind".to_owned()),
             },
             Edit::AddToList {
                 list: "Friends".to_owned(),
-                peer: FRIEND,
+                peer: FRIEND.into(),
             },
             Edit::Label {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: None,
             },
             Edit::Label {
@@ -857,7 +857,7 @@ mod tests {
             assert_eq!(edit(&database, &change, 1), Ok(()));
         }
         let notebook = loaded(&database);
-        let friend = notebook.peer(FRIEND).expect("the friend stays");
+        let friend = notebook.peer(FRIEND.into()).expect("the friend stays");
         assert_eq!(friend.label, None);
         assert_eq!(
             friend.note.as_ref().map(|note| note.text.as_str()),
@@ -877,7 +877,7 @@ mod tests {
                 &database,
                 &Edit::RemoveFromList {
                     list: "Friends".to_owned(),
-                    peer: FRIEND
+                    peer: FRIEND.into()
                 },
                 2
             ),
@@ -887,7 +887,7 @@ mod tests {
             edit(
                 &database,
                 &Edit::Note {
-                    peer: FRIEND,
+                    peer: FRIEND.into(),
                     text: None
                 },
                 2
@@ -895,7 +895,7 @@ mod tests {
             Ok(())
         );
         let notebook = loaded(&database);
-        assert_eq!(notebook.peer(FRIEND), None);
+        assert_eq!(notebook.peer(FRIEND.into()), None);
         assert_eq!(notebook.lists().collect::<Vec<_>>(), ["Friends"]);
     }
 
@@ -959,7 +959,7 @@ mod tests {
                 &database,
                 &Edit::AddToList {
                     list: " ".to_owned(),
-                    peer: FRIEND
+                    peer: FRIEND.into()
                 },
                 7
             ),
@@ -970,7 +970,7 @@ mod tests {
                 &database,
                 &Edit::RemoveFromList {
                     list: " ".to_owned(),
-                    peer: FRIEND
+                    peer: FRIEND.into()
                 },
                 7
             ),
@@ -981,7 +981,7 @@ mod tests {
                 &database,
                 &Edit::RemoveFromList {
                     list: "Never".to_owned(),
-                    peer: FRIEND
+                    peer: FRIEND.into()
                 },
                 7
             ),
@@ -1209,7 +1209,7 @@ mod tests {
         assert_eq!(number(&database, "PRAGMA user_version"), Ok(4));
         let loaded = Notebook::load(&database).expect("it reads back");
         assert_eq!(
-            loaded.notebook.peer(FRIEND),
+            loaded.notebook.peer(FRIEND.into()),
             Some(&PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
@@ -1244,7 +1244,7 @@ mod tests {
         let loaded = Notebook::load(&database).expect("it reads the good rows");
         assert_eq!(loaded.skipped, 5);
         assert_eq!(
-            loaded.notebook.peer(FRIEND),
+            loaded.notebook.peer(FRIEND.into()),
             Some(&PeerNotes {
                 label: Some(Stamped {
                     text: "Friend".to_owned(),
@@ -1257,7 +1257,7 @@ mod tests {
         assert_eq!(loaded.notebook.lists().collect::<Vec<_>>(), ["Friends"]);
         assert_eq!(
             kept(&loaded.notebook),
-            [(RuleId(1), Target::Address(FRIEND), None, true)]
+            [(RuleId(1), Target::Address(FRIEND.into()), None, true)]
         );
         assert_eq!(loaded.notebook.choice(), &Choice::Automatic);
     }
@@ -1348,11 +1348,11 @@ mod tests {
             .expect("a broken file");
         for edit in [
             Edit::Label {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Friend".to_owned()),
             },
             Edit::Note {
-                peer: FRIEND,
+                peer: FRIEND.into(),
                 text: Some("Note".to_owned()),
             },
         ] {

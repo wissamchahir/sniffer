@@ -278,8 +278,7 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
-    use sniffer_engine::adapter::{Adapter, AdapterId, Choice, InterfaceAddress};
-    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
     use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
@@ -294,33 +293,10 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_with, run_without_engine};
     use crate::command::{Failure, Host};
 
-    pub(crate) const WI_FI_ID: &str = "{8EAF1B11-C398-4664-A300-6F4B82485CE5}";
-    const WI_FI_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
-    const HOTSPOT_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
+    use sniffer_engine::test_support::{INTERNET_PEER, THIS_PC as WI_FI_ADDRESS};
+    pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
+
     pub(crate) const THIS_PC: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
-
-    pub(crate) fn adapter(id: &str, description: &str, address: Ipv4Addr) -> Adapter {
-        Adapter {
-            name: format!("\\Device\\NPF_{id}"),
-            description: description.to_owned(),
-            addresses: vec![InterfaceAddress {
-                address,
-                network: AddressBlock::new(address, 24).expect("a /24 block"),
-            }],
-        }
-    }
-
-    pub(crate) fn wi_fi() -> Adapter {
-        adapter(WI_FI_ID, "Intel(R) Wi-Fi 6 AX201 160MHz", WI_FI_ADDRESS)
-    }
-
-    pub(crate) fn hotspot() -> Adapter {
-        adapter(
-            "{3C5D6B5A-9E26-4C28-8A3B-0F6D2A1E7B44}",
-            "Microsoft Wi-Fi Direct Virtual Adapter #2",
-            HOTSPOT_ADDRESS,
-        )
-    }
 
     static IS_INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -557,7 +533,7 @@ pub(crate) mod tests {
             Pc::with(
                 vec![wi_fi()],
                 Opening::Delivers(vec![
-                    datagram(Ipv4Addr::new(74, 125, 250, 129), Direction::Sent, 384),
+                    datagram(INTERNET_PEER, Direction::Sent, 384),
                     CaptureEvent::Statistics(Statistics {
                         received: 120,
                         dropped: 3,
@@ -595,7 +571,7 @@ pub(crate) mod tests {
 
     #[test]
     fn lists_each_peer_with_its_country_network_traffic_and_last_packet() {
-        let google = Ipv4Addr::new(74, 125, 250, 129);
+        let google = INTERNET_PEER;
         let documentation = Ipv4Addr::new(198, 51, 100, 7);
         let outcome = watch(&["--for", "1"], move || {
             Pc::with(
@@ -667,7 +643,7 @@ pub(crate) mod tests {
     #[test]
     fn shows_each_peers_session_kind_and_state_with_a_report() {
         let path = report("measured.md", REPORT);
-        let google = Ipv4Addr::new(74, 125, 250, 129);
+        let google = INTERNET_PEER;
         let documentation = Ipv4Addr::new(198, 51, 100, 7);
         let outcome = watch(
             &["--for", "1", "--numbers", &path.to_string_lossy()],
@@ -735,10 +711,13 @@ pub(crate) mod tests {
         let numbers = env::temp_dir().join(format!("sniffer-{}-zero.numbers", process::id()));
         fs::write(
             &recording,
-            "sniffer-recording 1\n\
-             1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {3C5D6B5A}\n\
-             1793999000.000000 closed 1\n\
-             1793999000.000000 ended\n",
+            format!(
+                "{}\n\
+                 1793999000.000000 started 1 mobile-hotspot 192.168.137.0/24 {{3C5D6B5A}}\n\
+                 1793999000.000000 closed 1\n\
+                 1793999000.000000 ended\n",
+                sniffer_engine::recording::first_line()
+            ),
         )
         .expect("the recording is written");
         let analysed = run_without_engine(&[
@@ -807,11 +786,7 @@ pub(crate) mod tests {
                 vec![wi_fi()],
                 Opening::DeliversWhen(
                     Arc::new(Mutex::new(released)),
-                    vec![datagram(
-                        Ipv4Addr::new(74, 125, 250, 129),
-                        Direction::Sent,
-                        384,
-                    )],
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
                 ),
             )
             .parts(),
