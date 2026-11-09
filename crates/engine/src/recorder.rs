@@ -54,9 +54,7 @@ pub enum Command {
     Unread(io::Error),
 }
 
-pub enum Event {
-    Heard(Feed),
-}
+pub type Event = Feed;
 
 struct Output {
     path: PathBuf,
@@ -239,7 +237,7 @@ impl Recorder {
         is_joined: &Arc<AtomicBool>,
     ) -> Self {
         is_joined.store(
-            capture.subscribe(Subscription::Feed(mailbox.sink(Event::Heard))),
+            capture.subscribe(Subscription::Feed(mailbox.sink(std::convert::identity))),
             Ordering::Release,
         );
         Self {
@@ -353,8 +351,7 @@ impl Service for Recorder {
         }
     }
 
-    fn event(&mut self, event: Event, now: Moment) {
-        let Event::Heard(feed) = event;
+    fn event(&mut self, feed: Feed, now: Moment) {
         let time = now.wall;
         let should_publish = matches!(feed, Feed::Closed(_));
         let entry = match feed {

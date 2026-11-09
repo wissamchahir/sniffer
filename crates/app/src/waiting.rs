@@ -80,7 +80,6 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    use sniffer_engine::capturing::Source;
     use sniffer_engine::sniffer::Sniffer;
 
     use super::{Waited, answer, until};
@@ -108,7 +107,10 @@ mod tests {
             None,
             &is_never_interrupted,
             |capturing| {
-                matches!(capturing.source(), Source::Found(_)).then(|| capturing.adapters().len())
+                capturing
+                    .source()
+                    .is_found()
+                    .then(|| capturing.adapters().len())
             },
         );
         assert_eq!(waited, Waited::Ready(1));

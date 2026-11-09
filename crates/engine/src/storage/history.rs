@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::Datagram;
 use crate::peers::Traffic;
 use crate::service::Moment;
 
@@ -223,10 +223,7 @@ impl HistoryRecorder {
                 .push(std::mem::replace(&mut joins.latest, started));
         }
         let open = &mut joins.latest;
-        let traffic = match datagram.direction {
-            Direction::Sent => &mut open.sent,
-            Direction::Received => &mut open.received,
-        };
+        let traffic = datagram.direction.pick(&mut open.sent, &mut open.received);
         traffic.add(datagram.bytes);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);

@@ -306,16 +306,13 @@ impl Entry {
         }
     }
 
-    const fn keyword(&self) -> Keyword {
+    fn keyword(&self) -> Keyword {
         match self {
             Self::Started { .. } => Keyword::Started,
             Self::Resumed { .. } => Keyword::Resumed,
             Self::Paused { .. } => Keyword::Paused,
             Self::Closed { .. } => Keyword::Closed,
-            Self::Datagram(datagram) => match datagram.direction {
-                Direction::Sent => Keyword::Sent,
-                Direction::Received => Keyword::Received,
-            },
+            Self::Datagram(datagram) => datagram.direction.pick(Keyword::Sent, Keyword::Received),
             Self::Note { .. } => Keyword::Note,
             Self::Statistics { .. } => Keyword::Statistics,
             Self::Ended { .. } => Keyword::Ended,

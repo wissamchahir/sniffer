@@ -39,6 +39,21 @@ pub enum Direction {
     Received,
 }
 
+impl Direction {
+    #[must_use]
+    pub fn pick<T>(self, sent: T, received: T) -> T {
+        match self {
+            Self::Sent => sent,
+            Self::Received => received,
+        }
+    }
+
+    #[must_use]
+    pub fn is_received(self) -> bool {
+        matches!(self, Self::Received)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AddressReading {
     Ipv4Header,
@@ -195,10 +210,8 @@ impl Datagram {
             }
             (endpoint.address, endpoint.port, endpoint.reading)
         } else {
-            let (remote, remote_port) = match direction {
-                Direction::Sent => (destination, destination_port),
-                Direction::Received => (source, source_port),
-            };
+            let (remote, remote_port) =
+                direction.pick((destination, destination_port), (source, source_port));
             if !special.is_public(remote) {
                 return None;
             }
@@ -210,10 +223,7 @@ impl Datagram {
             local: IpAddr::V4(local),
             hardware,
             ports: Ports {
-                local: match direction {
-                    Direction::Sent => source_port,
-                    Direction::Received => destination_port,
-                },
+                local: direction.pick(source_port, destination_port),
                 remote: remote_port,
             },
             direction,
@@ -255,16 +265,16 @@ impl Datagram {
             reading: AddressReading::Ipv6Header,
             local: IpAddr::V6(local),
             hardware,
-            ports: match direction {
-                Direction::Sent => Ports {
+            ports: direction.pick(
+                Ports {
                     local: source_port,
                     remote: destination_port,
                 },
-                Direction::Received => Ports {
+                Ports {
                     local: destination_port,
                     remote: source_port,
                 },
-            },
+            ),
             direction,
             bytes: header.payload_length().saturating_add(40),
             time,

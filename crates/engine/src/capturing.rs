@@ -122,6 +122,11 @@ impl Source {
     pub fn is_listed(&self) -> bool {
         matches!(self, Self::Found(_) | Self::Absent(_))
     }
+
+    #[must_use]
+    pub fn is_found(&self) -> bool {
+        matches!(self, Self::Found(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

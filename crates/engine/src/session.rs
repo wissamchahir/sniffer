@@ -197,10 +197,7 @@ impl Stream {
             } => {
                 let start = *start;
                 let last = (*last).max(now);
-                match direction {
-                    Direction::Sent => *has_sent = true,
-                    Direction::Received => *has_received = true,
-                }
+                *direction.pick(&mut *has_sent, &mut *has_received) = true;
                 let has_sent = *has_sent;
                 let has_received = *has_received;
                 let is_steady = has_sent && has_received && last.saturating_sub(start) >= lasts;
@@ -397,10 +394,10 @@ impl Session {
         if track.stream.hear(now, datagram.direction, stream_lasts) {
             track.has_streamed = true;
         }
-        match datagram.direction {
-            Direction::Sent => track.sent = track.sent.saturating_add(1),
-            Direction::Received => track.received = track.received.saturating_add(1),
-        }
+        let count = datagram
+            .direction
+            .pick(&mut track.sent, &mut track.received);
+        *count = count.saturating_add(1);
         if track.presence.is_left() {
             let ended = std::mem::replace(&mut track.latest, Join::starting(&datagram));
             track.earlier.push(ended);
@@ -409,10 +406,10 @@ impl Session {
         track.presence = track.presence.heard(now);
         let join = &mut track.latest;
         join.last_packet = join.last_packet.max(datagram.time);
-        match datagram.direction {
-            Direction::Sent => join.sent.add(datagram.bytes),
-            Direction::Received => join.received.add(datagram.bytes),
-        }
+        datagram
+            .direction
+            .pick(&mut join.sent, &mut join.received)
+            .add(datagram.bytes);
         let after = track.deadline(&self.numbers);
         let recognised = if track.kind(&self.numbers) == Kind::Relay {
             track.stream.recognise()

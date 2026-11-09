@@ -34,37 +34,49 @@ const SHARED_MEMORY: &str = "-shm";
 const NOTEBOOK_APPLICATION: i64 = 0x534E_464E;
 const HISTORY_APPLICATION: i64 = 0x534E_4648;
 
+struct Filing<'text> {
+    name: &'text str,
+    application: i64,
+    settings: &'text str,
+    layouts: &'text [&'text str],
+}
+
+const NOTEBOOK: Filing<'static> = Filing {
+    name: "Sniffer.sqlite",
+    application: NOTEBOOK_APPLICATION,
+    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;",
+    layouts: crate::storage::notebook::LAYOUTS,
+};
+
+const HISTORY: Filing<'static> = Filing {
+    name: "History.sqlite",
+    application: HISTORY_APPLICATION,
+    settings: "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;",
+    layouts: crate::storage::history::LAYOUTS,
+};
+
 impl File {
-    pub(crate) fn name<'name>(self) -> &'name str {
+    fn filing<'filing>(self) -> &'filing Filing<'static> {
         match self {
-            Self::Notebook => "Sniffer.sqlite",
-            Self::History => "History.sqlite",
+            Self::Notebook => &NOTEBOOK,
+            Self::History => &HISTORY,
         }
+    }
+
+    pub(crate) fn name<'name>(self) -> &'name str {
+        self.filing().name
     }
 
     pub(crate) fn application(self) -> i64 {
-        match self {
-            Self::Notebook => NOTEBOOK_APPLICATION,
-            Self::History => HISTORY_APPLICATION,
-        }
+        self.filing().application
     }
 
-    fn settings<'sql>(self) -> &'sql str {
-        match self {
-            Self::Notebook => {
-                "PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON;"
-            }
-            Self::History => {
-                "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON;"
-            }
-        }
+    fn settings<'settings>(self) -> &'settings str {
+        self.filing().settings
     }
 
-    fn layouts<'sql>(self) -> &'sql [&'sql str] {
-        match self {
-            Self::Notebook => crate::storage::notebook::LAYOUTS,
-            Self::History => crate::storage::history::LAYOUTS,
-        }
+    fn layouts<'layouts>(self) -> &'layouts [&'layouts str] {
+        self.filing().layouts
     }
 
     pub(crate) fn open(self, folder: &Path) -> Result<Database, Unopened> {

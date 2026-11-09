@@ -234,7 +234,7 @@ mod tests {
     use crate::capture::tests::{IntoParts, Opening, Pc};
     use crate::command::CommandFailure;
     use crate::command::Host;
-    use crate::command::tests::{run_creating_with, run_with};
+    use crate::command::tests::{run_creating, run_creating_with};
     use sniffer_engine::test_support::GOOGLE;
 
     struct NoShelf;
@@ -411,9 +411,12 @@ mod tests {
 
     #[test]
     fn details_says_offline_and_refuses_an_address_it_cannot_look_up() {
-        let offline = run_with(&["details", "8.8.8.8"], || {
-            Pc::with(vec![], Opening::Panics).parts()
-        });
+        let offline = run_creating(
+            &["details", "8.8.8.8"],
+            || Pc::with(vec![], Opening::Panics).parts(),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(offline.code, 1);
         assert!(
             offline
@@ -433,7 +436,12 @@ mod tests {
             ),
             (&["details"][..], "details takes one address."),
         ] {
-            let refused = run_with(arguments, || Pc::with(vec![], Opening::Panics).parts());
+            let refused = run_creating(
+                arguments,
+                || Pc::with(vec![], Opening::Panics).parts(),
+                "",
+                crate::recording::create,
+            );
             assert_eq!(refused.code, 2);
             assert!(refused.errors.starts_with(problem), "{}", refused.errors);
         }
@@ -445,11 +453,16 @@ mod tests {
             is_dying_early: true,
             gate: None,
         };
-        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
-            lookups: Box::new(dying.clone()),
-            network: Arc::new(dying.clone()),
-            ..Pc::with(vec![], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            move || Parts {
+                lookups: Box::new(dying.clone()),
+                network: Arc::new(dying.clone()),
+                ..Pc::with(vec![], Opening::Panics).parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
         assert_eq!(
@@ -464,11 +477,16 @@ mod tests {
             is_dying_early: false,
             gate: None,
         };
-        let outcome = run_with(&["details", "8.8.8.8"], move || Parts {
-            lookups: Box::new(dying.clone()),
-            network: Arc::new(dying.clone()),
-            ..Pc::with(vec![], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            move || Parts {
+                lookups: Box::new(dying.clone()),
+                network: Arc::new(dying.clone()),
+                ..Pc::with(vec![], Opening::Panics).parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");
         assert_eq!(
@@ -535,13 +553,18 @@ mod tests {
 
     #[test]
     fn details_says_when_lookup_answers_cannot_be_kept() {
-        let outcome = run_with(&["details", "8.8.8.8"], || {
-            let mut parts = Pc::with(vec![], Opening::Panics).parts();
-            parts.lookups = Box::new(NoShelf);
-            parts.network = Arc::new(NoShelf);
-            parts.folders = Err(FolderError("Windows named no folder".to_owned()));
-            parts
-        });
+        let outcome = run_creating(
+            &["details", "8.8.8.8"],
+            || {
+                let mut parts = Pc::with(vec![], Opening::Panics).parts();
+                parts.lookups = Box::new(NoShelf);
+                parts.network = Arc::new(NoShelf);
+                parts.folders = Err(FolderError("Windows named no folder".to_owned()));
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert!(
             outcome

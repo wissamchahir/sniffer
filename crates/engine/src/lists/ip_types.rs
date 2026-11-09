@@ -336,17 +336,19 @@ impl Lists {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
-            .find_map(|(entry, shelved)| match (&entry.kind, shelved.index()) {
-                (ListKind::Addresses { role, .. }, Some(Index::Blocks(blocks)))
-                    if *role == wanted && blocks.contains(address) =>
-                {
-                    Some(Typing {
-                        ip_type,
-                        matched: Matched::List(entry.owner),
-                        is_stale: shelved.is_stale(),
-                    })
+            .find_map(|(entry, shelved)| {
+                let ListKind::Addresses { role, .. } = &entry.kind else {
+                    return None;
+                };
+                if *role != wanted {
+                    return None;
                 }
-                _ => None,
+                let blocks = shelved.index().and_then(Index::blocks)?;
+                blocks.contains(address).then(|| Typing {
+                    ip_type,
+                    matched: Matched::List(entry.owner),
+                    is_stale: shelved.is_stale(),
+                })
             })
     }
 
@@ -410,18 +412,9 @@ impl Lists {
 
     fn registered_facts(&self, network: AsNumber) -> RegisteredFacts<'_> {
         RegisteredFacts {
-            category: self.found(|index| match index {
-                Index::Categories(categories) => categories.of(&network).copied(),
-                _ => None,
-            }),
-            share: self.found(|index| match index {
-                Index::Shares(shares) => Some(shares.of(&network).copied()),
-                _ => None,
-            }),
-            flagged: self.found(|index| {
-                matches!(index, Index::Networks(networks) if networks.of(&network).is_some())
-                    .then_some(())
-            }),
+            category: self.found(|index| index.category(network).copied()),
+            share: self.found(|index| index.shares().map(|shares| shares.of(&network).copied())),
+            flagged: self.found(|index| index.has_network(network).then_some(())),
         }
     }
 
@@ -1053,7 +1046,7 @@ mod tests {
             .expect("the fixture opens");
         let lists = shelves(
             vec![
-                ("origin-asn", Index::Database(Arc::new(database))),
+                ("origin-asn", Index::Registry(Arc::new(database))),
                 (
                     "ipverse",
                     Index::Categories(Categories::keeping_the_first(vec![(
@@ -1077,7 +1070,7 @@ mod tests {
         let database = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture opens");
         let lists = shelves(
-            vec![("user-country", Index::Database(Arc::new(database)))],
+            vec![("user-country", Index::Countries(Arc::new(database)))],
             &[],
         );
         assert_eq!(
@@ -1099,8 +1092,8 @@ mod tests {
         let cities = Cities::open(CITIES_V6.to_vec()).expect("the fixture is a city database");
         let lists = shelves(
             vec![
-                ("user-country", Index::Database(Arc::new(countries))),
-                ("origin-asn", Index::Database(Arc::new(networks))),
+                ("user-country", Index::Countries(Arc::new(countries))),
+                ("origin-asn", Index::Registry(Arc::new(networks))),
                 ("dbip-city-lite", Index::Cities(Arc::new(cities))),
                 ("cloudflare", blocks(&["2606:4700::/32"])),
                 (

@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind};
+use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable};
 use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
@@ -218,24 +218,9 @@ impl Lists {
     #[must_use]
     pub fn locations(&self) -> Locations {
         let mut locations = self.built_in.clone();
-        for (entry, shelved) in CATALOGUE.iter().zip(&self.shelved) {
-            let Some(index) = shelved.index() else {
-                continue;
-            };
-            match (&entry.kind, index) {
-                (ListKind::Countries, Index::Database(database)) => {
-                    locations.set_countries(Arc::clone(database));
-                }
-                (ListKind::Networks, Index::Database(database)) => {
-                    locations.set_networks(Arc::clone(database));
-                }
-                (ListKind::Cities, Index::Cities(cities)) => {
-                    locations.set_cities(Arc::clone(cities));
-                }
-                (ListKind::Special, Index::Special(blocks)) => {
-                    locations.set_special(blocks.clone());
-                }
-                _ => {}
+        for shelved in &self.shelved {
+            if let Some(index) = shelved.index() {
+                index.install(&mut locations);
             }
         }
         locations
@@ -504,7 +489,7 @@ impl ListsService {
                         install_special(&special, &index);
                         shelved.hold(Arc::new(index));
                     }
-                    let is_stale = shelved.memory().is_stale(entry.every, now.wall);
+                    let is_stale = entry.every.is_stale(shelved.memory(), now.wall);
                     shelved.upkeep_mut().is_stale = is_stale;
                     shelved
                 })
@@ -705,7 +690,7 @@ impl ListsService {
     fn restale(&mut self, now: Moment) {
         self.lists.update(|lists| {
             for (entry, shelved) in CATALOGUE.iter().zip(&mut lists.shelved) {
-                let is_stale = shelved.memory().is_stale(entry.every, now.wall);
+                let is_stale = entry.every.is_stale(shelved.memory(), now.wall);
                 shelved.upkeep_mut().is_stale = is_stale;
             }
         });
@@ -939,12 +924,12 @@ fn record(
         Err(Failure::Stopped) => shelved.memory_mut().stopped(),
         Err(failure) => shelved.memory_mut().failed(&failure, entry.every, now),
     }
-    let is_stale = shelved.memory().is_stale(entry.every, now);
+    let is_stale = entry.every.is_stale(shelved.memory(), now);
     shelved.upkeep_mut().is_stale = is_stale;
 }
 
 fn install_special(special: &Registry, index: &Index) {
-    if let Index::Special(blocks) = index {
+    if let Some(blocks) = index.special() {
         special.install(blocks);
     }
 }

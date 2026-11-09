@@ -1,4 +1,4 @@
-use sniffer_engine::capturing::{Capturing, Snapshot, Source};
+use sniffer_engine::capturing::{Capturing, Snapshot};
 
 pub(crate) struct Frame {
     pub(crate) snapshot: Snapshot,
@@ -16,7 +16,7 @@ impl Frame {
         state.is_over()
             && (state.failure().is_some()
                 || !self.is_npcap_ready()
-                || !matches!(self.snapshot.source, Source::Found(_)))
+                || !self.snapshot.source.is_found())
     }
 
     pub(crate) fn is_npcap_ready(&self) -> bool {
@@ -72,6 +72,14 @@ mod tests {
         };
         assert!(!stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter.clone())).is_over());
         assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Absent(Absence::NoAdapter)).is_over());
+        assert!(stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked).is_over());
+        assert!(
+            stopped(
+                Some(Ok(ADMINISTRATORS)),
+                Source::Unlisted("access denied".to_owned())
+            )
+            .is_over()
+        );
         assert!(stopped(Some(Err(NpcapProblem::Missing)), Source::Found(adapter)).is_over());
     }
 }

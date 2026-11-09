@@ -444,7 +444,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::IpType`         | `Local`, `GameServer`, `Vpn`, `Satellite`, `Hosting`, `Mobile`, `Isp`, `Unknown`                                                            |
 | `ip_types::Matched`        | `List(name)`, `Company { name, network }`, `Network { owner, network }`, `HostName`, `Registration`, `Nothing`: whose data decided the type |
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
-| `ip_types::LookupAnswers`  | the trait `classify` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                             |
+| `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `host_name(address)` and `registered(address)`                          |
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.

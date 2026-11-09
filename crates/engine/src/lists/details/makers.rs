@@ -1,5 +1,4 @@
 use crate::lists::Lists;
-use crate::lists::refresh::Index;
 
 const LOCALLY_ADMINISTERED: u8 = 0b10;
 const MULTICAST: u8 = 0b1;
@@ -12,13 +11,11 @@ impl Lists {
         if first & (LOCALLY_ADMINISTERED | MULTICAST) != 0 {
             return None;
         }
-        self.found(|index| match index {
-            Index::Makers(makers) => makers
-                .of(&[first, second, third])
-                .map(|maker| &**maker)
+        self.found(|index| {
+            index
+                .maker([first, second, third])
                 .filter(|maker| !NOT_MAKERS.contains(maker))
-                .map(str::to_owned),
-            _ => None,
+                .map(str::to_owned)
         })
         .map(|(maker, ..)| maker)
     }

@@ -301,7 +301,7 @@ pub(crate) mod tests {
     use super::{
         STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, stopped,
     };
-    use crate::command::tests::{Outcome, now, run_with, run_without_engine};
+    use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
 
     use sniffer_engine::test_support::{INTERNET_PEER, THIS_PC as WI_FI_ADDRESS};
@@ -354,7 +354,12 @@ pub(crate) mod tests {
     }
 
     fn adapters(pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
-        run_with(&["adapters"], move || pc().parts())
+        run_creating(
+            &["adapters"],
+            move || pc().parts(),
+            "",
+            crate::recording::create,
+        )
     }
 
     const NO_PICK: &str =
@@ -434,7 +439,12 @@ pub(crate) mod tests {
 
     fn status(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
         let arguments: Vec<&str> = ["status"].iter().chain(arguments).copied().collect();
-        run_with(&arguments, move || pc().parts())
+        run_creating(
+            &arguments,
+            move || pc().parts(),
+            "",
+            crate::recording::create,
+        )
     }
 
     #[test]
@@ -525,7 +535,12 @@ pub(crate) mod tests {
 
     fn watch(arguments: &[&str], pc: impl Fn() -> Pc + Send + 'static) -> Outcome {
         let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
-        run_with(&arguments, move || pc().parts())
+        run_creating(
+            &arguments,
+            move || pc().parts(),
+            "",
+            crate::recording::create,
+        )
     }
 
     fn last_frame(output: &str) -> &str {

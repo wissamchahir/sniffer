@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, guarded, run,
+    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, run,
 };
 use crate::block::AddressBlock;
 use crate::npcap::NpcapLibrary;
@@ -45,24 +45,14 @@ fn start_on(
 ) -> Result<(), String> {
     thread
         .spawn(move || {
-            let mut reporter = Reporter::new(send);
-            let end = guarded(|| {
+            Reporter::new(send).report(|send| {
                 opened(&adapter)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
                         |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
-                        |mut live| {
-                            run(
-                                &mut live,
-                                network,
-                                &special,
-                                STATISTICS_INTERVAL,
-                                &mut |event| reporter.send(event),
-                            )
-                        },
+                        |mut live| run(&mut live, network, &special, STATISTICS_INTERVAL, send),
                     )
             });
-            reporter.finish(end);
         })
         .map(drop)
         .map_err(|error| format!("Sniffer couldn't start the capture: {error}"))

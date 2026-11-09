@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::Datagram;
 use crate::devices::Devices;
 
 pub const PEER_LIMIT: usize = 20_000;
@@ -67,10 +67,10 @@ impl Peer {
     }
 
     fn add(&mut self, datagram: Datagram) {
-        match datagram.direction {
-            Direction::Sent => self.sent.add(datagram.bytes),
-            Direction::Received => self.received.add(datagram.bytes),
-        }
+        datagram
+            .direction
+            .pick(&mut self.sent, &mut self.received)
+            .add(datagram.bytes);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
@@ -90,7 +90,7 @@ impl Peers {
                 Admission::Kept { is_new: false }
             }
             Entry::Vacant(entry) => {
-                if datagram.direction == Direction::Received {
+                if datagram.direction.is_received() {
                     return Admission::Unanswered;
                 }
                 if self.arrival_order.len() >= limit {

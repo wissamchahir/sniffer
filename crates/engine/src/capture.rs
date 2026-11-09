@@ -151,12 +151,8 @@ impl<S: FnMut(CaptureEvent) -> bool> Reporter<S> {
         Self { send, end: None }
     }
 
-    pub(crate) fn send(&mut self, event: CaptureEvent) -> bool {
-        (self.send)(event)
-    }
-
-    pub(crate) fn finish(mut self, end: CaptureEnd) {
-        self.end = Some(end);
+    pub(crate) fn report(mut self, work: impl FnOnce(&mut S) -> CaptureEnd) {
+        self.end = Some(guarded(|| work(&mut self.send)));
     }
 }
 
@@ -937,12 +933,14 @@ mod tests {
     #[test]
     fn says_once_how_a_capture_ended() {
         let mut events = Vec::new();
-        let mut reporter = Reporter::new(|event| {
+        Reporter::new(|event| {
             events.push(event);
             true
+        })
+        .report(|send| {
+            assert!(send(CaptureEvent::Idle));
+            CaptureEnd::Finished
         });
-        assert!(reporter.send(CaptureEvent::Idle));
-        reporter.finish(CaptureEnd::Finished);
         assert_eq!(
             events,
             [

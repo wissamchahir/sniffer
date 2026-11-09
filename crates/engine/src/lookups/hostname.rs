@@ -256,6 +256,30 @@ pub(crate) enum Data {
 }
 
 #[cfg(any(windows, test))]
+impl Data {
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Name(name) => Some(name),
+            Self::Address(_) | Self::Authority { .. } | Self::Other => None,
+        }
+    }
+
+    fn address(&self) -> Option<Ipv4Addr> {
+        match self {
+            Self::Address(address) => Some(*address),
+            Self::Name(_) | Self::Authority { .. } | Self::Other => None,
+        }
+    }
+
+    fn minimum(&self) -> Option<u32> {
+        match self {
+            Self::Authority { minimum } => Some(*minimum),
+            Self::Name(_) | Self::Address(_) | Self::Other => None,
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DnsRecord {
     section: Section,
@@ -295,20 +319,14 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                 Question::Pointer(_) => DnsReply::Names {
                     names: answers
                         .iter()
-                        .filter_map(|record| match &record.data {
-                            Data::Name(name) => Some(name.clone()),
-                            Data::Address(_) | Data::Authority { .. } | Data::Other => None,
-                        })
+                        .filter_map(|record| record.data.name().map(str::to_owned))
                         .collect(),
                     lifetime,
                 },
                 Question::Address(_) => DnsReply::Addresses {
                     addresses: answers
                         .iter()
-                        .filter_map(|record| match record.data {
-                            Data::Address(address) => Some(address),
-                            Data::Name(_) | Data::Authority { .. } | Data::Other => None,
-                        })
+                        .filter_map(|record| record.data.address())
                         .collect(),
                     lifetime,
                 },
@@ -319,9 +337,11 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                 records
                     .iter()
                     .filter(|record| record.section == Section::Authority)
-                    .find_map(|record| match record.data {
-                        Data::Authority { minimum } => Some(record.seconds.min(minimum)),
-                        Data::Name(_) | Data::Address(_) | Data::Other => None,
+                    .find_map(|record| {
+                        record
+                            .data
+                            .minimum()
+                            .map(|minimum| record.seconds.min(minimum))
                     }),
             ),
         },

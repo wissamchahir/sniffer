@@ -358,21 +358,6 @@ pub(crate) mod tests {
         SystemTime::UNIX_EPOCH + Duration::from_hours(500_000)
     }
 
-    pub(crate) fn run_with(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-    ) -> Outcome {
-        run_typing(arguments, parts, "")
-    }
-
-    pub(crate) fn run_typing(
-        arguments: &[&str],
-        parts: impl Fn() -> Parts + Send + 'static,
-        typed: &str,
-    ) -> Outcome {
-        run_creating(arguments, parts, typed, recording::create)
-    }
-
     pub(crate) fn run_creating(
         arguments: &[&str],
         parts: impl Fn() -> Parts + Send + 'static,
@@ -421,7 +406,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn run_without_engine(arguments: &[&str]) -> Outcome {
-        run_with(arguments, || -> Parts { unreachable!("no engine") })
+        run_creating(arguments, || unreachable!(), "", recording::create)
     }
 
     pub(crate) fn run_without_engine_creating(

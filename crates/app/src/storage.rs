@@ -301,7 +301,7 @@ mod tests {
     use sniffer_engine::test_support::WI_FI_ID;
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
-    use crate::command::tests::{Outcome, run_with};
+    use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, with_engine};
 
     struct Scratch(PathBuf);
@@ -320,16 +320,21 @@ mod tests {
 
         fn run_on(&self, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
             let folder = self.0.clone();
-            run_with(arguments, move || Parts {
-                lists: Arc::new(crate::lists::tests::Unplugged),
-                network: Arc::new(crate::lists::tests::Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
-                capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
-                folders: Ok(Folders::under(
-                    &folder.join("Roaming"),
-                    &folder.join("Local"),
-                )),
-            })
+            run_creating(
+                arguments,
+                move || Parts {
+                    lists: Arc::new(crate::lists::tests::Unplugged),
+                    network: Arc::new(crate::lists::tests::Unplugged),
+                    lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
+                    capture: Box::new(Pc::with(vec![wi_fi()], Opening::Delivers(events.clone()))),
+                    folders: Ok(Folders::under(
+                        &folder.join("Roaming"),
+                        &folder.join("Local"),
+                    )),
+                },
+                "",
+                crate::recording::create,
+            )
         }
     }
 
@@ -365,7 +370,7 @@ mod tests {
             &["peer", "--peer", "203.0.113.7"],
             &["history"],
         ] {
-            let outcome = run_with(arguments, parts.clone());
+            let outcome = run_creating(arguments, parts.clone(), "", crate::recording::create);
             assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
         }
         assert!(

@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use super::Lists;
 use super::ip_types::{Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
 use crate::block::AddressBlock;
-use crate::location::AsNumber;
+use crate::location::{AsNumber, Locations};
 
 mod filter;
 mod proposal;
@@ -15,6 +15,48 @@ pub enum Target {
     Network(AsNumber),
     Organization(String),
     Type(IpType),
+}
+
+impl Target {
+    fn networks_within(&self, locations: &Locations) -> Vec<AsNumber> {
+        match self {
+            Self::Block(block) => locations.networks_within(*block),
+            Self::Address(IpAddr::V4(address)) => {
+                locations.network_number(*address).into_iter().collect()
+            }
+            Self::Address(IpAddr::V6(_))
+            | Self::Network(_)
+            | Self::Organization(_)
+            | Self::Type(_) => Vec::new(),
+        }
+    }
+
+    fn concerns(&self, company_network: &CompanyNetwork, within: &[AsNumber]) -> bool {
+        match self {
+            Self::Network(network) => network == &company_network.network,
+            Self::Block(_) | Self::Address(_) => within.contains(&company_network.network),
+            Self::Organization(organization) => {
+                has_company_name(organization, &company_network.company)
+            }
+            Self::Type(ip_type) => *ip_type == IpType::GameServer,
+        }
+    }
+
+    fn hides(&self, peer: &Observed) -> bool {
+        match self {
+            Self::Address(address) => *address == peer.address,
+            Self::Block(block) => block.contains(peer.address),
+            Self::Network(network) => peer.network == Some(*network),
+            Self::Organization(organization) => peer
+                .organization
+                .as_deref()
+                .is_some_and(|found| fold_case(found) == fold_case(organization)),
+            Self::Type(ip_type) => matches!(
+                peer.classification,
+                Classification::Known(typing) if typing.ip_type == *ip_type
+            ),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -200,6 +242,14 @@ impl RuleBook {
         self.rules.retain(|rule| rule.id != id);
         Ok(())
     }
+}
+
+fn has_company_name(organization: &str, company: &str) -> bool {
+    fold_case(organization).contains(&fold_case(company))
+}
+
+fn fold_case(text: &str) -> String {
+    text.to_lowercase()
 }
 
 #[cfg(test)]

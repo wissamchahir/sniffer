@@ -176,40 +176,50 @@ impl Memory {
         self.retry = None;
     }
 
-    pub(crate) fn is_due(&self, every: Every, now: SystemTime) -> bool {
-        let is_waiting = self.retry.is_some_and(|retry| {
+    fn month(&self) -> Option<Month> {
+        self.stamp.as_ref().and_then(Stamp::as_month)
+    }
+}
+
+impl Every {
+    pub(crate) fn is_due(self, memory: &Memory, now: SystemTime) -> bool {
+        let is_waiting = memory.retry.is_some_and(|retry| {
             retry
                 .not_before
                 .duration_since(now)
-                .is_ok_and(|wait| !wait.is_zero() && wait <= interval(every))
+                .is_ok_and(|wait| !wait.is_zero() && wait <= self.interval())
         });
-        let has_come = match every {
-            Every::Never => false,
-            Every::Days(_) => self.confirmed.is_none_or(|confirmed| {
+        let has_come = match self {
+            Self::Never => false,
+            Self::Days(_) => memory.confirmed.is_none_or(|confirmed| {
                 now.duration_since(confirmed)
                     .ok()
-                    .is_none_or(|age| age >= interval(every))
+                    .is_none_or(|age| age >= self.interval())
             }),
-            Every::Month => self.month().is_none_or(|held| held < Month::of(now)),
+            Self::Month => memory.month().is_none_or(|held| held < Month::of(now)),
         };
         has_come && !is_waiting
     }
 
-    pub(crate) fn is_stale(&self, every: Every, now: SystemTime) -> bool {
-        match every {
-            Every::Never => false,
-            Every::Days(_) => self.confirmed.is_some_and(|confirmed| {
+    pub(crate) fn is_stale(self, memory: &Memory, now: SystemTime) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Days(_) => memory.confirmed.is_some_and(|confirmed| {
                 now.duration_since(confirmed)
-                    .is_ok_and(|age| age >= interval(every).saturating_mul(MISSED_FOR_STALE))
+                    .is_ok_and(|age| age >= self.interval().saturating_mul(MISSED_FOR_STALE))
             }),
-            Every::Month => self.month().is_some_and(|held| {
+            Self::Month => memory.month().is_some_and(|held| {
                 Month::of(now).count() - held.count() >= i64::from(MISSED_FOR_STALE)
             }),
         }
     }
 
-    fn month(&self) -> Option<Month> {
-        self.stamp.as_ref().and_then(Stamp::as_month)
+    fn interval(self) -> Duration {
+        let days = match self {
+            Self::Days(days) => days,
+            Self::Month | Self::Never => LONGEST_MONTH_IN_DAYS,
+        };
+        Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY.unsigned_abs()))
     }
 }
 
@@ -237,7 +247,7 @@ pub(crate) fn next_to_start<'list, 'memory>(
 ) -> Option<(usize, &'list CatalogueEntry<'list>, Downloadable<'list>)> {
     lists.enumerate().find_map(|(position, (entry, memory))| {
         let download = entry.downloadable()?;
-        (state.can_start(entry) && memory.is_due(entry.every, now))
+        (state.can_start(entry) && entry.every.is_due(memory, now))
             .then_some((position, entry, download))
     })
 }
@@ -263,20 +273,12 @@ pub(crate) fn retry(
 ) -> Retry {
     let streak = previous.map_or(1, |retry| retry.streak.saturating_add(1));
     let ours = later(now, retry::delay(streak));
-    let longest = later(now, interval(every));
-    let theirs = told.map_or(ours, |delay| later(now, delay.min(interval(every))));
+    let longest = later(now, every.interval());
+    let theirs = told.map_or(ours, |delay| later(now, delay.min(every.interval())));
     Retry {
         not_before: ours.max(theirs.min(longest)),
         streak,
     }
-}
-
-fn interval(every: Every) -> Duration {
-    let days = match every {
-        Every::Days(days) => days,
-        Every::Month | Every::Never => LONGEST_MONTH_IN_DAYS,
-    };
-    Duration::from_secs(days.saturating_mul(SECONDS_PER_DAY.unsigned_abs()))
 }
 
 fn later(now: SystemTime, delay: Duration) -> SystemTime {
@@ -459,70 +461,70 @@ mod tests {
     fn is_due_once_its_interval_has_passed_and_no_retry_waits() {
         let now = at(NOW);
         let daily = Every::Days(1);
-        assert!(Memory::default().is_due(daily, now));
-        assert!(!confirmed(NOW - 23 * HOUR).is_due(daily, now));
-        assert!(confirmed(NOW - DAY).is_due(daily, now));
-        assert!(confirmed(NOW + HOUR).is_due(daily, now));
+        assert!(daily.is_due(&Memory::default(), now));
+        assert!(!daily.is_due(&confirmed(NOW - 23 * HOUR), now));
+        assert!(daily.is_due(&confirmed(NOW - DAY), now));
+        assert!(daily.is_due(&confirmed(NOW + HOUR), now));
         let waiting = Memory {
             retry: Some(waiting(NOW + 60)),
             ..confirmed(NOW - 2 * DAY)
         };
-        assert!(!waiting.is_due(daily, now));
-        assert!(waiting.is_due(daily, at(NOW + 60)));
+        assert!(!daily.is_due(&waiting, now));
+        assert!(daily.is_due(&waiting, at(NOW + 60)));
         let ahead = Memory {
             retry: Some(retry(None, None, daily, at(NOW + 4 * 365 * DAY))),
             ..confirmed(NOW - 2 * DAY)
         };
-        assert!(ahead.is_due(daily, now));
-        assert!(!Memory::default().is_due(Every::Never, now));
-        assert!(Memory::default().is_due(Every::Month, now));
-        assert!(
-            Memory {
+        assert!(daily.is_due(&ahead, now));
+        assert!(!Every::Never.is_due(&Memory::default(), now));
+        assert!(Every::Month.is_due(&Memory::default(), now));
+        assert!(Every::Month.is_due(
+            &Memory {
                 stamp: Some(Stamp::Month(month("2026-10"))),
                 ..Memory::default()
-            }
-            .is_due(Every::Month, now)
-        );
-        assert!(
-            !Memory {
+            },
+            now
+        ));
+        assert!(!Every::Month.is_due(
+            &Memory {
                 stamp: Some(Stamp::Month(month("2026-11"))),
                 ..Memory::default()
-            }
-            .is_due(Every::Month, now)
-        );
-        assert!(
-            Memory {
+            },
+            now
+        ));
+        assert!(Every::Month.is_due(
+            &Memory {
                 stamp: Some(Stamp::Day("20261107".to_owned())),
                 ..Memory::default()
-            }
-            .is_due(Every::Month, now)
-        );
+            },
+            now
+        ));
     }
 
     #[test]
     fn is_stale_after_three_missed_refreshes() {
         let now = at(NOW);
         let daily = Every::Days(1);
-        assert!(!Memory::default().is_stale(daily, now));
-        assert!(!confirmed(NOW - 3 * DAY + 1).is_stale(daily, now));
-        assert!(confirmed(NOW - 3 * DAY).is_stale(daily, now));
-        assert!(!confirmed(NOW + DAY).is_stale(daily, now));
-        assert!(!confirmed(0).is_stale(Every::Never, now));
-        assert!(!Memory::default().is_stale(Every::Month, now));
-        assert!(
-            !Memory {
+        assert!(!daily.is_stale(&Memory::default(), now));
+        assert!(!daily.is_stale(&confirmed(NOW - 3 * DAY + 1), now));
+        assert!(daily.is_stale(&confirmed(NOW - 3 * DAY), now));
+        assert!(!daily.is_stale(&confirmed(NOW + DAY), now));
+        assert!(!Every::Never.is_stale(&confirmed(0), now));
+        assert!(!Every::Month.is_stale(&Memory::default(), now));
+        assert!(!Every::Month.is_stale(
+            &Memory {
                 stamp: Some(Stamp::Month(month("2026-09"))),
                 ..Memory::default()
-            }
-            .is_stale(Every::Month, now)
-        );
-        assert!(
-            Memory {
+            },
+            now
+        ));
+        assert!(Every::Month.is_stale(
+            &Memory {
                 stamp: Some(Stamp::Month(month("2026-08"))),
                 ..Memory::default()
-            }
-            .is_stale(Every::Month, now)
-        );
+            },
+            now
+        ));
     }
 
     #[test]

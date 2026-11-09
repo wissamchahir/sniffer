@@ -76,7 +76,7 @@ mod tests {
 
     use super::super::Recording;
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
-    use crate::command::tests::{run_creating, run_typing, run_with, run_without_engine};
+    use crate::command::tests::{run_creating, run_without_engine};
 
     fn datagram() -> Datagram {
         Datagram {
@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn records_a_capture_and_a_typed_note_to_a_new_file() {
         let recording = Recording::new();
-        let outcome = run_typing(
+        let outcome = run_creating(
             &["record", recording.path(), "--for", "1"],
             || {
                 Pc::with(
@@ -107,6 +107,7 @@ mod tests {
                 .parts()
             },
             "friend left\n\n",
+            crate::recording::create,
         );
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
         assert!(
@@ -139,9 +140,12 @@ mod tests {
     fn never_overwrites_a_file_and_opens_no_capture_for_it() {
         let recording = Recording::new();
         fs::write(&recording.0, "an evening's recording").expect("the file is written");
-        let outcome = run_with(&["record", recording.path()], || {
-            Pc::with(vec![wi_fi()], Opening::Panics).parts()
-        });
+        let outcome = run_creating(
+            &["record", recording.path()],
+            || Pc::with(vec![wi_fi()], Opening::Panics).parts(),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         assert!(
             outcome
@@ -170,13 +174,18 @@ mod tests {
     #[test]
     fn ends_with_the_capture_when_it_fails() {
         let recording = Recording::new();
-        let outcome = run_with(&["record", recording.path(), "--for", "5"], || {
-            Pc::with(
-                vec![wi_fi()],
-                Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
-            )
-            .parts()
-        });
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "5"],
+            || {
+                Pc::with(
+                    vec![wi_fi()],
+                    Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
+                )
+                .parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 1);
         let saved = recording.entries();
         assert!(
@@ -196,9 +205,12 @@ mod tests {
     #[test]
     fn closes_a_run_that_paused_before_the_end() {
         let recording = Recording::new();
-        let outcome = run_with(&["record", recording.path(), "--for", "1"], || {
-            Pc::with(vec![wi_fi()], Opening::Lists(Vec::new())).parts()
-        });
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "1"],
+            || Pc::with(vec![wi_fi()], Opening::Lists(Vec::new())).parts(),
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         let saved = recording.entries();
         assert!(matches!(
@@ -210,13 +222,18 @@ mod tests {
     #[test]
     fn saves_every_packet_the_capture_delivered() {
         let recording = Recording::new();
-        let outcome = run_with(&["record", recording.path(), "--for", "1"], || {
-            Pc::with(
-                vec![wi_fi()],
-                Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
-            )
-            .parts()
-        });
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "1"],
+            || {
+                Pc::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(vec![CaptureEvent::Datagram(datagram()); 50]),
+                )
+                .parts()
+            },
+            "",
+            crate::recording::create,
+        );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
         let saved = recording.entries();
         assert_eq!(
