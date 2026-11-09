@@ -15,38 +15,38 @@ use sniffer_engine::storage::{RuleKey, RuleKind, StoredRules};
 
 use crate::capture::{await_started, stopped};
 use crate::command::{
-    ADAPTER_FLAG, CONFIRM_FLAG, Command, FOR_FLAG, FROM_FLAG, Failure, Host, Options, TRY_FLAG,
-    chosen, deadline_after, options, seconds, unwritable, with_engine,
+    ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
+    TRY_FLAG, chosen, deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
 use crate::lookups::settle;
-use crate::sightings::{self, Layout};
+use crate::sightings::{self, SightingsLayout};
 use crate::table;
 use crate::waiting;
 use crate::wording;
 
 const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
-pub(crate) const COMMANDS: &[Command<'static>] = &[
-    Command {
+pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+    Subcommand {
         name: "lists",
         usage: "sniffer lists [--for N] [--try LIST --from ADDRESS]",
         summary: "Refreshes the lists that are due and prints each one's age, records and last error; --try fetches one list once from another HTTPS address and keeps nothing",
         run: lists,
     },
-    Command {
+    Subcommand {
         name: "type",
         usage: "sniffer type ADDRESS...",
         summary: "Prints each IPv4 address's IP type and whose list matched",
         run: type_of,
     },
-    Command {
+    Subcommand {
         name: "types",
         usage: "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]",
         summary: "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type",
         run: types,
     },
-    Command {
+    Subcommand {
         name: "unhide",
         usage: "sniffer unhide KIND RULE",
         summary: "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it",
@@ -54,19 +54,23 @@ pub(crate) const COMMANDS: &[Command<'static>] = &[
     },
 ];
 
-fn lists(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn lists(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let options = options(arguments, &[FOR_FLAG, TRY_FLAG, FROM_FLAG])?;
     let longest = seconds(&options)?;
     let asked = match (options.get(TRY_FLAG), options.get(FROM_FLAG)) {
         (Some(key), Some(from)) => Some((
             (*key).to_owned(),
             HttpsAddress::parse_list(from).map_err(|_| {
-                Failure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
+                CommandFailure::Usage(format!("{FROM_FLAG} takes an HTTPS address, not {from}."))
             })?,
         )),
         (None, None) => None,
         _ => {
-            return Err(Failure::Usage(format!(
+            return Err(CommandFailure::Usage(format!(
                 "{TRY_FLAG} and {FROM_FLAG} go together."
             )));
         }
@@ -96,7 +100,7 @@ fn trial_within(
     key: &str,
     from: &HttpsAddress,
     deadline: Option<Instant>,
-) -> Result<Option<Trial>, Failure> {
+) -> Result<Option<Trial>, CommandFailure> {
     let (reply, answer) = Reply::channel(TrialAnswer::Stopped);
     sniffer.lists.send(ListsCommand::Try {
         key: key.to_owned(),
@@ -117,21 +121,27 @@ fn trial_within(
             .map(|()| None)
         }
         waiting::Waited::Late => Ok(None),
-        waiting::Waited::Interrupted => Err(Failure::Reported),
+        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
-fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn type_of(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let addresses = arguments
         .iter()
         .map(|argument| {
             argument
                 .parse::<Ipv4Addr>()
-                .map_err(|_| Failure::Usage(format!("{argument} is no IPv4 address.")))
+                .map_err(|_| CommandFailure::Usage(format!("{argument} is no IPv4 address.")))
         })
         .collect::<Result<Vec<_>, _>>()?;
     if addresses.is_empty() {
-        return Err(Failure::Usage("Give at least one IPv4 address.".to_owned()));
+        return Err(CommandFailure::Usage(
+            "Give at least one IPv4 address.".to_owned(),
+        ));
     }
     let text = with_engine(host, |sniffer| {
         wait_loaded(sniffer, host)?;
@@ -142,21 +152,25 @@ fn type_of(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn types(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let mut names = vec![ADAPTER_FLAG, FOR_FLAG, CONFIRM_FLAG];
     names.extend(RuleKind::ALL.iter().map(|kind| kind.option()));
     let options = options(arguments, &names)?;
     let longest = seconds(&options)?
-        .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
+        .ok_or_else(|| CommandFailure::Usage(format!("{FOR_FLAG} is needed, in seconds.")))?;
     let confirmed = confirmed(&options);
     let approvals = approvals(&options, &confirmed)?;
     let choice = chosen(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
         let mut book = RuleBook::open(Box::new(
             StoredRules::open(&sniffer.storage)
-                .map_err(|problem| Failure::Unable(problem.to_string()))?,
+                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
         ))
-        .map_err(Failure::Unable)?;
+        .map_err(CommandFailure::Unable)?;
         wait_loaded(sniffer, host)?;
         let locations = sniffer.lists.read(Lists::locations);
         approve(&mut book, approvals, confirmed, &locations)?;
@@ -179,30 +193,34 @@ fn types(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resul
             &sightings,
             (host.clock)(),
             &locations,
-            Layout::Types,
+            SightingsLayout::Types,
         );
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if frame.snapshot.state.is_over() {
-            Err(Failure::Reported)
+            Err(CommandFailure::Reported)
         } else {
             Ok(())
         }
     })
 }
 
-fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn unhide(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let [kind, given] = arguments else {
-        return Err(Failure::Usage(
+        return Err(CommandFailure::Usage(
             "unhide takes a kind and its rule, as a hidden peer's rule names them.".to_owned(),
         ));
     };
     let kind = RuleKind::named(kind).ok_or_else(|| {
-        Failure::Usage(format!(
+        CommandFailure::Usage(format!(
             "{kind} is no kind of rule: address, block, network, organization or type."
         ))
     })?;
     let (key, target) = RuleKey::parse(kind, given).ok_or_else(|| {
-        Failure::Usage(format!(
+        CommandFailure::Usage(format!(
             "unhide {} takes {}, not {given}.",
             kind.name(),
             kind.expects()
@@ -210,20 +228,20 @@ fn unhide(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     })?;
     with_engine(host, |sniffer| {
         if let Some(problem) = sniffer.storage.read(|stored| stored.unavailable.clone()) {
-            return Err(Failure::Unable(problem.to_string()));
+            return Err(CommandFailure::Unable(problem.to_string()));
         }
         let mut book = RuleBook::open(Box::new(
             StoredRules::open(&sniffer.storage)
-                .map_err(|problem| Failure::Unable(problem.to_string()))?,
+                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?,
         ))
-        .map_err(Failure::Unable)?;
+        .map_err(CommandFailure::Unable)?;
         let id = book
             .rules()
             .iter()
             .find(|rule| rule.target == target)
             .map(|rule| rule.id)
-            .ok_or_else(|| Failure::Unable(format!("No kept hide rule hides {key}.")))?;
-        book.remove(id).map_err(Failure::Unable)?;
+            .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
+        book.remove(id).map_err(CommandFailure::Unable)?;
         writeln!(output, "The rule for {key} hides no peer from now on.")
             .map_err(|error| unwritable(&error))
     })
@@ -235,13 +253,13 @@ struct Approval {
     target: Target,
 }
 
-fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>, Failure> {
+fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>, CommandFailure> {
     let approvals: Vec<Approval> = options
         .iter()
         .filter_map(|(name, given)| RuleKind::of_option(name).map(|kind| (kind, given)))
         .map(|(kind, given)| {
             let refused = || {
-                Failure::Usage(format!(
+                CommandFailure::Usage(format!(
                     "{} takes {}, not {given}.",
                     kind.option(),
                     kind.expects()
@@ -254,13 +272,13 @@ fn approvals(options: &Options<'_>, confirmed: &[&str]) -> Result<Vec<Approval>,
                 target,
             })
         })
-        .collect::<Result<_, Failure>>()?;
+        .collect::<Result<_, CommandFailure>>()?;
     match confirmed.iter().find(|rule| {
         !approvals
             .iter()
             .any(|approval| RuleKey::from_entry(rule).as_ref() == Some(&approval.key))
     }) {
-        Some(stray) => Err(Failure::Usage(format!(
+        Some(stray) => Err(CommandFailure::Usage(format!(
             "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(approvals),
@@ -279,7 +297,7 @@ fn approve(
     approvals: Vec<Approval>,
     confirmed: Vec<&str>,
     locations: &Locations,
-) -> Result<(), Failure> {
+) -> Result<(), CommandFailure> {
     let mut confirmed = confirmed;
     for approval in approvals {
         let approved = match RuleBook::propose(approval.target.clone(), None, locations) {
@@ -298,9 +316,15 @@ fn approve(
                 let networks: Vec<String> = warned
                     .networks
                     .iter()
-                    .map(|(company, network)| format!("{company} {}", wording::as_number(*network)))
+                    .map(|company_network| {
+                        format!(
+                            "{} {}",
+                            company_network.company,
+                            wording::as_number(company_network.network)
+                        )
+                    })
                     .collect();
-                return Err(Failure::Usage(format!(
+                return Err(CommandFailure::Usage(format!(
                     "{} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",
                     approval.named,
                     networks.join(", "),
@@ -316,15 +340,15 @@ fn approve(
             Some(kept) if kept.is_on => {}
             Some(kept) => {
                 let id = kept.id;
-                book.switch(id, true).map_err(Failure::Unable)?;
+                book.switch(id, true).map_err(CommandFailure::Unable)?;
             }
             None => {
-                book.add(approved).map_err(Failure::Unable)?;
+                book.add(approved).map_err(CommandFailure::Unable)?;
             }
         }
     }
     match confirmed.first() {
-        Some(stray) => Err(Failure::Usage(format!(
+        Some(stray) => Err(CommandFailure::Usage(format!(
             "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
         None => Ok(()),
@@ -332,17 +356,17 @@ fn approve(
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Waited {
+enum ListWaited {
     Done,
     Stopped(Option<Stopped>),
     TimedOut,
 }
 
-impl Waited {
-    fn ready(self, stopped: &str) -> Result<(), Failure> {
+impl ListWaited {
+    fn ready(self, stopped: &str) -> Result<(), CommandFailure> {
         match self {
-            Self::Stopped(Some(stopped)) => Err(Failure::Unable(stopped.to_string())),
-            Self::Stopped(None) => Err(Failure::Unable(stopped.to_owned())),
+            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(stopped.to_string())),
+            Self::Stopped(None) => Err(CommandFailure::Unable(stopped.to_owned())),
             Self::Done | Self::TimedOut => Ok(()),
         }
     }
@@ -353,9 +377,9 @@ fn wait(
     host: &Host<'_>,
     deadline: Option<Instant>,
     is_done: impl Fn(&Lists) -> bool,
-) -> Result<Waited, Failure> {
+) -> Result<ListWaited, CommandFailure> {
     if !sniffer.lists.is_running() {
-        return Ok(Waited::Stopped(sniffer.lists.died()));
+        return Ok(ListWaited::Stopped(sniffer.lists.died()));
     }
     match waiting::until(
         &sniffer.changes,
@@ -364,14 +388,14 @@ fn wait(
         host.is_interrupted,
         |lists| is_done(lists).then_some(()),
     ) {
-        waiting::Waited::Ready(()) => Ok(Waited::Done),
-        waiting::Waited::Stopped(died) => Ok(Waited::Stopped(died)),
-        waiting::Waited::Late => Ok(Waited::TimedOut),
-        waiting::Waited::Interrupted => Err(Failure::Reported),
+        waiting::Waited::Ready(()) => Ok(ListWaited::Done),
+        waiting::Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
+        waiting::Waited::Late => Ok(ListWaited::TimedOut),
+        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
-pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), Failure> {
+pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), CommandFailure> {
     if !sniffer.lists.read(Lists::is_loaded) || !sniffer.lists.is_running() {
         wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
     }
@@ -465,7 +489,7 @@ pub(crate) mod tests {
     use sniffer_engine::folders::Folders;
     use sniffer_engine::http::{Exchange, Headers, HttpsAddress, Incoming, Outgoing};
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
-    use sniffer_engine::lookups::{LookupSystem, Question, Reply};
+    use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
@@ -475,7 +499,7 @@ pub(crate) mod tests {
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::time::SECONDS_PER_DAY;
 
-    use super::{Waited, row, trial_within, wait, wait_loaded};
+    use super::{ListWaited, row, trial_within, wait, wait_loaded};
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::Host;
     use crate::command::tests::{now, run_with, run_without_engine};
@@ -631,7 +655,7 @@ pub(crate) mod tests {
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
         kept_with(root, adapters, events, || {
-            Box::new(sniffer_engine::lookups::Unplugged)
+            Box::new(sniffer_engine::lookups::UnpluggedLookups)
         })
     }
 
@@ -656,13 +680,13 @@ pub(crate) mod tests {
     struct Mobile;
 
     impl LookupSystem for Mobile {
-        fn resolve(&self, question: &Question, reply: Sink<Reply>) {
+        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
             reply.deliver(match question {
-                Question::Pointer(_) => Reply::Names {
+                Question::Pointer(_) => DnsReply::Names {
                     names: vec![MOBILE_NAME.to_owned()],
                     lifetime: Duration::from_mins(1),
                 },
-                Question::Address(_) => Reply::Addresses {
+                Question::Address(_) => DnsReply::Addresses {
                     addresses: vec![MOBILE_ADDRESS],
                     lifetime: Duration::from_mins(1),
                 },
@@ -713,7 +737,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
             capture: Box::new(Pc {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
@@ -778,7 +802,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
             capture: Box::new(Pc {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..Pc::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
@@ -817,7 +841,7 @@ pub(crate) mod tests {
         let parts = move || Parts {
             folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
             network: lists.clone(),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
             capture: Box::new(Pc::with(vec![], Opening::Panics)),
             lists: lists.clone(),
         };
@@ -1520,7 +1544,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             wait(&sniffer, &host, Some(Instant::now()), |_| false),
-            Ok(Waited::TimedOut)
+            Ok(ListWaited::TimedOut)
         );
         let _ = sniffer.stop();
     }
@@ -1551,7 +1575,7 @@ pub(crate) mod tests {
                 &HttpsAddress::parse("https://example.com/").expect("an HTTPS address"),
                 None
             ),
-            Err(crate::command::Failure::Reported)
+            Err(crate::command::CommandFailure::Reported)
         );
         let _ = sniffer.stop();
     }
@@ -1642,7 +1666,7 @@ pub(crate) mod tests {
         sniffer.changes.doorbell().ring();
         assert_eq!(
             wait(&sniffer, &host, None, |_| false),
-            Err(crate::command::Failure::Reported)
+            Err(crate::command::CommandFailure::Reported)
         );
         assert!(sniffer.stop().is_ok());
     }
@@ -1650,8 +1674,8 @@ pub(crate) mod tests {
     #[test]
     fn a_stop_without_a_cause_reports_the_fallback_sentence() {
         assert_eq!(
-            Waited::Stopped(None).ready("the lists service stopped"),
-            Err(crate::command::Failure::Unable(
+            ListWaited::Stopped(None).ready("the lists service stopped"),
+            Err(crate::command::CommandFailure::Unable(
                 "the lists service stopped".to_owned()
             ))
         );
@@ -1672,7 +1696,7 @@ pub(crate) mod tests {
             Parts {
                 folders: Ok(Folders::under(&root.join("Roaming"), &root.join("Local"))),
                 network: Arc::new(LoadedThenDied),
-                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
                 capture: Box::new(Pc::with(vec![wi_fi()], Opening::Panics)),
                 lists: Arc::new(LoadedThenDied),
             },
@@ -1705,14 +1729,14 @@ pub(crate) mod tests {
         };
         assert_eq!(
             wait_loaded(&sniffer, &host),
-            Err(crate::command::Failure::Unable(
+            Err(crate::command::CommandFailure::Unable(
                 "Sniffer's lists service stopped: the lists service died after it loaded"
                     .to_owned()
             ))
         );
         assert!(matches!(
             wait(&sniffer, &host, None, |_| false),
-            Ok(Waited::Stopped(Some(stopped)))
+            Ok(ListWaited::Stopped(Some(stopped)))
                 if stopped.cause == "the lists service died after it loaded"
         ));
         let loaded = LoadedThenDied;
@@ -1781,7 +1805,7 @@ pub(crate) mod tests {
                     "this test keeps no history".to_owned(),
                 )),
                 network: Arc::new(Unplugged),
-                lookups: Box::new(sniffer_engine::lookups::Unplugged),
+                lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
                 capture: Box::new(Pc::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Unplugged),
             },

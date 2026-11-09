@@ -19,13 +19,14 @@ pub(crate) struct Host<'host> {
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
 }
 
-pub(crate) type Run = fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), Failure>;
+pub(crate) type SubcommandRun =
+    fn(&[String], &mut dyn Write, &Host<'_>) -> Result<(), CommandFailure>;
 
-pub(crate) struct Command<'text> {
+pub(crate) struct Subcommand<'text> {
     pub(crate) name: &'text str,
     pub(crate) usage: &'text str,
     pub(crate) summary: &'text str,
-    pub(crate) run: Run,
+    pub(crate) run: SubcommandRun,
 }
 
 pub(crate) const FLAG_PREFIX: &str = "--";
@@ -55,7 +56,7 @@ pub(crate) const ALL_FLAGS: [&str; 11] = [
     REMOVE_FLAG,
 ];
 
-const GROUPS: &[&[Command<'static>]] = &[
+const GROUPS: &[&[Subcommand<'static>]] = &[
     COMMANDS,
     capture::COMMANDS,
     storage::COMMANDS,
@@ -64,14 +65,14 @@ const GROUPS: &[&[Command<'static>]] = &[
     lists::COMMANDS,
 ];
 
-const COMMANDS: &[Command<'static>] = &[
-    Command {
+const COMMANDS: &[Subcommand<'static>] = &[
+    Subcommand {
         name: "help",
         usage: "sniffer help",
         summary: "Lists every command with its usage",
         run: help,
     },
-    Command {
+    Subcommand {
         name: "about",
         usage: "sniffer about",
         summary: "Prints Sniffer's version, its copyright holder and license, and credits the data it reads",
@@ -80,13 +81,13 @@ const COMMANDS: &[Command<'static>] = &[
 ];
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Failure {
+pub(crate) enum CommandFailure {
     Usage(String),
     Unable(String),
     Reported,
 }
 
-impl Failure {
+impl CommandFailure {
     fn code(&self) -> u8 {
         match self {
             Self::Usage(_) => 2,
@@ -95,12 +96,12 @@ impl Failure {
     }
 }
 
-pub(crate) fn unwritable(error: &io::Error) -> Failure {
-    Failure::Unable(format!("Sniffer couldn't write its output: {error}"))
+pub(crate) fn unwritable(error: &io::Error) -> CommandFailure {
+    CommandFailure::Unable(format!("Sniffer couldn't write its output: {error}"))
 }
 
-pub(crate) fn unable_to_start(error: &StartError) -> Failure {
-    Failure::Unable(format!(
+pub(crate) fn unable_to_start(error: &StartError) -> CommandFailure {
+    CommandFailure::Unable(format!(
         "Sniffer couldn't start its {} thread: {}",
         error.thread, error.reason
     ))
@@ -108,16 +109,16 @@ pub(crate) fn unable_to_start(error: &StartError) -> Failure {
 
 pub(crate) fn with_engine<T>(
     host: &Host<'_>,
-    work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
-) -> Result<T, Failure> {
+    work: impl FnOnce(&mut Sniffer) -> Result<T, CommandFailure>,
+) -> Result<T, CommandFailure> {
     with_session(host, None, work)
 }
 
 pub(crate) fn with_session<T>(
     host: &Host<'_>,
     session: Option<SessionParts>,
-    work: impl FnOnce(&mut Sniffer) -> Result<T, Failure>,
-) -> Result<T, Failure> {
+    work: impl FnOnce(&mut Sniffer) -> Result<T, CommandFailure>,
+) -> Result<T, CommandFailure> {
     let mut sniffer =
         Sniffer::assemble((host.parts)(), session).map_err(|error| unable_to_start(&error))?;
     #[cfg(all(windows, not(test)))]
@@ -131,17 +132,20 @@ pub(crate) fn with_session<T>(
 
 pub(crate) fn with_storage<T>(
     host: &Host<'_>,
-    work: impl FnOnce(&StorageOnly) -> Result<T, Failure>,
-) -> Result<T, Failure> {
+    work: impl FnOnce(&StorageOnly) -> Result<T, CommandFailure>,
+) -> Result<T, CommandFailure> {
     let Parts { folders, .. } = (host.parts)();
     let storage = StorageOnly::open(folders).map_err(|error| unable_to_start(&error))?;
     finished(work(&storage), storage.stop())
 }
 
-fn finished<T>(outcome: Result<T, Failure>, stopped: Result<(), StopError>) -> Result<T, Failure> {
+fn finished<T>(
+    outcome: Result<T, CommandFailure>,
+    stopped: Result<(), StopError>,
+) -> Result<T, CommandFailure> {
     match (outcome, stopped) {
         (Ok(result), Ok(())) => Ok(result),
-        (Ok(_), Err(why)) => Err(Failure::Unable(why.to_string())),
+        (Ok(_), Err(why)) => Err(CommandFailure::Unable(why.to_string())),
         (Err(failure), _) => Err(failure),
     }
 }
@@ -158,7 +162,7 @@ pub(crate) fn main(
             Ok(text) => texts.push(text),
             Err(_) => {
                 return write_failure(
-                    &Failure::Unable(format!(
+                    &CommandFailure::Unable(format!(
                         "Sniffer couldn't read argument {}, since it isn't text.",
                         position + 1
                     )),
@@ -182,27 +186,35 @@ pub(crate) fn run(
     }
 }
 
-fn write_failure(failure: &Failure, errors: &mut dyn Write) -> u8 {
-    if let Failure::Usage(message) | Failure::Unable(message) = failure {
+fn write_failure(failure: &CommandFailure, errors: &mut dyn Write) -> u8 {
+    if let CommandFailure::Usage(message) | CommandFailure::Unable(message) = failure {
         let _ = writeln!(errors, "{message}");
     }
     failure.code()
 }
 
-fn dispatch(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn dispatch(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let Some((name, rest)) = arguments.split_first() else {
         return help(&[], output, host);
     };
     let command = commands()
         .find(|command| command.name == name)
-        .ok_or_else(|| Failure::Usage(format!("Unknown command {name}.\n\n{}", listing())))?;
+        .ok_or_else(|| {
+            CommandFailure::Usage(format!("Unknown command {name}.\n\n{}", listing()))
+        })?;
     (command.run)(rest, output, host).map_err(|failure| match failure {
-        Failure::Usage(problem) => Failure::Usage(format!("{problem}\nUsage: {}", command.usage)),
-        Failure::Unable(_) | Failure::Reported => failure,
+        CommandFailure::Usage(problem) => {
+            CommandFailure::Usage(format!("{problem}\nUsage: {}", command.usage))
+        }
+        CommandFailure::Unable(_) | CommandFailure::Reported => failure,
     })
 }
 
-fn commands() -> impl Iterator<Item = &'static Command<'static>> {
+fn commands() -> impl Iterator<Item = &'static Subcommand<'static>> {
     GROUPS.iter().flat_map(|group| group.iter())
 }
 
@@ -241,36 +253,36 @@ impl<'given> Options<'given> {
 pub(crate) fn options<'given>(
     arguments: &'given [String],
     names: &[&str],
-) -> Result<Options<'given>, Failure> {
+) -> Result<Options<'given>, CommandFailure> {
     let mut given = Options(Vec::new());
     let mut rest = arguments.iter().map(String::as_str);
     while let Some(name) = rest.next() {
         if !names.contains(&name) {
-            return Err(Failure::Usage(format!("Unknown option {name}.")));
+            return Err(CommandFailure::Usage(format!("Unknown option {name}.")));
         }
         let argument = rest
             .next()
             .filter(|argument| !argument.starts_with(FLAG_PREFIX))
-            .ok_or_else(|| Failure::Usage(format!("{name} needs a value.")))?;
+            .ok_or_else(|| CommandFailure::Usage(format!("{name} needs a value.")))?;
         if given.get(name).is_some() {
-            return Err(Failure::Usage(format!("{name} is given twice.")));
+            return Err(CommandFailure::Usage(format!("{name} is given twice.")));
         }
         given.0.push((name, argument));
     }
     Ok(given)
 }
 
-pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Failure> {
+pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, CommandFailure> {
     options
         .get(FOR_FLAG)
         .map(|seconds| {
             let duration = seconds.parse().map(Duration::from_secs).map_err(|_| {
-                Failure::Usage(format!(
+                CommandFailure::Usage(format!(
                     "{FOR_FLAG} takes a whole number of seconds, not {seconds}."
                 ))
             })?;
             if Instant::now().checked_add(duration).is_none() {
-                return Err(Failure::Usage(format!(
+                return Err(CommandFailure::Usage(format!(
                     "{FOR_FLAG} takes a number of seconds Sniffer can wait, not {seconds}."
                 )));
             }
@@ -279,22 +291,30 @@ pub(crate) fn seconds(options: &Options<'_>) -> Result<Option<Duration>, Failure
         .transpose()
 }
 
-pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, Failure> {
-    Instant::now()
-        .checked_add(duration)
-        .ok_or_else(|| Failure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait.")))
+pub(crate) fn deadline_after(duration: Duration) -> Result<Instant, CommandFailure> {
+    Instant::now().checked_add(duration).ok_or_else(|| {
+        CommandFailure::Usage(format!("{FOR_FLAG} is longer than Sniffer can wait."))
+    })
 }
 
 pub(crate) fn chosen(options: &Options<'_>) -> Option<Choice> {
     options.get(ADAPTER_FLAG).map(Choice::parse)
 }
 
-fn help(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
+fn help(
+    arguments: &[String],
+    output: &mut dyn Write,
+    _host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     options(arguments, &[])?;
     writeln!(output, "{}", listing()).map_err(|error| unwritable(&error))
 }
 
-fn about(arguments: &[String], output: &mut dyn Write, _host: &Host<'_>) -> Result<(), Failure> {
+fn about(
+    arguments: &[String],
+    output: &mut dyn Write,
+    _host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     options(arguments, &[])?;
     let text = format!(
         "Sniffer {}\nCopyright (C) 2026 Wissam Chahir\n\nSniffer is free software under the GNU General Public License, version 3 only, and comes with no warranty.\nThe license is at https://www.gnu.org/licenses/gpl-3.0.html.\n\nCredits\n\n{}",
@@ -321,8 +341,8 @@ pub(crate) mod tests {
     use sniffer_engine::service::StartError;
 
     use super::{
-        ALL_FLAGS, FLAG_PREFIX, Failure, Host, commands, deadline_after, main, options, positional,
-        run, unable_to_start,
+        ALL_FLAGS, CommandFailure, FLAG_PREFIX, Host, commands, deadline_after, main, options,
+        positional, run, unable_to_start,
     };
     use crate::capture::tests::{Folder, Opening, Pc, wi_fi};
     use crate::recording;
@@ -605,7 +625,7 @@ pub(crate) mod tests {
         let arguments = given(&["--for"]);
         assert_eq!(
             options(&arguments, &["--for"]),
-            Err(Failure::Usage("--for needs a value.".to_owned()))
+            Err(CommandFailure::Usage("--for needs a value.".to_owned()))
         );
     }
 
@@ -614,12 +634,12 @@ pub(crate) mod tests {
         let arguments = given(&["--adapter", "--for", "10"]);
         assert_eq!(
             options(&arguments, &["--adapter", "--for"]),
-            Err(Failure::Usage("--adapter needs a value.".to_owned()))
+            Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
         );
         let arguments = given(&["--adapter", "--for"]);
         assert_eq!(
             options(&arguments, &["--adapter"]),
-            Err(Failure::Usage("--adapter needs a value.".to_owned()))
+            Err(CommandFailure::Usage("--adapter needs a value.".to_owned()))
         );
     }
 
@@ -628,7 +648,7 @@ pub(crate) mod tests {
         let arguments = given(&["--for", "10", "--for", "20"]);
         assert_eq!(
             options(&arguments, &["--for"]),
-            Err(Failure::Usage("--for is given twice.".to_owned()))
+            Err(CommandFailure::Usage("--for is given twice.".to_owned()))
         );
     }
 
@@ -655,7 +675,7 @@ pub(crate) mod tests {
     fn refuses_a_deadline_no_instant_can_hold() {
         assert_eq!(
             deadline_after(Duration::MAX),
-            Err(Failure::Usage(
+            Err(CommandFailure::Usage(
                 "--for is longer than Sniffer can wait.".to_owned()
             ))
         );
@@ -710,7 +730,7 @@ pub(crate) mod tests {
                 ..Pc::with(vec![wi_fi()], Opening::Panics)
             }),
             folders: Ok(folders.clone()),
-            lookups: Box::new(sniffer_engine::lookups::Unplugged),
+            lookups: Box::new(sniffer_engine::lookups::UnpluggedLookups),
             lists: Arc::new(crate::lists::tests::Unplugged),
             network: Arc::new(crate::lists::tests::Unplugged),
         };
@@ -752,7 +772,7 @@ pub(crate) mod tests {
         };
         assert_eq!(
             unable_to_start(&error),
-            Failure::Unable(
+            CommandFailure::Unable(
                 "Sniffer couldn't start its capturing thread: Resource temporarily unavailable (os error 35)".to_owned()
             )
         );

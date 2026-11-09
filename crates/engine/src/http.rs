@@ -228,15 +228,14 @@ pub enum Accept {
 pub struct Ceiling(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Conditional {
+pub enum Conditional<'validators> {
     Unconditional,
-    IfChanged,
+    IfChanged(&'validators Validators),
 }
 
 pub struct Request<'request> {
     pub address: &'request HttpsAddress,
-    pub validators: &'request Validators,
-    pub conditional: Conditional,
+    pub conditional: Conditional<'request>,
     pub ceiling: Ceiling,
     pub accept: Accept,
     pub budget: Duration,
@@ -245,7 +244,7 @@ pub struct Request<'request> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetched {
-    Changed { validators: Validators, bytes: u64 },
+    Changed { validators: Validators },
     Unchanged,
 }
 
@@ -372,20 +371,22 @@ impl Http {
         }
         match status {
             NOT_MODIFIED if has_sent_a_validator => Ok(Fetched::Unchanged),
-            OK => Ok(Fetched::Changed {
-                bytes: receive(
+            OK => {
+                receive(
                     &mut body,
                     headers.content_length,
                     request.ceiling,
                     sink,
                     deadline,
                     request.stop,
-                )?,
-                validators: Validators {
-                    entity_tag: headers.entity_tag,
-                    last_modified: headers.last_modified,
-                },
-            }),
+                )?;
+                Ok(Fetched::Changed {
+                    validators: Validators {
+                        entity_tag: headers.entity_tag,
+                        last_modified: headers.last_modified,
+                    },
+                })
+            }
             status if is_unhandled_redirect(status) => Err(FetchError::RefusedRedirect),
             code => {
                 drop(body);
@@ -414,15 +415,13 @@ fn accept(accept: Accept) -> Option<Header> {
 fn condition(request: &Request<'_>) -> Option<Header> {
     match request.conditional {
         Conditional::Unconditional => None,
-        Conditional::IfChanged => request
-            .validators
+        Conditional::IfChanged(validators) => validators
             .entity_tag
             .clone()
             .filter(|tag| is_field_value(tag))
             .map(Header::IfNoneMatch)
             .or_else(|| {
-                request
-                    .validators
+                validators
                     .last_modified
                     .clone()
                     .filter(|date| is_field_value(date))
@@ -817,15 +816,19 @@ mod tests {
     fn fetch(
         server: &Server,
         validators: &Validators,
-        conditional: Conditional,
+        is_conditional: bool,
         ceiling: Ceiling,
         disk: &mut Disk,
     ) -> Result<Fetched, FetchError> {
         let list = address(LIST);
+        let conditional = if is_conditional {
+            Conditional::IfChanged(validators)
+        } else {
+            Conditional::Unconditional
+        };
         Http::new(Box::new(server.clone())).fetch(
             &Request {
                 address: &list,
-                validators,
                 conditional,
                 ceiling,
                 accept: Accept::Anything,
@@ -840,7 +843,7 @@ mod tests {
         fetch(
             server,
             &Validators::default(),
-            Conditional::Unconditional,
+            false,
             Ceiling(u64::MAX),
             &mut Disk::default(),
         )
@@ -855,7 +858,6 @@ mod tests {
         Http::new(Box::new(server.clone())).fetch(
             &Request {
                 address: &list,
-                validators: &Validators::default(),
                 conditional: Conditional::Unconditional,
                 ceiling: Ceiling(1_000),
                 accept: Accept::Anything,
@@ -1074,7 +1076,6 @@ mod tests {
             let fetched = http.fetch(
                 &Request {
                     address: &lookup,
-                    validators: &Validators::default(),
                     conditional: Conditional::Unconditional,
                     ceiling: Ceiling(u64::MAX),
                     accept,
@@ -1106,7 +1107,7 @@ mod tests {
             fetch(
                 &server,
                 validators,
-                Conditional::IfChanged,
+                true,
                 Ceiling(u64::MAX),
                 &mut Disk::default(),
             )
@@ -1115,7 +1116,7 @@ mod tests {
         fetch(
             &server,
             &both_validators(),
-            Conditional::Unconditional,
+            false,
             Ceiling(u64::MAX),
             &mut Disk::default(),
         )
@@ -1147,7 +1148,7 @@ mod tests {
             fetch(
                 &server,
                 &validators,
-                Conditional::IfChanged,
+                true,
                 Ceiling(u64::MAX),
                 &mut Disk::default(),
             )
@@ -1218,7 +1219,7 @@ mod tests {
         let fetched = fetch(
             &server,
             &both_validators(),
-            Conditional::IfChanged,
+            true,
             Ceiling(u64::MAX),
             &mut disk,
         );
@@ -1229,7 +1230,6 @@ mod tests {
                     entity_tag: Some("\"new\"".to_owned()),
                     last_modified: Some(RFC_9110_DATE.to_owned()),
                 },
-                bytes: 8,
             })
         );
         assert_eq!(disk.saved, b"new list");
@@ -1243,7 +1243,7 @@ mod tests {
             fetch(
                 &server,
                 &both_validators(),
-                Conditional::IfChanged,
+                true,
                 Ceiling(u64::MAX),
                 &mut disk
             ),
@@ -1253,7 +1253,7 @@ mod tests {
             fetch(
                 &server,
                 &both_validators(),
-                Conditional::Unconditional,
+                false,
                 Ceiling(u64::MAX),
                 &mut disk
             ),
@@ -1271,7 +1271,7 @@ mod tests {
         let fetched = fetch(
             &server,
             &Validators::default(),
-            Conditional::Unconditional,
+            false,
             Ceiling(4),
             &mut Disk::default(),
         );
@@ -1279,7 +1279,6 @@ mod tests {
             fetched,
             Ok(Fetched::Changed {
                 validators: Validators::default(),
-                bytes: 4
             })
         );
     }
@@ -1292,7 +1291,7 @@ mod tests {
         let fetched = fetch(
             &server,
             &Validators::default(),
-            Conditional::Unconditional,
+            false,
             Ceiling(4),
             &mut disk,
         );
@@ -1319,8 +1318,7 @@ mod tests {
         let fetched = Http::new(Box::new(server)).fetch(
             &Request {
                 address: &list,
-                validators: &both_validators(),
-                conditional: Conditional::IfChanged,
+                conditional: Conditional::IfChanged(&both_validators()),
                 ceiling: Ceiling(u64::MAX),
                 accept: Accept::Anything,
                 budget: Duration::ZERO,
@@ -1377,7 +1375,7 @@ mod tests {
             let fetched = fetch(
                 &server,
                 &Validators::default(),
-                Conditional::Unconditional,
+                false,
                 Ceiling(u64::MAX),
                 &mut disk,
             );
@@ -1405,7 +1403,6 @@ mod tests {
                 1_000,
                 Ok(Fetched::Changed {
                     validators: Validators::default(),
-                    bytes: 1_000,
                 }),
             ),
         ];
@@ -1429,7 +1426,7 @@ mod tests {
             let fetched = fetch(
                 &server,
                 &Validators::default(),
-                Conditional::Unconditional,
+                false,
                 Ceiling(u64::MAX),
                 &mut disk,
             );

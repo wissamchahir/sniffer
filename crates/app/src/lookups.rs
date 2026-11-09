@@ -9,36 +9,42 @@ use sniffer_engine::lookups::{
 use sniffer_engine::service::Reply;
 use sniffer_engine::sniffer::Sniffer;
 
-use crate::command::{Command, Failure, Host, unwritable, with_engine};
+use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
 use crate::waiting;
 
 const STOPPED: &str = "Sniffer's lookups service stopped.";
 const LABEL_WIDTH: usize = 18;
 
-pub(crate) const COMMANDS: &[Command<'static>] = &[Command {
+pub(crate) const COMMANDS: &[Subcommand<'static>] = &[Subcommand {
     name: "details",
     usage: "sniffer details ADDRESS",
     summary: "Looks up one public IPv4 address through RDAP and reverse DNS, and prints its details",
     run: details,
 }];
 
-enum Request {
+enum LookupRequest {
     Waiting,
     NotPublic,
 }
 
-fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn details(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let [address] = arguments else {
-        return Err(Failure::Usage("details takes one address.".to_owned()));
+        return Err(CommandFailure::Usage(
+            "details takes one address.".to_owned(),
+        ));
     };
     let address: Ipv4Addr = address
         .parse()
-        .map_err(|_| Failure::Usage(format!("{address} is not a public IPv4 address.")))?;
+        .map_err(|_| CommandFailure::Usage(format!("{address} is not a public IPv4 address.")))?;
     with_engine(host, |sniffer| {
         match request(sniffer, host, address)? {
-            Request::Waiting => wait_settled(sniffer, host, &[address])?,
-            Request::NotPublic => {
-                return Err(Failure::Usage(format!(
+            LookupRequest::Waiting => wait_settled(sniffer, host, &[address])?,
+            LookupRequest::NotPublic => {
+                return Err(CommandFailure::Usage(format!(
                     "{address} is not a public IPv4 address."
                 )));
             }
@@ -47,7 +53,7 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
         let answers = sniffer
             .lookups
             .read(|lookups| lookups.answers(address))
-            .ok_or_else(|| Failure::Unable(STOPPED.to_owned()))?;
+            .ok_or_else(|| CommandFailure::Unable(STOPPED.to_owned()))?;
         let place = sniffer.lists.read(|lists| lists.place(address));
         if let Some(problem) = sniffer
             .lookups
@@ -59,11 +65,15 @@ fn details(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
             .map_err(|error| unwritable(&error))?;
         (is_answered(&answers.registration) && is_answered(&answers.hostname))
             .then_some(())
-            .ok_or(Failure::Reported)
+            .ok_or(CommandFailure::Reported)
     })
 }
 
-fn request(sniffer: &Sniffer, host: &Host<'_>, address: Ipv4Addr) -> Result<Request, Failure> {
+fn request(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    address: Ipv4Addr,
+) -> Result<LookupRequest, CommandFailure> {
     request_within(sniffer, host, address, None)
 }
 
@@ -72,15 +82,15 @@ fn request_within(
     host: &Host<'_>,
     address: Ipv4Addr,
     deadline: Option<Instant>,
-) -> Result<Request, Failure> {
+) -> Result<LookupRequest, CommandFailure> {
     let (reply, answer) = Reply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
     sniffer.lookups.send(LookupCommand::LookUp(address, reply));
     match waiting::answer(&answer, deadline, host.is_interrupted) {
         waiting::Waited::Ready(
             LookUpAnswer::Queued | LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown),
-        ) => Ok(Request::Waiting),
+        ) => Ok(LookupRequest::Waiting),
         waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::NotPublic)) => {
-            Ok(Request::NotPublic)
+            Ok(LookupRequest::NotPublic)
         }
         waiting::Waited::Ready(LookUpAnswer::Refused(LookUpRefusal::Stopped))
         | waiting::Waited::Stopped(_) => waiting::until(
@@ -91,12 +101,16 @@ fn request_within(
             |_| None,
         )
         .ready(STOPPED),
-        waiting::Waited::Late => Err(Failure::Unable(STOPPED.to_owned())),
-        waiting::Waited::Interrupted => Err(Failure::Reported),
+        waiting::Waited::Late => Err(CommandFailure::Unable(STOPPED.to_owned())),
+        waiting::Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
-fn wait_settled(sniffer: &Sniffer, host: &Host<'_>, addresses: &[Ipv4Addr]) -> Result<(), Failure> {
+fn wait_settled(
+    sniffer: &Sniffer,
+    host: &Host<'_>,
+    addresses: &[Ipv4Addr],
+) -> Result<(), CommandFailure> {
     waiting::until(
         &sniffer.changes,
         &sniffer.lookups,
@@ -121,14 +135,14 @@ pub(crate) fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
     addresses: impl IntoIterator<Item = Ipv4Addr>,
-) -> Result<(), Failure> {
+) -> Result<(), CommandFailure> {
     let lists = sniffer.lists.read(Clone::clone);
     let mut waiting = Vec::new();
     for address in addresses
         .into_iter()
         .filter(|address| lists.is_public(*address))
     {
-        if matches!(request(sniffer, host, address)?, Request::Waiting) {
+        if matches!(request(sniffer, host, address)?, LookupRequest::Waiting) {
             waiting.push(address);
         }
     }
@@ -209,8 +223,8 @@ mod tests {
     use sniffer_engine::http::Exchange;
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
-        Answers, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question, Registration,
-        Reply,
+        Answers, DnsReply, Hostname, Lookup, LookupFailure, LookupSystem, Pending, Question,
+        Registration,
     };
     use sniffer_engine::network::Network;
     use sniffer_engine::service::Sink;
@@ -218,7 +232,7 @@ mod tests {
 
     use super::{render, request_within};
     use crate::capture::tests::{IntoParts, Opening, Pc};
-    use crate::command::Failure;
+    use crate::command::CommandFailure;
     use crate::command::Host;
     use crate::command::tests::{run_creating_with, run_with};
     use sniffer_engine::test_support::GOOGLE;
@@ -226,8 +240,8 @@ mod tests {
     struct NoShelf;
 
     impl LookupSystem for NoShelf {
-        fn resolve(&self, _question: &Question, reply: Sink<Reply>) {
-            reply.deliver(Reply::Failed("the fake asks nothing".to_owned()));
+        fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
+            reply.deliver(DnsReply::Failed("the fake asks nothing".to_owned()));
         }
     }
 
@@ -249,7 +263,7 @@ mod tests {
     }
 
     impl LookupSystem for Dying {
-        fn resolve(&self, _question: &Question, _reply: Sink<Reply>) {
+        fn resolve(&self, _question: &Question, _reply: Sink<DnsReply>) {
             panic!("the lookups service gives up");
         }
     }
@@ -277,9 +291,8 @@ mod tests {
             last: Ipv4Addr::new(8, 8, 8, 255),
             name: Some("GOGL".to_owned()),
             organization: Some("Google LLC".to_owned()),
-            country: None,
             abuse: Some("network-abuse@google.com".to_owned()),
-            remarks: vec![],
+            ..Registration::default()
         }
     }
 
@@ -494,7 +507,7 @@ mod tests {
         };
         assert_eq!(
             request_within(&sniffer, &host, GOOGLE, Some(Instant::now())).err(),
-            Some(Failure::Unable(
+            Some(CommandFailure::Unable(
                 "Sniffer's lookups service stopped.".to_owned()
             ))
         );

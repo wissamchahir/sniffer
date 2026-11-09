@@ -5,8 +5,10 @@ use super::AS_PREFIX;
 use super::SHA_256_BYTES;
 use super::catalogue::deepest_path;
 use super::csv::records;
-use super::index::{Blocks, Categories, Category, Makers, Networks, Range, Shares, range};
+use super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
+use crate::block::IpRange;
 use crate::json::{Part, Scalar, Step, texts_at, visit};
+use crate::location::AsNumber;
 
 const HEX_DIGITS_PER_BYTE: usize = 2;
 const SHA_256_HEX_DIGITS: usize = SHA_256_BYTES * HEX_DIGITS_PER_BYTE;
@@ -50,8 +52,8 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
                 .map_err(|error| ParseError(error.to_string()))?
                 .iter()
                 .map(|address| {
-                    range(address)
-                        .ok_or_else(|| ParseError(format!("{address} is no IP address or block")))
+                    IpRange::try_from(address.as_ref())
+                        .map_err(|_| ParseError(format!("{address} is no IP address or block")))
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
@@ -59,7 +61,10 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
             line.split_once(',').map(|(block, _)| block.trim())
         })?,
         AddressFormat::Lines => lines(text(download)?, Some)?,
-        AddressFormat::Fixed(blocks) => blocks.iter().filter_map(|block| range(block)).collect(),
+        AddressFormat::Fixed(blocks) => blocks
+            .iter()
+            .filter_map(|block| IpRange::try_from(*block).ok())
+            .collect(),
     };
     Ok(Blocks::new(ranges))
 }
@@ -67,7 +72,7 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
 fn lines<'text>(
     text: &'text str,
     block: impl Fn(&'text str) -> Option<&'text str>,
-) -> Result<Vec<Range>, ParseError> {
+) -> Result<Vec<IpRange>, ParseError> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -76,7 +81,7 @@ fn lines<'text>(
         }
         let refusal = || ParseError(format!("line {} holds no address block", index + 1));
         let block = block(line).ok_or_else(refusal)?;
-        found.push(range(block).ok_or_else(refusal)?);
+        found.push(IpRange::try_from(block).map_err(|_| refusal())?);
     }
     Ok(found)
 }
@@ -103,7 +108,7 @@ fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
 
 pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     let mut found = Vec::new();
-    let mut entry: Option<(usize, Option<u32>, Option<Category>)> = None;
+    let mut entry: Option<(usize, Option<AsNumber>, Option<Category>)> = None;
     visit(text(download)?, deepest_path(), &mut |path, scalar| {
         let Some((element, field)) = field(path) else {
             return;
@@ -113,7 +118,9 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
         }
         let (_, network, category) = entry.get_or_insert((element, None, None));
         match (field, scalar) {
-            (Field::Network, Scalar::Number(number)) => *network = number.parse().ok(),
+            (Field::Network, Scalar::Number(number)) => {
+                *network = number.parse().ok().map(AsNumber);
+            }
             (Field::Category, Scalar::Text(name)) if name == "hosting" => {
                 *category = Some(Category::Hosting);
             }
@@ -128,7 +135,9 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     Ok(Categories::keeping_the_first(found))
 }
 
-fn complete(entry: Option<(usize, Option<u32>, Option<Category>)>) -> Option<(u32, Category)> {
+fn complete(
+    entry: Option<(usize, Option<AsNumber>, Option<Category>)>,
+) -> Option<(AsNumber, Category)> {
     let (_, network, category) = entry?;
     network.zip(category)
 }
@@ -143,7 +152,8 @@ pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {
         };
         let _ = write!(
             kept,
-            "{separator}{{\"asn\":{network},\"metadata\":{{\"category\":\"{name}\"}}}}"
+            "{separator}{{\"asn\":{},\"metadata\":{{\"category\":\"{name}\"}}}}",
+            network.number()
         );
     }
     kept.push(']');
@@ -201,11 +211,11 @@ pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
         .map(Shares::keeping_the_highest)
 }
 
-fn network_number(digits: &str) -> Option<u32> {
+fn network_number(digits: &str) -> Option<AsNumber> {
     if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    digits.parse().ok()
+    digits.parse().ok().map(AsNumber)
 }
 
 fn hundredths(share: &str) -> Option<u32> {
@@ -320,6 +330,7 @@ mod tests {
     use crate::json::Part::{Any, Each, Key};
     use crate::json::Step;
     use crate::lists::index::Category;
+    use crate::location::AsNumber;
 
     const PIA: AddressFormat<'_> = AddressFormat::Json {
         paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
@@ -367,8 +378,11 @@ mod tests {
         let networks = r#"[{"asn":1,"metadata":{"handle":"LVLT-1","category":"isp"},"stats":{"ipv4":{"prefixes":8}}},{"asn":2,"metadata":{"category":"education_research"}},{"metadata":{"category":"hosting"},"asn":4711},{"asn":4712,"metadata":{"category":null},"stats":null},{"asn":5,"metadata":{}}]"#;
         let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
         assert_eq!(categories.records(), 2);
-        assert_eq!(categories.of(&1).copied(), Some(Category::Isp));
-        assert_eq!(categories.of(&4711).copied(), Some(Category::Hosting));
+        assert_eq!(categories.of(&AsNumber(1)).copied(), Some(Category::Isp));
+        assert_eq!(
+            categories.of(&AsNumber(4711)).copied(),
+            Some(Category::Hosting)
+        );
         let kept = kept_categories(&categories);
         assert_eq!(
             String::from_utf8_lossy(&kept),
@@ -414,7 +428,7 @@ mod tests {
         let list =
             b"ASN,Entity\n1442,\"Surehosting Internet Solutions, Inc.\"\n3223,\"Voxility, Ro\"\n\n";
         let networks = hosting_networks(list).expect("the sample is brianhama's list");
-        assert!(networks.of(&1442).is_some() && networks.of(&3223).is_some());
+        assert!(networks.of(&AsNumber(1442)).is_some() && networks.of(&AsNumber(3223)).is_some());
         assert_eq!(networks.records(), 2);
         assert_eq!(
             hosting_networks(b"Entity,ASN\n"),
@@ -434,8 +448,8 @@ mod tests {
     fn keeps_each_networks_highest_share_of_a_country() {
         let report = b"\"#Report of estimated users per AS - Date: 02/11/2026, Window: 60 days\"\n#Rank,AS,\"AS Name\",CC,\"Users (est.)\",\"% of Country\",\"% of Internet\",\"Samples\"\n1,\"AS55836\",\"RELIANCEJIO-IN - Reliance Jio Infocomm Limited\",\"IN\",286831114,48.56,6.8735,79228981\n9,\"AS24940\",\"HETZNER-AS, DE\",\"FI\",80000,1.46,0.01,100\n10,\"AS24940\",\"HETZNER \xe9\",\"DE\",80000,0.07,0.01,100\n";
         let shares = shares(report).expect("the sample is APNIC's report");
-        assert_eq!(shares.of(&55_836).copied(), Some(4856));
-        assert_eq!(shares.of(&24_940).copied(), Some(146));
+        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(4856));
+        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(146));
         assert!(super::shares(b"AS,CC\n").is_err());
         for network in ["\"55836\"", "AS+12", "AS"] {
             let report = format!("AS,% of Country\n{network},1.00\n");
@@ -451,7 +465,10 @@ mod tests {
         }
         let whole = super::shares(b"AS,% of Country\nAS1,3\nAS2,0.5\n").expect("a report");
         assert_eq!(
-            (whole.of(&1).copied(), whole.of(&2).copied()),
+            (
+                whole.of(&AsNumber(1)).copied(),
+                whole.of(&AsNumber(2)).copied()
+            ),
             (Some(300), Some(50))
         );
     }

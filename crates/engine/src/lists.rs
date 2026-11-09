@@ -26,10 +26,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use self::catalogue::{CATALOGUE, Downloadable, Entry, Kind, Source};
+use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind, ListSource};
 use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
-use self::refresh::{Held, Index, Order, Refresh, Refreshed};
+use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
 use self::upkeep::{Memory, Stamp, file_name, next_to_start, next_wake};
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::capturing::Feed;
@@ -74,7 +74,7 @@ pub struct Event(Happening);
 enum Happening {
     Finished {
         list: usize,
-        entry: &'static Entry<'static>,
+        entry: &'static CatalogueEntry<'static>,
         result: Result<Refreshed, Failure>,
     },
     Link(Link),
@@ -220,16 +220,16 @@ impl Lists {
                 continue;
             };
             match (&entry.kind, index) {
-                (Kind::Countries, Index::Database(database)) => {
+                (ListKind::Countries, Index::Database(database)) => {
                     locations.set_countries(Arc::clone(database));
                 }
-                (Kind::Networks, Index::Database(database)) => {
+                (ListKind::Networks, Index::Database(database)) => {
                     locations.set_networks(Arc::clone(database));
                 }
-                (Kind::Cities, Index::Cities(cities)) => {
+                (ListKind::Cities, Index::Cities(cities)) => {
                     locations.set_cities(Arc::clone(cities));
                 }
-                (Kind::Special, Index::Special(blocks)) => {
+                (ListKind::Special, Index::Special(blocks)) => {
                     locations.set_special(blocks.clone());
                 }
                 _ => {}
@@ -246,7 +246,7 @@ impl Lists {
     fn found<'lists, T>(
         &'lists self,
         pick: impl Fn(&'lists Index) -> Option<T>,
-    ) -> Option<(T, &'lists Entry<'static>, &'lists Shelved)> {
+    ) -> Option<(T, &'lists CatalogueEntry<'static>, &'lists Shelved)> {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
@@ -303,12 +303,15 @@ pub fn credits<'list>() -> Vec<(&'list str, &'list str)> {
         .collect()
 }
 
-fn is_built_in(entry: &Entry<'_>) -> bool {
-    matches!(entry.source, Source::BuiltIn)
-        || matches!(entry.kind, Kind::Special | Kind::Countries | Kind::Networks)
+fn is_built_in(entry: &CatalogueEntry<'_>) -> bool {
+    matches!(entry.source, ListSource::BuiltIn)
+        || matches!(
+            entry.kind,
+            ListKind::Special | ListKind::Countries | ListKind::Networks
+        )
 }
 
-fn age(entry: &Entry<'_>, shelved: &Shelved) -> Age {
+fn age(entry: &CatalogueEntry<'_>, shelved: &Shelved) -> Age {
     if let Shelved::Held { upkeep, .. } = shelved
         && let Some(confirmed) = upkeep.memory.confirmed
     {
@@ -323,12 +326,12 @@ fn age(entry: &Entry<'_>, shelved: &Shelved) -> Age {
     Age::NotDownloadedYet
 }
 
-struct Place {
+struct ListCache {
     shelf: Shelf,
     ledger: Ledger,
 }
 
-impl Place {
+impl ListCache {
     fn open(folders: &Folders) -> Result<Self, String> {
         let shelf = folders.cache(LISTS_SHELF).map_err(|error| error.0)?;
         let ledger = Ledger::new();
@@ -337,7 +340,7 @@ impl Place {
     }
 }
 
-struct Running {
+struct ListRun {
     list: usize,
     stop: Arc<AtomicBool>,
 }
@@ -349,10 +352,10 @@ pub struct ListsService {
     folders: Result<Folders, FolderError>,
     mailbox: Mailbox<Self>,
     special: Arc<Registry>,
-    place: Option<Place>,
+    place: Option<ListCache>,
     watch: Option<Box<dyn Send>>,
     watch_problem: Option<String>,
-    running: Option<Running>,
+    running: Option<ListRun>,
     link: Link,
     is_capturing: bool,
     next_check: Instant,
@@ -444,7 +447,7 @@ impl ListsService {
         }
     }
 
-    fn load(&mut self, place: &mut Place, now: Moment) {
+    fn load(&mut self, place: &mut ListCache, now: Moment) {
         let cache = &place.shelf;
         let mut problems = Vec::new();
         let (mut memories, is_read) = match place.ledger.load(cache) {
@@ -582,7 +585,7 @@ impl ListsService {
     fn start(
         &mut self,
         list: usize,
-        entry: &'static Entry<'static>,
+        entry: &'static CatalogueEntry<'static>,
         download: Downloadable<'static>,
         cache: Shelf,
         now: Moment,
@@ -619,7 +622,7 @@ impl ListsService {
             let order = Order {
                 entry,
                 download,
-                held: Held {
+                held: Existing {
                     validators: &held.memory().validators,
                     records: held.records().unwrap_or(0),
                     built: held.built(),
@@ -633,7 +636,7 @@ impl ListsService {
         });
         match spawned {
             Ok(_) => {
-                self.running = Some(Running { list, stop });
+                self.running = Some(ListRun { list, stop });
                 self.lists.update(|lists| {
                     lists.is_idle = false;
                     for shelved in lists.shelved.iter_mut().skip(list).take(1) {
@@ -653,7 +656,7 @@ impl ListsService {
     fn accept(
         &mut self,
         list: usize,
-        entry: &Entry<'_>,
+        entry: &CatalogueEntry<'_>,
         result: Result<Refreshed, Failure>,
         now: Moment,
     ) {
@@ -748,7 +751,7 @@ impl Service for ListsService {
             );
         }
         let place = match &self.folders {
-            Ok(folders) => Place::open(folders),
+            Ok(folders) => ListCache::open(folders),
             Err(error) => Err(error.0.clone()),
         };
         match place {
@@ -797,7 +800,7 @@ impl Service for ListsService {
                     Err(Failure::Fetch(FetchError::Stack(reason)).to_string())
                 }
                 (Some((entry, shelved)), Ok(exchange)) => {
-                    let held = Held {
+                    let held = Existing {
                         validators: &shelved.memory().validators,
                         records: shelved.records().unwrap_or(0),
                         built: shelved.built(),
@@ -857,7 +860,9 @@ impl Service for ListsService {
                 self.is_capturing = is_capturing;
                 if let Some(running) = &self.running
                     && is_capturing
-                    && CATALOGUE.get(running.list).is_some_and(Entry::is_large)
+                    && CATALOGUE
+                        .get(running.list)
+                        .is_some_and(CatalogueEntry::is_large)
                 {
                     running.stop.store(true, Ordering::Release);
                 }
@@ -902,7 +907,7 @@ impl Service for ListsService {
 }
 
 fn retiring(
-    entry: &Entry<'_>,
+    entry: &CatalogueEntry<'_>,
     held: Option<&Stamp>,
     result: &Result<Refreshed, Failure>,
 ) -> Option<FileName> {
@@ -921,7 +926,7 @@ fn retiring(
 
 fn record(
     shelved: &mut Shelved,
-    entry: &Entry<'_>,
+    entry: &CatalogueEntry<'_>,
     result: Result<Refreshed, Failure>,
     special: &Registry,
     now: SystemTime,

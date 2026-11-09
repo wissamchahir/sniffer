@@ -9,8 +9,8 @@ use windows::Win32::NetworkManagement::Dns::{
 use windows::core::{PSTR, PWSTR};
 
 use super::LookupSystem;
-use super::hostname::{Data, Question, Record, Reply, Section, Status, reply};
-use crate::notification::{Outcome, QUERY_TIMEOUT, query};
+use super::hostname::{Data, DnsRecord, DnsReply, Question, Section, Status, reply};
+use crate::notification::{QUERY_TIMEOUT, ToastOutcome, query};
 use crate::service::Sink;
 
 const DNS_SECTION_MASK: u32 = 0b11;
@@ -20,12 +20,12 @@ const DNS_CHARACTER_SET_MASK: u32 = 0b11;
 pub struct WindowsLookups;
 
 impl LookupSystem for WindowsLookups {
-    fn resolve(&self, question: &Question, reply: Sink<Reply>) {
+    fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
         resolve(question, reply);
     }
 }
 
-fn resolve(question: &Question, sink: Sink<Reply>) {
+fn resolve(question: &Question, sink: Sink<DnsReply>) {
     let question_type = match question {
         Question::Pointer(_) => DNS_TYPE_PTR.0,
         Question::Address(_) => DNS_TYPE_A.0,
@@ -43,9 +43,9 @@ fn resolve(question: &Question, sink: Sink<Reply>) {
     });
 }
 
-fn answer(outcome: &Outcome<'_>, question: &Question) -> Reply {
+fn answer(outcome: &ToastOutcome<'_>, question: &Question) -> DnsReply {
     match outcome {
-        Outcome::Answered(result) => {
+        ToastOutcome::Answered(result) => {
             let status = match result.queryStatus {
                 0 => Status::Answered,
                 code if code == DNS_INFO_NO_RECORDS
@@ -57,18 +57,18 @@ fn answer(outcome: &Outcome<'_>, question: &Question) -> Reply {
             };
             reply(status, &unsafe { records(result.queryRecords) }, question)
         }
-        Outcome::Missing => Reply::Failed("Windows gave no DNS result".to_owned()),
-        Outcome::Refused(status) => {
-            Reply::Failed(format!("Windows refused the DNS query, status {status}"))
+        ToastOutcome::Missing => DnsReply::Failed("Windows gave no DNS result".to_owned()),
+        ToastOutcome::Refused(status) => {
+            DnsReply::Failed(format!("Windows refused the DNS query, status {status}"))
         }
-        Outcome::TimedOut => Reply::Failed(format!(
+        ToastOutcome::TimedOut => DnsReply::Failed(format!(
             "Windows didn't answer the DNS query within {} seconds",
             QUERY_TIMEOUT.as_secs()
         )),
     }
 }
 
-unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<Record> {
+unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<DnsRecord> {
     let mut found = Vec::new();
     while let Some(record) = unsafe { next.as_ref() } {
         let flags = unsafe { record.Flags.DW };
@@ -91,7 +91,7 @@ unsafe fn records(mut next: *const DNS_RECORDA) -> Vec<Record> {
             },
             _ => Data::Other,
         };
-        found.push(Record {
+        found.push(DnsRecord {
             section,
             data: content,
             seconds: record.dwTtl,
@@ -128,8 +128,8 @@ mod tests {
     use windows::core::PSTR;
 
     use super::{answer, records, resolve};
-    use crate::lookups::hostname::{Data, Question, Record, Reply, Section};
-    use crate::notification::Outcome;
+    use crate::lookups::hostname::{Data, DnsRecord, DnsReply, Question, Section};
+    use crate::notification::ToastOutcome;
     use crate::service::Sink;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
@@ -201,7 +201,7 @@ mod tests {
         }
     }
 
-    fn ask(question: &Question) -> Reply {
+    fn ask(question: &Question) -> DnsReply {
         let (sender, receiver) = mpsc::channel();
         resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
         receiver
@@ -238,32 +238,32 @@ mod tests {
         assert_eq!(
             found,
             [
-                Record {
+                DnsRecord {
                     section: Section::Answer,
                     data: Data::Name("bücher.example".to_owned()),
                     seconds: 60
                 },
-                Record {
+                DnsRecord {
                     section: Section::Answer,
                     data: Data::Name("ansi.example".to_owned()),
                     seconds: 120
                 },
-                Record {
+                DnsRecord {
                     section: Section::Answer,
                     data: Data::Address(Ipv4Addr::new(1, 2, 3, 4)),
                     seconds: 300
                 },
-                Record {
+                DnsRecord {
                     section: Section::Authority,
                     data: Data::Authority { minimum: 517 },
                     seconds: 3600
                 },
-                Record {
+                DnsRecord {
                     section: Section::Other,
                     data: Data::Other,
                     seconds: 86400
                 },
-                Record {
+                DnsRecord {
                     section: Section::Answer,
                     data: Data::Other,
                     seconds: 30
@@ -276,12 +276,12 @@ mod tests {
     fn finds_the_name_of_a_public_address_and_the_addresses_of_that_name_over_the_internet() {
         let pointer = ask(&Question::Pointer(Ipv4Addr::new(8, 8, 8, 8)));
         assert!(
-            matches!(&pointer, Reply::Names { names, lifetime } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
+            matches!(&pointer, DnsReply::Names { names, lifetime } if names == &["dns.google".to_owned()] && !lifetime.is_zero()),
             "{pointer:?}"
         );
         let forward = ask(&Question::Address("dns.google".to_owned()));
         assert!(
-            matches!(&forward, Reply::Addresses { addresses, .. } if addresses.contains(&Ipv4Addr::new(8, 8, 8, 8))),
+            matches!(&forward, DnsReply::Addresses { addresses, .. } if addresses.contains(&Ipv4Addr::new(8, 8, 8, 8))),
             "{forward:?}"
         );
     }
@@ -289,14 +289,14 @@ mod tests {
     #[test]
     fn reads_a_reverse_name_nobody_registered_as_missing_over_the_internet() {
         let missing = ask(&Question::Pointer(Ipv4Addr::new(1, 2, 3, 4)));
-        assert!(matches!(missing, Reply::Missing { .. }), "{missing:?}");
+        assert!(matches!(missing, DnsReply::Missing { .. }), "{missing:?}");
     }
 
     #[test]
     fn asks_the_network_only_never_the_local_name_over_the_internet() {
         let empty = ask(&Question::Address(String::new()));
         assert!(
-            !matches!(&empty, Reply::Addresses { addresses, .. } if !addresses.is_empty()),
+            !matches!(&empty, DnsReply::Addresses { addresses, .. } if !addresses.is_empty()),
             "{empty:?}"
         );
     }
@@ -304,23 +304,23 @@ mod tests {
     #[test]
     fn gives_a_failure_for_a_name_windows_refuses_to_ask() {
         let refused = ask(&Question::Address("a".repeat(300)));
-        assert!(matches!(refused, Reply::Failed(_)), "{refused:?}");
+        assert!(matches!(refused, DnsReply::Failed(_)), "{refused:?}");
     }
 
     #[test]
     fn says_why_windows_gave_no_answer() {
         let pointer = Question::Pointer(Ipv4Addr::new(8, 8, 8, 8));
         assert_eq!(
-            answer(&Outcome::TimedOut, &pointer),
-            Reply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())
+            answer(&ToastOutcome::TimedOut, &pointer),
+            DnsReply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())
         );
         assert_eq!(
-            answer(&Outcome::Refused(9506), &pointer),
-            Reply::Failed("Windows refused the DNS query, status 9506".to_owned())
+            answer(&ToastOutcome::Refused(9506), &pointer),
+            DnsReply::Failed("Windows refused the DNS query, status 9506".to_owned())
         );
         assert_eq!(
-            answer(&Outcome::Missing, &pointer),
-            Reply::Failed("Windows gave no DNS result".to_owned())
+            answer(&ToastOutcome::Missing, &pointer),
+            DnsReply::Failed("Windows gave no DNS result".to_owned())
         );
     }
 }

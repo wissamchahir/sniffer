@@ -623,10 +623,14 @@ mod tests {
 
     #[test]
     fn opens_every_saved_database_fixture_as_its_own_format() {
-        use crate::location::{Cities, Database, Layout};
+        use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
 
-        assert!(Database::open(fixtures::COUNTRIES.to_vec(), Layout::Countries).is_ok());
-        assert!(Database::open(fixtures::NETWORKS.to_vec(), Layout::Networks).is_ok());
+        assert!(
+            MaxMindDatabase::open(fixtures::COUNTRIES.to_vec(), MaxMindLayout::Countries).is_ok()
+        );
+        assert!(
+            MaxMindDatabase::open(fixtures::NETWORKS.to_vec(), MaxMindLayout::Networks).is_ok()
+        );
         for cities in [
             fixtures::CITIES,
             fixtures::CITIES_CITY_ONLY,

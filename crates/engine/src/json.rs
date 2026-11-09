@@ -1,6 +1,6 @@
 mod reader;
 
-use reader::{Event, walk};
+use reader::{JsonEvent, walk};
 pub(crate) use reader::{Part, Scalar, Step, texts_at, visit};
 
 const DEEPEST_NESTING: usize = 512;
@@ -62,17 +62,17 @@ struct Tree {
 }
 
 impl Tree {
-    fn take(&mut self, path: &[Step<'_>], event: Event<'_>) {
+    fn take(&mut self, path: &[Step<'_>], event: JsonEvent<'_>) {
         let container = match event {
-            Event::Object => Json::Object(Vec::new()),
-            Event::List => Json::List(Vec::new()),
-            Event::End => {
+            JsonEvent::Object => Json::Object(Vec::new()),
+            JsonEvent::List => Json::List(Vec::new()),
+            JsonEvent::End => {
                 if let Some((key, done)) = self.open.pop() {
                     self.attach(key, done);
                 }
                 return;
             }
-            Event::Scalar(scalar) => {
+            JsonEvent::Scalar(scalar) => {
                 self.attach(key(path), leaf(scalar));
                 return;
             }

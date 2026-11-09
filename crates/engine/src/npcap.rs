@@ -4,7 +4,7 @@ mod windows;
 use std::fmt;
 
 #[cfg(windows)]
-pub use windows::{Loaded, detect};
+pub use windows::{NpcapLibrary, detect};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NpcapVersion {

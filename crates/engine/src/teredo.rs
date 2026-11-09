@@ -10,7 +10,7 @@ const AUTHENTICATION: [u8; 2] = [0x00, 0x01];
 const AUTHENTICATION_FIXED_LENGTH: usize = 4 + 8 + 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Peer {
+pub(crate) struct TeredoPeer {
     pub(crate) address: Ipv6Addr,
     pub(crate) endpoint: Option<Endpoint>,
 }
@@ -23,12 +23,12 @@ pub(crate) struct Endpoint {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Origin {
+struct OriginIndication {
     address: Ipv4Addr,
     port: u16,
 }
 
-pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<Peer> {
+pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
     let (origin, packet) = parts(payload)?;
     let header = Ipv6HeaderSlice::from_slice(packet).ok()?;
     let (local, remote) = match direction {
@@ -51,13 +51,13 @@ pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<Peer> {
         }),
         None => None,
     };
-    Some(Peer {
+    Some(TeredoPeer {
         address: remote,
         endpoint,
     })
 }
 
-fn parts(payload: &[u8]) -> Option<(Option<Origin>, &[u8])> {
+fn parts(payload: &[u8]) -> Option<(Option<OriginIndication>, &[u8])> {
     let mut payload = payload;
     if payload.starts_with(&AUTHENTICATION) {
         let [_, _, identifier, authentication] = payload.get(..4)?.try_into().ok()?;
@@ -69,7 +69,7 @@ fn parts(payload: &[u8]) -> Option<(Option<Origin>, &[u8])> {
     if payload.starts_with(&ORIGIN_INDICATION) {
         let [_, _, port_high, port_low, first, second, third, fourth] =
             payload.get(..8)?.try_into().ok()?;
-        origin = Some(Origin {
+        origin = Some(OriginIndication {
             address: Ipv4Addr::from(u32::from_be_bytes([first, second, third, fourth]) ^ u32::MAX),
             port: u16::from_be_bytes([port_high, port_low]) ^ u16::MAX,
         });
@@ -106,7 +106,7 @@ mod tests {
 
     use etherparse::PacketBuilder;
 
-    use super::{Endpoint, Peer, peer};
+    use super::{Endpoint, TeredoPeer, peer};
     use crate::datagram::{AddressReading, Direction};
 
     const CONSOLE: [u8; 16] = [
@@ -137,7 +137,7 @@ mod tests {
             port: 40_000,
             reading: AddressReading::TeredoAddress,
         });
-        let some = |address| Some(Peer { address, endpoint });
+        let some = |address| Some(TeredoPeer { address, endpoint });
         assert_eq!(
             peer(&packet(CONSOLE, PLAYER), Direction::Sent),
             some(PLAYER.into())
@@ -165,7 +165,7 @@ mod tests {
         payload.extend(packet(NATIVE, CONSOLE));
         assert_eq!(
             peer(&payload, Direction::Received),
-            Some(Peer {
+            Some(TeredoPeer {
                 address: NATIVE.into(),
                 endpoint: Some(Endpoint {
                     address: Ipv4Addr::new(1, 2, 3, 4),
@@ -177,14 +177,14 @@ mod tests {
         assert_eq!(peer(&payload, Direction::Sent), None);
         assert_eq!(
             peer(&packet(NATIVE, CONSOLE), Direction::Received),
-            Some(Peer {
+            Some(TeredoPeer {
                 address: NATIVE.into(),
                 endpoint: None,
             })
         );
         assert_eq!(
             peer(&packet(CONSOLE, NATIVE), Direction::Sent),
-            Some(Peer {
+            Some(TeredoPeer {
                 address: NATIVE.into(),
                 endpoint: None,
             })

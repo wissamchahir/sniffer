@@ -61,14 +61,14 @@ fn how<'text>(number: Number) -> &'text str {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Value {
+pub enum MeasuredValue {
     Seconds(u64),
     Packets(u64),
     Peers(u64),
     Bytes(u64),
 }
 
-impl fmt::Display for Value {
+impl fmt::Display for MeasuredValue {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Seconds(microseconds) => {
@@ -88,7 +88,7 @@ impl fmt::Display for Value {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Measured {
-        value: Value,
+        value: MeasuredValue,
         count: usize,
         counted: String,
     },
@@ -274,7 +274,12 @@ fn relay<'facts>(facts: &'facts Facts, timeline: &Timeline, run: usize) -> Optio
         .map(|(_, series)| series)
 }
 
-fn measured(longest: &Longest, unit: impl Fn(u64) -> Value, what: &str, sources: &str) -> Outcome {
+fn measured(
+    longest: &Longest,
+    unit: impl Fn(u64) -> MeasuredValue,
+    what: &str,
+    sources: &str,
+) -> Outcome {
     match longest.value {
         Some(longest_value) => Outcome::Measured {
             value: unit(longest_value),
@@ -307,13 +312,15 @@ pub fn measure(facts: &Facts) -> Vec<(Number, Outcome)> {
         .into_iter()
         .map(|name| {
             let outcome = match name {
-                Number::QuietAfter => measured(&quiet, Value::Seconds, "gaps", "players"),
-                Number::LeftAfter => measured(&left, Value::Seconds, "gaps", "players"),
+                Number::QuietAfter => measured(&quiet, MeasuredValue::Seconds, "gaps", "players"),
+                Number::LeftAfter => measured(&left, MeasuredValue::Seconds, "gaps", "players"),
                 Number::PacketsToShow => packets_to_show(facts, &timeline),
-                Number::StreamGap => measured(&stream_gap, Value::Seconds, "gaps", "relay streams"),
+                Number::StreamGap => {
+                    measured(&stream_gap, MeasuredValue::Seconds, "gaps", "relay streams")
+                }
                 Number::StreamLasts => stream_lasts.clone(),
                 Number::TogetherWithin => {
-                    measured(&within, Value::Seconds, "silent peers", "joins")
+                    measured(&within, MeasuredValue::Seconds, "silent peers", "joins")
                 }
                 Number::TogetherCount => together.clone(),
                 Number::VoiceSmallest => voice.0.clone(),
@@ -347,7 +354,7 @@ fn packets_to_show(facts: &Facts, timeline: &Timeline) -> Outcome {
     scarcer.iter().max().map_or_else(
         || Outcome::NotMeasured("the recording has no unlisted address at home".to_owned()),
         |most| Outcome::Measured {
-            value: Value::Packets(most + 1),
+            value: MeasuredValue::Packets(most + 1),
             count: scarcer.len(),
             counted: "unlisted addresses at home".to_owned(),
         },
@@ -405,7 +412,7 @@ fn stream_lasts(facts: &Facts, timeline: &Timeline, stream_gap: Option<u64>) -> 
     }
     measured(
         &longest,
-        Value::Seconds,
+        MeasuredValue::Seconds,
         "burst lengths",
         "company addresses",
     )
@@ -477,7 +484,7 @@ fn together(facts: &Facts, timeline: &Timeline) -> (Longest, Outcome) {
             )
         },
         |fewest| Outcome::Measured {
-            value: Value::Peers(fewest),
+            value: MeasuredValue::Peers(fewest),
             count: joins,
             counted: "joins".to_owned(),
         },
@@ -512,7 +519,7 @@ fn voice(facts: &Facts, timeline: &Timeline) -> (Outcome, Outcome) {
         (smallest.min(size), largest.max(size))
     });
     let outcome = |size| Outcome::Measured {
-        value: Value::Bytes(size),
+        value: MeasuredValue::Bytes(size),
         count,
         counted: "packets of party chat".to_owned(),
     };
@@ -520,10 +527,15 @@ fn voice(facts: &Facts, timeline: &Timeline) -> (Outcome, Outcome) {
 }
 
 fn public_name(name: &str) -> &str {
-    let has_address = name
+    let has_ipv4 = name
         .split(|character: char| !(character.is_ascii_digit() || character == '.'))
         .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
-    if has_address || name.chars().any(char::is_control) || name.trim().is_empty() {
+    let has_ipv6 = name
+        .split(|character: char| {
+            !(character.is_ascii_hexdigit() || character == ':' || character == '.')
+        })
+        .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
+    if has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty() {
         "the recording"
     } else {
         name
@@ -567,7 +579,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::time::Duration;
 
-    use super::{Outcome, Value, measure, section};
+    use super::{MeasuredValue, Outcome, measure, section};
     use crate::analysis::tests::{PLAYER, RELAY, VOICE, facts, line, packet, recording};
     use crate::session::Number;
     use crate::session::Numbers;
@@ -631,7 +643,7 @@ mod tests {
             .expect("every name is measured")
     }
 
-    fn value(name: Number) -> Option<(Value, usize, String)> {
+    fn value(name: Number) -> Option<(MeasuredValue, usize, String)> {
         match outcome(name) {
             Outcome::Measured {
                 value,
@@ -647,50 +659,50 @@ mod tests {
         let expected = [
             (
                 Number::QuietAfter,
-                Value::Seconds(500_000),
+                MeasuredValue::Seconds(500_000),
                 2,
                 "gaps of 1 players",
             ),
             (
                 Number::LeftAfter,
-                Value::Seconds(1_100_000),
+                MeasuredValue::Seconds(1_100_000),
                 4,
                 "gaps of 1 players",
             ),
             (
                 Number::PacketsToShow,
-                Value::Packets(2),
+                MeasuredValue::Packets(2),
                 2,
                 "unlisted addresses at home",
             ),
             (
                 Number::StreamGap,
-                Value::Seconds(300_000),
+                MeasuredValue::Seconds(300_000),
                 2,
                 "gaps of 1 relay streams",
             ),
             (
                 Number::StreamLasts,
-                Value::Seconds(200_000),
+                MeasuredValue::Seconds(200_000),
                 2,
                 "burst lengths of 1 company addresses",
             ),
             (
                 Number::TogetherWithin,
-                Value::Seconds(850_000),
+                MeasuredValue::Seconds(850_000),
                 2,
                 "silent peers of 1 joins",
             ),
-            (Number::TogetherCount, Value::Peers(2), 1, "joins"),
+            (Number::TogetherCount, MeasuredValue::Peers(2), 1, "joins"),
             (
                 Number::VoiceSmallest,
-                Value::Bytes(120),
+                MeasuredValue::Bytes(120),
                 3,
                 "packets of party chat",
             ),
             (
                 Number::VoiceLargest,
-                Value::Bytes(160),
+                MeasuredValue::Bytes(160),
                 3,
                 "packets of party chat",
             ),
@@ -815,7 +827,7 @@ mod tests {
         assert!(measured.contains(&(
             Number::TogetherCount,
             Outcome::Measured {
-                value: Value::Peers(2),
+                value: MeasuredValue::Peers(2),
                 count: 1,
                 counted: "joins".to_owned()
             }
@@ -837,7 +849,7 @@ mod tests {
         assert_eq!(
             found(&evening, Number::TogetherWithin),
             Outcome::Measured {
-                value: Value::Seconds(850_000),
+                value: MeasuredValue::Seconds(850_000),
                 count: 3,
                 counted: "silent peers of 1 joins".to_owned()
             }
@@ -845,7 +857,7 @@ mod tests {
         assert_eq!(
             found(&evening, Number::TogetherCount),
             Outcome::Measured {
-                value: Value::Peers(3),
+                value: MeasuredValue::Peers(3),
                 count: 1,
                 counted: "joins".to_owned()
             }
@@ -858,6 +870,8 @@ mod tests {
         for (name, shown) in [
             ("81.2.0.1.recording", "the recording"),
             ("lobby-81.2.0.1", "the recording"),
+            ("2001:db8::1.recording", "the recording"),
+            ("lobby-2001:4860:4860::8888", "the recording"),
             ("lobby\n- Quiet after: 1 s", "the recording"),
             ("", "the recording"),
             ("   ", "the recording"),
@@ -925,7 +939,7 @@ mod tests {
         assert_eq!(
             found(&evening, Number::StreamGap),
             Outcome::Measured {
-                value: Value::Seconds(300_000),
+                value: MeasuredValue::Seconds(300_000),
                 count: 2,
                 counted: "gaps of 1 relay streams".to_owned()
             }
@@ -950,7 +964,7 @@ mod tests {
         assert_eq!(
             found(&text, Number::QuietAfter),
             Outcome::Measured {
-                value: Value::Seconds(200_000),
+                value: MeasuredValue::Seconds(200_000),
                 count: 1,
                 counted: "gaps of 1 players".to_owned()
             }
@@ -973,7 +987,7 @@ mod tests {
         assert_eq!(
             found(&text, Number::LeftAfter),
             Outcome::Measured {
-                value: Value::Seconds(100_000),
+                value: MeasuredValue::Seconds(100_000),
                 count: 1,
                 counted: "gaps of 1 players".to_owned()
             }
@@ -986,7 +1000,7 @@ mod tests {
         assert_eq!(
             found(&evening, Number::VoiceSmallest),
             Outcome::Measured {
-                value: Value::Bytes(120),
+                value: MeasuredValue::Bytes(120),
                 count: 3,
                 counted: "packets of party chat".to_owned()
             }
@@ -999,7 +1013,7 @@ mod tests {
         assert_eq!(
             found(&evening, Number::TogetherCount),
             Outcome::Measured {
-                value: Value::Peers(2),
+                value: MeasuredValue::Peers(2),
                 count: 1,
                 counted: "joins".to_owned()
             }

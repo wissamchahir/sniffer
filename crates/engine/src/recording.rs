@@ -209,6 +209,12 @@ fn one_line(text: &str) -> String {
         .collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RunStatistics {
+    pub run: RunNumber,
+    pub statistics: Statistics,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Entry {
     Started {
@@ -234,8 +240,7 @@ pub enum Entry {
     },
     Statistics {
         time: SystemTime,
-        run: RunNumber,
-        statistics: Statistics,
+        statistics: RunStatistics,
     },
     Ended {
         time: SystemTime,
@@ -304,16 +309,13 @@ impl Entry {
                 }
             }
             Self::Note { time, note } => write!(formatter, "{} {keyword} {note}", Time(*time)),
-            Self::Statistics {
-                time,
-                run,
-                statistics,
-            } => write!(
+            Self::Statistics { time, statistics } => write!(
                 formatter,
-                "{} {keyword} {run} {} {}",
+                "{} {keyword} {} {} {}",
                 Time(*time),
-                statistics.received,
-                statistics.dropped
+                statistics.run,
+                statistics.statistics.received,
+                statistics.statistics.dropped
             ),
             Self::Ended { time } => write!(formatter, "{} {keyword}", Time(*time)),
         }
@@ -381,8 +383,8 @@ impl Runs {
                 self.open = None;
                 Ok(Some(RunLifecycle::Closed))
             }
-            Entry::Statistics { run, .. } => {
-                self.check(*run)?;
+            Entry::Statistics { statistics, .. } => {
+                self.check(statistics.run)?;
                 Ok(None)
             }
             Entry::Ended { .. } => Ok(self.open.take().map(|_| RunLifecycle::Closed)),
@@ -438,19 +440,19 @@ impl fmt::Display for Hardware {
     }
 }
 
-struct Written<'entry> {
+struct WrittenReport<'entry> {
     entry: &'entry Entry,
     layout: Layout,
 }
 
-impl fmt::Display for Written<'_> {
+impl fmt::Display for WrittenReport<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.entry.write(formatter, self.layout)
     }
 }
 
 fn written(entry: &Entry, layout: Layout) -> String {
-    Written { entry, layout }.to_string()
+    WrittenReport { entry, layout }.to_string()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -500,10 +502,12 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
             let [run, received, dropped] = exactly(fields)?;
             Some(Entry::Statistics {
                 time,
-                run: run.parse().ok()?,
-                statistics: Statistics {
-                    received: received.parse().ok()?,
-                    dropped: dropped.parse().ok()?,
+                statistics: RunStatistics {
+                    run: run.parse().ok()?,
+                    statistics: Statistics {
+                        received: received.parse().ok()?,
+                        dropped: dropped.parse().ok()?,
+                    },
                 },
             })
         }
@@ -559,7 +563,11 @@ fn datagram(
     );
     Some(Datagram {
         remote: remote.ip(),
-        reading: AddressReading::Ipv4Header,
+        reading: if remote.is_ipv4() && local.is_ipv4() {
+            AddressReading::Ipv4Header
+        } else {
+            AddressReading::Ipv6Header
+        },
         local: local.ip(),
         hardware,
         ports: Ports {
@@ -774,8 +782,8 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle, Runs,
-        UnreadableLine, entries, first_line,
+        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
+        RunStatistics, Runs, UnreadableLine, entries, first_line,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -821,6 +829,7 @@ mod tests {
         let entry = Entry::Datagram(Datagram {
             remote: player.into(),
             local: console.into(),
+            reading: AddressReading::Ipv6Header,
             ..datagram(Direction::Sent, 3478)
         });
         let line = entry.to_string();
@@ -894,10 +903,12 @@ mod tests {
             (
                 Entry::Statistics {
                     time: at(1_793_999_541_000_000),
-                    run: RunNumber::of(4),
-                    statistics: Statistics {
-                        received: 530_002,
-                        dropped: 3,
+                    statistics: RunStatistics {
+                        run: RunNumber::of(4),
+                        statistics: Statistics {
+                            received: 530_002,
+                            dropped: 3,
+                        },
                     },
                 },
                 "statistics",
@@ -951,10 +962,12 @@ mod tests {
         assert_eq!(
             runs.track(&Entry::Statistics {
                 time: at(1),
-                run: RunNumber::of(1),
-                statistics: Statistics {
-                    received: 4,
-                    dropped: 0,
+                statistics: RunStatistics {
+                    run: RunNumber::of(1),
+                    statistics: Statistics {
+                        received: 4,
+                        dropped: 0,
+                    },
                 },
             }),
             Ok(None)
@@ -1051,10 +1064,12 @@ mod tests {
             },
             Entry::Statistics {
                 time: at(3),
-                run: RunNumber::of(2),
-                statistics: Statistics {
-                    received: 4,
-                    dropped: 0,
+                statistics: RunStatistics {
+                    run: RunNumber::of(2),
+                    statistics: Statistics {
+                        received: 4,
+                        dropped: 0,
+                    },
                 },
             },
             Entry::Started {
@@ -1105,10 +1120,12 @@ mod tests {
         assert_eq!(
             Entry::Statistics {
                 time: at(1_793_999_541_000_050),
-                run: RunNumber::of(1),
-                statistics: Statistics {
-                    received: 530_002,
-                    dropped: 0
+                statistics: RunStatistics {
+                    run: RunNumber::of(1),
+                    statistics: Statistics {
+                        received: 530_002,
+                        dropped: 0
+                    },
                 },
             }
             .to_string(),

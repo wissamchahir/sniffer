@@ -33,7 +33,7 @@ US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  
 | ------------ | ----------------------------------------------------------------------------------------------- |
 | Country      | The peer's country code, from the data built into Sniffer, or `Unknown`                         |
 | City         | The peer's city and region from DB-IP City Lite, or `Unknown` until it is downloaded            |
-| Address      | The peer's public IPv4 address                                                                  |
+| Address      | The peer's public IPv4 or IPv6 address                                                          |
 | Network      | The network's name and AS number, or `Unknown`                                                  |
 | Sent         | Data and packets from your console to the peer                                                  |
 | Received     | Data and packets from the peer to your console                                                  |

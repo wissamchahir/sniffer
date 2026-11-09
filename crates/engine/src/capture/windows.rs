@@ -4,7 +4,7 @@ use super::{
     CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, guarded, run,
 };
 use crate::block::AddressBlock;
-use crate::npcap::Loaded;
+use crate::npcap::NpcapLibrary;
 use crate::special::Registry;
 
 fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
@@ -19,7 +19,7 @@ fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
 }
 
 pub fn start(
-    loaded: &Loaded,
+    loaded: &NpcapLibrary,
     adapter: String,
     network: AddressBlock,
     special: Arc<Registry>,
@@ -36,7 +36,7 @@ pub fn start(
 }
 
 fn start_on(
-    _loaded: Loaded,
+    _loaded: NpcapLibrary,
     thread: std::thread::Builder,
     adapter: String,
     network: AddressBlock,
@@ -86,7 +86,7 @@ pub(super) mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
     use crate::folders::Folders;
-    use crate::lookups::Unplugged;
+    use crate::lookups::UnpluggedLookups;
     use crate::npcap::detect;
     use crate::recorder;
     use crate::service::Handle;
@@ -437,12 +437,12 @@ pub(super) mod tests {
         let delivered = Arc::new(AtomicU64::new(0));
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Err(crate::folders::FolderError(
                     "the ceiling measurement keeps no history".to_owned(),
                 )),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
             },
             None,
@@ -460,10 +460,10 @@ pub(super) mod tests {
         let scratch = Scratch::unique(&format!("{shape:?}"));
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(flood_system(load, shape, &delivered)),
                 folders: Ok(scratch.folders()),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(crate::lists::tests::Pc::offline("flood")),
             },
             Some(SessionParts {

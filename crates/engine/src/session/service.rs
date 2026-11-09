@@ -418,9 +418,9 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-one")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
@@ -442,9 +442,9 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-start")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
@@ -596,9 +596,9 @@ mod tests {
         pc.is_present.store(true, Ordering::Release);
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-two")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Err(crate::folders::FolderError(
                     "this test keeps no history".to_owned(),
                 )),
@@ -621,9 +621,9 @@ mod tests {
         let pc = OnDemand::default();
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Ok(Folders::under(
                     &scratch.path().join("Roaming"),
                     &scratch.path().join("Local"),
@@ -709,9 +709,9 @@ mod tests {
         let (owners, release) = Gate::new(3);
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 lists: Arc::new(crate::lists::tests::Pc::offline("session-rejoin-order")),
-                lookups: Box::new(crate::lookups::Unplugged),
+                lookups: Box::new(crate::lookups::UnpluggedLookups),
                 folders: Ok(Folders::under(
                     &scratch.path().join("Roaming"),
                     &scratch.path().join("Local"),

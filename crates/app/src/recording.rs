@@ -11,19 +11,19 @@ use sniffer_engine::recording::MARKERS;
 
 use crate::capture::follow;
 use crate::command::{
-    ADAPTER_FLAG, Command, FOR_FLAG, Failure, Host, SAVE_FLAG, chosen, options, positional,
-    seconds, unwritable, with_engine,
+    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, SAVE_FLAG, Subcommand, chosen, options,
+    positional, seconds, unwritable, with_engine,
 };
 use crate::wording;
 
-pub(crate) const COMMANDS: &[Command<'static>] = &[
-    Command {
+pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
+    Subcommand {
         name: "record",
         usage: "sniffer record FILE [--adapter ID] [--for N]",
         summary: "Captures as watch does and saves each packet's time, direction, addresses, ports and size to a new FILE, with each line you type as a note",
         run: record,
     },
-    Command {
+    Subcommand {
         name: "analyse",
         usage: "sniffer analyse FILE [--save NEW]",
         summary: "Prints the report of a recording, with the session numbers, and saves those numbers alone to a new file",
@@ -35,16 +35,20 @@ pub(crate) fn create(path: &str) -> io::Result<Box<dyn Write + Send>> {
     Ok(Box::new(File::create_new(path)?))
 }
 
-fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn record(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let (path, rest) = positional(arguments)
-        .ok_or_else(|| Failure::Usage("Name a new file to record to.".to_owned()))?;
+        .ok_or_else(|| CommandFailure::Usage("Name a new file to record to.".to_owned()))?;
     let options = options(rest, &[ADAPTER_FLAG, FOR_FLAG])?;
     let duration = seconds(&options)?;
     let choice = chosen(&options);
     with_engine(host, |sniffer| {
         let recording = sniffer
             .record(path, host.create)
-            .map_err(|error| Failure::Unable(error.to_string()))?;
+            .map_err(|error| CommandFailure::Unable(error.to_string()))?;
         if let Some(typed) = host
             .typed
             .lock()
@@ -70,13 +74,13 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
                         MARKERS.join(", ")
                     ))
                 },
-                |failure| Err(Failure::Unable(failure)),
+                |failure| Err(CommandFailure::Unable(failure)),
             )
             },
         );
         let finished = recording.finish();
         followed?;
-        let progress = finished.map_err(|error| Failure::Unable(error.to_string()))?;
+        let progress = finished.map_err(|error| CommandFailure::Unable(error.to_string()))?;
         writeln!(
             output,
             "\nSaved {} and {} to {path}.",
@@ -87,12 +91,16 @@ fn record(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Resu
     })
 }
 
-fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Result<(), Failure> {
+fn analyse(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
     let (path, rest) = positional(arguments)
-        .ok_or_else(|| Failure::Usage("Name the recording to analyse.".to_owned()))?;
+        .ok_or_else(|| CommandFailure::Usage("Name the recording to analyse.".to_owned()))?;
     let options = options(rest, &[SAVE_FLAG])?;
     let unable = |reason: &dyn std::fmt::Display| {
-        Failure::Unable(format!("Sniffer couldn't analyse {path}: {reason}"))
+        CommandFailure::Unable(format!("Sniffer couldn't analyse {path}: {reason}"))
     };
     let file = File::open(path).map_err(|error| unable(&error))?;
     let name = Path::new(path)
@@ -108,7 +116,7 @@ fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
     write!(output, "{}\n{numbers}", facts.render()).map_err(|error| unwritable(&error))?;
     if let Some(saved) = options.get(SAVE_FLAG) {
         if Path::new(saved).exists() {
-            return Err(Failure::Unable(format!(
+            return Err(CommandFailure::Unable(format!(
                 "Sniffer couldn't save the numbers to {saved}: the file already exists"
             )));
         }
@@ -121,7 +129,7 @@ fn analyse(arguments: &[String], output: &mut dyn Write, host: &Host<'_>) -> Res
             .and_then(|()| fs::rename(&temporary, saved));
         if let Some(error) = written.err() {
             let _ = fs::remove_file(&temporary);
-            return Err(Failure::Unable(format!(
+            return Err(CommandFailure::Unable(format!(
                 "Sniffer couldn't save the numbers to {saved}: {error}"
             )));
         }

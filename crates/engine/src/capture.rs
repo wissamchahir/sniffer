@@ -10,7 +10,7 @@ use std::time::{Instant, SystemTime};
 
 use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
-use crate::datagram::Link;
+use crate::datagram::LinkLayer;
 use crate::datagram::{Datagram, LEFT_OUT_PORTS, Unread};
 #[cfg(any(windows, test))]
 use crate::special::Registry;
@@ -203,7 +203,7 @@ pub(crate) fn run(
     send: &mut impl FnMut(CaptureEvent) -> bool,
 ) -> CaptureEnd {
     let link_type = frames.link_type();
-    let Some(link) = Link::of(link_type) else {
+    let Some(link) = LinkLayer::of(link_type) else {
         return CaptureEnd::Failed(CaptureFailure::UnreadableLink(link_type.0));
     };
     let mut last_statistics = Instant::now();

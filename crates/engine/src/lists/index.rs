@@ -1,79 +1,38 @@
 use std::net::IpAddr;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Range {
-    Ipv4(u32, u32),
-    Ipv6(u128, u128),
-}
+use crate::block::IpRange;
+use crate::location::AsNumber;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Blocks {
-    ipv4: Vec<(u32, u32)>,
-    ipv6: Vec<(u128, u128)>,
+    ranges: Vec<IpRange>,
 }
 
 impl Blocks {
-    pub(crate) fn new(ranges: Vec<Range>) -> Self {
-        let mut ipv4 = Vec::new();
-        let mut ipv6 = Vec::new();
+    pub(crate) fn new(mut ranges: Vec<IpRange>) -> Self {
+        ranges.sort_unstable_by_key(|range| range.first());
+        let mut merged: Vec<IpRange> = Vec::with_capacity(ranges.len());
         for range in ranges {
-            match range {
-                Range::Ipv4(first, last) => ipv4.push((first, last)),
-                Range::Ipv6(first, last) => ipv6.push((first, last)),
+            match merged.last_mut() {
+                Some(end) if end.is_next_to(range) => *end = end.covering(range),
+                _ => merged.push(range),
             }
         }
-        Self {
-            ipv4: merged(ipv4),
-            ipv6: merged(ipv6),
-        }
+        Self { ranges: merged }
     }
 
     pub(crate) fn records(&self) -> usize {
-        self.ipv4.len() + self.ipv6.len()
+        self.ranges.len()
     }
 
     pub(crate) fn contains(&self, address: impl Into<IpAddr>) -> bool {
-        match address.into() {
-            IpAddr::V4(address) => contains_in(&self.ipv4, address.to_bits()),
-            IpAddr::V6(address) => contains_in(&self.ipv6, address.to_bits()),
-        }
+        let address = address.into();
+        self.ranges
+            .partition_point(|range| range.first() <= address)
+            .checked_sub(1)
+            .and_then(|index| self.ranges.get(index))
+            .is_some_and(|range| range.contains(address))
     }
-}
-
-trait After: Copy + Ord {
-    fn after(self) -> Self;
-}
-
-impl After for u32 {
-    fn after(self) -> Self {
-        self.saturating_add(1)
-    }
-}
-
-impl After for u128 {
-    fn after(self) -> Self {
-        self.saturating_add(1)
-    }
-}
-
-fn merged<Number: After>(mut ranges: Vec<(Number, Number)>) -> Vec<(Number, Number)> {
-    ranges.sort_unstable();
-    let mut merged: Vec<(Number, Number)> = Vec::with_capacity(ranges.len());
-    for (first, last) in ranges {
-        match merged.last_mut() {
-            Some((_, end)) if first <= end.after() => *end = (*end).max(last),
-            _ => merged.push((first, last)),
-        }
-    }
-    merged
-}
-
-fn contains_in<Number: Copy + Ord>(ranges: &[(Number, Number)], address: Number) -> bool {
-    ranges
-        .partition_point(|(first, _)| *first <= address)
-        .checked_sub(1)
-        .and_then(|index| ranges.get(index))
-        .is_some_and(|(_, last)| address <= *last)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,16 +42,16 @@ pub(crate) enum Category {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Sorted<K, V> {
+pub(crate) struct Table<K, V> {
     rows: Vec<(K, V)>,
 }
 
-pub(crate) type Categories = Sorted<u32, Category>;
-pub(crate) type Networks = Sorted<u32, ()>;
-pub(crate) type Shares = Sorted<u32, u32>;
-pub(crate) type Makers = Sorted<[u8; 3], Box<str>>;
+pub(crate) type Categories = Table<AsNumber, Category>;
+pub(crate) type Networks = Table<AsNumber, ()>;
+pub(crate) type Shares = Table<AsNumber, u32>;
+pub(crate) type Makers = Table<[u8; 3], Box<str>>;
 
-impl<K: Ord, V> Sorted<K, V> {
+impl<K: Ord, V> Table<K, V> {
     pub(crate) fn keeping_the_first(mut rows: Vec<(K, V)>) -> Self {
         rows.sort_by(|(first, _), (second, _)| first.cmp(second));
         rows.dedup_by(|(first, _), (second, _)| first == second);
@@ -116,7 +75,7 @@ impl<K: Ord, V> Sorted<K, V> {
     }
 }
 
-impl<K: Ord, V: Ord> Sorted<K, V> {
+impl<K: Ord, V: Ord> Table<K, V> {
     pub(crate) fn keeping_the_highest(mut rows: Vec<(K, V)>) -> Self {
         rows.sort_unstable_by(|(first, held), (second, other)| {
             first.cmp(second).then_with(|| other.cmp(held))
@@ -126,74 +85,49 @@ impl<K: Ord, V: Ord> Sorted<K, V> {
     }
 }
 
-pub(crate) fn range(text: &str) -> Option<Range> {
-    let (address, prefix_length) = match text.split_once('/') {
-        Some((address, prefix_length)) => (address, Some(prefix_length)),
-        None => (text, None),
-    };
-    match address.parse::<IpAddr>().ok()? {
-        IpAddr::V4(address) => {
-            let prefix_length = prefix(prefix_length, 32)?;
-            let bits = address.to_bits();
-            let host_bits = 32 - u32::from(prefix_length);
-            let mask = u32::MAX.checked_shl(host_bits).unwrap_or(0);
-            Some(Range::Ipv4(bits & mask, bits | !mask))
-        }
-        IpAddr::V6(address) => {
-            let prefix_length = prefix(prefix_length, 128)?;
-            let bits = address.to_bits();
-            let host_bits = 128 - u32::from(prefix_length);
-            let mask = u128::MAX.checked_shl(host_bits).unwrap_or(0);
-            Some(Range::Ipv6(bits & mask, bits | !mask))
-        }
-    }
-}
-
-fn prefix(text: Option<&str>, bits: u8) -> Option<u8> {
-    let Some(text) = text else {
-        return Some(bits);
-    };
-    if !text.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    let prefix_length = text.parse::<u8>().ok()?;
-    (prefix_length <= bits).then_some(prefix_length)
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
 
-    use super::{Blocks, Categories, Category, Makers, Networks, Range, Shares, range};
+    use super::{Blocks, Categories, Category, Makers, Networks, Shares};
+    use crate::block::IpRange;
+    use crate::location::AsNumber;
 
     #[test]
     fn finds_a_network_in_each_kind_of_network_list() {
         let categories = Categories::keeping_the_first(vec![
-            (24_940, Category::Hosting),
-            (1, Category::Isp),
-            (24_940, Category::Isp),
+            (AsNumber(24_940), Category::Hosting),
+            (AsNumber(1), Category::Isp),
+            (AsNumber(24_940), Category::Isp),
         ]);
         assert_eq!(categories.records(), 2);
-        assert_eq!(categories.of(&24_940).copied(), Some(Category::Hosting));
-        assert_eq!(categories.of(&1).copied(), Some(Category::Isp));
-        assert_eq!(categories.of(&2).copied(), None);
-        let networks = Networks::keeping_the_first(vec![(3223, ()), (1442, ()), (3223, ())]);
+        assert_eq!(
+            categories.of(&AsNumber(24_940)).copied(),
+            Some(Category::Hosting)
+        );
+        assert_eq!(categories.of(&AsNumber(1)).copied(), Some(Category::Isp));
+        assert_eq!(categories.of(&AsNumber(2)).copied(), None);
+        let networks = Networks::keeping_the_first(vec![
+            (AsNumber(3223), ()),
+            (AsNumber(1442), ()),
+            (AsNumber(3223), ()),
+        ]);
         assert_eq!(networks.records(), 2);
         assert!(
-            networks.of(&1442).is_some()
-                && networks.of(&3223).is_some()
-                && networks.of(&1443).is_none()
+            networks.of(&AsNumber(1442)).is_some()
+                && networks.of(&AsNumber(3223)).is_some()
+                && networks.of(&AsNumber(1443)).is_none()
         );
         let shares = Shares::keeping_the_highest(vec![
-            (24_940, 7),
-            (55_836, 4856),
-            (24_940, 146),
-            (24_940, 9),
+            (AsNumber(24_940), 7),
+            (AsNumber(55_836), 4856),
+            (AsNumber(24_940), 146),
+            (AsNumber(24_940), 9),
         ]);
         assert_eq!(shares.records(), 2);
-        assert_eq!(shares.of(&24_940).copied(), Some(146));
-        assert_eq!(shares.of(&55_836).copied(), Some(4856));
-        assert_eq!(shares.of(&1).copied(), None);
+        assert_eq!(shares.of(&AsNumber(24_940)).copied(), Some(146));
+        assert_eq!(shares.of(&AsNumber(55_836)).copied(), Some(4856));
+        assert_eq!(shares.of(&AsNumber(1)).copied(), None);
         let makers = Makers::keeping_the_first(vec![
             ([0xE8, 0x0A, 0xB9], "Cisco Systems, Inc".into()),
             ([0x28, 0x6F, 0xB9], "Nokia Shanghai Bell Co., Ltd.".into()),
@@ -209,19 +143,28 @@ mod tests {
     #[test]
     fn states_which_row_wins_when_a_key_repeats() {
         let categories = Categories::keeping_the_first(vec![
-            (7, Category::Hosting),
-            (7, Category::Isp),
-            (7, Category::Isp),
-            (8, Category::Isp),
-            (8, Category::Hosting),
+            (AsNumber(7), Category::Hosting),
+            (AsNumber(7), Category::Isp),
+            (AsNumber(7), Category::Isp),
+            (AsNumber(8), Category::Isp),
+            (AsNumber(8), Category::Hosting),
         ]);
         assert_eq!(categories.records(), 2);
-        assert_eq!(categories.of(&7).copied(), Some(Category::Hosting));
-        assert_eq!(categories.of(&8).copied(), Some(Category::Isp));
-        let shares = Shares::keeping_the_highest(vec![(7, 1), (7, 9), (7, 4), (8, 30), (8, 12)]);
+        assert_eq!(
+            categories.of(&AsNumber(7)).copied(),
+            Some(Category::Hosting)
+        );
+        assert_eq!(categories.of(&AsNumber(8)).copied(), Some(Category::Isp));
+        let shares = Shares::keeping_the_highest(vec![
+            (AsNumber(7), 1),
+            (AsNumber(7), 9),
+            (AsNumber(7), 4),
+            (AsNumber(8), 30),
+            (AsNumber(8), 12),
+        ]);
         assert_eq!(shares.records(), 2);
-        assert_eq!(shares.of(&7).copied(), Some(9));
-        assert_eq!(shares.of(&8).copied(), Some(30));
+        assert_eq!(shares.of(&AsNumber(7)).copied(), Some(9));
+        assert_eq!(shares.of(&AsNumber(8)).copied(), Some(30));
         let makers = Makers::keeping_the_first(vec![
             ([1, 2, 3], "First".into()),
             ([1, 2, 3], "Second".into()),
@@ -230,56 +173,6 @@ mod tests {
         assert_eq!(makers.records(), 2);
         assert_eq!(makers.of(&[1, 2, 3]).map(|maker| &**maker), Some("First"));
         assert_eq!(makers.of(&[4, 5, 6]).map(|maker| &**maker), Some("Third"));
-    }
-
-    #[test]
-    fn reads_an_address_or_a_block_of_either_family() {
-        assert_eq!(
-            range("104.28.0.0/14"),
-            Some(Range::Ipv4(0x681C_0000, 0x681F_FFFF))
-        );
-        assert_eq!(
-            range("3.4.12.4/32"),
-            Some(Range::Ipv4(0x0304_0C04, 0x0304_0C04))
-        );
-        assert_eq!(
-            range("155.133.248.36"),
-            Some(Range::Ipv4(0x9B85_F824, 0x9B85_F824))
-        );
-        assert_eq!(
-            range("10.1.2.3/8"),
-            Some(Range::Ipv4(0x0A00_0000, 0x0AFF_FFFF))
-        );
-        assert_eq!(range("0.0.0.0/0"), Some(Range::Ipv4(0, u32::MAX)));
-        assert_eq!(
-            range("2600:3c00::/32"),
-            Some(Range::Ipv6(
-                0x2600_3c00_0000_0000_0000_0000_0000_0000,
-                0x2600_3C00_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF
-            ))
-        );
-        assert_eq!(
-            range("2a04:4e40::1"),
-            Some(Range::Ipv6(
-                0x2a04_4e40_0000_0000_0000_0000_0000_0001,
-                0x2a04_4e40_0000_0000_0000_0000_0000_0001
-            ))
-        );
-        assert_eq!(range("::/0"), Some(Range::Ipv6(0, u128::MAX)));
-        for text in [
-            "10.0.0.0/33",
-            "2600:3c00::/129",
-            "10.0.0.0/999",
-            "2600:3c00::/999",
-            "10.0.0.0/",
-            "2600:3c00::/",
-            "10.0.0.0/+8",
-            "10.0.0/8",
-            "",
-            "10.0.0.0/8/8",
-        ] {
-            assert_eq!(range(text), None, "{text}");
-        }
     }
 
     #[test]
@@ -294,19 +187,10 @@ mod tests {
                 "255.255.255.255/32",
             ]
             .iter()
-            .map(|text| range(text).expect("a test block"))
+            .map(|text| IpRange::try_from(*text).expect("a test block"))
             .collect(),
         );
         assert_eq!(blocks.records(), 4);
-        assert_eq!(
-            blocks.ipv4,
-            vec![
-                (0, 0),
-                (0x0A00_0000, 0x0A00_01FF),
-                (0xC0A8_0007, 0xC0A8_0007),
-                (u32::MAX, u32::MAX)
-            ]
-        );
         for (address, is_inside) in [
             ([10, 0, 0, 0], true),
             ([10, 0, 1, 255], true),
@@ -340,27 +224,10 @@ mod tests {
                 "8.8.8.0/24",
             ]
             .iter()
-            .map(|text| range(text).expect("a test block"))
+            .map(|text| IpRange::try_from(*text).expect("a test block"))
             .collect(),
         );
         assert_eq!(blocks.records(), 4);
-        assert_eq!(
-            blocks.ipv6,
-            vec![
-                (
-                    0x2400_cb00_0000_0000_0000_0000_0000_0000,
-                    0x2400_CB00_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF
-                ),
-                (
-                    0x2606_4700_0000_0000_0000_0000_0000_0000,
-                    0x2606_4700_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF
-                ),
-                (
-                    0x2a04_4e40_0000_0000_0000_0000_0000_0000,
-                    0x2A04_4E41_FFFF_FFFF_FFFF_FFFF_FFFF_FFFF
-                ),
-            ]
-        );
         for (address, is_inside) in [
             ("2400:cb00::1", true),
             ("2400:cb01::1", false),
@@ -381,13 +248,13 @@ mod tests {
     #[test]
     fn counts_the_rows_a_list_holds_after_duplicates_collapse() {
         let blocks = Blocks::new(vec![
-            Range::Ipv4(10, 20),
-            Range::Ipv4(21, 30),
-            Range::Ipv4(25, 40),
-            Range::Ipv4(100, 100),
-            Range::Ipv4(100, 100),
-            Range::Ipv6(10, 20),
-            Range::Ipv6(21, 30),
+            IpRange::new(Ipv4Addr::from(10), Ipv4Addr::from(20)).expect("a range"),
+            IpRange::new(Ipv4Addr::from(21), Ipv4Addr::from(30)).expect("a range"),
+            IpRange::new(Ipv4Addr::from(25), Ipv4Addr::from(40)).expect("a range"),
+            IpRange::new(Ipv4Addr::from(100), Ipv4Addr::from(100)).expect("a range"),
+            IpRange::new(Ipv4Addr::from(100), Ipv4Addr::from(100)).expect("a range"),
+            IpRange::new(Ipv6Addr::from(10), Ipv6Addr::from(20)).expect("a range"),
+            IpRange::new(Ipv6Addr::from(21), Ipv6Addr::from(30)).expect("a range"),
         ]);
         assert_eq!(blocks.records(), 3);
         assert!(blocks.contains(Ipv4Addr::from(40)));

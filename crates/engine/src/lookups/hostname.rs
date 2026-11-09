@@ -33,7 +33,7 @@ impl Question {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Reply {
+pub enum DnsReply {
     Names {
         names: Vec<String>,
         lifetime: Duration,
@@ -69,7 +69,7 @@ pub(crate) enum Fallback {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum Progress {
+pub(crate) enum LookupProgress {
     Ask {
         resolution: Resolution,
         question: Question,
@@ -87,25 +87,27 @@ pub(crate) enum Progress {
 
 impl Resolution {
     #[must_use]
-    pub(crate) fn pointer(peer: Ipv4Addr) -> Progress {
-        Progress::Ask {
+    pub(crate) fn pointer(peer: Ipv4Addr) -> LookupProgress {
+        LookupProgress::Ask {
             resolution: Self::Pointer { peer },
             question: Question::Pointer(peer),
         }
     }
 
     #[must_use]
-    pub(crate) fn advance(self, reply: Reply) -> Progress {
+    pub(crate) fn advance(self, reply: DnsReply) -> LookupProgress {
         match (self, reply) {
-            (Self::Pointer { peer }, Reply::Names { names, lifetime }) => {
+            (Self::Pointer { peer }, DnsReply::Names { names, lifetime }) => {
                 start_names(peer, lifetime, &names)
             }
-            (Self::Pointer { peer }, Reply::Missing { lifetime }) => Progress::Done {
+            (Self::Pointer { peer }, DnsReply::Missing { lifetime }) => LookupProgress::Done {
                 peer,
                 hostname: None,
                 lifetime,
             },
-            (Self::Pointer { peer }, Reply::Failed(reason)) => Progress::Failed { peer, reason },
+            (Self::Pointer { peer }, DnsReply::Failed(reason)) => {
+                LookupProgress::Failed { peer, reason }
+            }
             (
                 Self::Address {
                     peer,
@@ -114,14 +116,14 @@ impl Resolution {
                     remaining,
                     fallback,
                 },
-                Reply::Addresses {
+                DnsReply::Addresses {
                     addresses,
                     lifetime: forward,
                 },
             ) => {
                 let shortest = lifetime.min(forward);
                 if addresses.contains(&peer) {
-                    return Progress::Done {
+                    return LookupProgress::Done {
                         peer,
                         hostname: Some(Hostname::Verified(name)),
                         lifetime: shortest,
@@ -138,7 +140,7 @@ impl Resolution {
                     remaining,
                     fallback,
                 },
-                Reply::Missing { lifetime: forward },
+                DnsReply::Missing { lifetime: forward },
             ) => {
                 let shortest = lifetime.min(forward);
                 let fallback = answer_fallback(fallback, name, shortest);
@@ -152,13 +154,13 @@ impl Resolution {
                     fallback,
                     ..
                 },
-                Reply::Failed(reason),
+                DnsReply::Failed(reason),
             ) => {
                 let fallback = failed_fallback(fallback, reason);
                 continue_names(peer, lifetime, remaining, fallback)
             }
-            (Self::Pointer { peer }, Reply::Addresses { .. })
-            | (Self::Address { peer, .. }, Reply::Names { .. }) => Progress::Failed {
+            (Self::Pointer { peer }, DnsReply::Addresses { .. })
+            | (Self::Address { peer, .. }, DnsReply::Names { .. }) => LookupProgress::Failed {
                 peer,
                 reason: "Windows answered a different DNS question".to_owned(),
             },
@@ -166,10 +168,10 @@ impl Resolution {
     }
 }
 
-fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> Progress {
+fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> LookupProgress {
     let mut remaining = valid_names(names);
     if let Some(name) = remaining.pop_front() {
-        Progress::Ask {
+        LookupProgress::Ask {
             question: Question::Address(name.clone()),
             resolution: Resolution::Address {
                 peer,
@@ -180,7 +182,7 @@ fn start_names(peer: Ipv4Addr, lifetime: Duration, names: &[String]) -> Progress
             },
         }
     } else {
-        Progress::Done {
+        LookupProgress::Done {
             peer,
             hostname: None,
             lifetime,
@@ -204,9 +206,9 @@ fn continue_names(
     lifetime: Duration,
     mut remaining: VecDeque<String>,
     fallback: Fallback,
-) -> Progress {
+) -> LookupProgress {
     if let Some(name) = remaining.pop_front() {
-        return Progress::Ask {
+        return LookupProgress::Ask {
             question: Question::Address(name.clone()),
             resolution: Resolution::Address {
                 peer,
@@ -218,12 +220,12 @@ fn continue_names(
         };
     }
     match fallback {
-        Fallback::Unverified { name, lifetime } => Progress::Done {
+        Fallback::Unverified { name, lifetime } => LookupProgress::Done {
             peer,
             hostname: Some(Hostname::Unverified(name)),
             lifetime,
         },
-        Fallback::Failed(reason) => Progress::Failed { peer, reason },
+        Fallback::Failed(reason) => LookupProgress::Failed { peer, reason },
     }
 }
 
@@ -256,7 +258,7 @@ pub(crate) enum Data {
 
 #[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Record {
+pub(crate) struct DnsRecord {
     pub(crate) section: Section,
     pub(crate) data: Data,
     pub(crate) seconds: u32,
@@ -271,16 +273,16 @@ pub(crate) enum Status {
 }
 
 #[cfg(any(windows, test))]
-pub(crate) fn reply(status: Status, records: &[Record], question: &Question) -> Reply {
+pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) -> DnsReply {
     match status {
         Status::Answered => {
-            let answers: Vec<&Record> = records
+            let answers: Vec<&DnsRecord> = records
                 .iter()
                 .filter(|record| record.section == Section::Answer)
                 .collect();
             let lifetime = seconds(answers.iter().map(|record| record.seconds).min());
             match question {
-                Question::Pointer(_) => Reply::Names {
+                Question::Pointer(_) => DnsReply::Names {
                     names: answers
                         .iter()
                         .filter_map(|record| match &record.data {
@@ -290,7 +292,7 @@ pub(crate) fn reply(status: Status, records: &[Record], question: &Question) -> 
                         .collect(),
                     lifetime,
                 },
-                Question::Address(_) => Reply::Addresses {
+                Question::Address(_) => DnsReply::Addresses {
                     addresses: answers
                         .iter()
                         .filter_map(|record| match record.data {
@@ -302,7 +304,7 @@ pub(crate) fn reply(status: Status, records: &[Record], question: &Question) -> 
                 },
             }
         }
-        Status::Missing => Reply::Missing {
+        Status::Missing => DnsReply::Missing {
             lifetime: seconds(
                 records
                     .iter()
@@ -313,7 +315,7 @@ pub(crate) fn reply(status: Status, records: &[Record], question: &Question) -> 
                     }),
             ),
         },
-        Status::Failed(code) => Reply::Failed(format!("DNS status {code}")),
+        Status::Failed(code) => DnsReply::Failed(format!("DNS status {code}")),
     }
 }
 
@@ -352,8 +354,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Data, Fallback, Hostname, Progress, Question, Record, Reply, Resolution, Section, Status,
-        reply,
+        Data, DnsRecord, DnsReply, Fallback, Hostname, LookupProgress, Question, Resolution,
+        Section, Status, reply,
     };
 
     use crate::test_support::GOOGLE;
@@ -362,22 +364,22 @@ mod tests {
     const DAY: Duration = Duration::from_secs(72_883);
     const MINUTE: Duration = Duration::from_secs(59);
 
-    fn names(names: &[&str], lifetime: Duration) -> Reply {
-        Reply::Names {
+    fn names(names: &[&str], lifetime: Duration) -> DnsReply {
+        DnsReply::Names {
             names: names.iter().map(|name| (*name).to_owned()).collect(),
             lifetime,
         }
     }
 
-    fn addresses(addresses: &[Ipv4Addr], lifetime: Duration) -> Reply {
-        Reply::Addresses {
+    fn addresses(addresses: &[Ipv4Addr], lifetime: Duration) -> DnsReply {
+        DnsReply::Addresses {
             addresses: addresses.to_vec(),
             lifetime,
         }
     }
 
-    fn record(section: Section, data: Data, seconds: u32) -> Record {
-        Record {
+    fn record(section: Section, data: Data, seconds: u32) -> DnsRecord {
+        DnsRecord {
             section,
             data,
             seconds,
@@ -395,7 +397,7 @@ mod tests {
         ];
         assert_eq!(
             reply(Status::Answered, &records, &Question::Pointer(GOOGLE)),
-            Reply::Names {
+            DnsReply::Names {
                 names: vec!["dns.google".to_owned()],
                 lifetime: MINUTE
             }
@@ -406,14 +408,14 @@ mod tests {
                 &records,
                 &Question::Address("dns.google".to_owned())
             ),
-            Reply::Addresses {
+            DnsReply::Addresses {
                 addresses: vec![GOOGLE],
                 lifetime: MINUTE
             }
         );
         assert_eq!(
             reply(Status::Answered, &[], &Question::Pointer(GOOGLE)),
-            Reply::Names {
+            DnsReply::Names {
                 names: vec![],
                 lifetime: Duration::ZERO
             }
@@ -431,7 +433,7 @@ mod tests {
                 &[record(Section::Answer, Data::Other, 5), soa(517, 3600)],
                 &pointer
             ),
-            Reply::Missing {
+            DnsReply::Missing {
                 lifetime: Duration::from_secs(517)
             }
         );
@@ -441,19 +443,19 @@ mod tests {
                 &[record(Section::Authority, Data::Other, 5), soa(900, 300)],
                 &pointer
             ),
-            Reply::Missing {
+            DnsReply::Missing {
                 lifetime: Duration::from_secs(300)
             }
         );
         assert_eq!(
             reply(Status::Missing, &[], &pointer),
-            Reply::Missing {
+            DnsReply::Missing {
                 lifetime: Duration::ZERO
             }
         );
         assert_eq!(
             reply(Status::Failed(9002), &[soa(900, 300)], &pointer),
-            Reply::Failed("DNS status 9002".to_owned())
+            DnsReply::Failed("DNS status 9002".to_owned())
         );
     }
 
@@ -473,7 +475,7 @@ mod tests {
     fn starts_at_the_pointer_question() {
         assert_eq!(
             Resolution::pointer(GOOGLE),
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: Resolution::Pointer { peer: GOOGLE },
                 question: Question::Pointer(GOOGLE)
             }
@@ -488,7 +490,7 @@ mod tests {
         ));
         assert_eq!(
             resolved,
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: Resolution::Address {
                     peer: GOOGLE,
                     name: "a.example".to_owned(),
@@ -506,7 +508,7 @@ mod tests {
         assert_eq!(
             Resolution::Pointer { peer: GOOGLE }
                 .advance(names(&["a..example", "DNS.google."], DAY)),
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: Resolution::Address {
                     peer: GOOGLE,
                     name: "dns.google".to_owned(),
@@ -541,7 +543,7 @@ mod tests {
         ] {
             assert_eq!(
                 Resolution::Pointer { peer: GOOGLE }.advance(names(&[hostile], DAY)),
-                Progress::Done {
+                LookupProgress::Done {
                     peer: GOOGLE,
                     hostname: None,
                     lifetime: DAY
@@ -555,8 +557,8 @@ mod tests {
     fn gives_no_hostname_for_a_missing_pointer_record() {
         let missing = Duration::from_secs(517);
         assert_eq!(
-            Resolution::Pointer { peer: GOOGLE }.advance(Reply::Missing { lifetime: missing }),
-            Progress::Done {
+            Resolution::Pointer { peer: GOOGLE }.advance(DnsReply::Missing { lifetime: missing }),
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: None,
                 lifetime: missing
@@ -576,7 +578,7 @@ mod tests {
         };
         assert_eq!(
             first,
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: verifying.clone(),
                 question: Question::Address("dns.google".to_owned())
             }
@@ -584,7 +586,7 @@ mod tests {
         let back = addresses(&[Ipv4Addr::new(8, 8, 4, 4), GOOGLE], MINUTE);
         assert_eq!(
             verifying.advance(back),
-            Progress::Done {
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Verified("dns.google".to_owned())),
                 lifetime: MINUTE
@@ -603,7 +605,7 @@ mod tests {
         };
         assert_eq!(
             elsewhere.advance(addresses(&[ELSEWHERE], MINUTE)),
-            Progress::Done {
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("spoofed.example".to_owned())),
                 lifetime: MINUTE
@@ -617,8 +619,8 @@ mod tests {
             fallback: None,
         };
         assert_eq!(
-            nowhere.advance(Reply::Missing { lifetime: MINUTE }),
-            Progress::Done {
+            nowhere.advance(DnsReply::Missing { lifetime: MINUTE }),
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("gone.example".to_owned())),
                 lifetime: MINUTE
@@ -628,10 +630,10 @@ mod tests {
 
     #[test]
     fn passes_a_failure_on_from_either_query() {
-        let failed = || Reply::Failed("DNS status 9002".to_owned());
+        let failed = || DnsReply::Failed("DNS status 9002".to_owned());
         assert_eq!(
             Resolution::Pointer { peer: GOOGLE }.advance(failed()),
-            Progress::Failed {
+            LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "DNS status 9002".to_owned()
             }
@@ -645,7 +647,7 @@ mod tests {
         };
         assert_eq!(
             address.advance(failed()),
-            Progress::Failed {
+            LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "DNS status 9002".to_owned()
             }
@@ -661,7 +663,7 @@ mod tests {
             remaining: VecDeque::from(["dns.google".to_owned()]),
             fallback: None,
         };
-        let next = broken.advance(Reply::Failed("DNS status 9002".to_owned()));
+        let next = broken.advance(DnsReply::Failed("DNS status 9002".to_owned()));
         let verifying = Resolution::Address {
             peer: GOOGLE,
             name: "dns.google".to_owned(),
@@ -671,14 +673,14 @@ mod tests {
         };
         assert_eq!(
             next,
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: verifying.clone(),
                 question: Question::Address("dns.google".to_owned())
             }
         );
         assert_eq!(
             verifying.advance(addresses(&[GOOGLE], MINUTE)),
-            Progress::Done {
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Verified("dns.google".to_owned())),
                 lifetime: MINUTE
@@ -708,14 +710,14 @@ mod tests {
         };
         assert_eq!(
             next,
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: failed.clone(),
                 question: Question::Address("b.example".to_owned())
             }
         );
         assert_eq!(
-            failed.advance(Reply::Failed("DNS status 9002".to_owned())),
-            Progress::Done {
+            failed.advance(DnsReply::Failed("DNS status 9002".to_owned())),
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("a.example".to_owned())),
                 lifetime: MINUTE
@@ -732,7 +734,7 @@ mod tests {
             remaining: VecDeque::from(["b.example".to_owned()]),
             fallback: None,
         };
-        let next = broken.advance(Reply::Failed("DNS status 9002".to_owned()));
+        let next = broken.advance(DnsReply::Failed("DNS status 9002".to_owned()));
         let missing = Resolution::Address {
             peer: GOOGLE,
             name: "b.example".to_owned(),
@@ -742,23 +744,25 @@ mod tests {
         };
         assert_eq!(
             next,
-            Progress::Ask {
+            LookupProgress::Ask {
                 resolution: missing.clone(),
                 question: Question::Address("b.example".to_owned())
             }
         );
-        let unverified = Progress::Done {
+        let unverified = LookupProgress::Done {
             peer: GOOGLE,
             hostname: Some(Hostname::Unverified("b.example".to_owned())),
             lifetime: MINUTE,
         };
         assert_eq!(
-            missing.clone().advance(Reply::Missing { lifetime: MINUTE }),
+            missing
+                .clone()
+                .advance(DnsReply::Missing { lifetime: MINUTE }),
             unverified
         );
         assert_eq!(
             missing.advance(addresses(&[ELSEWHERE], MINUTE)),
-            Progress::Done {
+            LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(Hostname::Unverified("b.example".to_owned())),
                 lifetime: MINUTE
@@ -770,7 +774,7 @@ mod tests {
     fn refuses_a_reply_that_answers_a_different_question() {
         assert_eq!(
             Resolution::Pointer { peer: GOOGLE }.advance(addresses(&[GOOGLE], MINUTE)),
-            Progress::Failed {
+            LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "Windows answered a different DNS question".to_owned()
             }
@@ -784,7 +788,7 @@ mod tests {
         };
         assert_eq!(
             address.advance(names(&["dns.google"], MINUTE)),
-            Progress::Failed {
+            LookupProgress::Failed {
                 peer: GOOGLE,
                 reason: "Windows answered a different DNS question".to_owned()
             }
@@ -799,7 +803,7 @@ mod tests {
                 &[record(Section::Answer, Data::Address(GOOGLE), u32::MAX)],
                 &Question::Address("dns.google".to_owned())
             ),
-            Reply::Addresses {
+            DnsReply::Addresses {
                 addresses: vec![GOOGLE],
                 lifetime: Duration::ZERO
             }

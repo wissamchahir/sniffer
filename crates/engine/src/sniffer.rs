@@ -344,10 +344,10 @@ mod tests {
     use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
     use crate::lists::ip_types::Classification;
     use crate::lists::tests::Pc;
-    use crate::location::Locations;
+    use crate::location::{AsNumber, Locations};
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::service::tests::{Fake, addresses, names};
-    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, Unplugged};
+    use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, UnpluggedLookups};
     use crate::network::Network;
     use crate::peers::Traffic;
     use crate::service::Sink;
@@ -520,10 +520,10 @@ mod tests {
         pc.can_exchange = false;
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(two_pcs()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(pc),
             },
             None,
@@ -555,10 +555,10 @@ mod tests {
         pc.can_exchange = false;
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(panicking_pc()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(pc),
             },
             None,
@@ -592,10 +592,10 @@ mod tests {
         pc.can_exchange = false;
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(one_pc()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(pc),
             },
             None,
@@ -628,7 +628,7 @@ mod tests {
         ));
         let mut book = book;
         let warned = confirm(RuleBook::propose(
-            Target::Network(46_555),
+            Target::Network(AsNumber(46_555)),
             None,
             &Locations::built_in(),
         ));
@@ -657,10 +657,10 @@ mod tests {
         pc.can_exchange = false;
         let sniffer = Sniffer::assemble(
             Parts {
-                network: Arc::new(crate::network::Unplugged),
+                network: Arc::new(crate::network::UnpluggedNetwork),
                 capture: Box::new(two_pcs()),
                 folders: Err(FolderError("no folders in this test".to_owned())),
-                lookups: Box::new(Unplugged),
+                lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(pc),
             },
             None,

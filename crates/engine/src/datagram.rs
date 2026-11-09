@@ -17,12 +17,12 @@ const TEREDO_PORT: u16 = 3544;
 const RAW_IP: pcap::Linktype = pcap::Linktype(12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Link {
+pub enum LinkLayer {
     Ethernet,
     Ip,
 }
 
-impl Link {
+impl LinkLayer {
     #[must_use]
     pub fn of(link_type: pcap::Linktype) -> Option<Self> {
         match link_type {
@@ -61,10 +61,10 @@ pub enum Unread {
 
 impl Unread {
     #[must_use]
-    pub fn of(frame: &[u8], link: Link, network: AddressBlock) -> Option<Self> {
+    pub fn of(frame: &[u8], link: LinkLayer, network: AddressBlock) -> Option<Self> {
         let packet = match link {
-            Link::Ethernet => SlicedPacket::from_ethernet(frame),
-            Link::Ip => SlicedPacket::from_ip(frame),
+            LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
+            LinkLayer::Ip => SlicedPacket::from_ip(frame),
         }
         .ok()?;
         if !packet.link_exts.is_empty() {
@@ -136,14 +136,14 @@ impl Datagram {
     #[must_use]
     pub fn read(
         frame: &[u8],
-        link: Link,
+        link: LinkLayer,
         network: AddressBlock,
         time: SystemTime,
         special: &Registry,
     ) -> Option<Self> {
         let packet = match link {
-            Link::Ethernet => SlicedPacket::from_ethernet(frame),
-            Link::Ip => SlicedPacket::from_ip(frame),
+            LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
+            LinkLayer::Ip => SlicedPacket::from_ip(frame),
         }
         .ok()?;
         let hardware = match &packet.link {
@@ -301,7 +301,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{AddressReading, Datagram, Direction, Link, Ports, Unread};
+    use super::{AddressReading, Datagram, Direction, LinkLayer, Ports, Unread};
     use crate::block::AddressBlock;
     use crate::special::{self, Registry};
 
@@ -481,7 +481,7 @@ pub(crate) mod tests {
         #[test]
         fn reads_every_generated_frame_as_the_model_says(spec in spec(Ipv4Addr::from(CONSOLE))) {
             let special = Registry::built_in();
-            let read = Datagram::read(&frame_of(&spec), Link::Ethernet, network(), time(), &special)
+            let read = Datagram::read(&frame_of(&spec), LinkLayer::Ethernet, network(), time(), &special)
                 .map(|datagram| (datagram.remote, datagram.direction, datagram.bytes));
             prop_assert_eq!(read, expected(&spec, network()));
         }
@@ -503,12 +503,12 @@ pub(crate) mod tests {
             if let Some(kept) = kept {
                 frame.truncate(kept.index(frame.len() + 1));
             }
-            let link = if is_ethernet { Link::Ethernet } else { Link::Ip };
+            let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
             let network = AddressBlock::new(Ipv4Addr::from(first), prefix_length).expect("a block");
             let special = Registry::built_in();
             let read = Datagram::read(&frame, link, network, time(), &special);
             prop_assert!(read.is_none_or(|datagram| datagram.bytes >= 28 && special::is_public(datagram.remote)));
-            let raw = Datagram::read(frame.get(14..).unwrap_or_default(), Link::Ip, network, time(), &special);
+            let raw = Datagram::read(frame.get(14..).unwrap_or_default(), LinkLayer::Ip, network, time(), &special);
             prop_assert!(raw.is_none_or(|datagram| network.contains(datagram.local)));
         }
     }
@@ -537,7 +537,7 @@ pub(crate) mod tests {
 
     fn read(frame: &[u8]) -> Option<Datagram> {
         let special = Registry::built_in();
-        Datagram::read(frame, Link::Ethernet, network(), time(), &special)
+        Datagram::read(frame, LinkLayer::Ethernet, network(), time(), &special)
     }
 
     pub(crate) const CONSOLE_V6: [u8; 16] =
@@ -599,7 +599,14 @@ pub(crate) mod tests {
             .write(&mut packet, &[0; 20])
             .expect("the packet is built");
         assert!(
-            Datagram::read(&packet, Link::Ip, network(), time(), &Registry::built_in()).is_some()
+            Datagram::read(
+                &packet,
+                LinkLayer::Ip,
+                network(),
+                time(),
+                &Registry::built_in()
+            )
+            .is_some()
         );
         let mut tcp = Vec::new();
         PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
@@ -640,7 +647,7 @@ pub(crate) mod tests {
             };
             assert_eq!(read(&frame), None, "{peer:?} {direction}");
             assert_eq!(
-                Unread::of(&frame, Link::Ethernet, network()),
+                Unread::of(&frame, LinkLayer::Ethernet, network()),
                 Some(Unread::Ipv6),
                 "{peer:?} {direction}"
             );
@@ -650,16 +657,26 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut packet, &[0; 10])
             .expect("the packet is built");
-        assert_eq!(Unread::of(&packet, Link::Ip, network()), Some(Unread::Ipv6));
+        assert_eq!(
+            Unread::of(&packet, LinkLayer::Ip, network()),
+            Some(Unread::Ipv6)
+        );
         let public: [u8; 16] = [
             0x26, 0x06, 0x47, 0x00, 0x47, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
         ];
         let both_public = ipv6_udp(public, PLAYER_V6, (6672, 6672), 10);
         assert_eq!(read(&both_public), None);
         assert_eq!(
-            Unread::of(&both_public, Link::Ethernet, network()),
+            Unread::of(&both_public, LinkLayer::Ethernet, network()),
             Some(Unread::Ipv6)
         );
+    }
+
+    #[test]
+    fn does_not_count_a_readable_ipv6_peer() {
+        let frame = ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10);
+        assert!(read(&frame).is_some());
+        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
     }
 
     #[test]
@@ -675,13 +692,13 @@ pub(crate) mod tests {
             } else {
                 ipv6_udp(PLAYER_V6, CONSOLE_V6, ports, 10)
             };
-            assert_eq!(Unread::of(&frame, Link::Ethernet, network()), None);
+            assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
         }
         let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
         assert_eq!(
             Unread::of(
                 &ipv6_udp(CONSOLE_V6, multicast, (5353, 5353), 10),
-                Link::Ethernet,
+                LinkLayer::Ethernet,
                 network()
             ),
             None
@@ -692,7 +709,7 @@ pub(crate) mod tests {
             .tcp(50_000, 443, 1, 64_240)
             .write(&mut tcp, &[0; 10])
             .expect("the frame is built");
-        assert_eq!(Unread::of(&tcp, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&tcp, LinkLayer::Ethernet, network()), None);
         let mut tagged = Vec::new();
         PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
             .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
@@ -700,18 +717,18 @@ pub(crate) mod tests {
             .udp(6672, 6672)
             .write(&mut tagged, &[0; 10])
             .expect("the frame is built");
-        assert_eq!(Unread::of(&tagged, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&tagged, LinkLayer::Ethernet, network()), None);
         let mut unknown = vec![2, 0, 0, 0, 0, 2, 2, 0, 0, 0, 0, 1, 0x12, 0x34];
         unknown.extend_from_slice(&[0; 20]);
-        assert_eq!(Unread::of(&unknown, Link::Ethernet, network()), None);
-        assert_eq!(Unread::of(&[], Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&unknown, LinkLayer::Ethernet, network()), None);
+        assert_eq!(Unread::of(&[], LinkLayer::Ethernet, network()), None);
         let mut tcp4 = Vec::new();
         PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
             .ipv4(CONSOLE, PLAYER, 64)
             .tcp(50_000, 443, 1, 64_240)
             .write(&mut tcp4, &[0; 10])
             .expect("the frame is built");
-        assert_eq!(Unread::of(&tcp4, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&tcp4, LinkLayer::Ethernet, network()), None);
     }
 
     const SERVER: [u8; 4] = [65, 54, 227, 120];
@@ -821,7 +838,7 @@ pub(crate) mod tests {
                 Direction::Received
             ))
         );
-        assert_eq!(Unread::of(&received, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&received, LinkLayer::Ethernet, network()), None);
     }
 
     #[test]
@@ -834,41 +851,45 @@ pub(crate) mod tests {
             read(&fragment(&envelope, 0, true, 1480)).map(|datagram| datagram.remote),
             Some(IpAddr::V4(Ipv4Addr::from(PLAYER)))
         );
-        assert_eq!(Unread::of(&envelope, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&envelope, LinkLayer::Ethernet, network()), None);
         let private = teredo_address(SERVER, [192, 168, 1, 5], 40_000);
         let packet = ipv6_packet(console, private, (6672, 6672), 16);
         let dropped = teredo(CONSOLE, SERVER, (50_000, 3544), &packet);
         assert_eq!(read(&dropped), None);
-        assert_eq!(Unread::of(&dropped, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&dropped, LinkLayer::Ethernet, network()), None);
         let packet = ipv6_packet(PLAYER_V6, console, (6672, 6672), 16);
         let native = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
         assert_eq!(read(&native), None);
         assert_eq!(
-            Unread::of(&native, Link::Ethernet, network()),
+            Unread::of(&native, LinkLayer::Ethernet, network()),
             Some(Unread::Teredo)
         );
         let opaque = udp(CONSOLE, PLAYER, (50_000, 3544), 100);
         assert_eq!(read(&opaque), None);
         assert_eq!(
-            Unread::of(&opaque, Link::Ethernet, network()),
+            Unread::of(&opaque, LinkLayer::Ethernet, network()),
             Some(Unread::Teredo)
         );
         let answer = udp(PLAYER, CONSOLE, (3544, 50_001), 100);
         assert_eq!(
-            Unread::of(&answer, Link::Ethernet, network()),
+            Unread::of(&answer, LinkLayer::Ethernet, network()),
             Some(Unread::Teredo)
         );
         let inside = udp(CONSOLE, [192, 168, 137, 1], (3544, 3544), 10);
-        assert_eq!(Unread::of(&inside, Link::Ethernet, network()), None);
+        assert_eq!(Unread::of(&inside, LinkLayer::Ethernet, network()), None);
         let whole = udp(CONSOLE, PLAYER, (50_000, 3544), 3000);
         assert_eq!(
-            Unread::of(&fragment(&whole, 0, true, 1480), Link::Ethernet, network()),
+            Unread::of(
+                &fragment(&whole, 0, true, 1480),
+                LinkLayer::Ethernet,
+                network()
+            ),
             Some(Unread::Teredo)
         );
         assert_eq!(
             Unread::of(
                 &fragment(&whole, 185, true, 1480),
-                Link::Ethernet,
+                LinkLayer::Ethernet,
                 network()
             ),
             None
@@ -908,7 +929,7 @@ pub(crate) mod tests {
             .expect("the packet is built");
         let special = Registry::built_in();
         assert_eq!(
-            Datagram::read(&packet, Link::Ip, network(), time(), &special)
+            Datagram::read(&packet, LinkLayer::Ip, network(), time(), &special)
                 .map(|datagram| datagram.hardware),
             Some(None)
         );
@@ -1080,20 +1101,23 @@ pub(crate) mod tests {
             .expect("the packet is built");
         let special = Registry::built_in();
         assert_eq!(
-            Datagram::read(&packet, Link::Ip, network(), time(), &special)
+            Datagram::read(&packet, LinkLayer::Ip, network(), time(), &special)
                 .map(|datagram| datagram.bytes),
             Some(48)
         );
         assert_eq!(
-            Datagram::read(&packet, Link::Ethernet, network(), time(), &special),
+            Datagram::read(&packet, LinkLayer::Ethernet, network(), time(), &special),
             None
         );
     }
 
     #[test]
     fn reads_the_link_types_npcap_gives_ethernet_and_raw_ip_adapters() {
-        assert_eq!(Link::of(pcap::Linktype::ETHERNET), Some(Link::Ethernet));
-        assert_eq!(Link::of(pcap::Linktype(12)), Some(Link::Ip));
-        assert_eq!(Link::of(pcap::Linktype::NULL), None);
+        assert_eq!(
+            LinkLayer::of(pcap::Linktype::ETHERNET),
+            Some(LinkLayer::Ethernet)
+        );
+        assert_eq!(LinkLayer::of(pcap::Linktype(12)), Some(LinkLayer::Ip));
+        assert_eq!(LinkLayer::of(pcap::Linktype::NULL), None);
     }
 }

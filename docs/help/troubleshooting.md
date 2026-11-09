@@ -85,7 +85,7 @@ When the lists thread ends by surprise, every command that reads the lists stops
 | Message                                                                                                           | Fix                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `Another Sniffer is using your storage. Close it and try again.`                                                  | Let `watch` or `record` end, then run the command again                                                     |
-| `A newer Sniffer saved this storage, in layout 4; this one knows up to layout 3, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
+| `A newer Sniffer saved this storage, in layout 5; this one knows up to layout 4, so it leaves the file as it is.` | Use the newer Sniffer                                                                                       |
 | `Sniffer couldn't find your AppData folders: REASON`                                                              | Windows couldn't name your AppData folders, and REASON says why                                             |
 | `Sniffer couldn't use its storage: REASON`                                                                        | Sniffer couldn't read or write its storage, and REASON says why; check the disk, then run the command again |
 

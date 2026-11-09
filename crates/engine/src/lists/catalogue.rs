@@ -1,21 +1,20 @@
 use super::formats::{AddressFormat, After};
-use crate::http::Conditional;
 use crate::json::Part::{Any, Each, Key};
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
 
-pub(crate) struct Entry<'list> {
+pub(crate) struct CatalogueEntry<'list> {
     pub(crate) key: &'list str,
     pub(crate) owner: &'list str,
-    pub(crate) kind: Kind<'list>,
-    pub(crate) source: Source<'list>,
+    pub(crate) kind: ListKind<'list>,
+    pub(crate) source: ListSource<'list>,
     pub(crate) every: Every,
     pub(crate) credit: Option<&'list str>,
 }
 
-pub(crate) enum Kind<'list> {
+pub(crate) enum ListKind<'list> {
     Addresses {
         role: Role,
         format: AddressFormat<'list>,
@@ -47,15 +46,21 @@ pub(crate) struct Download<'list> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Expected {
     pub(crate) measured: u64,
-    pub(crate) conditional: Conditional,
+    pub(crate) conditional: Freshness,
 }
 
-pub(crate) enum Source<'list> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Freshness {
+    Unconditional,
+    IfChanged,
+}
+
+pub(crate) enum ListSource<'list> {
     BuiltIn,
     Feed(Download<'list>),
     Page {
         page: Download<'list>,
-        link: Link<'list>,
+        link: CatalogueLink<'list>,
         file: Expected,
     },
     Checksummed {
@@ -75,7 +80,7 @@ pub(crate) enum Downloadable<'list> {
     Feed(Download<'list>),
     Page {
         page: Download<'list>,
-        link: Link<'list>,
+        link: CatalogueLink<'list>,
         file: Expected,
     },
     Checksummed {
@@ -90,7 +95,7 @@ pub(crate) enum Downloadable<'list> {
     },
 }
 
-impl<'list> Source<'list> {
+impl<'list> ListSource<'list> {
     pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
         Some(match self {
             Self::BuiltIn => return None,
@@ -120,7 +125,7 @@ impl<'list> Source<'list> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Link<'list> {
+pub(crate) struct CatalogueLink<'list> {
     pub(crate) starts: &'list str,
     pub(crate) ends: &'list str,
 }
@@ -138,14 +143,14 @@ impl Expected {
     }
 }
 
-impl<'list> Entry<'list> {
+impl<'list> CatalogueEntry<'list> {
     fn largest_measured(&self) -> u64 {
         match self.source {
-            Source::BuiltIn => 0,
-            Source::Feed(download) => download.expected.measured,
-            Source::Page { page, file, .. } => page.expected.measured.max(file.measured),
-            Source::Checksummed { file, .. } => file.expected.measured,
-            Source::Monthly { packed, .. } => packed.measured,
+            ListSource::BuiltIn => 0,
+            ListSource::Feed(download) => download.expected.measured,
+            ListSource::Page { page, file, .. } => page.expected.measured.max(file.measured),
+            ListSource::Checksummed { file, .. } => file.expected.measured,
+            ListSource::Monthly { packed, .. } => packed.measured,
         }
     }
 
@@ -162,7 +167,7 @@ pub(crate) fn deepest_path() -> usize {
     CATALOGUE
         .iter()
         .filter_map(|entry| match &entry.kind {
-            Kind::Addresses {
+            ListKind::Addresses {
                 format: AddressFormat::Json { paths, .. },
                 ..
             } => paths.iter().map(|path| path.len()).max(),
@@ -175,15 +180,15 @@ pub(crate) fn deepest_path() -> usize {
 const DAILY: Every = Every::Days(1);
 const WEEKLY: Every = Every::Days(7);
 const MONTHLY: Every = Every::Days(30);
-use Conditional::{IfChanged, Unconditional};
+use Freshness::{IfChanged, Unconditional};
 use Role::{GameServer, Hosting, Satellite, Vpn};
 
-pub(crate) const CATALOGUE: &[Entry<'static>] = &[
-    Entry {
+pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
+    CatalogueEntry {
         key: "iana",
         owner: "IANA",
-        kind: Kind::Special,
-        source: Source::Feed(Download {
+        kind: ListKind::Special,
+        source: ListSource::Feed(Download {
             address: "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
             expected: Expected {
                 measured: 2_445,
@@ -193,17 +198,17 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: MONTHLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "steam",
         owner: "Valve",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: GameServer,
             format: AddressFormat::Json {
                 paths: &[&[Key("pops"), Any, Key("relays"), Each, Key("ipv4")]],
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
             expected: Expected {
                 measured: 28_807,
@@ -213,17 +218,17 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "nordvpn",
         owner: "NordVPN",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
                 paths: &[&[Each, Key("station")]],
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             expected: Expected {
                 measured: 326_310,
@@ -233,10 +238,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "mullvad",
         owner: "Mullvad",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
                 paths: &[
@@ -247,7 +252,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://api.mullvad.net/www/relays/all/",
             expected: Expected {
                 measured: 294_007,
@@ -257,17 +262,17 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "pia",
         owner: "Private Internet Access",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
                 paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
                 after: After::Signature,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://serverlist.piaservers.net/vpninfo/servers/v6",
             expected: Expected {
                 measured: 183_075,
@@ -277,10 +282,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "ivpn",
         owner: "IVPN",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
                 paths: &[
@@ -291,7 +296,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://api.ivpn.net/v5/servers.json",
             expected: Expected {
                 measured: 73_754,
@@ -301,10 +306,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "windscribe",
         owner: "Windscribe",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Json {
                 paths: &[
@@ -315,7 +320,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://assets.windscribe.com/serverlist/desktop/1/1",
             expected: Expected {
                 measured: 233_861,
@@ -325,14 +330,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "google-vpn",
         owner: "Google",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Geofeed,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://www.gstatic.com/vpn/geofeed",
             expected: Expected {
                 measured: 573_332,
@@ -342,21 +347,21 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "cloudflare-warp",
         owner: "Cloudflare",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Vpn,
             format: AddressFormat::Fixed(&["104.28.0.0/14"]),
         },
-        source: Source::BuiltIn,
+        source: ListSource::BuiltIn,
         every: Every::Never,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "aws",
         owner: "AWS",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
                 paths: &[
@@ -366,7 +371,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://ip-ranges.amazonaws.com/ip-ranges.json",
             expected: Expected {
                 measured: 2_753_473,
@@ -376,10 +381,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "google-cloud",
         owner: "Google Cloud",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
                 paths: &[
@@ -389,7 +394,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://www.gstatic.com/ipranges/cloud.json",
             expected: Expected {
                 measured: 117_975,
@@ -399,10 +404,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "azure",
         owner: "Azure",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
                 paths: &[&[
@@ -415,7 +420,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Page {
+        source: ListSource::Page {
             page: Download {
                 address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
                 expected: Expected {
@@ -423,7 +428,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                     conditional: Unconditional,
                 },
             },
-            link: Link {
+            link: CatalogueLink {
                 starts: "https://download.microsoft.com/",
                 ends: ".json",
             },
@@ -435,10 +440,10 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: WEEKLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "oracle",
         owner: "Oracle Cloud",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
                 paths: &[
@@ -448,7 +453,7 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
             expected: Expected {
                 measured: 236_787,
@@ -458,14 +463,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: WEEKLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "digitalocean",
         owner: "DigitalOcean",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://www.digitalocean.com/geo/google.csv",
             expected: Expected {
                 measured: 53_286,
@@ -475,14 +480,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "linode",
         owner: "Linode",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://geoip.linode.com/",
             expected: Expected {
                 measured: 192_744,
@@ -492,14 +497,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "vultr",
         owner: "Vultr",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Geofeed,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://geofeed.constant.com/",
             expected: Expected {
                 measured: 21_039,
@@ -509,14 +514,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "cloudflare",
         owner: "Cloudflare",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Lines,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://www.cloudflare.com/ips-v4",
             expected: Expected {
                 measured: 230,
@@ -526,14 +531,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: MONTHLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "cloudflare-v6",
         owner: "Cloudflare",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Lines,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://www.cloudflare.com/ips-v6",
             expected: Expected {
                 measured: 104,
@@ -543,17 +548,17 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: MONTHLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "fastly",
         owner: "Fastly",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Hosting,
             format: AddressFormat::Json {
                 paths: &[&[Key("addresses"), Each], &[Key("ipv6_addresses"), Each]],
                 after: After::Nothing,
             },
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://api.fastly.com/public-ip-list",
             expected: Expected {
                 measured: 451,
@@ -563,14 +568,14 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: MONTHLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "starlink",
         owner: "Starlink",
-        kind: Kind::Addresses {
+        kind: ListKind::Addresses {
             role: Satellite,
             format: AddressFormat::Geofeed,
         },
-        source: Source::Feed(Download {
+        source: ListSource::Feed(Download {
             address: "https://geoip.starlinkisp.net/feed.csv",
             expected: Expected {
                 measured: 160_844,
@@ -580,11 +585,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "ipverse",
         owner: "ipverse",
-        kind: Kind::Categories,
-        source: Source::Feed(Download {
+        kind: ListKind::Categories,
+        source: ListSource::Feed(Download {
             address: "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
             expected: Expected {
                 measured: 70_098_296,
@@ -594,11 +599,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: WEEKLY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "brianhama",
         owner: "brianhama",
-        kind: Kind::HostingNetworks,
-        source: Source::Feed(Download {
+        kind: ListKind::HostingNetworks,
+        source: ListSource::Feed(Download {
             address: "https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv",
             expected: Expected {
                 measured: 24_159,
@@ -608,11 +613,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: WEEKLY,
         credit: Some(BRIANHAMA_LICENSE),
     },
-    Entry {
+    CatalogueEntry {
         key: "apnic",
         owner: "APNIC",
-        kind: Kind::Shares,
-        source: Source::Feed(Download {
+        kind: ListKind::Shares,
+        source: ListSource::Feed(Download {
             address: "https://stats.labs.apnic.net/aspop/?f=c",
             expected: Expected {
                 measured: 3_884_963,
@@ -624,11 +629,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
             "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. Re-use with attribution permitted.",
         ),
     },
-    Entry {
+    CatalogueEntry {
         key: "user-country",
         owner: "ip-location-db",
-        kind: Kind::Countries,
-        source: Source::Checksummed {
+        kind: ListKind::Countries,
+        source: ListSource::Checksummed {
             file: Download {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
                 expected: Expected {
@@ -647,11 +652,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "origin-asn",
         owner: "ip-location-db",
-        kind: Kind::Networks,
-        source: Source::Checksummed {
+        kind: ListKind::Networks,
+        source: ListSource::Checksummed {
             file: Download {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
                 expected: Expected {
@@ -670,11 +675,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
         every: DAILY,
         credit: None,
     },
-    Entry {
+    CatalogueEntry {
         key: "dbip-city-lite",
         owner: "DB-IP",
-        kind: Kind::Cities,
-        source: Source::Monthly {
+        kind: ListKind::Cities,
+        source: ListSource::Monthly {
             prefix: "https://download.db-ip.com/free/dbip-city-lite-",
             suffix: ".mmdb.gz",
             packed: Expected {
@@ -688,11 +693,11 @@ pub(crate) const CATALOGUE: &[Entry<'static>] = &[
             "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
         ),
     },
-    Entry {
+    CatalogueEntry {
         key: "ieee-oui",
         owner: "IEEE",
-        kind: Kind::Makers,
-        source: Source::Feed(Download {
+        kind: ListKind::Makers,
+        source: ListSource::Feed(Download {
             address: "https://standards-oui.ieee.org/oui/oui.csv",
             expected: Expected {
                 measured: 3_870_579,
@@ -709,7 +714,7 @@ mod tests {
     use std::collections::HashSet;
     use std::net::IpAddr;
 
-    use super::{CATALOGUE, Kind, Source};
+    use super::{CATALOGUE, ListKind, ListSource};
     use crate::cache::FileName;
     use crate::http::HttpsAddress;
     use crate::lists::formats::addresses;
@@ -870,7 +875,7 @@ mod tests {
     #[test]
     fn reads_each_address_list_from_an_excerpt_of_its_real_feed() {
         for entry in CATALOGUE {
-            let Kind::Addresses { format, .. } = &entry.kind else {
+            let ListKind::Addresses { format, .. } = &entry.kind else {
                 continue;
             };
             let (_, excerpt, inside) = EXCERPTS
@@ -886,7 +891,7 @@ mod tests {
     #[test]
     fn reads_the_ipv6_ranges_of_each_feed_that_publishes_them() {
         for entry in CATALOGUE {
-            let Kind::Addresses { format, .. } = &entry.kind else {
+            let ListKind::Addresses { format, .. } = &entry.kind else {
                 continue;
             };
             let Some((_, excerpt, inside)) =
@@ -907,13 +912,15 @@ mod tests {
             assert!(FileName::new(entry.key).is_some(), "{}", entry.key);
             assert!(keys.insert(entry.key), "{} twice", entry.key);
             let addresses = match &entry.source {
-                Source::BuiltIn => vec![],
-                Source::Feed(download) => vec![download.address.to_owned()],
-                Source::Page { page, .. } => vec![page.address.to_owned()],
-                Source::Checksummed { file, checksum } => {
+                ListSource::BuiltIn => vec![],
+                ListSource::Feed(download) => vec![download.address.to_owned()],
+                ListSource::Page { page, .. } => vec![page.address.to_owned()],
+                ListSource::Checksummed { file, checksum } => {
                     vec![file.address.to_owned(), checksum.address.to_owned()]
                 }
-                Source::Monthly { prefix, suffix, .. } => vec![format!("{prefix}2026-11{suffix}")],
+                ListSource::Monthly { prefix, suffix, .. } => {
+                    vec![format!("{prefix}2026-11{suffix}")]
+                }
             };
             for address in addresses {
                 assert!(HttpsAddress::parse_list(&address).is_ok(), "{address}");

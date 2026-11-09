@@ -6,16 +6,20 @@ use std::time::{Duration, SystemTime};
 use flate2::write::GzDecoder;
 
 use super::SHA_256_BYTES;
-use super::catalogue::{Download, Downloadable, Entry, Expected, GROWTH, Kind, Link, Source};
+use super::catalogue::{
+    CatalogueEntry, CatalogueLink, Download, Downloadable, Expected, Freshness, GROWTH, ListKind,
+    ListSource,
+};
 use super::failure::Failure;
 use super::formats::{self, ParseError};
 use super::index::{Blocks, Categories, Makers, Networks, Shares};
 use super::upkeep::{Month, Stamp, file_name};
 use crate::cache::{Durability, FileName, Shelf, Written};
 use crate::http::{
-    Accept, Ceiling, FetchError, Fetched, Http, HttpsAddress, NOT_FOUND, Request, Validators,
+    Accept, Ceiling, Conditional, FetchError, Fetched, Http, HttpsAddress, NOT_FOUND, Request,
+    Validators,
 };
-use crate::location::{Cities, Database, Layout};
+use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::replacement::is_at_least_half;
 use crate::special::SpecialBlocks;
 const BUDGET: Duration = Duration::from_hours(1);
@@ -27,7 +31,7 @@ pub(crate) enum Index {
     Shares(Shares),
     Makers(Makers),
     Special(SpecialBlocks),
-    Database(Arc<Database>),
+    Database(Arc<MaxMindDatabase>),
     Cities(Arc<Cities>),
 }
 
@@ -55,16 +59,16 @@ impl Index {
 }
 
 pub(crate) struct Order<'order> {
-    pub(crate) entry: &'order Entry<'order>,
+    pub(crate) entry: &'order CatalogueEntry<'order>,
     pub(crate) download: Downloadable<'order>,
-    pub(crate) held: Held<'order>,
+    pub(crate) held: Existing<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
     pub(crate) digest: &'order dyn Fn(&[u8]) -> Option<[u8; SHA_256_BYTES]>,
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Held<'held> {
+pub(crate) struct Existing<'held> {
     pub(crate) validators: &'held Validators,
     pub(crate) records: usize,
     pub(crate) built: u64,
@@ -80,36 +84,36 @@ pub(crate) enum Refreshed {
     },
 }
 
-pub(crate) fn parse(kind: &Kind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
+pub(crate) fn parse(kind: &ListKind<'_>, download: Vec<u8>) -> Result<Index, ParseError> {
     match kind {
-        Kind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
-        Kind::Categories => formats::categories(&download).map(Index::Categories),
-        Kind::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
-        Kind::Shares => formats::shares(&download).map(Index::Shares),
-        Kind::Makers => formats::makers(&download).map(Index::Makers),
-        Kind::Special => SpecialBlocks::parse(formats::text(&download)?)
+        ListKind::Addresses { format, .. } => formats::addresses(format, &download).map(Index::Blocks),
+        ListKind::Categories => formats::categories(&download).map(Index::Categories),
+        ListKind::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
+        ListKind::Shares => formats::shares(&download).map(Index::Shares),
+        ListKind::Makers => formats::makers(&download).map(Index::Makers),
+        ListKind::Special => SpecialBlocks::parse(formats::text(&download)?)
             .map(Index::Special)
             .ok_or_else(|| ParseError("the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned())),
-        Kind::Countries => database(download, Layout::Countries),
-        Kind::Networks => database(download, Layout::Networks),
-        Kind::Cities => Cities::open(download)
+        ListKind::Countries => database(download, MaxMindLayout::Countries),
+        ListKind::Networks => database(download, MaxMindLayout::Networks),
+        ListKind::Cities => Cities::open(download)
             .map(|cities| Index::Cities(Arc::new(cities)))
             .map_err(ParseError),
     }
 }
 
-fn database(download: Vec<u8>, layout: Layout) -> Result<Index, ParseError> {
-    Database::open(download, layout)
+fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseError> {
+    MaxMindDatabase::open(download, layout)
         .map(|database| Index::Database(Arc::new(database)))
         .map_err(ParseError)
 }
 
 pub(crate) fn load(
-    entry: &Entry<'_>,
+    entry: &CatalogueEntry<'_>,
     shelf: &Shelf,
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, String> {
-    if matches!(entry.source, Source::BuiltIn) {
+    if matches!(entry.source, ListSource::BuiltIn) {
         return Ok(parse(&entry.kind, Vec::new()).ok());
     }
     let Some(name) = file_name(entry, stamp) else {
@@ -128,19 +132,19 @@ pub(crate) fn load(
     Ok(Some(index))
 }
 
-fn unreadable(entry: &Entry<'_>, reason: &str) -> String {
+fn unreadable(entry: &CatalogueEntry<'_>, reason: &str) -> String {
     format!(
         "Sniffer couldn't read the saved {} list: {reason}",
         entry.key
     )
 }
 
-fn dated(entry: &Entry<'_>, stamp: &Stamp) -> Result<FileName, Failure> {
+fn dated(entry: &CatalogueEntry<'_>, stamp: &Stamp) -> Result<FileName, Failure> {
     file_name(entry, Some(stamp))
         .ok_or_else(|| Failure::Unsaved(format!("{} has no file name", entry.key)))
 }
 
-fn admit(index: &Index, held: &Held<'_>) -> Result<(), Failure> {
+fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
     let records = index.records();
     if records == 0 {
         return Err(Failure::Empty);
@@ -166,10 +170,13 @@ fn request<'request>(
     expected: Expected,
     stop: Option<&'request AtomicBool>,
 ) -> Request<'request> {
+    let conditional = match expected.conditional {
+        Freshness::Unconditional => Conditional::Unconditional,
+        Freshness::IfChanged => Conditional::IfChanged(validators),
+    };
     Request {
         address,
-        validators,
-        conditional: expected.conditional,
+        conditional,
         ceiling: Ceiling(expected.ceiling()),
         accept: Accept::Anything,
         budget: BUDGET,
@@ -178,15 +185,15 @@ fn request<'request>(
 }
 
 pub(crate) fn trial(
-    entry: &Entry<'_>,
+    entry: &CatalogueEntry<'_>,
     address: &HttpsAddress,
-    held: &Held<'_>,
+    held: &Existing<'_>,
     http: &mut Http,
 ) -> Result<usize, Failure> {
     let expected = match entry.source {
-        Source::Feed(download) => download.expected,
-        Source::Page { file, .. } => file,
-        Source::BuiltIn | Source::Checksummed { .. } | Source::Monthly { .. } => {
+        ListSource::Feed(download) => download.expected,
+        ListSource::Page { file, .. } => file,
+        ListSource::BuiltIn | ListSource::Checksummed { .. } | ListSource::Monthly { .. } => {
             return Err(Failure::NoTrial(entry.key.to_owned()));
         }
     };
@@ -241,7 +248,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
     fn through_page(
         &mut self,
         page: Download<'_>,
-        link: Link<'_>,
+        link: CatalogueLink<'_>,
         file: Expected,
     ) -> Result<Refreshed, Failure> {
         let mut bytes = Vec::new();
@@ -541,25 +548,27 @@ mod tests {
     use std::{env, fs};
 
     use std::fmt::Write;
+    use std::net::Ipv4Addr;
 
     use flate2::Compression;
     use flate2::write::GzEncoder;
 
     use super::{
-        Capped, Held, Index, Order, Refresh, Refreshed, SHA_256_BYTES, Unpacking, admit, load,
+        Capped, Existing, Index, Order, Refresh, Refreshed, SHA_256_BYTES, Unpacking, admit, load,
         parse,
     };
+    use crate::block::IpRange;
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{
         Exchange, FetchError, Header, Headers, Http, Incoming, Outgoing, Validators,
     };
-    use crate::lists::catalogue::{CATALOGUE, Entry, Kind};
+    use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
     use crate::lists::failure::Failure;
     use crate::lists::formats::ParseError;
-    use crate::lists::index::{Blocks, Range};
+    use crate::lists::index::Blocks;
     use crate::lists::upkeep::{Month, Stamp};
-    use crate::location::{Cities, Database, Layout};
+    use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::NOW;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
 
@@ -649,7 +658,7 @@ mod tests {
         }
     }
 
-    fn entry(key: &str) -> &'static Entry<'static> {
+    fn entry(key: &str) -> &'static CatalogueEntry<'static> {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)
@@ -717,7 +726,7 @@ mod tests {
     }
 
     fn order<'order>(
-        entry: &'order Entry<'order>,
+        entry: &'order CatalogueEntry<'order>,
         held_records: usize,
         stop: &'order AtomicBool,
         validators: &'order Validators,
@@ -725,7 +734,7 @@ mod tests {
         Order {
             entry,
             download: entry.downloadable().expect("a downloadable entry"),
-            held: Held {
+            held: Existing {
                 validators,
                 records: held_records,
                 built: 0,
@@ -744,9 +753,9 @@ mod tests {
     #[test]
     fn admits_a_download_only_when_it_holds_enough_records_and_is_not_older() {
         let validators = Validators::default();
-        let database = || parse(&Kind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
+        let database = || parse(&ListKind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
         let built = database().built();
-        let held = |records, built| Held {
+        let held = |records, built| Existing {
             validators: &validators,
             records,
             built,
@@ -757,7 +766,7 @@ mod tests {
                 .map(|index| {
                     let address = u32::try_from(index).expect("a small index");
                     let address = address.saturating_mul(2);
-                    Range::Ipv4(address, address)
+                    IpRange::new(Ipv4Addr::from(address), Ipv4Addr::from(address)).expect("a range")
                 })
                 .collect();
             Index::Blocks(Blocks::new(ranges))
@@ -1061,9 +1070,9 @@ mod tests {
     #[test]
     fn opens_each_kind_of_database_and_refuses_another_kind() {
         let kinds = [
-            (Kind::Countries, COUNTRIES),
-            (Kind::Networks, NETWORKS),
-            (Kind::Cities, CITIES),
+            (ListKind::Countries, COUNTRIES),
+            (ListKind::Networks, NETWORKS),
+            (ListKind::Cities, CITIES),
         ];
         for (kind, fixture) in &kinds {
             let index = parse(kind, fixture.to_vec()).expect("the fixture opens");
@@ -1074,18 +1083,21 @@ mod tests {
                 }
             }
         }
-        assert!(parse(&Kind::Cities, b"not a database".to_vec()).is_err());
+        assert!(parse(&ListKind::Cities, b"not a database".to_vec()).is_err());
         let registry = parse(
-            &Kind::Special,
+            &ListKind::Special,
             b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec(),
         );
         assert_eq!(registry.map(|index| index.records()), Ok(1));
-        assert!(parse(&Kind::Special, b"Prefix\n10.0.0.0/8\n".to_vec()).is_err());
+        assert!(parse(&ListKind::Special, b"Prefix\n10.0.0.0/8\n".to_vec()).is_err());
         for (kind, list) in [
-            (Kind::HostingNetworks, b"ASN,Entity\n1442,x\n".as_slice()),
-            (Kind::Shares, b"AS,% of Country\nAS1,0.50\n".as_slice()),
             (
-                Kind::Makers,
+                ListKind::HostingNetworks,
+                b"ASN,Entity\n1442,x\n".as_slice(),
+            ),
+            (ListKind::Shares, b"AS,% of Country\nAS1,0.50\n".as_slice()),
+            (
+                ListKind::Makers,
                 b"Registry,Assignment,Organization Name\nMA-L,286FB9,Nokia\n".as_slice(),
             ),
         ] {
@@ -1098,12 +1110,12 @@ mod tests {
 
     #[test]
     fn counts_the_networks_a_database_holds_not_its_tree_nodes() {
-        let database =
-            Database::open(NETWORKS.to_vec(), Layout::Networks).expect("the fixture opens");
+        let database = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture opens");
         assert_eq!(database.records(), 1);
         assert_eq!(database.nodes(), 24);
-        let countries =
-            Database::open(COUNTRIES.to_vec(), Layout::Countries).expect("the fixture opens");
+        let countries = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
+            .expect("the fixture opens");
         assert_eq!(countries.records(), 1);
         let cities = Cities::open(CITIES.to_vec()).expect("the fixture opens");
         assert_eq!(cities.records(), 1);
@@ -1114,9 +1126,9 @@ mod tests {
     fn refuses_a_database_older_than_the_one_in_use() {
         let scratch = Scratch::new("older");
         let shelf = scratch.shelf();
-        let index = parse(&Kind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
+        let index = parse(&ListKind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
         assert_eq!(index.built(), NOW);
-        let cities = parse(&Kind::Cities, CITIES.to_vec()).expect("the fixture opens");
+        let cities = parse(&ListKind::Cities, CITIES.to_vec()).expect("the fixture opens");
         assert_eq!(cities.built(), 1_793_491_200);
         let iana = entry("iana");
         let stop = AtomicBool::new(false);

@@ -3,7 +3,7 @@ use std::time::SystemTime;
 
 use sniffer_engine::lists::hiding::{Rule, Target};
 use sniffer_engine::lists::ip_types::{Classification, Matched};
-use sniffer_engine::location::{Locations, Network};
+use sniffer_engine::location::{Locations, NetworkName};
 use sniffer_engine::lookups::Hostname;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::session::{Kind, State};
@@ -17,7 +17,7 @@ use crate::wording::{self, UNKNOWN};
 const ADDRESS_WIDTH: usize = 15;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Layout {
+pub(crate) enum SightingsLayout {
     Watch,
     Types,
 }
@@ -27,7 +27,7 @@ pub(crate) fn render(
     sightings: &Sightings<'_>,
     now: SystemTime,
     locations: &Locations,
-    layout: Layout,
+    layout: SightingsLayout,
 ) -> String {
     let mut lines = frame.lines(sightings.rows.len());
     if !frame.is_npcap_ready() {
@@ -52,12 +52,12 @@ pub(crate) fn render(
         ));
     }
     match layout {
-        Layout::Watch => {
+        SightingsLayout::Watch => {
             lines.extend(hidden_lines(sightings));
             lines.extend(problems(sightings));
             lines.extend(lookups(sightings));
         }
-        Layout::Types => {
+        SightingsLayout::Types => {
             lines.extend(shown.iter().map(|sighting| typed_row(sighting)));
             lines.extend(hidden_lines(sightings));
         }
@@ -77,13 +77,13 @@ pub(crate) fn typed_rows(sightings: &Sightings<'_>) -> String {
     format!("{}\n", rows.join("\n"))
 }
 
-fn header(layout: Layout) -> Vec<String> {
+fn header(layout: SightingsLayout) -> Vec<String> {
     let mut header: Vec<String> = vec!["Country".to_owned()];
-    if layout == Layout::Watch {
+    if layout == SightingsLayout::Watch {
         header.push("City".to_owned());
     }
     header.extend(["Address", "Network", "Sent", "Received", "Last packet"].map(str::to_owned));
-    if layout == Layout::Watch {
+    if layout == SightingsLayout::Watch {
         header.extend(["Type", "Organization", "Label"].map(str::to_owned));
     }
     header.push("Session".to_owned());
@@ -94,7 +94,7 @@ fn row(
     sighting: &Sighting<'_>,
     now: SystemTime,
     locations: &Locations,
-    layout: Layout,
+    layout: SightingsLayout,
     is_measured: bool,
 ) -> Vec<String> {
     let location = locations.locate(sighting.address);
@@ -102,7 +102,7 @@ fn row(
         || UNKNOWN.to_owned(),
         |country| wording::shown(&country.code),
     )];
-    if layout == Layout::Watch {
+    if layout == SightingsLayout::Watch {
         cells.push(wording::place_text(sighting.place.clone()));
     }
     cells.extend([
@@ -115,7 +115,7 @@ fn row(
         traffic(sighting.traffic.map(|traffic| traffic.received)),
         since(sighting.traffic.map(|traffic| traffic.last_packet), now),
     ]);
-    if layout == Layout::Watch {
+    if layout == SightingsLayout::Watch {
         cells.push(typed(sighting.classification));
         cells.push(
             sighting
@@ -280,7 +280,7 @@ pub(crate) fn hostname_text(hostname: &Hostname) -> String {
     }
 }
 
-fn network(network: &Network) -> String {
+fn network(network: &NetworkName) -> String {
     if network.name.is_empty() {
         wording::as_number(network.number)
     } else {
@@ -312,8 +312,9 @@ mod tests {
     use sniffer_engine::devices::Device;
     use sniffer_engine::lists::hiding::{Rule, RuleId, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
+    use sniffer_engine::location::AsNumber;
     use sniffer_engine::location::Place;
-    use sniffer_engine::location::{Locations, Network};
+    use sniffer_engine::location::{Locations, NetworkName};
     use sniffer_engine::lookups::Hostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
@@ -321,7 +322,9 @@ mod tests {
     use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
     use sniffer_engine::storage::Problem;
 
-    use super::{Layout, describe, label, network, render, since, traffic, typed, typed_rows};
+    use super::{
+        SightingsLayout, describe, label, network, render, since, traffic, typed, typed_rows,
+    };
     use crate::frame::Frame;
 
     fn now() -> SystemTime {
@@ -403,7 +406,7 @@ mod tests {
                         IpType::GameServer,
                         Matched::Company {
                             name: "Rockstar",
-                            network: 46_555,
+                            network: AsNumber(46_555),
                         },
                     )
                 }),
@@ -416,7 +419,7 @@ mod tests {
                         IpType::Isp,
                         Matched::Network {
                             owner: "APNIC",
-                            network: 3_320,
+                            network: AsNumber(3_320),
                         },
                     )
                 }),
@@ -458,7 +461,7 @@ mod tests {
                 Target::Address(Ipv4Addr::new(1, 1, 1, 1).into()),
                 "address 1.1.1.1",
             ),
-            (Target::Network(16_509), "network AS16509"),
+            (Target::Network(AsNumber(16_509)), "network AS16509"),
             (
                 Target::Organization("Example Hosting".to_owned()),
                 "organization Example Hosting",
@@ -500,15 +503,15 @@ mod tests {
     #[test]
     fn names_a_network_without_a_name_by_its_number() {
         assert_eq!(
-            network(&Network {
-                number: 64_512,
+            network(&NetworkName {
+                number: AsNumber(64_512),
                 name: String::new()
             }),
             "AS64512"
         );
         assert_eq!(
-            network(&Network {
-                number: 15_169,
+            network(&NetworkName {
+                number: AsNumber(15_169),
                 name: "Google LLC".to_owned()
             }),
             "Google LLC (AS15169)"
@@ -563,7 +566,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         for expected in [
             "Country  City               Address",
@@ -601,7 +604,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         assert!(
             text.lines().any(|line| line.starts_with("Unknown")
@@ -626,7 +629,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
         assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
@@ -646,7 +649,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::built_in(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         assert!(
             text.lines()
@@ -664,7 +667,7 @@ mod tests {
             ip_type: IpType::Hosting,
             matched: Matched::Network {
                 owner: "APNIC\nStorage: fake",
-                network: 3_320,
+                network: AsNumber(3_320),
             },
             is_stale: false,
         });
@@ -685,7 +688,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         for expected in [
             "Helsinki, Uusimaa\\nStorage: fake",
@@ -695,8 +698,8 @@ mod tests {
             assert!(text.contains(expected), "{expected}\n{text}");
         }
         assert_eq!(
-            network(&Network {
-                number: 15_169,
+            network(&NetworkName {
+                number: AsNumber(15_169),
                 name: "Google\nStorage: fake".to_owned(),
             }),
             "Google\\nStorage: fake (AS15169)"
@@ -716,7 +719,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         assert!(text.contains("New\n"), "{text}");
     }
@@ -732,7 +735,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::built_in(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         let row = text
             .lines()
@@ -745,7 +748,7 @@ mod tests {
             &sightings,
             now(),
             &Locations::default(),
-            Layout::Watch,
+            SightingsLayout::Watch,
         );
         let row = unknown
             .lines()

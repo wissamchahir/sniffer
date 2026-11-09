@@ -1,12 +1,12 @@
 use std::fmt;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Problem {
+pub(crate) enum HexProblem {
     NotHexadecimal,
     OddDigits,
 }
 
-impl fmt::Display for Problem {
+impl fmt::Display for HexProblem {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotHexadecimal => write!(
@@ -21,16 +21,16 @@ impl fmt::Display for Problem {
     }
 }
 
-pub(crate) fn decode(text: &str) -> Result<Vec<u8>, Problem> {
+pub(crate) fn decode(text: &str) -> Result<Vec<u8>, HexProblem> {
     let digits: Vec<u8> = text
         .bytes()
         .filter(|byte| !byte.is_ascii_whitespace())
         .collect();
     if digits.iter().any(|digit| !digit.is_ascii_hexdigit()) {
-        return Err(Problem::NotHexadecimal);
+        return Err(HexProblem::NotHexadecimal);
     }
     if !digits.len().is_multiple_of(2) {
-        return Err(Problem::OddDigits);
+        return Err(HexProblem::OddDigits);
     }
     let mut bytes = Vec::with_capacity(digits.len() / 2);
     for pair in digits.as_chunks::<2>().0 {
@@ -50,7 +50,7 @@ fn nibble(digit: u8) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use super::{Problem, decode};
+    use super::{HexProblem, decode};
 
     #[test]
     fn reads_bytes_from_hexadecimal_digits_and_whitespace() {
@@ -67,7 +67,7 @@ mod tests {
             decode("abc").err().map(|problem| problem.to_string()),
             Some("the file holds a digit count that is not a whole byte".to_owned())
         );
-        assert_eq!(decode("ab c"), Err(Problem::OddDigits));
+        assert_eq!(decode("ab c"), Err(HexProblem::OddDigits));
     }
 
     #[test]
@@ -76,6 +76,6 @@ mod tests {
             decode("00zz").err().map(|problem| problem.to_string()),
             Some("the file holds a character that is not hexadecimal or whitespace".to_owned())
         );
-        assert_eq!(decode("0g"), Err(Problem::NotHexadecimal));
+        assert_eq!(decode("0g"), Err(HexProblem::NotHexadecimal));
     }
 }

@@ -6,13 +6,12 @@ use std::io::BufRead;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::company::{MICROSOFT_NETWORKS, ROCKSTAR_NETWORKS, SONY_NETWORKS};
 use crate::datagram::{Datagram, Direction};
 use crate::location::Location;
 use crate::microseconds::Microseconds;
-use crate::recording::{Entry, ReadError, RunLifecycle, Runs, entries};
+use crate::recording::{Entry, ReadError, RunLifecycle, RunStatistics, Runs, entries};
 use crate::session::Owner;
 
 const COMPANIES: [(&[u32], Owner); 3] = [
@@ -29,7 +28,7 @@ pub fn owner(location: &Location) -> Owner {
         .and_then(|network| {
             COMPANIES
                 .iter()
-                .find(|(networks, _)| networks.contains(&network.number))
+                .find(|(networks, _)| networks.contains(&network.number.number()))
         })
         .map_or(Owner::Unlisted, |(_, owner)| *owner)
 }
@@ -93,7 +92,7 @@ pub struct Facts {
     pub last: Option<u64>,
     pub observed: u64,
     pub runs: Vec<RunNumber>,
-    pub statistics: Vec<(RunNumber, Statistics)>,
+    pub statistics: Vec<RunStatistics>,
     pub notes: Vec<(u64, String)>,
     pub ending: Ending,
     pub packets: u64,
@@ -175,9 +174,7 @@ impl Tally<'_> {
             }
             Entry::Datagram(datagram) => self.datagram(&datagram),
             Entry::Note { note, .. } => self.facts.notes.push((time, note.to_string())),
-            Entry::Statistics {
-                run, statistics, ..
-            } => self.facts.statistics.push((run, statistics)),
+            Entry::Statistics { statistics, .. } => self.facts.statistics.push(statistics),
             Entry::Paused { .. } | Entry::Closed { .. } | Entry::Ended { .. } => {}
         }
         Ok(())
@@ -304,16 +301,16 @@ impl Facts {
             .statistics
             .iter()
             .enumerate()
-            .filter(|(index, (run, _))| {
+            .filter(|(index, statistics)| {
                 self.statistics
                     .get(index + 1)
-                    .is_none_or(|(next, _)| next != run)
+                    .is_none_or(|next| next.run != statistics.run)
             });
-        for (_, (run, statistics)) in last_of_each_run {
+        for (_, statistics) in last_of_each_run {
             let _ = writeln!(
                 text,
-                "- Kernel, run {run}: {} packets received, {} dropped",
-                statistics.received, statistics.dropped
+                "- Kernel, run {}: {} packets received, {} dropped",
+                statistics.run, statistics.statistics.received, statistics.statistics.dropped
             );
         }
         let _ = writeln!(text, "\n## Notes\n");
@@ -332,7 +329,7 @@ fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
     let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let network = series.location.network.as_ref().map_or_else(
         || "unknown network".to_owned(),
-        |network| format!("{} (AS{})", network.name, network.number),
+        |network| format!("{} ({})", network.name, network.number),
     );
     let country = series
         .location
@@ -407,7 +404,8 @@ pub(crate) mod tests {
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
     use crate::datagram::Direction;
-    use crate::location::{Location, Network};
+    use crate::location::{AsNumber, Location, NetworkName};
+    use crate::recording::RunStatistics;
 
     pub(crate) const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     pub(crate) const RELAY: Ipv4Addr = Ipv4Addr::new(185, 56, 65, 1);
@@ -420,12 +418,12 @@ pub(crate) mod tests {
         Location {
             country: None,
             network: match address {
-                RELAY => Some(Network {
-                    number: 46_555,
+                RELAY => Some(NetworkName {
+                    number: AsNumber(46_555),
                     name: "Rockstar Games".to_owned(),
                 }),
-                VOICE => Some(Network {
-                    number: 33_353,
+                VOICE => Some(NetworkName {
+                    number: AsNumber(33_353),
                     name: "Sony Interactive Entertainment".to_owned(),
                 }),
                 _ => None,
@@ -532,13 +530,13 @@ pub(crate) mod tests {
         assert_eq!(facts.notes, [(1_793_999_003_000_000, "playing".to_owned())]);
         assert_eq!(
             facts.statistics,
-            [(
-                RunNumber::of(1),
-                Statistics {
+            [RunStatistics {
+                run: RunNumber::of(1),
+                statistics: Statistics {
                     received: 530,
                     dropped: 2
-                }
-            )]
+                },
+            }]
         );
         let addresses: Vec<_> = facts
             .series
@@ -629,11 +627,11 @@ pub(crate) mod tests {
 
     #[test]
     fn sorts_rockstar_sony_and_microsoft_networks() {
-        let owned = |number| {
+        let owned = |number: u32| {
             owner(&Location {
                 country: None,
-                network: Some(Network {
-                    number,
+                network: Some(NetworkName {
+                    number: AsNumber(number),
                     name: String::new(),
                 }),
             })

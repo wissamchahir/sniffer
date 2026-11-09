@@ -6,7 +6,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, Http, HttpsAddress, Request,
-    Validators,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::time::SECONDS_PER_DAY;
@@ -19,41 +18,66 @@ const LACNIC_SPACING: Duration = Duration::from_secs(6);
 const RIPE: &str = "rdap.db.ripe.net";
 const BUDGET: Duration = Duration::from_secs(30);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Wanted {
-    Bootstrap,
-    Registration(Ipv4Addr),
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Job {
-    pub wanted: Wanted,
-    address: HttpsAddress,
-    ceiling: Ceiling,
-    accept: Accept,
+pub enum Job {
+    Bootstrap {
+        address: HttpsAddress,
+        ceiling: Ceiling,
+        accept: Accept,
+    },
+    Registration {
+        peer: Ipv4Addr,
+        address: HttpsAddress,
+        ceiling: Ceiling,
+        accept: Accept,
+    },
 }
 
 impl Job {
     pub(crate) fn bootstrap() -> Option<Self> {
-        Some(Self {
-            wanted: Wanted::Bootstrap,
+        Some(Self::Bootstrap {
             address: base(BOOTSTRAP).ok()?,
             ceiling: BOOTSTRAP_CEILING,
             accept: Accept::Anything,
         })
     }
 
-    pub(crate) fn registration(base: &HttpsAddress, address: Ipv4Addr) -> Option<Self> {
-        Some(Self {
-            wanted: Wanted::Registration(address),
-            address: rdap(base, address)?,
+    pub(crate) fn registration(base: &HttpsAddress, peer: Ipv4Addr) -> Option<Self> {
+        Some(Self::Registration {
+            peer,
+            address: rdap(base, peer)?,
             ceiling: ANSWER_CEILING,
             accept: Accept::RdapJson,
         })
     }
 
     pub(crate) fn host(&self) -> &str {
-        self.address.host()
+        self.address().host()
+    }
+
+    pub(crate) fn peer(&self) -> Option<Ipv4Addr> {
+        match self {
+            Self::Bootstrap { .. } => None,
+            Self::Registration { peer, .. } => Some(*peer),
+        }
+    }
+
+    fn address(&self) -> &HttpsAddress {
+        match self {
+            Self::Bootstrap { address, .. } | Self::Registration { address, .. } => address,
+        }
+    }
+
+    fn ceiling(&self) -> Ceiling {
+        match self {
+            Self::Bootstrap { ceiling, .. } | Self::Registration { ceiling, .. } => *ceiling,
+        }
+    }
+
+    fn accept(&self) -> Accept {
+        match self {
+            Self::Bootstrap { accept, .. } | Self::Registration { accept, .. } => *accept,
+        }
     }
 }
 
@@ -91,11 +115,10 @@ pub(crate) fn start_courier(
                     let mut body = Vec::new();
                     http.fetch(
                         &Request {
-                            address: &job.address,
-                            validators: &Validators::default(),
+                            address: job.address(),
                             conditional: Conditional::Unconditional,
-                            ceiling: job.ceiling,
-                            accept: job.accept,
+                            ceiling: job.ceiling(),
+                            accept: job.accept(),
                             budget: BUDGET,
                             stop: None,
                         },
@@ -174,11 +197,15 @@ mod tests {
         let job = Job::registration(&base, Ipv4Addr::new(200, 3, 14, 10));
         assert_eq!(job.as_ref().map(Job::host), Some("rdap.lacnic.net"));
         assert_eq!(
-            job.map(|job| job.address.text().to_owned()).as_deref(),
+            job.as_ref().and_then(Job::peer),
+            Some(Ipv4Addr::new(200, 3, 14, 10))
+        );
+        assert_eq!(
+            job.map(|job| job.address().text().to_owned()).as_deref(),
             Some("https://rdap.lacnic.net/rdap/ip/200.3.14.10")
         );
         assert_eq!(
-            Job::bootstrap().map(|job| job.ceiling),
+            Job::bootstrap().map(|job| job.ceiling()),
             Some(Ceiling(22_516))
         );
     }

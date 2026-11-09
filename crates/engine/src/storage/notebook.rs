@@ -9,6 +9,7 @@ use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId, Target};
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
+use crate::location::AsNumber;
 use crate::storage::columns::{address, millis, time};
 
 const ADAPTER: &str = "adapter";
@@ -266,7 +267,10 @@ impl RuleKey {
         let (kind, pattern) = match target {
             Target::Address(address) => (RuleKind::Address, address.to_string()),
             Target::Block(block) => (RuleKind::Block, block.to_string()),
-            Target::Network(network) => (RuleKind::Network, format!("{AS_PREFIX}{network}")),
+            Target::Network(network) => (
+                RuleKind::Network,
+                format!("{AS_PREFIX}{}", network.number()),
+            ),
             Target::Organization(organization) => (RuleKind::Organization, organization.clone()),
             Target::Type(ip_type) => (RuleKind::Type, ip_type.key().to_owned()),
         };
@@ -285,8 +289,9 @@ impl RuleKey {
                 .strip_prefix(AS_PREFIX)
                 .or_else(|| self.pattern.strip_prefix(AS_PREFIX_LOWERCASE))
                 .unwrap_or(&self.pattern)
-                .parse()
+                .parse::<u32>()
                 .ok()
+                .map(AsNumber)
                 .map(Target::Network),
             RuleKind::Organization => (!self.pattern.trim().is_empty())
                 .then(|| Target::Organization(self.pattern.clone())),
@@ -718,6 +723,7 @@ mod tests {
     use crate::database::{Database, Value};
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
+    use crate::location::AsNumber;
     use crate::storage::files::{File, number};
     use crate::test_support::FRIEND;
 
@@ -810,7 +816,7 @@ mod tests {
             [
                 (
                     RuleId(1),
-                    Target::Network(13_335),
+                    Target::Network(AsNumber(13_335)),
                     Some("Cloudflare".to_owned()),
                     true
                 ),
@@ -1021,7 +1027,7 @@ mod tests {
         let targets = [
             Target::Address(Ipv4Addr::new(203, 0, 113, 7).into()),
             Target::Block(AddressBlock::new(Ipv4Addr::new(198, 51, 100, 0), 24).expect("a block")),
-            Target::Network(46_555),
+            Target::Network(AsNumber(46_555)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::GameServer),
         ];
@@ -1030,7 +1036,7 @@ mod tests {
             assert_eq!(key.target(), Some(target));
         }
         assert_eq!(
-            RuleKey::of(&Target::Network(46_555)).entry(),
+            RuleKey::of(&Target::Network(AsNumber(46_555))).entry(),
             "network:AS46555"
         );
         for ip_type in IpType::ALL {

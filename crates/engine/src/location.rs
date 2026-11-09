@@ -62,16 +62,32 @@ pub struct Country {
     pub continent: Option<Continent>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct AsNumber(pub u32);
+
+impl AsNumber {
+    #[must_use]
+    pub fn number(self) -> u32 {
+        self.0
+    }
+}
+
+impl fmt::Display for AsNumber {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "AS{}", self.0)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Network {
-    pub number: u32,
+pub struct NetworkName {
+    pub number: AsNumber,
     pub name: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Location {
     pub country: Option<Country>,
-    pub network: Option<Network>,
+    pub network: Option<NetworkName>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,8 +98,8 @@ pub struct Place {
 
 #[derive(Clone, Default)]
 pub struct Locations {
-    countries: Option<Arc<Database>>,
-    networks: Option<Arc<Database>>,
+    countries: Option<Arc<MaxMindDatabase>>,
+    networks: Option<Arc<MaxMindDatabase>>,
     cities: Option<Arc<Cities>>,
     special: Option<SpecialBlocks>,
 }
@@ -92,18 +108,18 @@ impl Locations {
     #[must_use]
     pub fn built_in() -> Self {
         Self {
-            countries: Database::built_in(Layout::Countries).map(Arc::new),
-            networks: Database::built_in(Layout::Networks).map(Arc::new),
+            countries: MaxMindDatabase::built_in(MaxMindLayout::Countries).map(Arc::new),
+            networks: MaxMindDatabase::built_in(MaxMindLayout::Networks).map(Arc::new),
             cities: None,
             special: Some(SpecialBlocks::built_in()),
         }
     }
 
-    pub(crate) fn set_countries(&mut self, database: Arc<Database>) {
+    pub(crate) fn set_countries(&mut self, database: Arc<MaxMindDatabase>) {
         self.countries = Some(database);
     }
 
-    pub(crate) fn set_networks(&mut self, database: Arc<Database>) {
+    pub(crate) fn set_networks(&mut self, database: Arc<MaxMindDatabase>) {
         self.networks = Some(database);
     }
 
@@ -145,7 +161,7 @@ impl Locations {
             .is_some_and(|special| special.is_public(address))
     }
 
-    pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<u32> {
+    pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<AsNumber> {
         let IpAddr::V4(first) = block.first_address() else {
             return Vec::new();
         };
@@ -159,28 +175,30 @@ impl Locations {
             .unwrap_or_default()
     }
 
-    pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<u32> {
+    pub(crate) fn network_number(&self, address: impl Into<IpAddr>) -> Option<AsNumber> {
         let database = self.networks.as_ref()?;
-        autonomous_system(&database.reader, address.into())?.autonomous_system_number
+        autonomous_system(&database.reader, address.into())?
+            .autonomous_system_number
+            .map(AsNumber)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Layout {
+pub(crate) enum MaxMindLayout {
     Countries,
     Networks,
 }
 
-pub(crate) struct Database {
+pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
     records: OnceLock<usize>,
 }
 
-impl Database {
-    fn built_in(layout: Layout) -> Option<Self> {
+impl MaxMindDatabase {
+    fn built_in(layout: MaxMindLayout) -> Option<Self> {
         let bytes = match layout {
-            Layout::Countries => BUILT_IN_COUNTRIES,
-            Layout::Networks => BUILT_IN_NETWORKS,
+            MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
+            MaxMindLayout::Networks => BUILT_IN_NETWORKS,
         };
         Some(Self {
             reader: Reader::from_source(Cow::Borrowed(bytes)).ok()?,
@@ -188,7 +206,7 @@ impl Database {
         })
     }
 
-    pub(crate) fn open(download: Vec<u8>, layout: Layout) -> Result<Self, String> {
+    pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, String> {
         let reader = Reader::from_source(Cow::Owned(download))
             .map_err(|error| format!("the file isn't a GeoIP database: {error}"))?;
         let expected = Self::built_in(layout)
@@ -288,7 +306,7 @@ fn country(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Count
     })
 }
 
-fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<u32> {
+fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<AsNumber> {
     reader
         .within(cidr, WithinOptions::default())
         .ok()
@@ -300,14 +318,15 @@ fn networks_in(reader: &Reader<Cow<'static, [u8]>>, cidr: IpNetwork) -> Vec<u32>
                 .decode::<geoip2::Asn<'_>>()
                 .ok()??
                 .autonomous_system_number
+                .map(AsNumber)
         })
         .collect()
 }
 
-fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<Network> {
+fn network(reader: &Reader<Cow<'static, [u8]>>, address: IpAddr) -> Option<NetworkName> {
     let record = autonomous_system(reader, address)?;
-    Some(Network {
-        number: record.autonomous_system_number?,
+    Some(NetworkName {
+        number: AsNumber(record.autonomous_system_number?),
         name: record
             .autonomous_system_organization
             .unwrap_or_default()
@@ -349,8 +368,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        BUILT_IN_NETWORKS, BUILT_IN_REGIONS, Cities, Continent, Country, Database, Layout,
-        Location, Locations, Network, Place, continents,
+        AsNumber, BUILT_IN_NETWORKS, BUILT_IN_REGIONS, Cities, Continent, Country, Location,
+        Locations, MaxMindDatabase, MaxMindLayout, NetworkName, Place, continents,
     };
     use crate::block::AddressBlock;
     use crate::special::SpecialBlocks;
@@ -362,7 +381,7 @@ mod tests {
     fn located(
         locations: &Locations,
         address: [u8; 4],
-    ) -> (Option<String>, Option<Continent>, Option<u32>) {
+    ) -> (Option<String>, Option<Continent>, Option<AsNumber>) {
         let location = locations.locate(Ipv4Addr::from(address));
         (
             location
@@ -383,8 +402,8 @@ mod tests {
                     code: "US".to_owned(),
                     continent: Some(Continent::Americas),
                 }),
-                network: Some(Network {
-                    number: 15_169,
+                network: Some(NetworkName {
+                    number: AsNumber(15_169),
                     name: "Google LLC".to_owned(),
                 }),
             }
@@ -396,27 +415,49 @@ mod tests {
         let locations = Locations::built_in();
         assert_eq!(
             located(&locations, [102, 89, 42, 17]),
-            (Some("NG".to_owned()), Some(Continent::Africa), Some(29_465))
+            (
+                Some("NG".to_owned()),
+                Some(Continent::Africa),
+                Some(AsNumber(29_465))
+            )
         );
         assert_eq!(
             located(&locations, [133, 200, 9, 54]),
-            (Some("JP".to_owned()), Some(Continent::Asia), Some(2_518))
+            (
+                Some("JP".to_owned()),
+                Some(Continent::Asia),
+                Some(AsNumber(2_518))
+            )
         );
         assert_eq!(
             located(&locations, [51, 137, 137, 111]),
-            (Some("GB".to_owned()), Some(Continent::Europe), Some(8_075))
+            (
+                Some("GB".to_owned()),
+                Some(Continent::Europe),
+                Some(AsNumber(8_075))
+            )
         );
         assert_eq!(
             located(&locations, [1, 128, 9, 44]),
-            (Some("AU".to_owned()), Some(Continent::Oceania), Some(1_221))
+            (
+                Some("AU".to_owned()),
+                Some(Continent::Oceania),
+                Some(AsNumber(1_221))
+            )
         );
     }
 
     #[test]
     fn names_the_networks_of_game_companies() {
         let locations = Locations::built_in();
-        assert_eq!(located(&locations, [104, 255, 104, 1]).2, Some(46_555));
-        assert_eq!(located(&locations, [185, 56, 64, 1]).2, Some(202_021));
+        assert_eq!(
+            located(&locations, [104, 255, 104, 1]).2,
+            Some(AsNumber(46_555))
+        );
+        assert_eq!(
+            located(&locations, [185, 56, 64, 1]).2,
+            Some(AsNumber(202_021))
+        );
     }
 
     #[test]
@@ -427,7 +468,7 @@ mod tests {
                 .map(|block| locations.networks_within(block))
                 .expect("a block")
         };
-        assert_eq!(inside("104.255.104.0/24"), [46_555]);
+        assert_eq!(inside("104.255.104.0/24"), [AsNumber(46_555)]);
         assert_eq!(inside("192.0.2.0/24"), []);
         assert_eq!(inside("2001:4860::/32"), []);
     }
@@ -450,20 +491,20 @@ mod tests {
             before.network_number(address),
             was.network.as_ref().map(|network| network.number)
         );
-        let networks = Database::open(NETWORKS.to_vec(), Layout::Networks)
+        let networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
             .expect("the fixture is an ASN database");
         refreshed.set_networks(Arc::new(networks));
         let after = refreshed.locate(address);
         assert_eq!(
             after.network,
-            Some(Network {
-                number: 64_500,
+            Some(NetworkName {
+                number: AsNumber(64_500),
                 name: "Fixture Networks".to_owned(),
             })
         );
-        assert_eq!(refreshed.network_number(address), Some(64_500));
+        assert_eq!(refreshed.network_number(address), Some(AsNumber(64_500)));
         assert_eq!(after.country, was.country);
-        let countries = Database::open(COUNTRIES.to_vec(), Layout::Countries)
+        let countries = MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture is a country database");
         refreshed.set_countries(Arc::new(countries));
         assert_eq!(
@@ -486,16 +527,16 @@ mod tests {
         let first = Locations::built_in();
         let mut second = Locations::built_in();
         second.set_networks(Arc::new(
-            Database::open(NETWORKS.to_vec(), Layout::Networks)
+            MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
                 .expect("the fixture is an ASN database"),
         ));
         second.set_countries(Arc::new(
-            Database::open(COUNTRIES.to_vec(), Layout::Countries)
+            MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
                 .expect("the fixture is a country database"),
         ));
         let address = Ipv4Addr::new(1, 2, 3, 4);
-        assert_eq!(second.network_number(address), Some(64_500));
-        assert_ne!(first.network_number(address), Some(64_500));
+        assert_eq!(second.network_number(address), Some(AsNumber(64_500)));
+        assert_ne!(first.network_number(address), Some(AsNumber(64_500)));
         assert_eq!(
             second.locate(address).country.map(|country| country.code),
             Some("FI".to_owned())
@@ -527,11 +568,11 @@ mod tests {
     fn locates_the_country_network_and_city_of_an_ipv6_address() {
         let mut locations = Locations::built_in();
         locations.set_countries(Arc::new(
-            Database::open(COUNTRIES_V6.to_vec(), Layout::Countries)
+            MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
                 .expect("the fixture is a country database"),
         ));
         locations.set_networks(Arc::new(
-            Database::open(NETWORKS_V6.to_vec(), Layout::Networks)
+            MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
                 .expect("the fixture is an ASN database"),
         ));
         locations.set_cities(Arc::new(
@@ -545,8 +586,8 @@ mod tests {
                     code: "IE".to_owned(),
                     continent: Some(Continent::Europe),
                 }),
-                network: Some(Network {
-                    number: 15_169,
+                network: Some(NetworkName {
+                    number: AsNumber(15_169),
                     name: "Google LLC".to_owned(),
                 }),
             }
@@ -558,7 +599,7 @@ mod tests {
                 city: Some("Frankfurt am Main".to_owned()),
             })
         );
-        assert_eq!(locations.network_number(address), Some(15_169));
+        assert_eq!(locations.network_number(address), Some(AsNumber(15_169)));
         assert_eq!(
             locations.locate(Ipv4Addr::new(1, 2, 3, 4)),
             Location::default()
@@ -595,17 +636,17 @@ mod tests {
     #[test]
     fn refuses_a_download_that_is_not_the_same_kind_of_database() {
         for (download, layout) in [
-            (NETWORKS, Layout::Countries),
-            (COUNTRIES, Layout::Networks),
-            (b"not a database".as_slice(), Layout::Countries),
+            (NETWORKS, MaxMindLayout::Countries),
+            (COUNTRIES, MaxMindLayout::Networks),
+            (b"not a database".as_slice(), MaxMindLayout::Countries),
         ] {
-            assert!(Database::open(download.to_vec(), layout).is_err());
+            assert!(MaxMindDatabase::open(download.to_vec(), layout).is_err());
         }
-        let version_six = Database::open(COUNTRIES_V6.to_vec(), Layout::Countries)
+        let version_six = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("a version 6 country database is the same kind of database");
         assert_eq!(version_six.built(), 1_794_052_800);
         assert_eq!(version_six.records(), 1);
-        let refreshed = Database::open(BUILT_IN_NETWORKS.to_vec(), Layout::Networks)
+        let refreshed = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
             .expect("the built-in copy is an ASN database");
         assert_eq!(refreshed.built(), 1_793_930_746);
         assert_eq!(refreshed.nodes(), 666_610);
