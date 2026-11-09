@@ -28,7 +28,7 @@ pub struct TrafficSighting {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Sighting<'book> {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub traffic: Option<TrafficSighting>,
     pub place: Option<Place>,
     pub classification: Classification<'static>,
@@ -53,13 +53,6 @@ pub struct Sightings<'book> {
     pub problems: Vec<Problem>,
 }
 
-fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
-    match address {
-        IpAddr::V4(address) => Some(address),
-        IpAddr::V6(_) => None,
-    }
-}
-
 impl Sniffer {
     #[must_use]
     pub fn sightings<'book>(&self, book: &'book RuleBook) -> Sightings<'book> {
@@ -69,65 +62,74 @@ impl Sniffer {
                 capturing.devices().iter().copied().collect::<Vec<_>>(),
             )
         });
-        let addresses: Vec<Ipv4Addr> = peers.iter().map(|peer| peer.address).collect();
+        let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
         let by_address = peers.into_iter().map(|peer| (peer.address, peer)).collect();
         self.join(Some(book), &addresses, &by_address, &devices)
     }
 
     #[must_use]
     pub fn sightings_of(&self, addresses: &[Ipv4Addr]) -> Sightings<'_> {
-        self.join(None, addresses, &HashMap::new(), &[])
+        let addresses: Vec<IpAddr> = addresses.iter().copied().map(IpAddr::V4).collect();
+        self.join(None, &addresses, &HashMap::new(), &[])
     }
 
     fn join<'book>(
         &self,
         book: Option<&'book RuleBook>,
-        addresses: &[Ipv4Addr],
-        peers: &HashMap<Ipv4Addr, Peer>,
+        addresses: &[IpAddr],
+        peers: &HashMap<IpAddr, Peer>,
         devices: &[Device],
     ) -> Sightings<'book> {
-        let (answered, hostnames) = self.answers(addresses);
+        let ipv4: Vec<Ipv4Addr> = addresses
+            .iter()
+            .filter_map(|address| match address {
+                IpAddr::V4(address) => Some(*address),
+                IpAddr::V6(_) => None,
+            })
+            .collect();
+        let (answered, hostnames) = self.answers(&ipv4);
         let (observed, places, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
-        let rows: Vec<(Observed, Option<&Rule>)> = match book {
+        let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
             Some(book) => {
                 let sorted = book.sort(observed);
-                let mut rows: Vec<(Observed, Option<&Rule>)> =
-                    sorted.shown.into_iter().map(|peer| (peer, None)).collect();
-                rows.extend(
-                    sorted
-                        .hidden
-                        .into_iter()
-                        .map(|(peer, rule)| (peer, Some(rule))),
-                );
-                rows
+                (sorted.shown, sorted.hidden)
             }
-            None => observed.into_iter().map(|peer| (peer, None)).collect(),
+            None => (observed, Vec::new()),
         };
+        let rows: Vec<(Observed, Option<&Rule>)> = shown
+            .into_iter()
+            .map(|observed| (observed, None))
+            .chain(
+                hidden
+                    .into_iter()
+                    .map(|(observed, rule)| (observed, Some(rule))),
+            )
+            .collect();
         Sightings {
             rows: rows
                 .into_iter()
-                .filter_map(|(observed, hidden_by)| {
-                    let address = ipv4(observed.address)?;
-                    Some(Sighting {
-                        address,
-                        traffic: peers.get(&address).map(|peer| TrafficSighting {
-                            sent: peer.sent,
-                            received: peer.received,
-                            last_packet: peer.last_packet,
-                        }),
-                        place: places.get(&address).cloned(),
-                        classification: observed.classification,
-                        organization: observed.organization,
-                        hostname: hostnames.get(&address).cloned(),
-                        label: labels.get(&address).cloned(),
-                        hidden_by,
-                        session: session
-                            .as_ref()
-                            .and_then(|session| session.get(&address))
-                            .copied(),
-                    })
+                .map(|(observed, hidden_by)| Sighting {
+                    address: observed.address,
+                    traffic: peers.get(&observed.address).map(|peer| TrafficSighting {
+                        sent: peer.sent,
+                        received: peer.received,
+                        last_packet: peer.last_packet,
+                    }),
+                    place: places.get(&observed.address).cloned(),
+                    classification: observed.classification,
+                    organization: observed.organization,
+                    hostname: match observed.address {
+                        IpAddr::V4(address) => hostnames.get(&address).cloned(),
+                        IpAddr::V6(_) => None,
+                    },
+                    label: labels.get(&observed.address).cloned(),
+                    hidden_by,
+                    session: session
+                        .as_ref()
+                        .and_then(|session| session.get(&observed.address))
+                        .copied(),
                 })
                 .collect(),
             devices,
@@ -154,16 +156,16 @@ impl Sniffer {
 
     fn listed(
         &self,
-        addresses: &[Ipv4Addr],
+        addresses: &[IpAddr],
         answered: &Answered,
         devices: &[Device],
-    ) -> (Vec<Observed>, HashMap<Ipv4Addr, Place>, Vec<DeviceSighting>) {
+    ) -> (Vec<Observed>, HashMap<IpAddr, Place>, Vec<DeviceSighting>) {
         self.lists.read(|lists| {
             let observed: Vec<Observed> = addresses
                 .iter()
                 .map(|address| lists.observe(*address, answered))
                 .collect();
-            let places: HashMap<Ipv4Addr, Place> = addresses
+            let places: HashMap<IpAddr, Place> = addresses
                 .iter()
                 .filter_map(|address| lists.place(*address).map(|place| (*address, place)))
                 .collect();
@@ -178,12 +180,12 @@ impl Sniffer {
         })
     }
 
-    fn labels(&self, addresses: &[Ipv4Addr]) -> (HashMap<Ipv4Addr, String>, Vec<Problem>) {
+    fn labels(&self, addresses: &[IpAddr]) -> (HashMap<IpAddr, String>, Vec<Problem>) {
         self.storage.read(|stored| {
-            let labels: HashMap<Ipv4Addr, String> = addresses
+            let labels: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
-                    let label = stored.notebook.peer((*address).into())?.label.as_ref()?;
+                    let label = stored.notebook.peer(*address)?.label.as_ref()?;
                     Some((*address, label.text.clone()))
                 })
                 .collect();
@@ -198,7 +200,7 @@ impl Sniffer {
         })
     }
 
-    fn sessions(&self, addresses: &[Ipv4Addr]) -> Option<HashMap<Ipv4Addr, SessionSighting>> {
+    fn sessions(&self, addresses: &[IpAddr]) -> Option<HashMap<IpAddr, SessionSighting>> {
         self.session().map(|handle| {
             handle.read(|model| {
                 addresses
@@ -217,21 +219,5 @@ impl Sniffer {
                     .collect()
             })
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::net::Ipv4Addr;
-
-    use super::ipv4;
-
-    #[test]
-    fn names_an_ipv4_peer_and_skips_an_ipv6_one_until_the_peer_table_takes_it() {
-        assert_eq!(
-            ipv4("203.0.113.7".parse().expect("an address")),
-            Some(Ipv4Addr::new(203, 0, 113, 7))
-        );
-        assert_eq!(ipv4("2001:db8::1".parse().expect("an address")), None);
     }
 }

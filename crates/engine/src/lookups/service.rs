@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
@@ -47,7 +47,7 @@ impl Command {
 }
 
 pub enum Event {
-    Peer(Ipv4Addr),
+    Peer(IpAddr),
     Link(Link),
     Resolved(Reply),
     Fetched(Fetch),
@@ -135,7 +135,10 @@ impl LookupService {
         LookUpAnswer::Queued
     }
 
-    fn peer(&mut self, address: Ipv4Addr, now: Moment) {
+    fn peer(&mut self, address: IpAddr, now: Moment) {
+        let IpAddr::V4(address) = address else {
+            return;
+        };
         if !self.lookups.read(|lookups| lookups.is_known(address)) {
             self.admit(address, now);
         }
@@ -595,7 +598,7 @@ pub(crate) mod tests {
     use std::collections::HashMap;
     use std::fs;
     use std::io::Cursor;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, SystemTime};
@@ -815,7 +818,7 @@ pub(crate) mod tests {
     pub(crate) struct Running {
         pub(crate) changes: Changes,
         pub(crate) handle: Handle<LookupService>,
-        pub(crate) peers: Sink<Ipv4Addr>,
+        pub(crate) peers: Sink<IpAddr>,
     }
 
     pub(crate) fn run(fake: &Fake) -> Running {
@@ -884,11 +887,30 @@ pub(crate) mod tests {
         ]);
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(GOOGLE);
-        running.peers.deliver(GOOGLE);
+        running.peers.deliver(IpAddr::V4(GOOGLE));
+        running.peers.deliver(IpAddr::V4(GOOGLE));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
         assert!(running.handle.send(Command::look_up(GOOGLE)));
+        assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
+    }
+
+    #[test]
+    fn hears_an_ipv6_peer_without_looking_it_up() {
+        let fake = Fake::answering(&[
+            ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
+            ("dns.google", addresses(&[GOOGLE])),
+        ]);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        running.peers.deliver(IpAddr::V6(
+            "2606:4700:4700::1111"
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address"),
+        ));
+        running.peers.deliver(IpAddr::V4(GOOGLE));
+        assert!(settle(&running, GOOGLE, |answers| answers.hostname
+            == Lookup::Found(Hostname::Verified("dns.google".to_owned()))));
         assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa", "dns.google"]);
     }
 
@@ -1051,8 +1073,8 @@ pub(crate) mod tests {
         );
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(GOOGLE);
-        running.peers.deliver(GOOGLE);
+        running.peers.deliver(IpAddr::V4(GOOGLE));
+        running.peers.deliver(IpAddr::V4(GOOGLE));
         assert!(settle(&running, GOOGLE, |answers| organization(answers)
             == Some("Google LLC")));
         assert_eq!(fake.fetched(), [IANA, ARIN]);
@@ -1070,8 +1092,8 @@ pub(crate) mod tests {
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
         let neighbour = Ipv4Addr::new(8, 8, 8, 9);
-        running.peers.deliver(GOOGLE);
-        running.peers.deliver(neighbour);
+        running.peers.deliver(IpAddr::V4(GOOGLE));
+        running.peers.deliver(IpAddr::V4(neighbour));
         assert!(settle(&running, GOOGLE, |answers| organization(answers)
             == Some("Google LLC")));
         assert!(settle(&running, neighbour, |answers| organization(answers)
@@ -1094,7 +1116,7 @@ pub(crate) mod tests {
         );
         let running = run(&first);
         first.set_reach(Reach::Internet);
-        running.peers.deliver(GOOGLE);
+        running.peers.deliver(IpAddr::V4(GOOGLE));
         assert!(settle(&running, GOOGLE, |answers| organization(answers)
             == Some("Google LLC")));
         let neighbour = Ipv4Addr::new(8, 8, 8, 9);
@@ -1382,7 +1404,7 @@ pub(crate) mod tests {
             })
         }));
         fake.set_reach(Reach::Internet);
-        running.peers.deliver(GOOGLE);
+        running.peers.deliver(IpAddr::V4(GOOGLE));
         assert!(settle(&running, GOOGLE, |answers| answers.hostname
             == Lookup::Pending(Pending::Retrying {
                 reason: LookupFailure::Hostname("no such name in the fake".to_owned())

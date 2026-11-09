@@ -1,5 +1,5 @@
 use std::convert::Infallible;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Instant, SystemTime};
 
 use super::{Owner, Owners, Session};
@@ -10,7 +10,7 @@ use crate::storage::Event as StorageEvent;
 pub struct EveryAddressUnlisted;
 
 impl Owners for EveryAddressUnlisted {
-    fn owner(&self, _address: Ipv4Addr) -> Owner {
+    fn owner(&self, _address: IpAddr) -> Owner {
         Owner::Unlisted
     }
 }
@@ -224,9 +224,9 @@ mod tests {
             let packets = move |remote: Ipv4Addr, time: SystemTime| {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     CaptureEvent::Datagram(Datagram {
-                        remote,
+                        remote: IpAddr::V4(remote),
                         reading: AddressReading::Ipv4Header,
-                        local: THIS_PC,
+                        local: THIS_PC.into(),
                         hardware: None,
                         ports: Ports {
                             local: 6672,
@@ -320,9 +320,9 @@ mod tests {
 
     fn heard(remote: Ipv4Addr, direction: Direction, bytes: u16) -> Datagram {
         Datagram {
-            remote,
+            remote: IpAddr::V4(remote),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC,
+            local: THIS_PC.into(),
             ports: Ports {
                 local: 3072,
                 remote: 3072,
@@ -345,7 +345,7 @@ mod tests {
     struct Companies;
 
     impl Owners for Companies {
-        fn owner(&self, _address: Ipv4Addr) -> Owner {
+        fn owner(&self, _address: IpAddr) -> Owner {
             Owner::Company
         }
     }
@@ -409,7 +409,9 @@ mod tests {
     }
 
     fn peer(session: &Session) -> Option<(Kind, State)> {
-        session.peer(PLAYER).map(|peer| (peer.kind, peer.state))
+        session
+            .peer(PLAYER.into())
+            .map(|peer| (peer.kind, peer.state))
     }
 
     fn assembled(pc: &Pc, numbers: Numbers) -> Sniffer {
@@ -460,11 +462,13 @@ mod tests {
         assert_eq!(session.read(Session::phase), Phase::Idle);
         assert!(sniffer.capture.send(Command::start()));
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live));
-        assert!(seen(&sniffer, |session| session.peer(PLAYER).is_some()));
+        assert!(seen(&sniffer, |session| session
+            .peer(PLAYER.into())
+            .is_some()));
     }
 
     fn state_of(session: &Session, address: Ipv4Addr) -> Option<State> {
-        session.peer(address).map(|peer| peer.state)
+        session.peer(address.into()).map(|peer| peer.state)
     }
 
     #[test]
@@ -503,7 +507,7 @@ mod tests {
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
         ahead.plug(true);
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
-            && session.peer(PLAYER).is_some_and(|peer| peer
+            && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest
                 .received
                 .packets
@@ -545,7 +549,7 @@ mod tests {
         assert!(seen(&sniffer, |session| session.phase() == Phase::Paused));
         resynced.plug(true);
         assert!(seen(&sniffer, |session| session.phase() == Phase::Live
-            && session.peer(PLAYER).is_some_and(|peer| peer
+            && session.peer(PLAYER.into()).is_some_and(|peer| peer
                 .latest
                 .received
                 .packets
@@ -642,7 +646,7 @@ mod tests {
             == Some((Kind::Player, State::Left))));
         assert!(pc.deliver(packet(PLAYER, Direction::Received, 60)));
         assert!(seen(&sniffer, |session| session
-            .peer(PLAYER)
+            .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
         assert!(until(&sniffer.changes, PATIENCE, || {
@@ -683,7 +687,7 @@ mod tests {
     }
 
     impl Owners for Gate {
-        fn owner(&self, _address: Ipv4Addr) -> Owner {
+        fn owner(&self, _address: IpAddr) -> Owner {
             let visit = self.visits.fetch_add(1, Ordering::AcqRel) + 1;
             if visit == self.held_at
                 && let Some(release) = self
@@ -741,7 +745,7 @@ mod tests {
             .read(|capturing| capturing.unread_ipv6() == 1)));
         assert!(release.send(()).is_ok());
         assert!(seen(&sniffer, |session| session
-            .peer(PLAYER)
+            .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
         assert!(until(&sniffer.changes, PATIENCE, || {
@@ -804,9 +808,9 @@ mod tests {
         for host in 0..PEERS {
             initial.record(
                 Datagram {
-                    remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(host)),
+                    remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(host)).into(),
                     reading: AddressReading::Ipv4Header,
-                    local: THIS_PC,
+                    local: THIS_PC.into(),
                     hardware: None,
                     ports: Ports {
                         local: 6672,
@@ -835,9 +839,9 @@ mod tests {
         let expected = burst.div_ceil(PEERS);
         for count in 0..burst {
             let datagram = Datagram {
-                remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)),
+                remote: Ipv4Addr::from(FIRST_HOST.wrapping_add(count % PEERS)).into(),
                 reading: AddressReading::Ipv4Header,
-                local: THIS_PC,
+                local: THIS_PC.into(),
                 hardware: None,
                 ports: Ports {
                     local: 6672,
@@ -854,9 +858,11 @@ mod tests {
         assert!(
             until(&changes, PATIENCE, || handle.backlog() == 0
                 && handle.left_behind() == 0
-                && handle.read(|session| session.peer(last).is_some_and(
-                    |peer| peer.latest.received.packets == u64::from(expected)
-                ))),
+                && handle.read(|session| session
+                    .peer(last.into())
+                    .is_some_and(
+                        |peer| peer.latest.received.packets == u64::from(expected)
+                    ))),
             "the session did not drain its burst"
         );
         assert!(handle.stop().is_ok());

@@ -4,7 +4,7 @@ mod replay;
 mod service;
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::datagram::{Datagram, Direction};
@@ -23,7 +23,7 @@ pub enum Owner {
 }
 
 pub trait Owners: Send + 'static {
-    fn owner(&self, address: Ipv4Addr) -> Owner;
+    fn owner(&self, address: IpAddr) -> Owner;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,7 +38,7 @@ pub enum Kind {
 pub enum State {
     Active,
     Quiet,
-    BehindRelay(Ipv4Addr),
+    BehindRelay(IpAddr),
     Left,
     Paused,
 }
@@ -74,7 +74,7 @@ pub enum Phase {
 enum Presence {
     Active { since: Duration },
     Quiet { since: Duration },
-    BehindRelay { relay: Ipv4Addr, since: Duration },
+    BehindRelay { relay: IpAddr, since: Duration },
     Left { since: Duration },
 }
 
@@ -242,13 +242,13 @@ impl Track {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RelayStart {
-    relay: Ipv4Addr,
+    relay: IpAddr,
     at: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerSession<'session> {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub kind: Kind,
     pub state: State,
     pub rejoins: u32,
@@ -261,8 +261,8 @@ pub struct Session {
     numbers: Numbers,
     clock: Clock,
     phase: Phase,
-    tracks: HashMap<Ipv4Addr, Track>,
-    arrival_order: Vec<Ipv4Addr>,
+    tracks: HashMap<IpAddr, Track>,
+    arrival_order: Vec<IpAddr>,
     relay_starts: Vec<RelayStart>,
     seen: Duration,
     deadlines: BTreeMap<Duration, usize>,
@@ -343,15 +343,16 @@ impl Session {
         self.clock.heard(datagram.time);
         let now = self.clock.reading(datagram.time);
         self.settle(now);
+        let remote = datagram.remote;
         let mut is_join_start = false;
         let stream_gap = self.numbers.stream_gap().amount();
         let stream_lasts = self.numbers.stream_lasts().amount();
         let before = self
             .tracks
-            .get(&datagram.remote)
+            .get(&remote)
             .and_then(|track| track.deadline(&self.numbers));
-        let track = self.tracks.entry(datagram.remote).or_insert_with(|| {
-            self.arrival_order.push(datagram.remote);
+        let track = self.tracks.entry(remote).or_insert_with(|| {
+            self.arrival_order.push(remote);
             Track {
                 owner,
                 sent: 0,
@@ -394,10 +395,7 @@ impl Session {
         };
         self.move_deadline(before, after);
         if let Some(at) = recognised {
-            let start = RelayStart {
-                relay: datagram.remote,
-                at,
-            };
+            let start = RelayStart { relay: remote, at };
             self.relay_starts.push(start);
             self.gather(start);
         }
@@ -438,7 +436,7 @@ impl Session {
     }
 
     #[must_use]
-    pub fn peer(&self, address: Ipv4Addr) -> Option<PeerSession<'_>> {
+    pub fn peer(&self, address: IpAddr) -> Option<PeerSession<'_>> {
         let track = self.tracks.get(&address)?;
         let state = match (track.presence, self.phase) {
             (Presence::Left { .. }, _) => State::Left,
@@ -485,7 +483,7 @@ impl Session {
         }
     }
 
-    fn walk(&mut self, now: Duration) -> Vec<Ipv4Addr> {
+    fn walk(&mut self, now: Duration) -> Vec<IpAddr> {
         let numbers = &self.numbers;
         let mut turned_quiet = Vec::new();
         for (address, track) in &mut self.tracks {
@@ -495,7 +493,7 @@ impl Session {
                 turned_quiet.push(*address);
             }
         }
-        let left: HashMap<Ipv4Addr, SystemTime> = self
+        let left: HashMap<IpAddr, SystemTime> = self
             .tracks
             .iter()
             .filter(|(_, track)| track.presence.is_left())
@@ -529,7 +527,7 @@ impl Session {
         let within = self.numbers.together_within().amount();
         let count = u64::from(self.numbers.together_count().amount());
         let numbers = &self.numbers;
-        let wave: Vec<Ipv4Addr> = self
+        let wave: Vec<IpAddr> = self
             .tracks
             .iter()
             .filter(|(_, track)| match track.presence {
@@ -572,7 +570,7 @@ fn distance(first: Duration, second: Duration) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
     use super::clock::TICK;
@@ -608,9 +606,9 @@ mod tests {
     ) {
         session.record(
             Datagram {
-                remote: Ipv4Addr::from(remote),
+                remote: Ipv4Addr::from(remote).into(),
                 reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 137, 23),
+                local: Ipv4Addr::new(192, 168, 137, 23).into(),
                 hardware: None,
                 ports: Ports {
                     local: 6672,
@@ -621,6 +619,42 @@ mod tests {
                 time: at(milliseconds),
             },
             owner,
+        );
+    }
+
+    fn ipv6_packet(session: &mut Session, address: &str, milliseconds: u64) {
+        session.record(
+            Datagram {
+                remote: address.parse::<Ipv6Addr>().expect("an address").into(),
+                reading: AddressReading::Ipv6Header,
+                local: Ipv4Addr::new(192, 168, 137, 23).into(),
+                hardware: None,
+                ports: Ports {
+                    local: 6672,
+                    remote: 6672,
+                },
+                direction: Direction::Sent,
+                bytes: 120,
+                time: at(milliseconds),
+            },
+            Owner::Unlisted,
+        );
+    }
+
+    #[test]
+    fn keeps_a_peer_by_an_address_of_either_family() {
+        let mut session = session();
+        let address = "2606:4700:4700::1111";
+        ipv6_packet(&mut session, address, 1_000);
+        let peer = session
+            .peer(address.parse::<Ipv6Addr>().expect("an address").into())
+            .expect("a peer");
+        assert_eq!(
+            (peer.address, peer.latest.sent.packets),
+            (
+                IpAddr::V6(address.parse::<Ipv6Addr>().expect("an address")),
+                1
+            )
         );
     }
 
@@ -638,7 +672,7 @@ mod tests {
 
     fn state(session: &Session, remote: [u8; 4]) -> Option<(Kind, State, u32, usize)> {
         session
-            .peer(Ipv4Addr::from(remote))
+            .peer(Ipv4Addr::from(remote).into())
             .map(|peer| (peer.kind, peer.state, peer.rejoins, peer.earlier.len() + 1))
     }
 
@@ -710,7 +744,9 @@ mod tests {
             61_000,
             Owner::Unlisted,
         );
-        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
         assert_eq!(
             (peer.state, peer.rejoins, peer.earlier.len() + 1),
             (State::Active, 1, 2)
@@ -888,7 +924,9 @@ mod tests {
             41_000,
             Owner::Unlisted,
         );
-        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
         assert_eq!(
             (peer.state, peer.rejoins, peer.earlier.len() + 1),
             (State::Active, 1, 2)
@@ -918,7 +956,9 @@ mod tests {
             20_000,
             Owner::Unlisted,
         );
-        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
         assert_eq!((peer.state, peer.rejoins), (State::Active, 1));
         let wake = session
             .next_change()
@@ -980,7 +1020,9 @@ mod tests {
             900_000,
             Owner::Unlisted,
         );
-        let peer = session.peer(Ipv4Addr::from(PLAYERS[0])).expect("a peer");
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
         assert_eq!(
             (peer.state, peer.rejoins, peer.earlier.len() + 1),
             (State::Active, 1, 2)
@@ -1078,8 +1120,11 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.0),
             Some(Kind::Service)
         );
-        let order: Vec<Ipv4Addr> = session.peers().map(|peer| peer.address).collect();
-        assert_eq!(order, [PLAYERS[0], PLAYERS[1], RELAY].map(Ipv4Addr::from));
+        let order: Vec<IpAddr> = session.peers().map(|peer| peer.address).collect();
+        assert_eq!(
+            order,
+            [PLAYERS[0], PLAYERS[1], RELAY].map(|address| IpAddr::V4(Ipv4Addr::from(address)))
+        );
     }
 
     #[test]
@@ -1261,7 +1306,7 @@ mod tests {
             for player in PLAYERS {
                 assert_eq!(
                     state(&session, player).map(|peer| peer.1),
-                    Some(State::BehindRelay(Ipv4Addr::from(RELAY))),
+                    Some(State::BehindRelay(Ipv4Addr::from(RELAY).into())),
                     "{relay_from}"
                 );
             }
@@ -1274,7 +1319,7 @@ mod tests {
             );
             assert_eq!(
                 state(&session, PLAYERS[0]).map(|peer| peer.1),
-                Some(State::BehindRelay(Ipv4Addr::from(RELAY)))
+                Some(State::BehindRelay(Ipv4Addr::from(RELAY).into()))
             );
             session.advance(at(120_000 + 31_500));
             assert_eq!(
@@ -1282,7 +1327,7 @@ mod tests {
                 Some(State::Left)
             );
             let joins = session
-                .peer(Ipv4Addr::from(PLAYERS[1]))
+                .peer(Ipv4Addr::from(PLAYERS[1]).into())
                 .map(|peer| peer.latest.last_packet);
             assert_eq!(joins, Some(at(119_900)));
             packet(
@@ -1292,7 +1337,9 @@ mod tests {
                 160_000,
                 Owner::Unlisted,
             );
-            let peer = session.peer(Ipv4Addr::from(PLAYERS[1])).expect("a peer");
+            let peer = session
+                .peer(Ipv4Addr::from(PLAYERS[1]).into())
+                .expect("a peer");
             assert_eq!(
                 (peer.state, peer.rejoins, peer.earlier[0].last_packet),
                 (State::Active, 1, at(119_900))
@@ -1332,7 +1379,7 @@ mod tests {
                 state(&session, player),
                 Some((
                     Kind::Player,
-                    State::BehindRelay(Ipv4Addr::from(RELAY)),
+                    State::BehindRelay(Ipv4Addr::from(RELAY).into()),
                     1,
                     2
                 ))
@@ -1349,7 +1396,7 @@ mod tests {
         }
         play(&mut session, late, 0..11_300, Owner::Unlisted);
         play(&mut session, RELAY, 9_500..15_000, Owner::Company);
-        let behind = Some(State::BehindRelay(Ipv4Addr::from(RELAY)));
+        let behind = Some(State::BehindRelay(Ipv4Addr::from(RELAY).into()));
         assert_eq!(state(&session, PLAYERS[0]).map(|peer| peer.1), behind);
         assert_eq!(
             state(&session, late).map(|peer| peer.1),
@@ -1375,7 +1422,7 @@ mod tests {
         for player in PLAYERS {
             assert_eq!(
                 state(&session, player).map(|peer| peer.1),
-                Some(State::BehindRelay(Ipv4Addr::from(RELAY)))
+                Some(State::BehindRelay(Ipv4Addr::from(RELAY).into()))
             );
         }
     }
@@ -1398,7 +1445,7 @@ mod tests {
         assert_eq!(state(&session, lone).map(|peer| peer.1), Some(State::Quiet));
         assert_eq!(
             state(&session, PLAYERS[0]).map(|peer| peer.1),
-            Some(State::BehindRelay(Ipv4Addr::from(RELAY)))
+            Some(State::BehindRelay(Ipv4Addr::from(RELAY).into()))
         );
     }
 

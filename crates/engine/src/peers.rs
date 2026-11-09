@@ -1,6 +1,6 @@
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::datagram::{Datagram, Direction};
@@ -11,11 +11,11 @@ pub const PEER_LIMIT: usize = 20_000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PacketsBeforeConsoleSent {
     packets: u64,
-    addresses: HashSet<Ipv4Addr>,
+    addresses: HashSet<IpAddr>,
 }
 
 impl PacketsBeforeConsoleSent {
-    fn record(&mut self, address: Ipv4Addr) {
+    fn record(&mut self, address: IpAddr) {
         self.packets = self.packets.saturating_add(1);
         if self.addresses.len() < PEER_LIMIT {
             self.addresses.insert(address);
@@ -48,7 +48,7 @@ impl Traffic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Peer {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub sent: Traffic,
     pub received: Traffic,
     pub last_packet: SystemTime,
@@ -77,13 +77,14 @@ impl Peer {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peers {
-    by_address: HashMap<Ipv4Addr, Peer>,
-    arrival_order: Vec<Ipv4Addr>,
+    by_address: HashMap<IpAddr, Peer>,
+    arrival_order: Vec<IpAddr>,
 }
 
 impl Peers {
     pub fn record(&mut self, datagram: Datagram, limit: usize) -> Admission {
-        match self.by_address.entry(datagram.remote) {
+        let remote = datagram.remote;
+        match self.by_address.entry(remote) {
             Entry::Occupied(mut entry) => {
                 entry.get_mut().add(datagram);
                 Admission::Kept { is_new: false }
@@ -95,7 +96,7 @@ impl Peers {
                 if self.arrival_order.len() >= limit {
                     return Admission::LeftOut;
                 }
-                self.arrival_order.push(datagram.remote);
+                self.arrival_order.push(remote);
                 entry.insert(Peer::starting(datagram));
                 Admission::Kept { is_new: true }
             }
@@ -109,7 +110,7 @@ impl Peers {
     }
 
     #[must_use]
-    pub fn get(&self, address: Ipv4Addr) -> Option<&Peer> {
+    pub fn get(&self, address: IpAddr) -> Option<&Peer> {
         self.by_address.get(&address)
     }
 
@@ -197,7 +198,7 @@ impl Roster {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
     use super::{Admission, Peer, Roster, Traffic};
@@ -210,9 +211,9 @@ mod tests {
 
     fn datagram(remote: [u8; 4], direction: Direction, bytes: u16, seconds: u64) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::from(remote),
+            remote: Ipv4Addr::from(remote).into(),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::new(192, 168, 137, 23),
+            local: Ipv4Addr::new(192, 168, 137, 23).into(),
             hardware: None,
             ports: Ports {
                 local: 6672,
@@ -236,6 +237,52 @@ mod tests {
         }
     }
 
+    fn ipv6_datagram(address: &str, direction: Direction, seconds: u64) -> Datagram {
+        Datagram {
+            remote: address
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address")
+                .into(),
+            ..datagram([0, 0, 0, 0], direction, 48, seconds)
+        }
+    }
+
+    #[test]
+    fn keys_a_peer_by_an_address_of_either_family() {
+        let mut roster = Roster::default();
+        let player = "2606:4700:4700::1111";
+        assert_eq!(
+            roster.record(ipv6_datagram(player, Direction::Sent, 1)),
+            Admission::Kept { is_new: true }
+        );
+        assert_eq!(
+            roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 2)),
+            Admission::Kept { is_new: true }
+        );
+        let addresses: Vec<IpAddr> = roster.peers().iter().map(|peer| peer.address).collect();
+        assert_eq!(
+            addresses,
+            [
+                player
+                    .parse::<std::net::Ipv6Addr>()
+                    .expect("an address")
+                    .into(),
+                IpAddr::V4(Ipv4Addr::new(74, 125, 250, 129))
+            ]
+        );
+        assert!(
+            roster
+                .peers()
+                .get(
+                    player
+                        .parse::<std::net::Ipv6Addr>()
+                        .expect("an address")
+                        .into()
+                )
+                .is_some()
+        );
+    }
+
     #[test]
     fn counts_packets_and_bytes_each_way_per_address() {
         let mut roster = Roster::default();
@@ -254,7 +301,7 @@ mod tests {
         assert_eq!(
             roster.peers().iter().copied().collect::<Vec<_>>(),
             [Peer {
-                address: INTERNET_PEER,
+                address: INTERNET_PEER.into(),
                 sent: Traffic {
                     packets: 2,
                     bytes: 96
@@ -291,11 +338,11 @@ mod tests {
         assert_eq!(
             roster
                 .peers()
-                .get(INTERNET_PEER)
+                .get(INTERNET_PEER.into())
                 .map(|peer| peer.sent.packets),
             Some(1)
         );
-        assert_eq!(roster.peers().get(GOOGLE), None);
+        assert_eq!(roster.peers().get(GOOGLE.into()), None);
     }
 
     #[test]
@@ -346,7 +393,7 @@ mod tests {
         assert_eq!(
             roster
                 .peers()
-                .get(Ipv4Addr::new(1, 1, 1, 1))
+                .get(Ipv4Addr::new(1, 1, 1, 1).into())
                 .map(|peer| peer.received.packets),
             Some(1)
         );

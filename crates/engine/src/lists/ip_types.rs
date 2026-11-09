@@ -128,6 +128,17 @@ pub enum Classification<'list> {
     Provisional(Typing<'list>),
 }
 
+impl Classification<'static> {
+    #[must_use]
+    pub fn unknown() -> Self {
+        Self::Known(Typing {
+            ip_type: IpType::Unknown,
+            matched: Matched::Nothing,
+            is_stale: false,
+        })
+    }
+}
+
 impl<'list> Classification<'list> {
     #[must_use]
     pub fn typing(&self) -> Typing<'list> {
@@ -252,9 +263,6 @@ impl Lists {
     }
 
     fn local(&self, address: IpAddr) -> Option<Typing<'static>> {
-        let IpAddr::V4(address) = address else {
-            return None;
-        };
         (!self.locations().is_public(address)).then(|| {
             let held = self.held(|kind| matches!(kind, Kind::Special));
             Typing {
@@ -458,6 +466,7 @@ mod tests {
         names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
     };
     use crate::lists::catalogue::CATALOGUE;
+    use crate::lists::hiding::Observed;
     use crate::lists::index::{self, Blocks, Categories, Category, Networks, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
@@ -1028,6 +1037,15 @@ mod tests {
             lists.classify_on(address, lists.network(address), &SILENT),
             known(IpType::Hosting, by("ipverse", 15_169))
         );
+        assert_eq!(
+            lists.observe(address, &SILENT),
+            Observed {
+                address: IpAddr::V6(address),
+                network: Some(15_169),
+                organization: None,
+                classification: known(IpType::Hosting, by("ipverse", 15_169)),
+            }
+        );
         let cloudflare = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
         assert_eq!(
             lists.classify_on(cloudflare, lists.network(cloudflare), &SILENT),
@@ -1066,6 +1084,16 @@ mod tests {
         assert_eq!(
             second.observe(GOOGLE, &SILENT).classification,
             known(IpType::GameServer, Matched::List("Valve"))
+        );
+        let reserved = Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1);
+        assert_eq!(
+            first.observe(reserved, &SILENT).classification,
+            known(IpType::Local, Matched::List("IANA"))
+        );
+        let public = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);
+        assert_eq!(
+            first.observe(public, &SILENT).classification,
+            Classification::unknown()
         );
     }
 

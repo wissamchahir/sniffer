@@ -342,6 +342,7 @@ mod tests {
     use crate::http::Exchange;
     use crate::lists::Lists;
     use crate::lists::hiding::{Approved, MemoryRules, Proposal, RuleBook, RuleId, Target};
+    use crate::lists::ip_types::Classification;
     use crate::lists::tests::Pc;
     use crate::location::Locations;
     use crate::lookups::Command as LookupCommand;
@@ -364,9 +365,9 @@ mod tests {
                 local: 3074,
                 remote: 3074,
             },
-            remote,
+            remote: IpAddr::V4(remote),
             reading: AddressReading::Ipv4Header,
-            local: THIS_PC,
+            local: THIS_PC.into(),
             hardware: None,
             direction: Direction::Sent,
             bytes: 100,
@@ -381,12 +382,26 @@ mod tests {
         )
     }
 
+    const PLAYER_V6: &str = "2606:4700:4700::1111";
+
+    fn ipv6_datagram(remote: &str) -> Datagram {
+        Datagram {
+            remote: remote
+                .parse::<std::net::Ipv6Addr>()
+                .expect("an address")
+                .into(),
+            reading: AddressReading::Ipv6Header,
+            ..datagram(GOOGLE)
+        }
+    }
+
     fn two_pcs() -> TestCapture {
         TestCapture::with(
             vec![crate::test_support::wi_fi()],
             Opening::Delivers(vec![
                 CaptureEvent::Datagram(datagram(GOOGLE)),
                 CaptureEvent::Datagram(datagram(CLOUDFLARE)),
+                CaptureEvent::Datagram(ipv6_datagram(PLAYER_V6)),
             ]),
         )
     }
@@ -632,6 +647,59 @@ mod tests {
                 .map(|row| row.hidden_by.map(|rule| rule.id))
                 .collect::<Vec<_>>(),
             [Some(RuleId(2))]
+        );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn a_sighting_holds_a_public_ipv6_peer_without_details_of_the_ipv4_lists() {
+        let mut pc = Pc::new("sightings-ipv6");
+        pc.can_exchange = false;
+        let sniffer = Sniffer::assemble(
+            Parts {
+                network: Arc::new(crate::network::Unplugged),
+                capture: Box::new(two_pcs()),
+                folders: Err(FolderError("no folders in this test".to_owned())),
+                lookups: Box::new(Unplugged),
+                lists: Arc::new(pc),
+            },
+            None,
+        )
+        .expect("the services start");
+        assert!(settle(&sniffer, |capturing| capturing.npcap().is_some()));
+        assert!(sniffer.capture.send(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 3)
+        }));
+        let mut book = RuleBook::open(Box::new(MemoryRules::default())).expect("a rule book");
+        let sightings = sniffer.sightings(&book);
+        let player = IpAddr::V6(PLAYER_V6.parse().expect("an address"));
+        let row = sightings
+            .rows
+            .iter()
+            .find(|row| row.address == player)
+            .expect("the IPv6 peer");
+        assert_eq!(row.classification, Classification::unknown());
+        assert!(row.place.is_none());
+        assert!(row.hostname.is_none());
+        assert!(row.label.is_none());
+        assert!(row.session.is_none());
+        assert_eq!(row.traffic.map(|traffic| traffic.sent.packets), Some(1));
+        let approved = confirm(RuleBook::propose(
+            Target::Address(player),
+            None,
+            &Locations::built_in(),
+        ));
+        book.add(approved).expect("the rule is added");
+        let sightings = sniffer.sightings(&book);
+        assert!(
+            sightings
+                .rows
+                .iter()
+                .find(|row| row.address == player)
+                .is_some_and(|row| row.hidden_by.is_some())
         );
         assert!(sniffer.stop().is_ok());
     }

@@ -180,9 +180,9 @@ mod tests {
 
     fn datagram() -> Datagram {
         Datagram {
-            remote: INTERNET_PEER,
+            remote: INTERNET_PEER.into(),
             reading: AddressReading::Ipv4Header,
-            local: std::net::Ipv4Addr::new(192, 168, 18, 17),
+            local: std::net::Ipv4Addr::new(192, 168, 18, 17).into(),
             hardware: None,
             ports: Ports {
                 local: 50_000,

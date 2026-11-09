@@ -1,4 +1,4 @@
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 
 use super::Lists;
 use super::ip_types::{self, Answer, Classification, IpType, Lookups};
@@ -116,12 +116,13 @@ pub struct Observed {
 
 impl Lists {
     #[must_use]
-    pub fn observe(&self, address: Ipv4Addr, lookups: &dyn Lookups) -> Observed {
+    pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn Lookups) -> Observed {
+        let address = address.into();
         let network = self.network(address);
         Observed {
-            address: address.into(),
+            address,
             network,
-            organization: match lookups.registered(IpAddr::V4(address)) {
+            organization: match lookups.registered(address) {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },

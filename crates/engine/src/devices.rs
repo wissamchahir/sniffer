@@ -1,11 +1,11 @@
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 
 use crate::datagram::{Datagram, Direction};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
-    pub address: Ipv4Addr,
+    pub address: IpAddr,
     pub hardware: [u8; 6],
 }
 
@@ -58,7 +58,7 @@ impl Devices {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
     use super::{Device, Devices};
@@ -83,9 +83,9 @@ mod tests {
         direction: Direction,
     ) -> Datagram {
         Datagram {
-            remote: Ipv4Addr::from(remote),
+            remote: Ipv4Addr::from(remote).into(),
             reading: AddressReading::Ipv4Header,
-            local: Ipv4Addr::from(local),
+            local: Ipv4Addr::from(local).into(),
             hardware,
             ports: Ports {
                 local: 6672,
@@ -130,17 +130,34 @@ mod tests {
             devices.iter().copied().collect::<Vec<_>>(),
             [
                 Device {
-                    address: Ipv4Addr::from(CONSOLE),
+                    address: IpAddr::V4(Ipv4Addr::from(CONSOLE)),
                     hardware: SONY,
                 },
                 Device {
-                    address: Ipv4Addr::from(PHONE),
+                    address: IpAddr::V4(Ipv4Addr::from(PHONE)),
                     hardware: RANDOM,
                 },
             ]
         );
         assert_eq!(devices.count(), 2);
         assert!(!devices.is_empty());
+    }
+
+    #[test]
+    fn keys_a_device_by_an_address_of_either_family() {
+        let console = "fd00::23".parse::<Ipv6Addr>().expect("an address");
+        let mut devices = Devices::default();
+        devices.record(
+            Datagram {
+                local: IpAddr::V6(console),
+                ..datagram([74, 125, 250, 129], CONSOLE, Some(SONY), Direction::Sent)
+            },
+            PEER_LIMIT,
+        );
+        assert_eq!(
+            devices.iter().next().map(|device| device.address),
+            Some(IpAddr::V6(console))
+        );
     }
 
     #[test]
@@ -160,11 +177,11 @@ mod tests {
             devices.iter().copied().collect::<Vec<_>>(),
             [
                 Device {
-                    address: Ipv4Addr::from(CONSOLE),
+                    address: IpAddr::V4(Ipv4Addr::from(CONSOLE)),
                     hardware: SONY,
                 },
                 Device {
-                    address: Ipv4Addr::from(PHONE),
+                    address: IpAddr::V4(Ipv4Addr::from(PHONE)),
                     hardware: RANDOM,
                 },
             ]

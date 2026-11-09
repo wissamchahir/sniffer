@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::fmt;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::IpAddr;
 use std::sync::{Arc, LazyLock, OnceLock};
 
 use ipnetwork::{IpNetwork, Ipv4Network};
@@ -112,7 +112,10 @@ impl Locations {
     }
 
     pub(crate) fn set_special(&mut self, special: SpecialBlocks) {
-        self.special = Some(special);
+        match self.special.as_mut() {
+            Some(held) => held.replace_ipv4(&special),
+            None => self.special = Some(special),
+        }
     }
 
     #[must_use]
@@ -136,7 +139,7 @@ impl Locations {
     }
 
     #[must_use]
-    pub fn is_public(&self, address: Ipv4Addr) -> bool {
+    pub fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         self.special
             .as_ref()
             .is_some_and(|special| special.is_public(address))
@@ -350,6 +353,7 @@ mod tests {
         Location, Locations, Network, Place, continents,
     };
     use crate::block::AddressBlock;
+    use crate::special::SpecialBlocks;
     use crate::test_support::INTERNET_PEER;
     use crate::test_support::fixtures::{
         CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
@@ -425,6 +429,7 @@ mod tests {
         };
         assert_eq!(inside("104.255.104.0/24"), [46_555]);
         assert_eq!(inside("192.0.2.0/24"), []);
+        assert_eq!(inside("2001:4860::/32"), []);
     }
 
     #[test]
@@ -558,6 +563,33 @@ mod tests {
             locations.locate(Ipv4Addr::new(1, 2, 3, 4)),
             Location::default()
         );
+    }
+
+    #[test]
+    fn takes_the_special_registry_a_location_starts_without() {
+        let mut locations = Locations::default();
+        locations.set_special(
+            SpecialBlocks::parse("Address Block,Globally Reachable\n8.8.8.0/24,False\n")
+                .expect("a registry"),
+        );
+        assert!(!locations.is_public(Ipv4Addr::new(8, 8, 8, 8)));
+    }
+
+    #[test]
+    fn keeps_the_ipv6_registry_when_a_list_refreshes_the_ipv4_one() {
+        let mut locations = Locations::built_in();
+        locations.set_special(
+            SpecialBlocks::parse("Address Block,Globally Reachable\n8.8.8.0/24,False\n")
+                .expect("a registry"),
+        );
+        assert!(
+            locations.is_public(
+                "2606:4700:4700::1111"
+                    .parse::<Ipv6Addr>()
+                    .expect("an address")
+            )
+        );
+        assert!(!locations.is_public(Ipv4Addr::new(8, 8, 8, 8)));
     }
 
     #[test]

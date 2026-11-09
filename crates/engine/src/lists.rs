@@ -19,7 +19,7 @@ pub const AS_PREFIX_LOWERCASE: &str = "as";
 pub use windows::WindowsLists;
 
 use std::collections::HashMap;
-use std::net::Ipv4Addr;
+use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -239,7 +239,7 @@ impl Lists {
     }
 
     #[must_use]
-    pub fn is_public(&self, address: Ipv4Addr) -> bool {
+    pub fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         self.locations().is_public(address)
     }
 
@@ -1661,9 +1661,9 @@ pub(crate) mod tests {
                     local: 3074,
                     remote: 3074,
                 },
-                remote: Ipv4Addr::new(185, 56, 65, 22),
+                remote: Ipv4Addr::new(185, 56, 65, 22).into(),
                 reading: crate::datagram::AddressReading::Ipv4Header,
-                local: THIS_PC,
+                local: THIS_PC.into(),
                 hardware: None,
                 direction: Direction::Received,
                 bytes: 120,

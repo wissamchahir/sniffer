@@ -65,9 +65,9 @@ mod tests {
             .flat_map(|moment| {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     Entry::Datagram(Datagram {
-                        remote: Ipv4Addr::from(remote),
+                        remote: Ipv4Addr::from(remote).into(),
                         reading: AddressReading::Ipv4Header,
-                        local: Ipv4Addr::new(192, 168, 18, 17),
+                        local: Ipv4Addr::new(192, 168, 18, 17).into(),
                         hardware: None,
                         ports: Ports {
                             local: 6672,
@@ -236,7 +236,14 @@ mod tests {
             .collect();
         assert_eq!(
             peers,
-            [(INTERNET_PEER, Kind::Player, State::Active, 0, 25, 1_500)]
+            [(
+                INTERNET_PEER.into(),
+                Kind::Player,
+                State::Active,
+                0,
+                25,
+                1_500
+            )]
         );
         assert_eq!(session.phase(), Phase::Closed);
     }

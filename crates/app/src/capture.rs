@@ -555,9 +555,9 @@ pub(crate) mod tests {
 
     fn datagram(remote: Ipv4Addr, direction: Direction, bytes: u16) -> CaptureEvent {
         CaptureEvent::Datagram(Datagram {
-            remote,
+            remote: remote.into(),
             reading: AddressReading::Ipv4Header,
-            local: WI_FI_ADDRESS,
+            local: WI_FI_ADDRESS.into(),
             hardware: None,
             ports: Ports {
                 local: 6672,

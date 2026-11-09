@@ -320,15 +320,12 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             let stamp = Stamp::Month(month);
             let name = dated(self.order.entry, &stamp)?;
             let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-            let mut decoder = GzDecoder::new(Capped {
-                inner: staged,
-                left: unpacked.saturating_mul(GROWTH),
-            });
+            let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
             let fetched = self.fetch(
                 &address(&format!("{prefix}{}{suffix}", month.name()))?,
                 packed,
                 &Validators::default(),
-                &mut decoder,
+                &mut unpacking,
             );
             match fetched {
                 Err(Failure::Fetch(FetchError::Status {
@@ -337,7 +334,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
                 Err(failure) => return Err(failure),
                 Ok(_) => {}
             }
-            let Capped { inner: staged, .. } = decoder
+            let staged = unpacking
                 .finish()
                 .map_err(|error| Failure::Unpacked(error.to_string()))?;
             let mut written = staged.written().map_err(|error| unsaved(&error))?;
@@ -451,6 +448,89 @@ impl<W: Write> Write for Capped<W> {
     }
 }
 
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+struct Unpacking<W: Write> {
+    capped: Option<Capped<W>>,
+    decoder: Option<GzDecoder<Capped<W>>>,
+    head: Vec<u8>,
+    is_deciding: bool,
+}
+
+impl<W: Write> Unpacking<W> {
+    fn new(inner: W, left: u64) -> Self {
+        Self {
+            capped: Some(Capped { inner, left }),
+            decoder: None,
+            head: Vec::with_capacity(GZIP_MAGIC.len()),
+            is_deciding: true,
+        }
+    }
+
+    fn finish(&mut self) -> io::Result<W> {
+        if let Some(mut capped) = self.capped.take() {
+            capped.write_all(&std::mem::take(&mut self.head))?;
+            return Ok(capped.inner);
+        }
+        let decoder = self
+            .decoder
+            .take()
+            .ok_or_else(|| io::Error::other("the unpacking has no file"))?;
+        Ok(decoder.finish()?.inner)
+    }
+
+    fn forward(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if let Some(decoder) = &mut self.decoder {
+            return decoder.write(bytes);
+        }
+        match self.capped.as_mut() {
+            Some(capped) => capped.write(bytes),
+            None => Err(io::Error::other("the unpacking has no file")),
+        }
+    }
+}
+
+impl<W: Write> Write for Unpacking<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if !self.is_deciding {
+            return self.forward(bytes);
+        }
+        let take = GZIP_MAGIC
+            .len()
+            .saturating_sub(self.head.len())
+            .min(bytes.len());
+        self.head
+            .extend_from_slice(bytes.get(..take).unwrap_or_default());
+        if self.head.len() < GZIP_MAGIC.len() {
+            return Ok(take);
+        }
+        let is_packed = self.head == GZIP_MAGIC;
+        let head = std::mem::take(&mut self.head);
+        let capped = self
+            .capped
+            .take()
+            .ok_or_else(|| io::Error::other("the unpacking has no file"))?;
+        self.is_deciding = false;
+        if is_packed {
+            let mut decoder = GzDecoder::new(capped);
+            decoder.write_all(&head)?;
+            self.decoder = Some(decoder);
+        } else {
+            let mut capped = capped;
+            capped.write_all(&head)?;
+            self.capped = Some(capped);
+        }
+        Ok(take)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        if let Some(decoder) = &mut self.decoder {
+            return decoder.flush();
+        }
+        self.capped.as_mut().map_or(Ok(()), Write::flush)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::{self, Read};
@@ -466,7 +546,8 @@ mod tests {
     use flate2::write::GzEncoder;
 
     use super::{
-        Capped, Held, Index, Order, Refresh, Refreshed, SHA_256_BYTES, admit, load, parse,
+        Capped, Held, Index, Order, Refresh, Refreshed, SHA_256_BYTES, Unpacking, admit, load,
+        parse,
     };
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
@@ -1269,6 +1350,25 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_city_file_that_arrived_already_unpacked() {
+        let scratch = Scratch::new("monthly-unpacked");
+        let shelf = scratch.shelf();
+        let stop = AtomicBool::new(false);
+        let validators = Validators::default();
+        let cities = entry("dbip-city-lite");
+        let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES))]);
+        let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
+        let (stamp, _) = kept(refreshed).expect("the unpacked file is kept");
+        assert_eq!(stamp, Some(month("2026-11")));
+        assert_eq!(
+            load(cities, &shelf, Some(&month("2026-11")))
+                .expect("the cache reads")
+                .map(|index| index.records()),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn stops_an_unpacked_file_at_its_ceiling() {
         let mut capped = Capped {
             inner: Vec::new(),
@@ -1278,6 +1378,30 @@ mod tests {
         assert!(io::Write::write(&mut capped, b"5").is_err());
         assert!(io::Write::flush(&mut capped).is_ok());
         assert_eq!(capped.inner, b"1234");
+    }
+
+    #[test]
+    fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        io::Write::write_all(&mut encoder, CITIES).expect("the fixture packs");
+        let packed = encoder.finish().expect("the fixture packs");
+        for body in [CITIES, packed.as_slice()] {
+            let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
+            for byte in body {
+                io::Write::write_all(&mut unpacking, std::slice::from_ref(byte))
+                    .expect("each byte writes");
+            }
+            assert_eq!(unpacking.finish().expect("the body unpacks"), CITIES);
+        }
+    }
+
+    #[test]
+    fn refuses_to_write_after_the_unpacking_hands_its_file_back() {
+        let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
+        io::Write::write_all(&mut unpacking, b"[]").expect("the body writes");
+        unpacking.finish().expect("the body hands its file back");
+        assert!(io::Write::write(&mut unpacking, b"x").is_err());
+        assert!(io::Write::flush(&mut unpacking).is_ok());
     }
 
     #[test]
