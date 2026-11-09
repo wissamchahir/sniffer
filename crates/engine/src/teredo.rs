@@ -35,7 +35,7 @@ pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<Peer> {
         Direction::Sent => (header.source_addr(), header.destination_addr()),
         Direction::Received => (header.destination_addr(), header.source_addr()),
     };
-    if !is_teredo(local) || !is_remote(remote) {
+    if !is_teredo(local) || !is_remote(remote) || remote == local {
         return None;
     }
     let endpoint = match mapped(remote) {
@@ -102,7 +102,7 @@ fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::Ipv4Addr;
+    use std::net::{Ipv4Addr, Ipv6Addr};
 
     use etherparse::PacketBuilder;
 
@@ -212,6 +212,29 @@ mod tests {
                 ))
             ))
         );
+    }
+
+    #[test]
+    fn reads_no_peer_from_a_remote_that_is_not_global() {
+        for remote in [
+            Ipv6Addr::UNSPECIFIED,
+            Ipv6Addr::LOCALHOST,
+            "fe80::1".parse().expect("an address"),
+            "fd00::1".parse().expect("an address"),
+            "ff02::1".parse().expect("an address"),
+        ] {
+            assert_eq!(
+                peer(&packet(remote.octets(), CONSOLE), Direction::Received),
+                None,
+                "{remote}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_no_peer_from_the_console_itself() {
+        assert_eq!(peer(&packet(CONSOLE, CONSOLE), Direction::Sent), None);
+        assert_eq!(peer(&packet(CONSOLE, CONSOLE), Direction::Received), None);
     }
 
     #[test]
