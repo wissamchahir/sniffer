@@ -1,9 +1,11 @@
 use std::sync::Arc;
 
 use super::{
-    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, filtered, run,
+    CaptureEnd, CaptureEvent, CaptureFailure, Reporter, STATISTICS_INTERVAL, Unopened, filtered,
+    run,
 };
 use crate::block::AddressBlock;
+use crate::message::Message;
 use crate::npcap::NpcapLibrary;
 use crate::special::Registry;
 
@@ -24,7 +26,7 @@ pub fn start(
     network: AddressBlock,
     special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
-) -> Result<(), String> {
+) -> Result<(), Unopened> {
     start_on(
         *loaded,
         std::thread::Builder::new().name("capture".to_owned()),
@@ -42,20 +44,24 @@ fn start_on(
     network: AddressBlock,
     special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
-) -> Result<(), String> {
+) -> Result<(), Unopened> {
     thread
         .spawn(move || {
             Reporter::new(send).report(|send| {
                 opened(&adapter)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
-                        |error| CaptureEnd::Failed(CaptureFailure::Npcap(error.to_string())),
+                        |error| {
+                            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                                error.to_string(),
+                            )))
+                        },
                         |mut live| run(&mut live, network, &special, STATISTICS_INTERVAL, send),
                     )
             });
         })
         .map(drop)
-        .map_err(|error| format!("Sniffer couldn't start the capture: {error}"))
+        .map_err(|error| Unopened::Thread(Message::new(error.to_string())))
 }
 
 #[cfg(test)]
@@ -298,7 +304,9 @@ pub(super) mod tests {
             detect().map(|loaded| loaded.npcap())
         }
 
-        fn list_adapters(&self) -> Result<Vec<crate::adapter::Adapter>, String> {
+        fn list_adapters(
+            &self,
+        ) -> Result<Vec<crate::adapter::Adapter>, crate::adapter::ListFailure> {
             let address = Ipv4Addr::LOCALHOST;
             Ok(vec![crate::adapter::Adapter {
                 name: "\\Device\\NPF_Loopback".to_owned(),
@@ -323,7 +331,7 @@ pub(super) mod tests {
             adapter: &crate::adapter::CaptureAdapter,
             events: crate::service::Sink<CaptureEvent>,
             special: Arc<Registry>,
-        ) -> Result<(), String> {
+        ) -> Result<(), crate::capture::Unopened> {
             let network = adapter.network;
             let delivered = Arc::clone(&self.delivered);
             let mut send = move |event: CaptureEvent| {
@@ -337,7 +345,11 @@ pub(super) mod tests {
                 Load::Loopback => {
                     let live = opened(&adapter.name)
                         .and_then(|capture| crate::capture::filtered(capture, network))
-                        .map_err(|error| error.to_string())?;
+                        .map_err(|error| {
+                            crate::capture::Unopened::Thread(crate::message::Message::new(
+                                error.to_string(),
+                            ))
+                        })?;
                     let mut frames = Rewritten {
                         live,
                         frame: Vec::new(),
@@ -741,9 +753,10 @@ pub(super) mod tests {
             |_| true,
         );
         assert!(
-            started
-                .as_ref()
-                .is_err_and(|reason| reason.starts_with("Sniffer couldn't start the capture: ")),
+            matches!(
+                &started,
+                Err(crate::capture::Unopened::Thread(message)) if !message.text().is_empty()
+            ),
             "{started:?}"
         );
     }

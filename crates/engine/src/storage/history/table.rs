@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 use std::time::SystemTime;
 
+use super::query::{JoinNumber, SniffNumber};
 use super::{JoinKind, StoredRun};
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
@@ -83,18 +84,18 @@ pub(crate) const LAYOUT_4: &str = "
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
 
 pub(super) struct WrittenRun {
-    pub(super) number: i64,
+    pub(super) number: SniffNumber,
     pub(super) joins: Vec<WrittenJoin>,
 }
 
 pub(super) struct WrittenJoin {
     pub(super) peer: IpAddr,
     pub(super) index: usize,
-    pub(super) number: i64,
+    pub(super) number: JoinNumber,
 }
 
 struct JoinRow {
-    sniff: i64,
+    sniff: SniffNumber,
     address: String,
     kind: JoinKind,
     first: SystemTime,
@@ -120,14 +121,14 @@ impl<'database> Statements<'database> {
 }
 
 enum SavedJoin {
-    New { number: i64, kind: JoinKind },
-    Existing { number: i64 },
+    New { number: JoinNumber, kind: JoinKind },
+    Existing { number: JoinNumber },
 }
 
 impl JoinRow {
     fn inserting(&self) -> [(&str, Value<'_>); 8] {
         [
-            (":sniff", Value::Integer(self.sniff)),
+            (":sniff", Value::Integer(self.sniff.value())),
             (":address", Value::Text(&self.address)),
             (":first", Value::Integer(milliseconds(self.first))),
             (":last", Value::Integer(milliseconds(self.last))),
@@ -144,7 +145,7 @@ impl JoinRow {
         ]
     }
 
-    fn updating(&self, number: i64) -> [(&str, Value<'_>); 7] {
+    fn updating(&self, number: JoinNumber) -> [(&str, Value<'_>); 7] {
         [
             (":first", Value::Integer(milliseconds(self.first))),
             (":last", Value::Integer(milliseconds(self.last))),
@@ -158,15 +159,15 @@ impl JoinRow {
                 ":bytes_received",
                 Value::Integer(stored(self.received.bytes)),
             ),
-            (":number", Value::Integer(number)),
+            (":number", Value::Integer(number.value())),
         ]
     }
 }
 
-fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, DatabaseError> {
-    let mut number = 0;
+fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<JoinNumber, DatabaseError> {
+    let mut number = JoinNumber::of(0);
     insert.rows_named(&row.inserting(), |answer| {
-        number = answer.required_integer(0)?;
+        number = JoinNumber::of(answer.required_integer(0)?);
         Ok(())
     })?;
     Ok(number)
@@ -175,7 +176,7 @@ fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, Databas
 fn save_run(
     statements: &mut Statements<'_>,
     row: &JoinRow,
-    number: Option<i64>,
+    number: Option<JoinNumber>,
 ) -> Result<SavedJoin, DatabaseError> {
     match number {
         None => Ok(SavedJoin::New {
@@ -219,11 +220,11 @@ pub(super) fn write_run(history: &Database, run: &StoredRun) -> Result<WrittenRu
     let run_number = if let Some(run_number) = run.number {
         run_number
     } else {
-        let mut inserted = 0;
+        let mut inserted = SniffNumber::of(0);
         history
             .prepare("INSERT INTO sniffs DEFAULT VALUES RETURNING number")?
             .rows(&[], |row| {
-                inserted = row.required_integer(0)?;
+                inserted = SniffNumber::of(row.required_integer(0)?);
                 Ok(())
             })?;
         inserted

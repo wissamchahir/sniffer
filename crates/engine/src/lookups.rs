@@ -160,6 +160,20 @@ impl<T> Lookup<T> {
     pub fn is_in_progress(&self) -> bool {
         matches!(self, Self::Pending(Pending::Queued | Pending::InFlight))
     }
+
+    #[must_use]
+    pub fn text(&self, found: impl FnOnce(&T) -> String, nothing: &str) -> String {
+        match self {
+            Self::Found(found_value) => found(found_value),
+            Self::Nothing => nothing.to_owned(),
+            Self::Pending(Pending::Retrying { reason }) => {
+                format!("Couldn't look up: {reason}, trying again")
+            }
+            Self::Pending(Pending::Queued | Pending::InFlight) => "Looking up".to_owned(),
+            Self::Offline => "Not looked up, offline".to_owned(),
+            Self::Failed(reason) => format!("Couldn't look up: {reason}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -386,10 +400,8 @@ impl Lookups {
                             is_verified: false,
                         },
                     });
-                    let registered = answer(answers.registration, |registration| Registered {
-                        name: registration.name,
-                        remarks: registration.remarks,
-                        organization: registration.organization,
+                    let registered = answer(answers.registration, |registration| {
+                        Registered::from(&registration)
                     });
                     Some((address, (hostname, registered)))
                 })
@@ -398,12 +410,21 @@ impl Lookups {
     }
 }
 
+impl From<&Registration> for Registered {
+    fn from(registration: &Registration) -> Self {
+        Self {
+            name: registration.name.clone(),
+            remarks: registration.remarks.clone(),
+            organization: registration.organization.clone(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Named {
     name: String,
     is_verified: bool,
 }
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AnswerSet(HashMap<IpAddr, (Answer<Named>, Answer<Registered>)>);
 
@@ -481,6 +502,33 @@ mod tests {
         });
         assert_eq!(refusal, LookupFailure::Status(429));
         assert_eq!(refusal.to_string(), "The registry answered 429");
+    }
+
+    #[test]
+    fn names_each_lookup_state() {
+        let states = [
+            (
+                Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
+                "dns.google, verified",
+            ),
+            (Lookup::Nothing, "None"),
+            (Lookup::Pending(Pending::Queued), "Looking up"),
+            (Lookup::Pending(Pending::InFlight), "Looking up"),
+            (
+                Lookup::Pending(Pending::Retrying {
+                    reason: LookupFailure::Status(503),
+                }),
+                "Couldn't look up: The registry answered 503, trying again",
+            ),
+            (Lookup::Offline, "Not looked up, offline"),
+            (
+                Lookup::Failed(LookupFailure::NoRegistry),
+                "Couldn't look up: No registry lists this address",
+            ),
+        ];
+        for (lookup, text) in states {
+            assert_eq!(lookup.text(ToString::to_string, "None"), text);
+        }
     }
 
     #[test]
@@ -624,6 +672,27 @@ mod tests {
         lookups.settle_registration(NO_NAME, Settled::Nothing);
         lookups.settle_hostname(NO_NAME, Settled::Nothing);
         lookups.answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
+    }
+
+    #[test]
+    fn builds_the_registered_answer_from_the_registration() {
+        let registration = Registration {
+            first_address: "8.8.8.0".parse().expect("an address"),
+            last_address: "8.8.8.255".parse().expect("an address"),
+            name: Some("GOGL".to_owned()),
+            organization: Some("Google LLC".to_owned()),
+            country: Some("US".to_owned()),
+            abuse: Some("abuse@example".to_owned()),
+            remarks: vec!["Customer lines".to_owned()],
+        };
+        assert_eq!(
+            Registered::from(&registration),
+            Registered {
+                name: Some("GOGL".to_owned()),
+                remarks: vec!["Customer lines".to_owned()],
+                organization: Some("Google LLC".to_owned()),
+            }
+        );
     }
 
     #[test]
@@ -931,6 +1000,38 @@ mod tests {
         assert_eq!(answers.hostname, Lookup::Found(hostname));
         assert_eq!(answers.registration, Lookup::Found(registration));
         assert!(answers.is_settled());
+    }
+
+    #[test]
+    fn a_lone_answer_leaves_the_other_half_settled() {
+        let hostname_address = Ipv4Addr::new(81, 2, 69, 170);
+        let registration_address = Ipv4Addr::new(81, 2, 69, 171);
+        let registration = Registration {
+            first_address: IpAddr::V4(registration_address),
+            last_address: IpAddr::V4(registration_address),
+            name: Some("EXAMPLE-NET".to_owned()),
+            organization: Some("Example Mobile".to_owned()),
+            country: None,
+            abuse: None,
+            remarks: Vec::new(),
+        };
+        let mut lookups = Lookups::default();
+        lookups.settle_hostname(
+            hostname_address,
+            Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
+        );
+        let hosted = lookups
+            .answers(hostname_address)
+            .expect("the hostname answer was kept");
+        assert_eq!(hosted.registration, Lookup::Nothing);
+        assert!(hosted.is_settled());
+        lookups.settle_registration(registration_address, Settled::Found(registration.clone()));
+        let registered = lookups
+            .answers(registration_address)
+            .expect("the registration answer was kept");
+        assert_eq!(registered.hostname, Lookup::Nothing);
+        assert_eq!(registered.registration, Lookup::Found(registration));
+        assert!(registered.is_settled());
     }
 
     #[test]

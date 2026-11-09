@@ -14,7 +14,7 @@ use super::{
 use crate::cache::LOOKUPS_SHELF;
 use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
-use crate::http::{FetchError, NOT_FOUND, TOO_MANY_REQUESTS};
+use crate::http::{FetchError, Host, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::network::Network;
 use crate::retry;
@@ -59,7 +59,7 @@ struct Waiting {
 }
 
 impl Waiting {
-    fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<String, Instant>) -> Instant {
+    fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<Host, Instant>) -> Instant {
         bootstrap
             .base(self.address)
             .and_then(|base| paused.get(base.host()).copied())
@@ -144,8 +144,8 @@ pub struct LookupService {
     bootstrap_retries: HashMap<Family, BootstrapRetry>,
     registrations: Queue,
     is_fetching: bool,
-    paused: HashMap<String, Instant>,
-    refusals: HashMap<String, u32>,
+    paused: HashMap<Host, Instant>,
+    refusals: HashMap<Host, u32>,
     kept: Option<Kept>,
     shelf_problem: Option<String>,
 }
@@ -339,7 +339,7 @@ impl LookupService {
             }
             Job::Registration { peer, .. } => {
                 let address = *peer;
-                let host = fetch.job.host().to_owned();
+                let host = fetch.job.host().clone();
                 let spaced = now.instant + spacing(&host);
                 let paused = self.paused.entry(host.clone()).or_insert(spaced);
                 *paused = (*paused).max(spaced);
@@ -405,7 +405,7 @@ impl LookupService {
     fn registration_fetched(
         &mut self,
         address: IpAddr,
-        host: &str,
+        host: &Host,
         outcome: Result<Vec<u8>, FetchError>,
         now: Moment,
         has_link_changed: bool,
@@ -429,7 +429,7 @@ impl LookupService {
         }
     }
 
-    fn registration_answer(&mut self, address: IpAddr, host: &str, bytes: &[u8], now: Moment) {
+    fn registration_answer(&mut self, address: IpAddr, host: &Host, bytes: &[u8], now: Moment) {
         match json::parse(bytes).and_then(|answer| Registration::read(&answer, address)) {
             Some(registration) => {
                 self.registrations.succeed(address);
@@ -443,7 +443,7 @@ impl LookupService {
     fn registration_refused(
         &mut self,
         address: IpAddr,
-        host: &str,
+        host: &Host,
         code: u16,
         wait: Option<Duration>,
         now: Moment,
@@ -701,7 +701,7 @@ pub(crate) mod tests {
     use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, Queue, not_before};
     use crate::connectivity::{Link, Reach};
     use crate::folders::{FolderError, Folders};
-    use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
+    use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing, RetryAfter};
     use crate::lookups::kept::tests::Scratch;
     use crate::lookups::{
         Answers, DnsReply, Lookup, LookupFailure, LookupSystem, Lookups, Pending, Question,
@@ -729,7 +729,7 @@ pub(crate) mod tests {
     }
 
     type Shared<T> = Arc<Mutex<T>>;
-    type Page = (u16, Vec<u8>, Option<String>);
+    type Page = (u16, Vec<u8>, Option<RetryAfter>);
     type Pages = Shared<HashMap<String, Page>>;
 
     #[derive(Clone, Default)]
@@ -842,7 +842,11 @@ pub(crate) mod tests {
                 .unwrap_or_else(PoisonError::into_inner)
                 .insert(
                     address.to_owned(),
-                    (status, body.to_vec(), wait.map(str::to_owned)),
+                    (
+                        status,
+                        body.to_vec(),
+                        wait.map(|text| RetryAfter::of(text.to_owned())),
+                    ),
                 );
         }
 
@@ -1536,7 +1540,9 @@ pub(crate) mod tests {
         let gap = asked_at("ip/200.160.2.3")
             .checked_duration_since(asked_at("ip/200.3.14.10"))
             .expect("the second lookup came after the first");
-        let spacing = crate::lookups::registry::spacing("rdap.lacnic.net");
+        let spacing = crate::lookups::registry::spacing(
+            &crate::http::Host::parse("rdap.lacnic.net").expect("a host"),
+        );
         assert!(gap >= spacing, "{gap:?}");
     }
 

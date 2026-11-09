@@ -1,4 +1,4 @@
-use std::fmt::{self, Write as _};
+use std::fmt::Write as _;
 
 use super::{Ending, Facts, Series, Spread, gaps};
 use crate::datagram::Direction;
@@ -49,79 +49,119 @@ impl Facts {
         }
         let _ = writeln!(text, "\n## Peers");
         for (number, series) in self.series.iter().enumerate() {
-            render_peer(&mut text, number + 1, series, start);
+            text.push_str(&series.render_peer(number + 1, start));
         }
         text
     }
 }
 
-fn render_peer(text: &mut String, number: usize, series: &Series, start: u64) {
-    let since = |time: u64| Microseconds::of(time.saturating_sub(start));
-    let network = series.location.network.as_ref().map_or_else(
-        || "unknown network".to_owned(),
-        |network| format!("{} ({})", network.name, network.number),
-    );
-    let country = series
-        .location
-        .country
-        .as_ref()
-        .map_or("unknown country", |country| country.code.as_str());
-    let _ = writeln!(
-        text,
-        "\n### Peer {}: {}, {country}, {network}, {:?}\n",
-        number, series.address, series.owner
-    );
-    if let (Some(first), Some(last)) = (series.packets.first(), series.packets.last()) {
-        let _ = writeln!(
-            text,
-            "- First packet {} s, last {} s",
-            since(first.time),
-            since(last.time)
+impl Series {
+    fn render_peer(&self, number: usize, start: u64) -> String {
+        let since = |time: u64| Microseconds::of(time.saturating_sub(start));
+        let network = self.location.network.as_ref().map_or_else(
+            || "unknown network".to_owned(),
+            |network| format!("{} ({})", network.name, network.number),
         );
-    }
-    for direction in [Direction::Sent, Direction::Received] {
-        let packets = series
-            .packets
-            .iter()
-            .filter(|packet| packet.direction == direction);
-        let sizes: Vec<u64> = packets.map(|packet| u64::from(packet.bytes)).collect();
-        let gaps = gaps(&series.packets, |packet| packet.direction == direction)
-            .iter()
-            .map(|(from, to)| to.saturating_sub(*from))
-            .collect();
-        let _ = writeln!(
-            text,
-            "- {direction:?}: {} packets, {} bytes; sizes {}; gaps {}",
-            sizes.len(),
-            sizes.iter().sum::<u64>(),
-            Spread::of(sizes).map_or_else(|| "none".to_owned(), |spread| spread.to_string()),
-            Spread::of(gaps).map_or_else(
-                || "none".to_owned(),
-                |spread| {
-                    format!(
-                        "{} s",
-                        [
-                            spread.minimum,
-                            spread.lower_quartile,
-                            spread.median,
-                            spread.upper_quartile,
-                            spread.maximum
-                        ]
-                        .map(|gap| Microseconds::of(gap).to_string())
-                        .join(", ")
-                    )
-                }
-            )
+        let country = self
+            .location
+            .country
+            .as_ref()
+            .map_or("unknown country", |country| country.code.as_str());
+        let mut text = format!(
+            "\n### Peer {}: {}, {country}, {network}, {:?}\n",
+            number, self.address, self.owner
         );
+        if let (Some(first), Some(last)) = (self.packets.first(), self.packets.last()) {
+            let _ = writeln!(
+                text,
+                "- First packet {} s, last {} s",
+                since(first.time),
+                since(last.time)
+            );
+        }
+        for direction in [Direction::Sent, Direction::Received] {
+            let packets = self
+                .packets
+                .iter()
+                .filter(|packet| packet.direction == direction);
+            let sizes: Vec<u64> = packets.map(|packet| u64::from(packet.bytes)).collect();
+            let gaps = gaps(&self.packets, |packet| packet.direction == direction)
+                .iter()
+                .map(|(from, to)| to.saturating_sub(*from))
+                .collect();
+            let _ = writeln!(
+                text,
+                "- {direction:?}: {} packets, {} bytes; sizes {}; gaps {}",
+                sizes.len(),
+                sizes.iter().sum::<u64>(),
+                Spread::of(sizes).map_or_else(|| "none".to_owned(), |spread| spread.bytes()),
+                Spread::of(gaps).map_or_else(|| "none".to_owned(), |spread| spread.seconds()),
+            );
+        }
+        text
     }
 }
 
-impl fmt::Display for Spread {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
+impl Spread {
+    fn bytes(&self) -> String {
+        format!(
             "{}, {}, {}, {}, {} bytes",
             self.minimum, self.lower_quartile, self.median, self.upper_quartile, self.maximum
         )
+    }
+
+    fn seconds(&self) -> String {
+        let written = [
+            self.minimum,
+            self.lower_quartile,
+            self.median,
+            self.upper_quartile,
+            self.maximum,
+        ]
+        .map(|gap| Microseconds::of(gap).to_string())
+        .join(", ");
+        format!("{written} s")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::Series;
+    use crate::analysis::{Owner, Packet};
+    use crate::datagram::Direction;
+    use crate::location::Location;
+
+    #[test]
+    fn renders_a_series_with_its_own_packets() {
+        let series = Series {
+            address: Ipv4Addr::new(81, 12, 40, 7).into(),
+            location: Location::default(),
+            owner: Owner::Unlisted,
+            packets: vec![
+                Packet {
+                    run: 0,
+                    time: 1_000_000,
+                    direction: Direction::Sent,
+                    bytes: 100,
+                },
+                Packet {
+                    run: 0,
+                    time: 2_000_000,
+                    direction: Direction::Received,
+                    bytes: 120,
+                },
+            ],
+        };
+        let text = series.render_peer(1, 1_000_000);
+        for expected in [
+            "### Peer 1: 81.12.40.7, unknown country, unknown network, Unlisted",
+            "- First packet 0.000000 s, last 1.000000 s",
+            "- Sent: 1 packets, 100 bytes;",
+            "- Received: 1 packets, 120 bytes;",
+        ] {
+            assert!(text.contains(expected), "{expected}\n{text}");
+        }
     }
 }

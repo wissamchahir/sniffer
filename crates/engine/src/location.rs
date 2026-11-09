@@ -1,5 +1,7 @@
 use std::fmt;
 
+use crate::text;
+
 mod atlas;
 #[cfg(test)]
 mod hex;
@@ -37,6 +39,16 @@ pub struct NetworkName {
     pub name: String,
 }
 
+impl fmt::Display for NetworkName {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.name.is_empty() {
+            write!(formatter, "{}", self.number)
+        } else {
+            write!(formatter, "{} ({})", text::shown(&self.name), self.number)
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Location {
     pub country: Option<Country>,
@@ -49,10 +61,23 @@ pub struct Place {
     pub city: Option<String>,
 }
 
+impl fmt::Display for Place {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match (&self.city, &self.region) {
+            (Some(city), Some(region)) => {
+                write!(formatter, "{}, {}", text::shown(city), text::shown(region))
+            }
+            (Some(text), None) | (None, Some(text)) => formatter.write_str(&text::shown(text)),
+            (None, None) => formatter.write_str(text::UNKNOWN),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
+    use std::time::{Duration, SystemTime};
 
     use super::{
         AsNumber, BUILT_IN_NETWORKS, Cities, Country, Location, Locations, MaxMindDatabase,
@@ -318,11 +343,62 @@ mod tests {
         }
         let version_six = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("a version 6 country database is the same kind of database");
-        assert_eq!(version_six.built(), 1_794_052_800);
+        assert_eq!(
+            version_six.built(),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_hours(498_348))
+        );
         assert_eq!(version_six.records(), 1);
         let refreshed = MaxMindDatabase::open(BUILT_IN_NETWORKS.to_vec(), MaxMindLayout::Networks)
             .expect("the built-in copy is an ASN database");
-        assert_eq!(refreshed.built(), 1_793_930_746);
+        assert_eq!(
+            refreshed.built(),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_930_746))
+        );
         assert_eq!(refreshed.nodes(), 666_610);
+    }
+
+    #[test]
+    fn names_a_place_by_its_city_and_region_or_unknown() {
+        let place = |region: Option<&str>, city: Option<&str>| {
+            Place {
+                region: region.map(str::to_owned),
+                city: city.map(str::to_owned),
+            }
+            .to_string()
+        };
+        assert_eq!(
+            [
+                place(Some("Île-de-France"), Some("Paris")),
+                place(None, Some("Singapore (Bishan)")),
+                place(Some("Uusimaa"), None),
+                place(None, None),
+            ],
+            [
+                "Paris, Île-de-France",
+                "Singapore (Bishan)",
+                "Uusimaa",
+                "Unknown"
+            ]
+        );
+    }
+
+    #[test]
+    fn names_a_network_without_a_name_by_its_number() {
+        assert_eq!(
+            NetworkName {
+                number: AsNumber(64_512),
+                name: String::new()
+            }
+            .to_string(),
+            "AS64512"
+        );
+        assert_eq!(
+            NetworkName {
+                number: AsNumber(15_169),
+                name: "Google LLC".to_owned()
+            }
+            .to_string(),
+            "Google LLC (AS15169)"
+        );
     }
 }

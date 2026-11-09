@@ -1,7 +1,6 @@
 #[cfg(windows)]
 mod windows;
 
-use std::fmt;
 #[cfg(any(windows, test))]
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
@@ -15,6 +14,7 @@ use crate::datagram::LEFT_OUT_PORTS;
 #[cfg(any(windows, test))]
 use crate::datagram::LinkLayer;
 use crate::datagram::{Datagram, Unread};
+use crate::message::Message;
 #[cfg(any(windows, test))]
 use crate::special::Registry;
 
@@ -40,28 +40,18 @@ impl From<pcap::Stat> for Statistics {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureFailure {
-    Npcap(String),
+    Npcap(Message),
     UnreadableLink(i32),
-    Unopened(String),
-    Panicked(String),
+    Unopened(Unopened),
+    Panicked(Message),
     Vanished,
     EndedOnItsOwn,
 }
 
-impl fmt::Display for CaptureFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Npcap(said) | Self::Unopened(said) | Self::Panicked(said) => {
-                formatter.write_str(said)
-            }
-            Self::UnreadableLink(link_type) => write!(
-                formatter,
-                "Sniffer can't read this adapter's packets, whose link type is {link_type}"
-            ),
-            Self::Vanished => formatter.write_str("The capture stopped without saying why"),
-            Self::EndedOnItsOwn => formatter.write_str("The capture ended on its own"),
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unopened {
+    NotLoaded,
+    Thread(Message),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +88,7 @@ impl From<pcap::Error> for Next<'_> {
         match error {
             pcap::Error::TimeoutExpired => Self::Idle,
             pcap::Error::NoMorePackets => Self::Finished,
-            other => Self::Failed(CaptureFailure::Npcap(other.to_string())),
+            other => Self::Failed(CaptureFailure::Npcap(Message::new(other.to_string()))),
         }
     }
 }
@@ -131,7 +121,7 @@ impl<T: pcap::Activated> Frames for pcap::Capture<T> {
     fn statistics(&mut self) -> Result<Option<Statistics>, CaptureFailure> {
         self.stats()
             .map(|statistics| Some(Statistics::from(statistics)))
-            .map_err(|error| CaptureFailure::Npcap(error.to_string()))
+            .map_err(|error| CaptureFailure::Npcap(Message::new(error.to_string())))
     }
 }
 
@@ -176,8 +166,8 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
 pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
     match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(end) => end,
-        Err(cause) => CaptureEnd::Failed(CaptureFailure::Panicked(crate::service::cause_of(
-            cause.as_ref(),
+        Err(cause) => CaptureEnd::Failed(CaptureFailure::Panicked(Message::new(
+            crate::service::cause_of(cause.as_ref()),
         ))),
     }
 }
@@ -272,6 +262,7 @@ mod tests {
         middle_piece, udp,
     };
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::special::Registry;
     use crate::test_support::INTERNET_PEER;
@@ -750,9 +741,9 @@ mod tests {
         let mut script = Script {
             link_type: pcap::Linktype::ETHERNET,
             frames: vec![Next::Idle],
-            statistics: Err(CaptureFailure::Npcap(
-                "libpcap error: no statistics".to_owned(),
-            )),
+            statistics: Err(CaptureFailure::Npcap(Message::new(
+                "libpcap error: no statistics",
+            ))),
         };
         let mut events = Vec::new();
         let end = run(
@@ -767,9 +758,9 @@ mod tests {
         );
         assert_eq!(
             end,
-            CaptureEnd::Failed(CaptureFailure::Npcap(
-                "libpcap error: no statistics".to_owned()
-            ))
+            CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
+                "libpcap error: no statistics"
+            )))
         );
         assert_eq!(events, [CaptureEvent::Idle]);
     }
@@ -887,9 +878,9 @@ mod tests {
         assert_eq!(Next::from(pcap::Error::NoMorePackets), Next::Finished);
         assert_eq!(
             Next::from(pcap::Error::PcapError("read error".to_owned())),
-            Next::Failed(CaptureFailure::Npcap(
-                "libpcap error: read error".to_owned()
-            ))
+            Next::Failed(CaptureFailure::Npcap(Message::new(
+                "libpcap error: read error"
+            )))
         );
     }
 
@@ -980,9 +971,9 @@ mod tests {
     fn says_why_a_capture_thread_panicked() {
         assert_eq!(
             guarded(|| panic!("the capture thread gave up")),
-            CaptureEnd::Failed(CaptureFailure::Panicked(
-                "the capture thread gave up".to_owned()
-            ))
+            CaptureEnd::Failed(CaptureFailure::Panicked(Message::new(
+                "the capture thread gave up"
+            )))
         );
         assert_eq!(guarded(|| CaptureEnd::Finished), CaptureEnd::Finished);
     }
@@ -1019,30 +1010,6 @@ mod tests {
                 &mut |_| true
             ),
             CaptureEnd::Failed(CaptureFailure::UnreadableLink(113))
-        );
-    }
-
-    #[test]
-    fn says_each_capture_failure_in_a_sentence() {
-        let sentences = [
-            CaptureFailure::Npcap("libpcap error: read error".to_owned()),
-            CaptureFailure::UnreadableLink(113),
-            CaptureFailure::Unopened("Sniffer couldn't start the capture: no thread".to_owned()),
-            CaptureFailure::Panicked("the capture thread gave up".to_owned()),
-            CaptureFailure::Vanished,
-            CaptureFailure::EndedOnItsOwn,
-        ]
-        .map(|failure| failure.to_string());
-        assert_eq!(
-            sentences,
-            [
-                "libpcap error: read error",
-                "Sniffer can't read this adapter's packets, whose link type is 113",
-                "Sniffer couldn't start the capture: no thread",
-                "the capture thread gave up",
-                "The capture stopped without saying why",
-                "The capture ended on its own",
-            ]
         );
     }
 }

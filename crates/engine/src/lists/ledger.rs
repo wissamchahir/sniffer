@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use super::failure::Failure;
 use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
-use crate::http::Validators;
+use crate::http::{EntityTag, LastModified, Validators};
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
@@ -112,14 +112,14 @@ pub(crate) fn encode<'memory>(
                     .validators()
                     .entity_tag
                     .as_ref()
-                    .map_or("", |tag| tag.text())
+                    .map_or("", EntityTag::text)
             ),
             escape(
                 memory
                     .validators()
                     .last_modified
                     .as_ref()
-                    .map_or("", |date| date.text())
+                    .map_or("", LastModified::text)
             ),
             error.unwrap_or_default(),
             escape(stamp.as_deref().unwrap_or_default()),
@@ -265,7 +265,7 @@ mod tests {
     use super::{Ledger, decode, encode, escape};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
-    use crate::http::Validators;
+    use crate::http::{EntityTag, Validators};
     use crate::lists::Failure;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
     use crate::test_support::NOW;
@@ -320,11 +320,7 @@ mod tests {
         assert_eq!(key, "mullvad");
         assert_eq!(memory.confirmed(), Some(at(NOW)));
         assert_eq!(
-            memory
-                .validators()
-                .entity_tag
-                .as_ref()
-                .map(crate::http::Validator::text),
+            memory.validators().entity_tag.as_ref().map(EntityTag::text),
             Some("\"seven\"")
         );
         assert_eq!(
@@ -341,11 +337,7 @@ mod tests {
         assert_eq!(key, "aws");
         assert_eq!(memory.confirmed(), Some(at(NOW)));
         assert_eq!(
-            memory
-                .validators()
-                .entity_tag
-                .as_ref()
-                .map(crate::http::Validator::text),
+            memory.validators().entity_tag.as_ref().map(EntityTag::text),
             Some("\"tag\"")
         );
         assert_eq!(
@@ -363,11 +355,7 @@ mod tests {
         assert_eq!(memory.confirmed(), None);
         assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2)));
         assert_eq!(
-            memory
-                .validators()
-                .entity_tag
-                .as_ref()
-                .map(crate::http::Validator::text),
+            memory.validators().entity_tag.as_ref().map(EntityTag::text),
             Some("\"tag\"")
         );
         assert_eq!(
@@ -393,7 +381,7 @@ mod tests {
             Some(at(NOW)),
             Validators::parse(
                 Some("\"a\tb\\c\"".to_owned()),
-                Some("Fri, 06 Nov 2026".to_owned()),
+                Some("Fri,\t06 Nov 2026".to_owned()),
             ),
             Some(Retry::new(at(NOW + 60), 1)),
             Some(Failure::Stored("line one\r\nline\ttwo".to_owned())),
@@ -419,11 +407,7 @@ mod tests {
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
         assert_eq!(
-            memory
-                .validators()
-                .entity_tag
-                .as_ref()
-                .map(crate::http::Validator::text),
+            memory.validators().entity_tag.as_ref().map(EntityTag::text),
             Some("\\q\\")
         );
         assert_eq!(

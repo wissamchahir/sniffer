@@ -225,7 +225,7 @@ fn history_of(found: Option<PeerHistory>) -> Vec<String> {
     match found {
         None => vec!["Never seen.".to_owned()],
         Some(found) => {
-            let mut lines = vec![summary(&found)];
+            let mut lines = vec![found.summary()];
             lines.extend(found.joins.iter().map(|join| {
                 format!(
                     "  Sniff {}, from {} to {}, sent {}, received {}",
@@ -275,23 +275,12 @@ fn history(
         } else {
             found
                 .iter()
-                .map(|found| format!("{} {}", found.address, summary(found)))
+                .map(|found| format!("{} {}", found.address, found.summary()))
                 .collect::<Vec<_>>()
                 .join("\n")
         })
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
-}
-
-fn summary(found: &PeerHistory) -> String {
-    format!(
-        "Seen in {}, {}, {}, first {}, last {}",
-        wording::counted(found.sniffs, "sniff", "sniffs"),
-        wording::counted(found.join_count, "join", "joins"),
-        wording::counted(found.rejoins(), "rejoin", "rejoins"),
-        wording::utc(found.first_seen),
-        wording::utc(found.last_seen)
-    )
 }
 
 #[cfg(test)]

@@ -22,6 +22,7 @@ pub mod json;
 pub mod lists;
 pub mod location;
 pub mod lookups;
+pub mod message;
 mod microseconds;
 pub mod network;
 mod notification;
@@ -40,4 +41,5 @@ pub mod storage;
 mod teredo;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
+pub mod text;
 pub mod time;

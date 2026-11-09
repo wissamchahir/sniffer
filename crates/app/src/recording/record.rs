@@ -22,7 +22,7 @@ pub(super) fn record(
     with_engine(host, |sniffer| {
         let recording = sniffer
             .record(path, host.create)
-            .map_err(|error| CommandFailure::Unable(error.to_string()))?;
+            .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
         if let Some(typed) = host
             .typed
             .lock()
@@ -48,13 +48,16 @@ pub(super) fn record(
                         MARKERS.join(", ")
                     ))
                 },
-                |failure| Err(CommandFailure::Unable(failure)),
+                |failure| {
+                    Err(CommandFailure::Unable(wording::recording_failure(&failure)))
+                },
             )
             },
         );
         let finished = recording.finish();
         followed?;
-        let progress = finished.map_err(|error| CommandFailure::Unable(error.to_string()))?;
+        let progress =
+            finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
         writeln!(
             output,
             "\nSaved {} and {} to {path}.",
@@ -68,6 +71,7 @@ pub(super) fn record(
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::io::{self, Write};
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
@@ -180,7 +184,9 @@ mod tests {
             || {
                 TestCapture::with(
                     vec![wi_fi()],
-                    Opening::Fails(CaptureFailure::Npcap("the adapter is gone".to_owned())),
+                    Opening::Fails(CaptureFailure::Npcap(
+                        sniffer_engine::message::Message::new("the adapter is gone"),
+                    )),
                 )
                 .parts()
             },
@@ -255,6 +261,42 @@ mod tests {
             crate::wording::counted(0_u64, "note", "notes"),
             recording.path()
         )));
+    }
+
+    struct Panicking {
+        writes: usize,
+    }
+
+    impl Write for Panicking {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            assert!(self.writes <= 1, "the disk vanished");
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn panic_to_write(path: &str) -> io::Result<Box<dyn Write + Send>> {
+        fs::File::create(path)?;
+        Ok(Box::new(Panicking { writes: 0 }))
+    }
+
+    #[test]
+    fn says_when_the_recorder_thread_panicked() {
+        let recording = Recording::new();
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "0"],
+            || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            "",
+            panic_to_write,
+        );
+        assert_eq!(
+            (outcome.code, outcome.errors.as_str()),
+            (1, "Sniffer's recorder service stopped: the disk vanished\n")
+        );
     }
 
     #[test]

@@ -82,7 +82,7 @@ impl HttpSession {
     }
 
     fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, String> {
-        let host = wide(address.host());
+        let host = wide(address.host().text());
         Ok(HttpConnection(WinHttpHandle::new(unsafe {
             WinHttpConnect(self.0.0, PCWSTR(host.as_ptr()), address.port(), 0)
         })?))
@@ -132,7 +132,7 @@ impl ExchangeRequest {
     fn send(&self, headers: &[Header]) -> Result<(), String> {
         let headers: Vec<u16> = headers
             .iter()
-            .map(line)
+            .map(Header::line)
             .collect::<String>()
             .encode_utf16()
             .collect();
@@ -278,14 +278,6 @@ impl Read for Body {
     }
 }
 
-fn line(header: &Header) -> String {
-    match header {
-        Header::AcceptRdapJson => "Accept: application/rdap+json\r\n".to_owned(),
-        Header::IfNoneMatch(tag) => format!("If-None-Match: {tag}\r\n"),
-        Header::IfModifiedSince(date) => format!("If-Modified-Since: {date}\r\n"),
-    }
-}
-
 fn text(
     query: impl Fn(Option<*mut c_void>, *mut u32) -> windows::core::Result<()>,
 ) -> windows::core::Result<String> {
@@ -341,7 +333,8 @@ mod tests {
     use super::{Body, WinHttp, milliseconds, text};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
-    const RELEASE_PAGE: &str = "https://github.com/sapics/ip-location-db/releases/latest";
+    const REDIRECTING_PAGE: &str = "https://iana.org/";
+    const ITS_FINAL_ADDRESS: &str = "https://www.iana.org/";
     const BYTES: &str = "https://httpbin.org/bytes/1024";
     const GITHUB_PAGE: &str = "https://github.com/ipverse/as-metadata";
     const STEAM_RELAYS: &str = "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730";
@@ -640,18 +633,17 @@ mod tests {
     }
 
     #[test]
-    fn follows_a_release_page_to_its_final_https_address_over_the_internet() {
+    fn follows_a_page_to_its_final_https_address_over_the_internet() {
         let mut http = WinHttp::open().expect("WinHTTP opens");
         let incoming = http
             .exchange(&Outgoing {
-                address: &address(RELEASE_PAGE),
+                address: &address(REDIRECTING_PAGE),
                 headers: vec![],
                 budget: Duration::from_secs(30),
             })
-            .expect("GitHub answers");
+            .expect("IANA answers");
         assert_eq!(incoming.status, 200);
-        assert!(incoming.final_address.starts_with("https://"));
-        assert_ne!(incoming.final_address, RELEASE_PAGE);
+        assert_eq!(incoming.final_address, ITS_FINAL_ADDRESS);
     }
 
     #[test]

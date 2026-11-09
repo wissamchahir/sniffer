@@ -1,7 +1,8 @@
+use std::fmt;
 use std::net::IpAddr;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
-use super::index::Category;
+use super::index::{Category, Share};
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
     HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, has_a_mobile_network,
@@ -12,6 +13,7 @@ use super::{Lists, Shelved};
 use crate::StaticText;
 use crate::location::AsNumber;
 use crate::special::PublicAddress;
+use crate::text;
 
 type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
@@ -179,6 +181,36 @@ impl<'list> Classification<'list> {
         match self {
             Self::Known(typing) | Self::Provisional(typing) => *typing,
         }
+    }
+}
+
+impl fmt::Display for Classification<'_> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let typing = self.typing();
+        write!(formatter, "{}", typing.ip_type.name())?;
+        match typing.matched {
+            Matched::List(owner) => write!(formatter, ", {}", text::shown(owner))?,
+            Matched::Company { name, network } => {
+                write!(formatter, ", {} {network}", text::shown(name))?;
+            }
+            Matched::Network { owner, network } => {
+                write!(formatter, ", {} {network}", text::shown(owner))?;
+            }
+            Matched::Hostname => formatter.write_str(", reverse DNS")?,
+            Matched::Registration => formatter.write_str(", RDAP")?,
+            Matched::Nothing => {}
+        }
+        let mut marks = Vec::new();
+        if typing.is_stale {
+            marks.push("stale");
+        }
+        if matches!(self, Self::Provisional(_)) {
+            marks.push("provisional");
+        }
+        if !marks.is_empty() {
+            write!(formatter, " ({})", marks.join(", "))?;
+        }
+        Ok(())
     }
 }
 
@@ -397,7 +429,7 @@ impl Lists {
             return None;
         };
         let (highest, _, share_shelved) = facts.share?;
-        let highest = highest.unwrap_or(0);
+        let highest = highest.map_or(0, Share::value);
         let is_flagged = facts.flagged.is_some();
         if highest >= HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
             && !(is_flagged && highest <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT)
@@ -446,7 +478,7 @@ impl Lists {
 struct RegisteredFacts<'lists> {
     category: Option<(Category, &'lists CatalogueEntry<'static>, &'lists Shelved)>,
     share: Option<(
-        Option<u32>,
+        Option<Share>,
         &'lists CatalogueEntry<'static>,
         &'lists Shelved,
     )>,
@@ -565,7 +597,7 @@ mod tests {
     use crate::block::IpRange;
     use crate::lists::catalogue::CATALOGUE;
     use crate::lists::hiding::Observed;
-    use crate::lists::index::{Blocks, Categories, Category, Networks, Shares};
+    use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
     use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout, Place};
@@ -671,11 +703,11 @@ mod tests {
                 (
                     "apnic",
                     Index::Shares(Shares::keeping_the_highest(vec![
-                        (HOSTING_UNDER_THE_CAP, 99),
-                        (HOSTING_AT_THE_CAP, 100),
-                        (FLAGGED_AT_ITS_CAP, 300),
-                        (FLAGGED_OVER_ITS_CAP, 301),
-                        (COUNTED_BY_APNIC, 5),
+                        (HOSTING_UNDER_THE_CAP, Share::of(99)),
+                        (HOSTING_AT_THE_CAP, Share::of(100)),
+                        (FLAGGED_AT_ITS_CAP, Share::of(300)),
+                        (FLAGGED_OVER_ITS_CAP, Share::of(301)),
+                        (COUNTED_BY_APNIC, Share::of(5)),
                     ])),
                 ),
                 (
@@ -1125,7 +1157,10 @@ mod tests {
                 ),
                 (
                     "apnic",
-                    Index::Shares(Shares::keeping_the_highest(vec![(AsNumber(15_169), 50)])),
+                    Index::Shares(Shares::keeping_the_highest(vec![(
+                        AsNumber(15_169),
+                        Share::of(50),
+                    )])),
                 ),
             ],
             &[],
@@ -1276,6 +1311,61 @@ mod tests {
             "4GB storage",
         ] {
             assert!(!has_a_mobile_network(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn words_a_classification_with_its_match_and_marks() {
+        let typing = |ip_type, matched| Typing {
+            ip_type,
+            matched,
+            is_stale: false,
+        };
+        for (classification, text) in [
+            (
+                Classification::Known(typing(IpType::Vpn, Matched::List("NordVPN"))),
+                "VPN, NordVPN",
+            ),
+            (
+                Classification::Provisional(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::GameServer,
+                        Matched::Company {
+                            name: "Rockstar",
+                            network: AsNumber(46_555),
+                        },
+                    )
+                }),
+                "Game server, Rockstar AS46555 (stale, provisional)",
+            ),
+            (
+                Classification::Known(Typing {
+                    is_stale: true,
+                    ..typing(
+                        IpType::Isp,
+                        Matched::Network {
+                            owner: "APNIC",
+                            network: AsNumber(3_320),
+                        },
+                    )
+                }),
+                "ISP, APNIC AS3320 (stale)",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::Hostname)),
+                "Mobile, reverse DNS",
+            ),
+            (
+                Classification::Known(typing(IpType::Mobile, Matched::Registration)),
+                "Mobile, RDAP",
+            ),
+            (
+                Classification::Provisional(typing(IpType::Unknown, Matched::Nothing)),
+                "Unknown (provisional)",
+            ),
+        ] {
+            assert_eq!(classification.to_string(), text);
         }
     }
 }

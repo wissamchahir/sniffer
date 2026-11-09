@@ -2,15 +2,14 @@ mod measure;
 mod report;
 mod timeline;
 
-pub use measure::measure;
-pub use report::{MeasuredValue, Outcome, section};
+pub use report::{MeasuredValue, Outcome};
 
 #[cfg(test)]
 mod tests {
     use std::net::Ipv4Addr;
     use std::time::Duration;
 
-    use super::{MeasuredValue, Outcome, measure, section};
+    use super::{MeasuredValue, Outcome};
     use crate::analysis::RecordingName;
     use crate::analysis::tests::{PLAYER, RELAY, STARTED, VOICE, facts, line, packet, recording};
     use crate::session::Measurement;
@@ -152,7 +151,7 @@ mod tests {
 
     #[test]
     fn writes_the_section_the_session_model_reads() {
-        let section = section(&facts(&evening()));
+        let section = facts(&evening()).section();
         assert!(section.starts_with(
             "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 28 packets\n- Quiet after: 0.500000 s, from 2 gaps of 1 players, the longest gap"
         ), "{section}");
@@ -215,7 +214,7 @@ mod tests {
         let mut empty = facts(&evening());
         empty.observed = 0;
         empty.packets = 0;
-        let section = section(&empty);
+        let section = empty.section();
         assert!(
             section.starts_with(
                 "## Session numbers\n\n- Recording: test.recording, 0.000000 s, 0 packets\n"
@@ -237,7 +236,7 @@ mod tests {
             packet(400, "received", VOICE, 48),
             line(1000, "closed 1"),
         ]);
-        let section = section(&facts(&text));
+        let section = facts(&text).section();
         for expected in [
             "- Quiet after: not measured, the recording has no gaps to measure\n",
             "- Packets to show: not measured, the recording has no unlisted address at home\n",
@@ -256,7 +255,7 @@ mod tests {
             "1793999004.350000 note party on\n1793999004.400000 received",
         );
         assert!(evening.contains("note party on\n1793999004.4"));
-        let measured = measure(&facts(&evening));
+        let measured = facts(&evening).measure();
         assert!(measured.contains(&(
             Measurement::TogetherCount,
             Outcome::Measured {
@@ -311,7 +310,8 @@ mod tests {
         ] {
             named.name = RecordingName::parse(name);
             assert!(
-                section(&named)
+                named
+                    .section()
                     .starts_with(&format!("## Session numbers\n\n- Recording: {shown}, ")),
                 "{name}"
             );
@@ -347,7 +347,7 @@ mod tests {
             packet(6600, "received", RELAY, 90),
             line(7000, "closed 1"),
         ]);
-        let measured = measure(&facts(&text));
+        let measured = facts(&text).measure();
         assert!(
             measured
                 .iter()
@@ -357,7 +357,8 @@ mod tests {
     }
 
     fn found(text: &str, name: Measurement) -> Outcome {
-        measure(&facts(text))
+        facts(text)
+            .measure()
             .into_iter()
             .find(|(measured, _)| *measured == name)
             .map(|(_, outcome)| outcome)

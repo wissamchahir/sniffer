@@ -174,6 +174,7 @@ fn days_in_month(year: i64, month: usize) -> Option<i64> {
 }
 
 fn seconds_since_epoch(year: i64, month: usize, day: i64, clock: i64) -> i64 {
-    let month = i64::try_from(month).unwrap_or_default() + 1;
-    time::days_of_date(year, month, day) * time::SECONDS_PER_DAY + clock
+    let month = u8::try_from(month.saturating_add(1)).unwrap_or(1);
+    let day = u8::try_from(day).unwrap_or(1);
+    time::days_of_date(time::Date { year, month, day }) * time::SECONDS_PER_DAY + clock
 }

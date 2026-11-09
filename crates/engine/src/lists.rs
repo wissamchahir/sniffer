@@ -63,7 +63,7 @@ pub enum Command {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trial {
     pub key: String,
-    pub from: String,
+    pub from: HttpsAddress,
     pub outcome: Result<usize, Failure>,
 }
 
@@ -120,7 +120,7 @@ enum Shelved {
     Held {
         index: Arc<Index>,
         records: usize,
-        built: u64,
+        built: Option<SystemTime>,
         upkeep: Upkeep,
     },
 }
@@ -166,9 +166,9 @@ impl Shelved {
         }
     }
 
-    fn built(&self) -> u64 {
+    fn built(&self) -> Option<SystemTime> {
         match self {
-            Self::Empty(_) => 0,
+            Self::Empty(_) => None,
             Self::Held { built, .. } => *built,
         }
     }
@@ -786,9 +786,8 @@ impl Service for ListsService {
                 .map(|(entry, shelved)| (entry, shelved.clone()))
         });
         let exchange = self.network.exchange();
-        let trial_from = from.text().to_owned();
         let spawn_failure_key = key.clone();
-        let spawn_failure_from = from.text().to_owned();
+        let spawn_failure_from = from.clone();
         self.next_trial = self.next_trial.saturating_add(1);
         let number = self.next_trial;
         self.trial_replies.insert(number, reply);
@@ -807,14 +806,7 @@ impl Service for ListsService {
                 }
             }))
             .unwrap_or(Err(Failure::ThreadStopped));
-            tried.has_delivered((
-                number,
-                Trial {
-                    key,
-                    from: trial_from,
-                    outcome,
-                },
-            ));
+            tried.has_delivered((number, Trial { key, from, outcome }));
         });
         if let Some(error) = spawned.err() {
             let trial = Trial {
@@ -1034,7 +1026,8 @@ pub(crate) mod tests {
     use crate::datagram::{Datagram, Direction};
     use crate::folders::{FolderError, Folders};
     use crate::http::{
-        Exchange, FetchError, Header, Headers, HttpsAddress, Incoming, Outgoing, Validators,
+        EntityTag, Exchange, FetchError, Header, Headers, HttpsAddress, Incoming, Outgoing,
+        RetryAfter, Validators,
     };
     use crate::lists::upkeep::{Memory, Stamp};
     use crate::network::Network;
@@ -1251,7 +1244,7 @@ pub(crate) mod tests {
                 .push((address.clone(), outgoing.headers().to_vec()));
             let is_asking = outgoing
                 .headers()
-                .contains(&Header::IfNoneMatch(TAG.to_owned()));
+                .contains(&Header::IfNoneMatch(EntityTag::of(TAG.to_owned())));
             assert!(
                 !self
                     .0
@@ -1265,7 +1258,7 @@ pub(crate) mod tests {
                 && address.contains(key)
             {
                 let headers = Headers {
-                    retry_after: Some(wait.clone()),
+                    retry_after: Some(RetryAfter::of(wait.clone())),
                     ..Headers::default()
                 };
                 (429, Box::new(io::empty()), headers)
@@ -1918,7 +1911,8 @@ pub(crate) mod tests {
             matches!(mullvad.age, Age::Updated(updated) if updated > UNIX_EPOCH + Duration::from_secs(1_700_000_000))
         );
         assert!(computer.asked().iter().any(|(address, headers)| {
-            address.contains("mullvad") && headers.contains(&Header::IfNoneMatch(TAG.to_owned()))
+            address.contains("mullvad")
+                && headers.contains(&Header::IfNoneMatch(EntityTag::of(TAG.to_owned())))
         }));
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -2173,7 +2167,7 @@ pub(crate) mod tests {
         assert!(refresher.has_settled(|lists| {
             lists
                 .trial()
-                .is_some_and(|trial| trial.key == key && trial.from == from)
+                .is_some_and(|trial| trial.key == key && trial.from.text() == from)
         }));
         refresher
             .handle
@@ -2272,7 +2266,7 @@ pub(crate) mod tests {
             first_answer.recv_timeout(PATIENCE),
             Ok(TrialAnswer::Tried(Trial {
                 key: "cloudflare".to_owned(),
-                from: "https://example.com/one".to_owned(),
+                from: HttpsAddress::parse("https://example.com/one").expect("an HTTPS address"),
                 outcome: Err(Failure::TooFew {
                     records: 1,
                     held: 4,
@@ -2283,7 +2277,8 @@ pub(crate) mod tests {
             second_answer.recv_timeout(PATIENCE),
             Ok(TrialAnswer::Tried(Trial {
                 key: "cloudflare".to_owned(),
-                from: "https://www.cloudflare.com/ips-v4".to_owned(),
+                from: HttpsAddress::parse("https://www.cloudflare.com/ips-v4")
+                    .expect("an HTTPS address"),
                 outcome: Ok(4),
             }))
         );

@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::origin::Origin;
 use crate::block::AddressBlock;
+use crate::message::Message;
 
 pub(super) const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub(super) const HOTSPOT_DESCRIPTION: &str = "Microsoft Wi-Fi Direct Virtual Adapter";
@@ -31,6 +32,17 @@ pub struct InterfaceAddress {
     pub network: AddressBlock,
 }
 
+impl fmt::Display for InterfaceAddress {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "{}/{}",
+            self.address,
+            self.network.prefix_length()
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Adapter {
     pub name: String,
@@ -42,6 +54,27 @@ impl Adapter {
     #[must_use]
     pub fn id(&self) -> AdapterId {
         AdapterId::of(&self.name)
+    }
+
+    #[must_use]
+    pub fn name(&self) -> String {
+        if self.description.is_empty() {
+            self.id().to_string()
+        } else {
+            self.description.clone()
+        }
+    }
+
+    #[must_use]
+    pub fn addresses_text(&self) -> String {
+        if self.addresses.is_empty() {
+            return "None".to_owned();
+        }
+        self.addresses
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 
     pub(super) fn usable_address(&self) -> Option<InterfaceAddress> {
@@ -89,18 +122,21 @@ fn network(reported: ReportedAddress) -> Option<AddressBlock> {
     AddressBlock::from_netmask(reported.address, netmask)
 }
 
-enum NetmaskProblem {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NetmaskProblem {
     Missing,
     Unreadable(IpAddr),
 }
 
-impl fmt::Display for NetmaskProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Missing => formatter.write_str("has no netmask"),
-            Self::Unreadable(netmask) => write!(formatter, "has the netmask {netmask}"),
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListFailure {
+    NotLoaded,
+    Npcap(Message),
+    ConsoleNetmask {
+        adapter: String,
+        host: Ipv4Addr,
+        problem: NetmaskProblem,
+    },
 }
 
 fn console_netmask_problem(
@@ -132,12 +168,13 @@ impl Adapter {
         name: String,
         description: String,
         reported: &[ReportedAddress],
-    ) -> Result<Self, String> {
+    ) -> Result<Self, ListFailure> {
         if let Some((host, problem)) = console_netmask_problem(&description, reported) {
-            return Err(format!(
-                "the console adapter {name} has the address {host}, which {problem}, \
-                 so Sniffer can't tell the console's traffic from this PC's."
-            ));
+            return Err(ListFailure::ConsoleNetmask {
+                adapter: name,
+                host,
+                problem,
+            });
         }
         let addresses = reported
             .iter()
@@ -157,7 +194,7 @@ impl Adapter {
 }
 
 impl TryFrom<pcap::Device> for Adapter {
-    type Error = String;
+    type Error = ListFailure;
 
     fn try_from(device: pcap::Device) -> Result<Self, Self::Error> {
         let reported: Vec<ReportedAddress> = device
@@ -189,6 +226,15 @@ impl CaptureAdapter {
     }
 
     #[must_use]
+    pub fn name(&self) -> String {
+        if self.description.is_empty() {
+            self.id().to_string()
+        } else {
+            self.description.clone()
+        }
+    }
+
+    #[must_use]
     pub fn is_listed(&self, adapters: &[Adapter]) -> bool {
         adapters.iter().any(|adapter| {
             adapter.name == self.name
@@ -201,7 +247,50 @@ impl CaptureAdapter {
 }
 
 #[cfg(windows)]
-pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, String> {
-    let devices = pcap::Device::list().map_err(|error| error.to_string())?;
+pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
+    let devices = pcap::Device::list()
+        .map_err(|error| ListFailure::Npcap(Message::new(error.to_string())))?;
     devices.into_iter().map(Adapter::try_from).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::{Adapter, CaptureAdapter, InterfaceAddress};
+    use crate::adapter::Origin;
+    use crate::block::AddressBlock;
+
+    const ADDRESS: Ipv4Addr = Ipv4Addr::new(10, 0, 0, 2);
+
+    fn adapter(description: &str, addresses: Vec<InterfaceAddress>) -> Adapter {
+        Adapter {
+            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
+            description: description.to_owned(),
+            addresses,
+        }
+    }
+
+    #[test]
+    fn words_an_adapters_name_and_addresses() {
+        let unnamed = adapter("", Vec::new());
+        assert_eq!(unnamed.name(), "{ABC}");
+        assert_eq!(unnamed.addresses_text(), "None");
+        let named = adapter(
+            "Wi-Fi",
+            vec![InterfaceAddress {
+                address: ADDRESS,
+                network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+            }],
+        );
+        assert_eq!(named.name(), "Wi-Fi");
+        assert_eq!(named.addresses_text(), "10.0.0.2/8");
+        let capture = CaptureAdapter {
+            name: "\\DEVICE\\NPF_{ABC}".to_owned(),
+            description: String::new(),
+            network: AddressBlock::new(ADDRESS, 8).expect("a /8 block"),
+            origin: Origin::Chosen,
+        };
+        assert_eq!(capture.name(), "{ABC}");
+    }
 }

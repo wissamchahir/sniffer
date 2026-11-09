@@ -8,45 +8,35 @@ use std::thread;
 use std::time::Instant;
 
 use crate::capture::STATISTICS_INTERVAL;
-use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
-use crate::recording::{Entry, Note, Opening, RunStatistics, first_line};
+use crate::capturing::{self, CaptureService, Capturing, Feed, RunNumber, Subscription};
+use crate::message::Message;
+use crate::recording::{Entry, Note, RunStatistics, first_line};
 use crate::service::{
     self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
-    Stopped, View,
+    StartFailure, Stopped, View,
 };
 use crate::sniffer::Sniffer;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RecordingFailure {
+    Write(Message),
+    Read(Message),
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Progress {
     pub datagrams: u64,
     pub notes: u64,
     pub closed: Option<RunNumber>,
-    pub failure: Option<String>,
+    pub failure: Option<RecordingFailure>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RecordingError {
-    Create { path: String, reason: String },
+    Create { path: String, reason: Message },
     Start(StartError),
     Stopped(Stopped),
-    Write(String),
-}
-
-impl fmt::Display for RecordingError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Create { path, reason } => {
-                write!(formatter, "Sniffer couldn't create {path}: {reason}")
-            }
-            Self::Start(error) => write!(
-                formatter,
-                "Sniffer couldn't start its {} thread: {}",
-                error.thread, error.reason
-            ),
-            Self::Stopped(stopped) => stopped.fmt(formatter),
-            Self::Write(failure) => formatter.write_str(failure),
-        }
-    }
+    Failed(RecordingFailure),
 }
 
 pub enum Command {
@@ -122,7 +112,7 @@ pub fn start(
 ) -> Result<Recording, RecordingError> {
     let output = Output::create(path, create).map_err(|error| RecordingError::Create {
         path: path.to_owned(),
-        reason: error.to_string(),
+        reason: Message::new(error.to_string()),
     })?;
     let capture = sniffer.capture.commands();
     let view = sniffer.capture.view();
@@ -167,7 +157,7 @@ fn attach_on(
     let _ = handle.stop();
     Err(StartError {
         thread: Recorder::THREAD.to_owned(),
-        reason: "the capture feed refused it".to_owned(),
+        failure: StartFailure::FeedRefused,
     })
 }
 
@@ -223,7 +213,7 @@ impl Recording {
         let progress = view.read(Progress::clone);
         finished.map_err(RecordingError::Stopped)?;
         match progress.failure {
-            Some(failure) => Err(RecordingError::Write(failure)),
+            Some(failure) => Err(RecordingError::Failed(failure)),
             None => Ok(progress),
         }
     }
@@ -264,7 +254,7 @@ impl Recorder {
     }
 
     fn fail(&mut self, error: &io::Error) {
-        self.written.failure = Some(format!("Sniffer couldn't write the recording: {error}"));
+        self.written.failure = Some(RecordingFailure::Write(Message::new(error.to_string())));
         self.output = None;
         self.publish();
     }
@@ -309,15 +299,6 @@ impl Recorder {
     }
 }
 
-fn opening(run: &Run) -> Opening {
-    Opening {
-        run: run.number,
-        origin: run.adapter.origin,
-        network: run.adapter.network,
-        adapter: run.adapter.id(),
-    }
-}
-
 impl Service for Recorder {
     type Command = Command;
     type Event = Event;
@@ -347,7 +328,8 @@ impl Service for Recorder {
                 self.publish();
             }
             Command::Unread(error) => {
-                self.written.failure = Some(format!("Sniffer couldn't read a note: {error}"));
+                self.written.failure =
+                    Some(RecordingFailure::Read(Message::new(error.to_string())));
                 self.publish();
             }
         }
@@ -359,11 +341,11 @@ impl Service for Recorder {
         let entry = match feed {
             Feed::Started(run) => Entry::Started {
                 time,
-                opening: opening(&run),
+                opening: run.opening(),
             },
             Feed::Resumed(run) => Entry::Resumed {
                 time,
-                opening: opening(&run),
+                opening: run.opening(),
             },
             Feed::Datagram(datagram) if datagram.remote.is_ipv6() => return,
             Feed::Datagram(datagram) => {
@@ -420,11 +402,12 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Output, Recording, RecordingError, attach, attach_on, start};
+    use super::{Output, Recording, RecordingError, RecordingFailure, attach, attach_on, start};
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::recording::{Entry, entries, first_line};
+    use crate::service::StartFailure;
     use crate::service::tests::is_done_within;
     use crate::sniffer::{Parts, Sniffer};
     use crate::test_support::{THIS_COMPUTER, TestCapture};
@@ -1052,7 +1035,9 @@ mod tests {
             .has_delivered(
                 0,
                 CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
-                    crate::capture::CaptureFailure::Npcap("read error".to_owned())
+                    crate::capture::CaptureFailure::Npcap(crate::message::Message::new(
+                        "read error"
+                    ))
                 ))
             )));
         assert!(is_done_within(&sniffer.changes, PATIENCE, || sniffer
@@ -1085,11 +1070,6 @@ mod tests {
         .err()
         .expect("the thread cannot start");
         assert_eq!(refused.thread, "recorder");
-        assert!(
-            RecordingError::Start(refused)
-                .to_string()
-                .starts_with("Sniffer couldn't start its recorder thread: ")
-        );
         assert!(!path.0.exists());
     }
 
@@ -1105,7 +1085,7 @@ mod tests {
             .err()
             .expect("the capture feed is gone");
         assert_eq!(refused.thread, "recorder");
-        assert!(refused.reason.contains("capture"), "{}", refused.reason);
+        assert_eq!(refused.failure, StartFailure::FeedRefused);
         assert!(!path.0.exists());
     }
 
@@ -1157,10 +1137,12 @@ mod tests {
                 .progress()
                 .notes
                 == 1));
-            assert_eq!(
-                recording.finish().err().map(|error| error.to_string()),
-                Some("Sniffer couldn't write the recording: the disk is full".to_owned())
-            );
+            let error = recording.finish().expect_err("the disk is full");
+            assert!(matches!(
+                error,
+                RecordingError::Failed(RecordingFailure::Write(message))
+                    if message.text() == "the disk is full"
+            ));
             assert_eq!(full.file.text().len(), room, "{room}");
         }
     }
@@ -1170,11 +1152,10 @@ mod tests {
         let sniffer = engine(&TestCapture::opened());
         let recording = with_output(&sniffer, Output::new(scratch(), Panicking));
         let error = recording.finish().expect_err("the recorder panicked");
-        assert!(matches!(error, RecordingError::Stopped(_)));
-        assert_eq!(
-            error.to_string(),
-            "Sniffer's recorder service stopped: the disk vanished"
-        );
+        assert!(matches!(
+            error,
+            RecordingError::Stopped(ref stopped) if stopped.cause == "the disk vanished"
+        ));
     }
 
     #[test]
@@ -1215,15 +1196,16 @@ mod tests {
                 .is_some()),
             "the recorder never learned the notes could not be read"
         );
-        assert_eq!(
-            recording.progress().failure.as_deref(),
-            Some("Sniffer couldn't read a note: the console is gone")
-        );
+        assert!(matches!(
+            recording.progress().failure,
+            Some(RecordingFailure::Read(ref message)) if message.text() == "the console is gone"
+        ));
         let error = recording.finish().expect_err("the notes could not be read");
-        assert_eq!(
-            error.to_string(),
-            "Sniffer couldn't read a note: the console is gone"
-        );
+        assert!(matches!(
+            error,
+            RecordingError::Failed(RecordingFailure::Read(message))
+                if message.text() == "the console is gone"
+        ));
         assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
     }
 }

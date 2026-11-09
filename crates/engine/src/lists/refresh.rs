@@ -1,14 +1,14 @@
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flate2::write::GzDecoder;
 
 use super::SHA_256_BYTES;
 use super::catalogue::{
-    CatalogueEntry, CatalogueLink, Download, Downloadable, Expected, Freshness, GROWTH, ListKind,
-    ListSource,
+    Bytes, CatalogueEntry, CatalogueLink, Downloadable, Expected, Freshness, GROWTH, ListKind,
+    ListSource, Remote,
 };
 use super::failure::Failure;
 use super::formats::{self, ParseError};
@@ -51,7 +51,7 @@ impl Index {
         }
     }
 
-    pub(crate) fn built(&self) -> u64 {
+    pub(crate) fn built(&self) -> Option<SystemTime> {
         match self {
             Self::Countries(database) | Self::Registry(database) => database.built(),
             Self::Cities(cities) => cities.built(),
@@ -60,7 +60,7 @@ impl Index {
             | Self::Networks(_)
             | Self::Shares(_)
             | Self::Makers(_)
-            | Self::Special(_) => 0,
+            | Self::Special(_) => None,
         }
     }
 
@@ -190,7 +190,7 @@ pub(crate) struct Order<'order> {
 pub(crate) struct Existing<'held> {
     pub(crate) validators: &'held Validators,
     pub(crate) records: usize,
-    pub(crate) built: u64,
+    pub(crate) built: Option<SystemTime>,
     pub(crate) stamp: Option<&'held Stamp>,
 }
 
@@ -289,10 +289,12 @@ fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
             held: held.records,
         });
     }
-    if index.built() < held.built {
+    let built = index.built().unwrap_or(UNIX_EPOCH);
+    let held = held.built.unwrap_or(UNIX_EPOCH);
+    if built < held {
         return Err(Failure::Older {
-            built: index.built(),
-            held: held.built,
+            built: Some(built),
+            held: Some(held),
         });
     }
     Ok(())
@@ -381,7 +383,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 
     fn through_page(
         &mut self,
-        page: Download<'_>,
+        page: Remote<'_>,
         link: CatalogueLink<'_>,
         file: Expected,
     ) -> Result<Refreshed, Failure> {
@@ -401,7 +403,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 
     fn published(
         &mut self,
-        checksum: Download<'_>,
+        checksum: Remote<'_>,
     ) -> Result<Option<(Validators, [u8; SHA_256_BYTES])>, Failure> {
         let held = self.order.held;
         let mut bytes = Vec::new();
@@ -433,8 +435,8 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 
     fn checksummed(
         &mut self,
-        file: Download<'_>,
-        checksum: Download<'_>,
+        file: Remote<'_>,
+        checksum: Remote<'_>,
     ) -> Result<Refreshed, Failure> {
         let Some((validators, published)) = self.published(checksum)? else {
             return Ok(Refreshed::Unchanged);
@@ -481,13 +483,13 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         prefix: &str,
         suffix: &str,
         packed: Expected,
-        unpacked: u64,
+        unpacked: Bytes,
         month: Month,
     ) -> Result<Option<Refreshed>, Failure> {
         let stamp = Stamp::Month(month);
         let name = dated(self.order.entry, &stamp)?;
         let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-        let mut unpacking = Unpacking::new(staged, unpacked.saturating_mul(GROWTH));
+        let mut unpacking = Unpacking::new(staged, unpacked.value().saturating_mul(GROWTH));
         let fetched = self.fetch(
             &address(&format!("{prefix}{}{suffix}", month.name()))?,
             packed,
@@ -518,7 +520,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         &mut self,
         (prefix, suffix): (&str, &str),
         packed: Expected,
-        unpacked: u64,
+        unpacked: Bytes,
     ) -> Result<Refreshed, Failure> {
         let this = Month::of(self.order.now);
         for month in self.months() {
@@ -749,8 +751,8 @@ mod tests {
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{
-        Conditional, Exchange, FetchError, Header, Headers, Http, HttpsAddress, Incoming, Outgoing,
-        Validators,
+        Conditional, EntityTag, Exchange, FetchError, Header, Headers, Http, HttpsAddress,
+        Incoming, Outgoing, Validators,
     };
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Expected, ListKind, ListSource};
     use crate::lists::failure::Failure;
@@ -766,7 +768,7 @@ mod tests {
     #[derive(Clone)]
     struct Answer {
         status: u16,
-        entity_tag: Option<String>,
+        entity_tag: Option<EntityTag>,
         body: Vec<u8>,
     }
 
@@ -878,7 +880,7 @@ mod tests {
     fn answer(status: u16, body: &[u8]) -> Answer {
         Answer {
             status,
-            entity_tag: Some("\"seven\"".to_owned()),
+            entity_tag: Some(EntityTag::of("\"seven\"".to_owned())),
             body: body.to_vec(),
         }
     }
@@ -915,7 +917,7 @@ mod tests {
             held: Existing {
                 validators,
                 records: held_records,
-                built: 0,
+                built: None,
                 stamp: None,
             },
             stop,
@@ -950,30 +952,30 @@ mod tests {
             Index::Blocks(Blocks::new(ranges))
         };
         let cases = [
-            (blocks(0), held(0, 0), Err(Failure::Empty)),
-            (blocks(0), held(4, 0), Err(Failure::Empty)),
+            (blocks(0), held(0, None), Err(Failure::Empty)),
+            (blocks(0), held(4, None), Err(Failure::Empty)),
             (
                 blocks(1),
-                held(3, 0),
+                held(3, None),
                 Err(Failure::TooFew {
                     records: 1,
                     held: 3,
                 }),
             ),
-            (blocks(1), held(2, 0), Ok(())),
-            (blocks(2), held(4, 0), Ok(())),
+            (blocks(1), held(2, None), Ok(())),
+            (blocks(2), held(4, None), Ok(())),
             (
                 blocks(4),
-                held(9, 0),
+                held(9, None),
                 Err(Failure::TooFew {
                     records: 4,
                     held: 9,
                 }),
             ),
-            (blocks(5), held(10, 0), Ok(())),
+            (blocks(5), held(10, None), Ok(())),
             (
                 blocks(1),
-                held(4, 1),
+                held(4, None),
                 Err(Failure::TooFew {
                     records: 1,
                     held: 4,
@@ -981,10 +983,10 @@ mod tests {
             ),
             (
                 database(),
-                held(0, built + 1),
+                held(0, built.map(|built| built + Duration::from_secs(1))),
                 Err(Failure::Older {
                     built,
-                    held: built + 1,
+                    held: built.map(|built| built + Duration::from_secs(1)),
                 }),
             ),
             (database(), held(0, built), Ok(())),
@@ -1031,10 +1033,7 @@ mod tests {
         let (index, validators) = changed(refreshed).expect("the list is kept");
         assert_eq!(index.records(), 4);
         assert_eq!(
-            validators
-                .entity_tag
-                .as_ref()
-                .map(crate::http::Validator::text),
+            validators.entity_tag.as_ref().map(EntityTag::text),
             Some("\"seven\"")
         );
         assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
@@ -1102,7 +1101,9 @@ mod tests {
         assert!(matches!(&refreshed, Ok(Refreshed::Unchanged)));
         assert_eq!(
             heard.lock().expect("the log is readable").as_slice(),
-            [vec![Header::IfNoneMatch("\"seven\"".to_owned())]]
+            [vec![Header::IfNoneMatch(EntityTag::of(
+                "\"seven\"".to_owned()
+            ))]]
         );
         assert_eq!(shelf.names().expect("the shelf lists"), []);
         assert!(kept(refreshed).is_none());
@@ -1306,16 +1307,23 @@ mod tests {
     fn refuses_a_database_older_than_the_one_in_use() {
         let (_scratch, shelf, stop, validators) = ready("older");
         let index = parse(&ListKind::Networks, NETWORKS.to_vec()).expect("the fixture opens");
-        assert_eq!(index.built(), NOW);
+        let expected = UNIX_EPOCH + Duration::from_secs(NOW);
+        assert_eq!(index.built(), Some(expected));
         let cities = parse(&ListKind::Cities, CITIES.to_vec()).expect("the fixture opens");
-        assert_eq!(cities.built(), 1_793_491_200);
+        assert_eq!(
+            cities.built(),
+            Some(UNIX_EPOCH + Duration::from_hours(498_192))
+        );
         let iana = entry("iana");
         let (mut http, _) = answering(200, b"Address Block,Globally Reachable\n10.0.0.0/8,False\n");
         let mut later = order(iana, 0, &stop, &validators);
-        later.held.built = 1;
+        later.held.built = Some(UNIX_EPOCH + Duration::from_secs(1));
         assert_eq!(
             refresh(&later, &mut http, &shelf).err(),
-            Some(Failure::Older { built: 0, held: 1 })
+            Some(Failure::Older {
+                built: Some(UNIX_EPOCH),
+                held: Some(UNIX_EPOCH + Duration::from_secs(1)),
+            })
         );
         assert_eq!(
             load(iana, &shelf, None)
@@ -1391,7 +1399,7 @@ mod tests {
         let (stamp, kept) = kept(refreshed).expect("the database is kept");
         assert_eq!(stamp, Some(day("20261107")));
         assert_eq!(
-            kept.entity_tag.as_ref().map(crate::http::Validator::text),
+            kept.entity_tag.as_ref().map(EntityTag::text),
             Some("\"seven\"")
         );
         assert_eq!(

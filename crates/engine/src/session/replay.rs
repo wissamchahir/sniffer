@@ -31,7 +31,7 @@ mod tests {
     use std::net::Ipv4Addr;
 
     use crate::adapter::{AdapterId, Origin};
-    use crate::analysis::{self, numbers};
+    use crate::analysis;
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
@@ -182,7 +182,7 @@ mod tests {
             &|address| locations.locate(address),
         )
         .expect("the recording is analysed");
-        let section = numbers::section(&facts);
+        let section = facts.section();
         let why = section
             .lines()
             .find_map(|line| line.strip_prefix("- Quiet after: not measured, "))
