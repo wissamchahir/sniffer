@@ -3,8 +3,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::hostname::HOSTNAME_LIFETIME;
 use super::ranges::{Range, Ranges};
-use super::{Registration, ResolvedHostname, Settled};
+use super::{LookupProblem, Registration, ResolvedHostname, Settled};
 use crate::cache::{Durability, FileName, Shelf};
+use crate::message::Message;
 
 const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
@@ -73,7 +74,7 @@ impl KeptAnswer {
 
 pub(crate) struct Kept {
     shelf: Shelf,
-    problem: Option<String>,
+    problem: Option<LookupProblem>,
     registrations: Ranges<FileName>,
 }
 
@@ -93,8 +94,8 @@ impl Kept {
         kept
     }
 
-    pub(crate) fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub(crate) fn problem(&self) -> Option<&LookupProblem> {
+        self.problem.as_ref()
     }
 
     pub(crate) fn hostname(
@@ -204,9 +205,7 @@ impl Kept {
         match self.shelf.names() {
             Ok(names) => names,
             Err(error) => {
-                self.problem = Some(format!(
-                    "Sniffer couldn't list its kept lookup answers: {error}"
-                ));
+                self.problem = Some(LookupProblem::KeptListing(Message::new(error.to_string())));
                 Vec::new()
             }
         }
@@ -217,18 +216,14 @@ impl Kept {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return None,
             Err(error) => {
-                self.problem = Some(format!(
-                    "Sniffer couldn't read a kept lookup answer: {error}"
-                ));
+                self.problem = Some(LookupProblem::KeptReading(Message::new(error.to_string())));
                 return None;
             }
         };
         match String::from_utf8(bytes) {
             Ok(text) => Some(text),
             Err(error) => {
-                self.problem = Some(format!(
-                    "Sniffer couldn't read a kept lookup answer, since it isn't text: {error}"
-                ));
+                self.problem = Some(LookupProblem::KeptText(Message::new(error.to_string())));
                 None
             }
         }
@@ -255,9 +250,7 @@ impl Kept {
 
     fn remove(&mut self, name: &FileName) {
         if let Some(error) = self.shelf.remove(name).err() {
-            self.problem = Some(format!(
-                "Sniffer couldn't remove an expired lookup answer: {error}"
-            ));
+            self.problem = Some(LookupProblem::KeptRemoving(Message::new(error.to_string())));
         }
     }
 
@@ -272,7 +265,7 @@ impl Kept {
         match self.shelf.put(name, text.as_bytes(), Durability::Unsynced) {
             Ok(()) => self.problem = None,
             Err(error) => {
-                self.problem = Some(format!("Sniffer couldn't keep a lookup answer: {error}"));
+                self.problem = Some(LookupProblem::KeptSaving(Message::new(error.to_string())));
             }
         }
     }
@@ -424,7 +417,7 @@ pub(crate) mod tests {
     };
     use crate::cache::{Durability, FileName, Shelf};
     use crate::folders::Folders;
-    use crate::lookups::{Registration, ResolvedHostname, Settled};
+    use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
@@ -878,13 +871,10 @@ pub(crate) mod tests {
         fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
-        let problem = kept.problem().map(str::to_owned);
-        assert!(
-            problem
-                .as_deref()
-                .is_some_and(|problem| problem.contains("couldn't read")),
-            "{problem:?}"
-        );
+        assert!(matches!(
+            kept.problem(),
+            Some(LookupProblem::KeptReading(_))
+        ));
     }
 
     #[test]
@@ -895,13 +885,7 @@ pub(crate) mod tests {
         fs::write(folder.join("hostname-8.8.8.8"), [0xff]).expect("the bytes are written");
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         assert_eq!(kept.hostname(GOOGLE, at(NOW)), None);
-        let problem = kept.problem().map(str::to_owned);
-        assert!(
-            problem
-                .as_deref()
-                .is_some_and(|problem| problem.contains("isn't text")),
-            "{problem:?}"
-        );
+        assert!(matches!(kept.problem(), Some(LookupProblem::KeptText(_))));
     }
 
     #[test]
@@ -911,13 +895,7 @@ pub(crate) mod tests {
         fs::create_dir_all(&blocked).expect("a folder where the kept answer belongs");
         let mut kept = Kept::new(scratch.shelf(), at(NOW));
         kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::from_hours(1), at(NOW));
-        let problem = kept.problem().map(str::to_owned);
-        assert!(
-            problem
-                .as_deref()
-                .is_some_and(|problem| problem.contains("couldn't keep")),
-            "{problem:?}"
-        );
+        assert!(matches!(kept.problem(), Some(LookupProblem::KeptSaving(_))));
         fs::remove_dir(&blocked).expect("the folder is taken");
         kept.keep_hostname(GOOGLE, &Settled::Nothing, Duration::from_hours(1), at(NOW));
         assert_eq!(kept.problem(), None);
@@ -952,13 +930,11 @@ pub(crate) mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o000))
             .expect("the folder is closed");
         let kept = Kept::new(scratch.shelf(), at(NOW));
-        let problem = kept.problem().map(str::to_owned);
+        let problem = kept.problem().cloned();
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
             .expect("the folder is open again");
         assert!(
-            problem
-                .as_deref()
-                .is_some_and(|problem| problem.contains("couldn't list")),
+            matches!(problem, Some(LookupProblem::KeptListing(_))),
             "{problem:?}"
         );
     }
@@ -974,13 +950,10 @@ pub(crate) mod tests {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555))
             .expect("the folder is read-only");
         let kept = Kept::new(scratch.shelf(), at(NOW));
-        let problem = kept.problem().map(str::to_owned);
-        assert!(
-            problem
-                .as_deref()
-                .is_some_and(|problem| problem.contains("couldn't remove")),
-            "{problem:?}"
-        );
+        assert!(matches!(
+            kept.problem(),
+            Some(LookupProblem::KeptRemoving(_))
+        ));
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))
             .expect("the folder is writable again");
     }

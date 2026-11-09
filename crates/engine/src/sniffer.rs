@@ -1,4 +1,3 @@
-use std::fmt;
 use std::sync::{Arc, OnceLock};
 
 use crate::capturing::{CaptureService, CaptureSystem, Capturing, Command, Subscription};
@@ -127,15 +126,6 @@ fn start_lookups(
 pub enum StopError {
     Save(Problem),
     Service(Stopped),
-}
-
-impl fmt::Display for StopError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Save(problem) => problem.fmt(formatter),
-            Self::Service(stopped) => stopped.fmt(formatter),
-        }
-    }
 }
 
 fn start_capture(
@@ -383,11 +373,12 @@ mod tests {
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::service::tests::{Fake, addresses, names};
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, UnpluggedLookups};
+    use crate::message::Message;
     use crate::network::Network;
     use crate::peers::Traffic;
     use crate::service::Sink;
     use crate::service::tests::{has_settled_within, is_done_within};
-    use crate::service::{Changes, StartError, StartFailure, Step, start};
+    use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, start};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
     use crate::test_support::{GOOGLE, Opening, THIS_COMPUTER, TestCapture};
@@ -498,8 +489,8 @@ mod tests {
             self.sinks
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push(changes);
-            Some(Box::new(()))
+                .push(changes.clone());
+            self.computer.watch_reach(changes)
         }
     }
 
@@ -543,23 +534,23 @@ mod tests {
     }
 
     #[test]
-    fn says_why_stopping_fell_short() {
+    fn keeps_the_kind_of_a_stop_that_fell_short() {
         let save = StopError::Save(crate::storage::Problem::Failed(
             crate::storage::ProblemFailure::Refused("disk I/O error".to_owned()),
         ));
-        let service = StopError::Service(crate::service::Stopped {
+        let service = StopError::Service(Stopped {
             thread: "storage".to_owned(),
-            cause: "the disk gave up".to_owned(),
+            cause: Cause::Said(Message::new("the disk gave up")),
             order: 0,
         });
-        assert_eq!(
-            save.to_string(),
-            "Sniffer couldn't use its storage: disk I/O error"
-        );
-        assert_eq!(
-            service.to_string(),
-            "Sniffer's storage service stopped: the disk gave up"
-        );
+        assert!(matches!(save, StopError::Save(_)));
+        assert!(matches!(
+            service,
+            StopError::Service(Stopped {
+                cause: Cause::Said(_),
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -629,12 +620,19 @@ mod tests {
         ));
         let died = sniffer.died().expect("the capture service died");
         assert_eq!(died.thread, "capturing");
-        assert_eq!(died.cause, "the capture can't open");
-        let stopped = sniffer.stop().expect_err("a service died");
         assert_eq!(
-            stopped.to_string(),
-            "Sniffer's capturing service stopped: the capture can't open"
+            died.cause,
+            Cause::Said(Message::new("the capture can't open"))
         );
+        let stopped = sniffer.stop().expect_err("a service died");
+        assert!(matches!(
+            stopped,
+            StopError::Service(Stopped {
+                thread,
+                cause: Cause::Said(message),
+                ..
+            }) if thread == "capturing" && message == Message::new("the capture can't open")
+        ));
     }
 
     #[test]
@@ -873,6 +871,37 @@ mod tests {
                         .is_some_and(|answers| answers.hostname == Lookup::Offline)
                 })
             }
+        ));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn downloads_the_due_lists_as_soon_as_the_network_watch_registers() {
+        let scratch = Scratch::new("sniffer-first-reading");
+        let folders = Folders::under(
+            &scratch.path().join("Roaming"),
+            &scratch.path().join("Local"),
+        );
+        let computer = Computer::new("sniffer-first-reading");
+        let watching = Watching::new(&computer);
+        let sniffer = Sniffer::assemble(
+            Parts {
+                capture: Box::new(one_pc()),
+                folders: Ok(folders),
+                network: Arc::new(watching),
+                lookups: Box::new(Fake::default()),
+                lists: Arc::new(computer),
+            },
+            None,
+        )
+        .expect("the services start");
+        assert!(is_done_within(
+            &sniffer.changes,
+            Duration::from_secs(5),
+            || sniffer.lists.read(|lists| lists
+                .statuses()
+                .iter()
+                .any(|status| status.key == "cloudflare" && status.records == Some(4)))
         ));
         assert!(sniffer.stop().is_ok());
     }

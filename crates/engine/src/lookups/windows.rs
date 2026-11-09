@@ -9,7 +9,9 @@ use windows::Win32::NetworkManagement::Dns::{
 use windows::core::{PSTR, PWSTR};
 
 use super::LookupSystem;
-use super::hostname::{Data, DnsRecord, DnsReply, Family, Question, Section, Status, reply};
+use super::hostname::{
+    Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section, Status, reply,
+};
 use crate::notification::{QUERY_TIMEOUT, ToastOutcome, query};
 use crate::service::Sink;
 
@@ -64,14 +66,9 @@ fn answer(outcome: &ToastOutcome<'_>, question: &Question) -> DnsReply {
             };
             reply(status, &unsafe { records(result.queryRecords) }, question)
         }
-        ToastOutcome::Missing => DnsReply::Failed("Windows gave no DNS result".to_owned()),
-        ToastOutcome::Refused(status) => {
-            DnsReply::Failed(format!("Windows refused the DNS query, status {status}"))
-        }
-        ToastOutcome::TimedOut => DnsReply::Failed(format!(
-            "Windows didn't answer the DNS query within {} seconds",
-            QUERY_TIMEOUT.as_secs()
-        )),
+        ToastOutcome::Missing => DnsReply::Failed(HostnameFailure::NoResult),
+        ToastOutcome::Refused(status) => DnsReply::Failed(HostnameFailure::Refused(*status)),
+        ToastOutcome::TimedOut => DnsReply::Failed(HostnameFailure::TimedOut(QUERY_TIMEOUT)),
     }
 }
 
@@ -135,8 +132,10 @@ mod tests {
     use windows::core::PSTR;
 
     use super::{answer, records, resolve};
-    use crate::lookups::hostname::{Data, DnsRecord, DnsReply, Family, Question, Section};
-    use crate::notification::ToastOutcome;
+    use crate::lookups::hostname::{
+        Data, DnsRecord, DnsReply, Family, HostnameFailure, Question, Section,
+    };
+    use crate::notification::{QUERY_TIMEOUT, ToastOutcome};
     use crate::service::Sink;
 
     fn flags(section: i32, charset: i32) -> DNS_RECORDA_0 {
@@ -350,15 +349,15 @@ mod tests {
         let pointer = Question::Pointer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)));
         assert_eq!(
             answer(&ToastOutcome::TimedOut, &pointer),
-            DnsReply::Failed("Windows didn't answer the DNS query within 10 seconds".to_owned())
+            DnsReply::Failed(HostnameFailure::TimedOut(QUERY_TIMEOUT))
         );
         assert_eq!(
             answer(&ToastOutcome::Refused(9506), &pointer),
-            DnsReply::Failed("Windows refused the DNS query, status 9506".to_owned())
+            DnsReply::Failed(HostnameFailure::Refused(9506))
         );
         assert_eq!(
             answer(&ToastOutcome::Missing, &pointer),
-            DnsReply::Failed("Windows gave no DNS result".to_owned())
+            DnsReply::Failed(HostnameFailure::NoResult)
         );
     }
 }

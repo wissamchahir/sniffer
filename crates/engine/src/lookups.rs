@@ -10,20 +10,21 @@ mod windows;
 
 use std::borrow::Borrow;
 use std::collections::HashMap;
-use std::fmt;
 use std::net::IpAddr;
 use std::time::Instant;
 
 use crate::connectivity::Link;
+use crate::folders::FolderError;
 use crate::http::{AddressError, Ceiling, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
+use crate::message::Message;
 use crate::service::Sink;
 use crate::special::PublicAddress;
 
 use ranges::Ranges;
 
 pub use bootstrap::Bootstrap;
-pub use hostname::{DnsReply, Family, Question, ResolvedHostname};
+pub use hostname::{DnsReply, Family, HostnameFailure, Question, ResolvedHostname};
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
@@ -34,85 +35,40 @@ pub trait LookupSystem: Send + 'static {
     fn resolve(&self, question: &Question, reply: Sink<DnsReply>);
 }
 
-#[cfg(test)]
-const UNPLUGGED: &str = "Sniffer looks nothing up without a network";
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LookupFailure {
     NoRegistry,
     BootstrapRefused(AddressError),
     BootstrapUnreadable,
     AnswerUnreadable,
-    HttpUnavailable(String),
-    Hostname(String),
-    Unreachable(String),
+    HttpUnavailable(Message),
+    Hostname(HostnameFailure),
+    Unreachable(Message),
     RedirectRefused,
     LeftHttps,
     Status(u16),
     TooLarge(Ceiling),
-    Interrupted(String),
+    Interrupted(Message),
     TimedOut,
     Stopped,
     Lost,
-    Unsaved(String),
-}
-
-impl fmt::Display for LookupFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoRegistry => formatter.write_str("No registry lists this address"),
-            Self::BootstrapRefused(refusal) => write!(
-                formatter,
-                "The registry's base in IANA's bootstrap file {refusal}"
-            ),
-            Self::BootstrapUnreadable => {
-                formatter.write_str("Sniffer couldn't read IANA's RDAP bootstrap file")
-            }
-            Self::AnswerUnreadable => formatter.write_str("The registry's answer couldn't be read"),
-            Self::HttpUnavailable(reason) => write!(
-                formatter,
-                "Sniffer couldn't open Windows' HTTP stack: {reason}"
-            ),
-            Self::Hostname(reason) => formatter.write_str(reason),
-            Self::Unreachable(reason) => {
-                write!(formatter, "Couldn't reach the registry: {reason}")
-            }
-            Self::RedirectRefused | Self::LeftHttps => {
-                formatter.write_str("The registry sent Sniffer away from HTTPS")
-            }
-            Self::Status(code) => write!(formatter, "The registry answered {code}"),
-            Self::TooLarge(ceiling) => write!(
-                formatter,
-                "The registry's answer passed its ceiling of {} bytes",
-                ceiling.0
-            ),
-            Self::Interrupted(reason) => {
-                write!(formatter, "The registry's answer didn't finish: {reason}")
-            }
-            Self::TimedOut => formatter.write_str("The registry didn't answer in time"),
-            Self::Stopped => formatter.write_str("Sniffer stopped the request"),
-            Self::Lost => formatter.write_str("The lookup thread stopped before it answered"),
-            Self::Unsaved(reason) => {
-                write!(formatter, "Sniffer couldn't save the answer: {reason}")
-            }
-        }
-    }
+    Unsaved(Message),
 }
 
 impl From<FetchError> for LookupFailure {
     fn from(error: FetchError) -> Self {
         match error {
-            FetchError::Stack(reason) => Self::HttpUnavailable(reason),
-            FetchError::Unreachable(reason) => Self::Unreachable(reason),
+            FetchError::Stack(reason) => Self::HttpUnavailable(Message::new(reason)),
+            FetchError::Unreachable(reason) => Self::Unreachable(Message::new(reason)),
             FetchError::RefusedRedirect => Self::RedirectRefused,
             FetchError::LeftHttps(_) => Self::LeftHttps,
             FetchError::Status { code, .. } => Self::Status(code),
             FetchError::TooLarge(ceiling) => Self::TooLarge(ceiling),
-            FetchError::Interrupted(reason) => Self::Interrupted(reason),
+            FetchError::Interrupted(reason) => Self::Interrupted(Message::new(reason)),
             FetchError::TimedOut => Self::TimedOut,
             FetchError::Stopped => Self::Stopped,
             FetchError::Lost => Self::Lost,
-            FetchError::Unsaved(reason) => Self::Unsaved(reason),
+            FetchError::Unsaved(reason) => Self::Unsaved(Message::new(reason)),
         }
     }
 }
@@ -123,7 +79,7 @@ pub(crate) struct UnpluggedLookups;
 #[cfg(test)]
 impl LookupSystem for UnpluggedLookups {
     fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-        reply.has_delivered(DnsReply::Failed(UNPLUGGED.to_owned()));
+        reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
     }
 }
 
@@ -180,22 +136,6 @@ impl<T> Lookup<T> {
             Self::Pending(Pending::Queued { .. } | Pending::InFlight { .. })
         )
     }
-
-    #[must_use]
-    pub fn text(&self, found: impl FnOnce(&T) -> String, nothing: &str) -> String {
-        match self {
-            Self::Found(found_value) => found(found_value),
-            Self::Nothing => nothing.to_owned(),
-            Self::Pending(Pending::Retrying { reason, .. }) => {
-                format!("Couldn't look up: {reason}, trying again")
-            }
-            Self::Pending(Pending::Queued { .. } | Pending::InFlight { .. }) => {
-                "Looking up".to_owned()
-            }
-            Self::Offline => "Not looked up, offline".to_owned(),
-            Self::Failed(reason) => format!("Couldn't look up: {reason}"),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -238,12 +178,22 @@ pub(crate) enum LookupAdmission {
     AlreadyKnown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LookupProblem {
+    KeptFolder(FolderError),
+    KeptListing(Message),
+    KeptReading(Message),
+    KeptText(Message),
+    KeptRemoving(Message),
+    KeptSaving(Message),
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Lookups {
     found: HashMap<IpAddr, StoredAnswers>,
     registrations: Ranges<Registration>,
     link: Link,
-    problem: Option<String>,
+    problem: Option<LookupProblem>,
 }
 
 impl Lookups {
@@ -257,8 +207,8 @@ impl Lookups {
     }
 
     #[must_use]
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub fn problem(&self) -> Option<&LookupProblem> {
+        self.problem.as_ref()
     }
 
     fn shown<T: Clone>(&self, stored: &StoredAnswer<T>) -> Lookup<T> {
@@ -408,7 +358,7 @@ impl Lookups {
         self.link = link;
     }
 
-    pub(crate) fn set_problem(&mut self, problem: Option<String>) {
+    pub(crate) fn set_problem(&mut self, problem: Option<LookupProblem>) {
         self.problem = problem;
     }
 
@@ -501,17 +451,18 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        AnswerSet, Answers, DnsReply, Host, KeptAnswers, Lookup, LookupFailure, LookupSystem,
-        Lookups, Pending, Question, Registration, ResolvedHostname, Settled, UNPLUGGED,
+        AnswerSet, Answers, DnsReply, Host, HostnameFailure, KeptAnswers, Lookup, LookupFailure,
+        LookupSystem, Lookups, Pending, Question, Registration, ResolvedHostname, Settled,
         UnpluggedLookups,
     };
     use crate::connectivity::{Link, Reach};
-    use crate::http::{AddressError, Ceiling, FetchError, HttpsAddress, Outgoing};
+    use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
     use crate::lists::Lists;
     use crate::lists::hiding::{MemoryRules, RuleBook, Target};
     use crate::lists::ip_types::{
         Answer, Classification, Hostname, IpType, LookupAnswers as _, Matched, Registered, Typing,
     };
+    use crate::message::Message;
     use crate::network::Network;
     use crate::service::Sink;
     use crate::special::{PublicAddress, Registry};
@@ -526,126 +477,56 @@ mod tests {
     const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
 
     #[test]
+    fn keeps_each_http_failure_as_its_own_kind() {
+        let failures = [
+            (
+                FetchError::Stack("WinHTTP is missing".to_owned()),
+                LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
+            ),
+            (
+                FetchError::Unreachable("timed out".to_owned()),
+                LookupFailure::Unreachable(Message::new("timed out")),
+            ),
+            (FetchError::RefusedRedirect, LookupFailure::RedirectRefused),
+            (
+                FetchError::LeftHttps("https://example.net/".to_owned()),
+                LookupFailure::LeftHttps,
+            ),
+            (
+                FetchError::Status {
+                    code: 503,
+                    wait: None,
+                },
+                LookupFailure::Status(503),
+            ),
+            (
+                FetchError::TooLarge(Ceiling(73_904)),
+                LookupFailure::TooLarge(Ceiling(73_904)),
+            ),
+            (
+                FetchError::Interrupted("cut".to_owned()),
+                LookupFailure::Interrupted(Message::new("cut")),
+            ),
+            (FetchError::TimedOut, LookupFailure::TimedOut),
+            (FetchError::Stopped, LookupFailure::Stopped),
+            (FetchError::Lost, LookupFailure::Lost),
+            (
+                FetchError::Unsaved("the disk is full".to_owned()),
+                LookupFailure::Unsaved(Message::new("the disk is full")),
+            ),
+        ];
+        for (error, kind) in failures {
+            assert_eq!(LookupFailure::from(error), kind);
+        }
+    }
+
+    #[test]
     fn keeps_a_registry_status_as_its_own_kind() {
         let refusal = LookupFailure::from(FetchError::Status {
             code: 429,
             wait: None,
         });
         assert_eq!(refusal, LookupFailure::Status(429));
-        assert_eq!(refusal.to_string(), "The registry answered 429");
-    }
-
-    #[test]
-    fn names_each_lookup_state() {
-        let states = [
-            (
-                Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
-                "dns.google, verified",
-            ),
-            (Lookup::Nothing, "None"),
-            (
-                Lookup::Pending(Pending::Queued { host: Host::Open }),
-                "Looking up",
-            ),
-            (
-                Lookup::Pending(Pending::InFlight { host: Host::Open }),
-                "Looking up",
-            ),
-            (
-                Lookup::Pending(Pending::Retrying {
-                    reason: LookupFailure::Status(503),
-                    host: Host::Open,
-                }),
-                "Couldn't look up: The registry answered 503, trying again",
-            ),
-            (Lookup::Offline, "Not looked up, offline"),
-            (
-                Lookup::Failed(LookupFailure::NoRegistry),
-                "Couldn't look up: No registry lists this address",
-            ),
-        ];
-        for (lookup, text) in states {
-            assert_eq!(lookup.text(ToString::to_string, "None"), text);
-        }
-    }
-
-    #[test]
-    fn says_each_lookup_failure_in_a_sentence() {
-        let failures = [
-            (LookupFailure::NoRegistry, "No registry lists this address"),
-            (
-                LookupFailure::BootstrapRefused(AddressError::NotHttps),
-                "The registry's base in IANA's bootstrap file isn't an HTTPS address with a domain name",
-            ),
-            (
-                LookupFailure::BootstrapUnreadable,
-                "Sniffer couldn't read IANA's RDAP bootstrap file",
-            ),
-            (
-                LookupFailure::AnswerUnreadable,
-                "The registry's answer couldn't be read",
-            ),
-            (
-                LookupFailure::HttpUnavailable("WinHTTP is missing".to_owned()),
-                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
-            ),
-            (
-                LookupFailure::from(FetchError::Stack("WinHTTP is missing".to_owned())),
-                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
-            ),
-            (
-                LookupFailure::Hostname("no such name in the fake".to_owned()),
-                "no such name in the fake",
-            ),
-            (
-                LookupFailure::Unreachable("timed out".to_owned()),
-                "Couldn't reach the registry: timed out",
-            ),
-            (
-                LookupFailure::from(FetchError::RefusedRedirect),
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                LookupFailure::from(FetchError::LeftHttps("https://example.net/".to_owned())),
-                "The registry sent Sniffer away from HTTPS",
-            ),
-            (
-                LookupFailure::from(FetchError::Status {
-                    code: 503,
-                    wait: None,
-                }),
-                "The registry answered 503",
-            ),
-            (
-                LookupFailure::from(FetchError::TooLarge(Ceiling(73_904))),
-                "The registry's answer passed its ceiling of 73904 bytes",
-            ),
-            (
-                LookupFailure::from(FetchError::Interrupted(
-                    "the server promised 10 bytes and sent 3".to_owned(),
-                )),
-                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
-            ),
-            (
-                LookupFailure::from(FetchError::TimedOut),
-                "The registry didn't answer in time",
-            ),
-            (
-                LookupFailure::from(FetchError::Stopped),
-                "Sniffer stopped the request",
-            ),
-            (
-                LookupFailure::from(FetchError::Lost),
-                "The lookup thread stopped before it answered",
-            ),
-            (
-                LookupFailure::from(FetchError::Unsaved("the disk is full".to_owned())),
-                "Sniffer couldn't save the answer: the disk is full",
-            ),
-        ];
-        for (failure, sentence) in failures {
-            assert_eq!(failure.to_string(), sentence);
-        }
     }
 
     fn special() -> Registry {
@@ -702,7 +583,7 @@ mod tests {
         lookups.work_hostname(
             FAILED,
             Pending::Retrying {
-                reason: LookupFailure::Hostname("timed out".to_owned()),
+                reason: LookupFailure::Hostname(HostnameFailure::Record(9002)),
                 host: Host::Open,
             },
         );
@@ -958,7 +839,7 @@ mod tests {
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Pending(Pending::InFlight { host: Host::Open }))
         );
-        let reason = LookupFailure::Hostname("timed out".to_owned());
+        let reason = LookupFailure::Hostname(HostnameFailure::Record(9002));
         lookups.work_hostname(
             address,
             Pending::Retrying {
@@ -1159,6 +1040,11 @@ mod tests {
                 .exchange(&Outgoing::new(&address, vec![], Duration::from_secs(30)))
                 .err()
         });
-        assert_eq!(refused, Ok(Some(UNPLUGGED.to_owned())));
+        assert_eq!(
+            refused,
+            Ok(Some(
+                "Sniffer looks nothing up without a network".to_owned()
+            ))
+        );
     }
 }

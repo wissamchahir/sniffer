@@ -69,6 +69,15 @@ impl Question {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostnameFailure {
+    DifferentQuestion,
+    NoResult,
+    Refused(i32),
+    Record(i32),
+    TimedOut(Duration),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DnsReply {
     Names {
@@ -82,7 +91,7 @@ pub enum DnsReply {
     Missing {
         lifetime: Duration,
     },
-    Failed(String),
+    Failed(HostnameFailure),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,7 +111,7 @@ pub(crate) enum Resolution {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Fallback {
     Unverified { name: String, lifetime: Duration },
-    Failed(String),
+    Failed(HostnameFailure),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -118,7 +127,7 @@ pub(crate) enum LookupProgress {
     },
     Failed {
         peer: IpAddr,
-        reason: String,
+        reason: HostnameFailure,
     },
 }
 
@@ -199,7 +208,7 @@ impl Resolution {
             (Self::Pointer { peer }, DnsReply::Addresses { .. })
             | (Self::Address { peer, .. }, DnsReply::Names { .. }) => LookupProgress::Failed {
                 peer,
-                reason: "Windows answered a different DNS question".to_owned(),
+                reason: HostnameFailure::DifferentQuestion,
             },
         }
     }
@@ -237,7 +246,7 @@ fn answer_fallback(fallback: Option<Fallback>, name: String, lifetime: Duration)
     }
 }
 
-fn failed_fallback(fallback: Option<Fallback>, reason: String) -> Fallback {
+fn failed_fallback(fallback: Option<Fallback>, reason: HostnameFailure) -> Fallback {
     fallback.unwrap_or(Fallback::Failed(reason))
 }
 
@@ -389,7 +398,7 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
                     }),
             ),
         },
-        Status::Failed(code) => DnsReply::Failed(format!("DNS status {code}")),
+        Status::Failed(code) => DnsReply::Failed(HostnameFailure::Record(code)),
     }
 }
 
@@ -434,8 +443,9 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, LookupProgress, Question,
-        Resolution, ResolvedHostname, Section, Status, hostname_text, is_label, reply, seconds,
+        Data, DnsRecord, DnsReply, Fallback, Family, HOSTNAME_LIFETIME, HostnameFailure,
+        LookupProgress, Question, Resolution, ResolvedHostname, Section, Status, hostname_text,
+        is_label, reply, seconds,
     };
 
     use crate::test_support::GOOGLE as GOOGLE_IPV4;
@@ -568,7 +578,7 @@ pub(crate) mod tests {
         );
         assert_eq!(
             reply(Status::Failed(9002), &[soa(900, 300)], &pointer),
-            DnsReply::Failed("DNS status 9002".to_owned())
+            DnsReply::Failed(HostnameFailure::Record(9002))
         );
     }
 
@@ -789,12 +799,12 @@ pub(crate) mod tests {
 
     #[test]
     fn passes_a_failure_on_from_either_query() {
-        let failed = || DnsReply::Failed("DNS status 9002".to_owned());
+        let failed = || DnsReply::Failed(HostnameFailure::Record(9002));
         assert_eq!(
             Resolution::Pointer { peer: GOOGLE }.advance(failed()),
             LookupProgress::Failed {
                 peer: GOOGLE,
-                reason: "DNS status 9002".to_owned()
+                reason: HostnameFailure::Record(9002)
             }
         );
         let address = Resolution::Address {
@@ -808,7 +818,7 @@ pub(crate) mod tests {
             address.advance(failed()),
             LookupProgress::Failed {
                 peer: GOOGLE,
-                reason: "DNS status 9002".to_owned()
+                reason: HostnameFailure::Record(9002)
             }
         );
     }
@@ -822,13 +832,13 @@ pub(crate) mod tests {
             remaining: VecDeque::from(["dns.google".to_owned()]),
             fallback: None,
         };
-        let next = broken.advance(DnsReply::Failed("DNS status 9002".to_owned()));
+        let next = broken.advance(DnsReply::Failed(HostnameFailure::Record(9002)));
         let verifying = Resolution::Address {
             peer: GOOGLE,
             name: "dns.google".to_owned(),
             lifetime: DAY,
             remaining: VecDeque::new(),
-            fallback: Some(Fallback::Failed("DNS status 9002".to_owned())),
+            fallback: Some(Fallback::Failed(HostnameFailure::Record(9002))),
         };
         assert_eq!(
             next,
@@ -881,7 +891,7 @@ pub(crate) mod tests {
             }
         );
         assert_eq!(
-            failed.advance(DnsReply::Failed("DNS status 9002".to_owned())),
+            failed.advance(DnsReply::Failed(HostnameFailure::Record(9002))),
             LookupProgress::Done {
                 peer: GOOGLE,
                 hostname: Some(ResolvedHostname::Unverified("a.example".to_owned())),
@@ -899,13 +909,13 @@ pub(crate) mod tests {
             remaining: VecDeque::from(["b.example".to_owned()]),
             fallback: None,
         };
-        let next = broken.advance(DnsReply::Failed("DNS status 9002".to_owned()));
+        let next = broken.advance(DnsReply::Failed(HostnameFailure::Record(9002)));
         let missing = Resolution::Address {
             peer: GOOGLE,
             name: "b.example".to_owned(),
             lifetime: DAY,
             remaining: VecDeque::new(),
-            fallback: Some(Fallback::Failed("DNS status 9002".to_owned())),
+            fallback: Some(Fallback::Failed(HostnameFailure::Record(9002))),
         };
         assert_eq!(
             next,
@@ -944,7 +954,7 @@ pub(crate) mod tests {
             Resolution::Pointer { peer: GOOGLE }.advance(addresses(&[GOOGLE])),
             LookupProgress::Failed {
                 peer: GOOGLE,
-                reason: "Windows answered a different DNS question".to_owned()
+                reason: HostnameFailure::DifferentQuestion
             }
         );
         let address = Resolution::Address {
@@ -958,7 +968,7 @@ pub(crate) mod tests {
             address.advance(names(&["dns.google"])),
             LookupProgress::Failed {
                 peer: GOOGLE,
-                reason: "Windows answered a different DNS question".to_owned()
+                reason: HostnameFailure::DifferentQuestion
             }
         );
     }

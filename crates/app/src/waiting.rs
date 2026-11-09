@@ -18,7 +18,9 @@ impl<T> Waited<T> {
     pub(crate) fn ready(self, stopped: &str) -> Result<T, CommandFailure> {
         match self {
             Self::Ready(found) => Ok(found),
-            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(stopped.to_string())),
+            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(
+                crate::wording::stopped_text(&stopped),
+            )),
             Self::Stopped(None) | Self::Late => Err(CommandFailure::Unable(stopped.to_owned())),
             Self::Interrupted => Err(CommandFailure::Reported),
         }
@@ -80,6 +82,8 @@ mod tests {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
+    use sniffer_engine::message::Message;
+    use sniffer_engine::service::Cause;
     use sniffer_engine::sniffer::Sniffer;
 
     use super::{Waited, answer, until};
@@ -139,7 +143,7 @@ mod tests {
                 &waited,
                 Waited::Stopped(Some(stopped))
                     if stopped.thread == "capturing"
-                        && stopped.cause == "this PC's Npcap check fails"
+                        && stopped.cause == Cause::Said(Message::new("this PC's Npcap check fails"))
             ),
             "{waited:?}"
         );

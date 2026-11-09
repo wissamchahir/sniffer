@@ -59,15 +59,6 @@ pub enum AddressError {
     CarriesAPublicAddress,
 }
 
-impl fmt::Display for AddressError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
-            Self::NotHttps => "isn't an HTTPS address with a domain name",
-            Self::CarriesAPublicAddress => "carries a public address",
-        })
-    }
-}
-
 impl HttpsAddress {
     pub fn parse(text: &str) -> Result<Self, AddressError> {
         if !(has_https_scheme(text) && is_plain_text(text)) {
@@ -972,18 +963,6 @@ mod tests {
         assert_eq!(
             address("https://rdap.example.net?format=json").object(),
             "/?format=json"
-        );
-    }
-
-    #[test]
-    fn says_why_an_address_is_refused() {
-        assert_eq!(
-            AddressError::NotHttps.to_string(),
-            "isn't an HTTPS address with a domain name"
-        );
-        assert_eq!(
-            AddressError::CarriesAPublicAddress.to_string(),
-            "carries a public address"
         );
     }
 

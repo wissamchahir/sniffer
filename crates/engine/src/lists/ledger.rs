@@ -6,16 +6,30 @@ use super::failure::Failure;
 use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::{EntityTag, LastModified, Validators};
+use crate::message::Message;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
 const VERSION: &str = "ledger 1";
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LedgerProblem {
+    Read(Message),
+    Save(Message),
+    Unreadable(Message),
+    Held,
+}
+
+enum Claim {
+    Held,
+    Failed(Message),
+}
+
 pub(crate) struct Ledger {
     name: FileName,
     lock: FileName,
     held: Option<Held>,
-    refusal: Option<String>,
+    refusal: Option<Message>,
 }
 
 impl Ledger {
@@ -36,12 +50,12 @@ impl Ledger {
         self.held.is_some()
     }
 
-    pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, String> {
+    pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
         let _ = self.claim(cache);
         let memories = match cache.read(&self.name) {
             Ok(Some(ledger)) => decode(&ledger),
             Ok(None) => Ok(Vec::new()),
-            Err(error) => Err(error.to_string()),
+            Err(error) => Err(Message::new(error.to_string())),
         };
         match memories {
             Ok(memories) => {
@@ -49,8 +63,8 @@ impl Ledger {
                 Ok(memories)
             }
             Err(reason) => {
-                self.refusal = Some(format!("the ledger couldn't be read: {reason}"));
-                Err(format!("Sniffer couldn't read its list ledger: {reason}"))
+                self.refusal = Some(reason.clone());
+                Err(LedgerProblem::Read(reason))
             }
         }
     }
@@ -59,19 +73,22 @@ impl Ledger {
         &mut self,
         cache: &Shelf,
         memories: &[(&str, Memory)],
-    ) -> Result<(), String> {
+    ) -> Result<(), LedgerProblem> {
         if let Some(refusal) = &self.refusal {
-            return Err(format!("Sniffer couldn't save its list ledger: {refusal}"));
+            return Err(LedgerProblem::Unreadable(refusal.clone()));
         }
-        self.claim(cache)
-            .map_err(|reason| format!("Sniffer couldn't save its list ledger: {reason}"))?;
+        match self.claim(cache) {
+            Ok(()) => {}
+            Err(Claim::Held) => return Err(LedgerProblem::Held),
+            Err(Claim::Failed(reason)) => return Err(LedgerProblem::Save(reason)),
+        }
         let ledger = encode(memories.iter().map(|(key, memory)| (*key, memory)));
         cache
             .put(&self.name, &ledger, Durability::Synced)
-            .map_err(|error| format!("Sniffer couldn't save its list ledger: {error}"))
+            .map_err(|error| LedgerProblem::Save(Message::new(error.to_string())))
     }
 
-    fn claim(&mut self, cache: &Shelf) -> Result<(), String> {
+    fn claim(&mut self, cache: &Shelf) -> Result<(), Claim> {
         if self.held.is_some() {
             return Ok(());
         }
@@ -80,10 +97,8 @@ impl Ledger {
                 self.held = Some(held);
                 Ok(())
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                Err("another Sniffer is using its cache".to_owned())
-            }
-            Err(error) => Err(error.to_string()),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => Err(Claim::Held),
+            Err(error) => Err(Claim::Failed(Message::new(error.to_string()))),
         }
     }
 }
@@ -96,7 +111,7 @@ pub(crate) fn encode<'memory>(
     for (key, memory) in memories {
         let error = memory
             .error()
-            .map(|error| error.plain().replace(['\t', '\r', '\n'], " "));
+            .map(|error| error.recorded().replace(['\t', '\r', '\n'], " "));
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
             (!not_before.is_empty()).then(|| (retry.streak().to_string(), not_before))
@@ -128,18 +143,18 @@ pub(crate) fn encode<'memory>(
     ledger.into_bytes()
 }
 
-fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, String> {
+fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, Message> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
         Some(1) => Ok(memories(ledger.lines().skip(1), true)),
-        Some(version) => Err(format!(
+        Some(version) => Err(Message::new(format!(
             "version {version} is one this Sniffer doesn't know"
-        )),
+        ))),
         None => Ok(memories(ledger.lines(), false)),
     }
 }
 
-fn version(ledger: &str) -> Result<Option<u64>, String> {
+fn version(ledger: &str) -> Result<Option<u64>, Message> {
     let Some(version) = ledger
         .lines()
         .next()
@@ -150,7 +165,7 @@ fn version(ledger: &str) -> Result<Option<u64>, String> {
     version
         .parse()
         .map(Some)
-        .map_err(|_| "the first line is no version this Sniffer knows".to_owned())
+        .map_err(|_| Message::new("the first line is no version this Sniffer knows"))
 }
 
 fn memories<'ledger>(
@@ -171,7 +186,10 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
     let last_modified = fields.next().and_then(|field| text(field, is_escaped));
     let streak = fields.next().and_then(|field| field.parse().ok());
     let not_before = fields.next().and_then(time);
-    let error = fields.next().and_then(raw).map(Failure::Stored);
+    let error = fields
+        .next()
+        .and_then(raw)
+        .map(|error| Failure::Stored(Message::new(error)));
     let stamp = fields
         .next()
         .and_then(|field| text(field, is_escaped))
@@ -265,13 +283,14 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Ledger, decode, encode, escape};
+    use super::{Ledger, LedgerProblem, decode, encode, escape};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{EntityTag, LastModified, Validators};
     use crate::lists::Failure;
     use crate::lists::month::Month;
     use crate::lists::upkeep::{Memory, Retry, Stamp};
+    use crate::message::Message;
     use crate::test_support::NOW;
 
     fn fixed(cases: u32) -> ProptestConfig {
@@ -351,7 +370,7 @@ mod tests {
                         has_retry.then(|| {
                             Retry::new(UNIX_EPOCH + Duration::from_secs(not_before), streak)
                         }),
-                        Some(Failure::Stored(error)),
+                        Some(Failure::Stored(Message::new(error))),
                         stamp,
                     )
                 },
@@ -370,7 +389,7 @@ mod tests {
                 Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             ),
             Some(Retry::new(at(NOW + 60), 1)),
-            Some(Failure::Stored("Mullvad answered 503".to_owned())),
+            Some(Failure::Stored(Message::new("Mullvad answered 503"))),
             Some(Stamp::Day("20261107".to_owned())),
         )
     }
@@ -448,7 +467,7 @@ mod tests {
         );
         assert_eq!(
             memory.error(),
-            Some(&Failure::Stored("an error".to_owned()))
+            Some(&Failure::Stored(Message::new("an error")))
         );
         assert_eq!(
             memory.stamp().cloned(),
@@ -460,7 +479,7 @@ mod tests {
     fn refuses_a_ledger_from_a_newer_sniffer() {
         let reason = decode(b"ledger 2\nmullvad\t1794052800\t\t\t\t\t\t\n")
             .expect_err("a newer version is refused");
-        assert!(reason.contains("version 2"), "{reason}");
+        assert!(reason.text().contains("version 2"), "{}", reason.text());
     }
 
     #[test]
@@ -472,7 +491,7 @@ mod tests {
                 Some("Fri,\t06 Nov 2026".to_owned()),
             ),
             Some(Retry::new(at(NOW + 60), 1)),
-            Some(Failure::Stored("line one\r\nline\ttwo".to_owned())),
+            Some(Failure::Stored(Message::new("line one\r\nline\ttwo"))),
             Some(Stamp::Day("20261107".to_owned())),
         );
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
@@ -484,7 +503,7 @@ mod tests {
         assert_eq!(decoded.stamp(), memory.stamp());
         assert_eq!(
             decoded.error(),
-            Some(&Failure::Stored("line one  line two".to_owned()))
+            Some(&Failure::Stored(Message::new("line one  line two")))
         );
     }
 
@@ -522,7 +541,7 @@ mod tests {
     #[test]
     fn refuses_a_ledger_whose_version_is_not_a_number() {
         let reason = decode(b"ledger one\n").expect_err("a malformed version is refused");
-        assert!(reason.contains("first line"), "{reason}");
+        assert!(reason.text().contains("first line"), "{}", reason.text());
     }
 
     #[test]
@@ -568,7 +587,7 @@ mod tests {
         let refusal = second
             .save(&shelf, &[("nordvpn", remembered())])
             .expect_err("the second is refused");
-        assert!(refusal.contains("another Sniffer"), "{refusal}");
+        assert!(matches!(refusal, LedgerProblem::Held), "{refusal:?}");
         drop(first);
         second
             .save(&shelf, &[("nordvpn", remembered())])
@@ -600,11 +619,7 @@ mod tests {
         let refusal = ledger
             .save(&shelf, &[("mullvad", remembered())])
             .expect_err("the save is refused");
-        assert!(
-            refusal.contains("Sniffer couldn't save its list ledger"),
-            "{refusal}"
-        );
-        assert!(!refusal.contains("another Sniffer"), "{refusal}");
+        assert!(matches!(refusal, LedgerProblem::Save(_)), "{refusal:?}");
         let _ = fs::remove_dir_all(&root);
     }
 

@@ -146,7 +146,9 @@ fn await_started_within(
 
 pub(crate) fn stopped(sniffer: &Sniffer) -> Result<(), CommandFailure> {
     match sniffer.died() {
-        Some(stopped) => Err(CommandFailure::Unable(stopped.to_string())),
+        Some(stopped) => Err(CommandFailure::Unable(crate::wording::stopped_text(
+            &stopped,
+        ))),
         None => Ok(()),
     }
 }

@@ -16,6 +16,8 @@ use crate::datagram::LinkLayer;
 use crate::datagram::{Datagram, Unread};
 use crate::message::Message;
 #[cfg(any(windows, test))]
+use crate::service::Cause;
+#[cfg(any(windows, test))]
 use crate::special::Registry;
 
 #[cfg(windows)]
@@ -44,6 +46,7 @@ pub enum CaptureFailure {
     UnreadableLink(i32),
     Unopened(Unopened),
     Panicked(Message),
+    PanickedUnsaid,
     Vanished,
     EndedOnItsOwn,
 }
@@ -166,9 +169,13 @@ impl<S: FnMut(CaptureEvent) -> bool> Drop for Reporter<S> {
 pub(crate) fn guarded(work: impl FnOnce() -> CaptureEnd) -> CaptureEnd {
     match panic::catch_unwind(AssertUnwindSafe(work)) {
         Ok(end) => end,
-        Err(cause) => CaptureEnd::Failed(CaptureFailure::Panicked(Message::new(
-            crate::service::cause_of(cause.as_ref()),
-        ))),
+        Err(cause) => {
+            let failure = match crate::service::cause_of(cause.as_ref()) {
+                Cause::Said(message) => CaptureFailure::Panicked(message),
+                Cause::Unsaid => CaptureFailure::PanickedUnsaid,
+            };
+            CaptureEnd::Failed(failure)
+        }
     }
 }
 
@@ -976,6 +983,14 @@ mod tests {
             )))
         );
         assert_eq!(guarded(|| CaptureEnd::Finished), CaptureEnd::Finished);
+    }
+
+    #[test]
+    fn says_a_capture_thread_panicked_without_a_reason() {
+        assert_eq!(
+            guarded(|| std::panic::panic_any(7_u8)),
+            CaptureEnd::Failed(CaptureFailure::PanickedUnsaid)
+        );
     }
 
     #[test]

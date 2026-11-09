@@ -21,6 +21,7 @@ use crate::http::{
     Validators,
 };
 use crate::location::{AsNumber, Cities, Locations, MaxMindDatabase, MaxMindLayout};
+use crate::message::Message;
 use crate::replacement::is_at_least_half;
 use crate::special::SpecialBlocks;
 const BUDGET: Duration = Duration::from_hours(1);
@@ -264,13 +265,13 @@ pub(crate) fn load(
 fn unreadable(entry: &CatalogueEntry<'_>, reason: &str) -> Failure {
     Failure::Saved {
         list: entry.key.to_owned(),
-        reason: reason.to_owned(),
+        reason: Message::new(reason),
     }
 }
 
 fn dated(entry: &CatalogueEntry<'_>, stamp: &Stamp) -> Result<FileName, Failure> {
     file_name(entry, Some(stamp))
-        .ok_or_else(|| Failure::Unsaved(format!("{} has no file name", entry.key)))
+        .ok_or_else(|| Failure::Unsaved(Message::new(format!("{} has no file name", entry.key))))
 }
 
 fn admit(index: &Index, held: &Existing<'_>) -> Result<(), Failure> {
@@ -500,7 +501,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         }
         let staged = unpacking
             .finish()
-            .map_err(|error| Failure::Unpacked(error.to_string()))?;
+            .map_err(|error| Failure::Unpacked(Message::new(error.to_string())))?;
         let mut written = staged.written().map_err(|error| unsaved(&error))?;
         let bytes = written.read().map_err(|error| unsaved(&error))?;
         let index = self.keep(&name, written, bytes)?;
@@ -607,11 +608,12 @@ fn address(text: &str) -> Result<HttpsAddress, Failure> {
 }
 
 fn named(text: &str) -> Result<FileName, Failure> {
-    FileName::new(text).ok_or_else(|| Failure::Unsaved(format!("{text} is no file name")))
+    FileName::new(text)
+        .ok_or_else(|| Failure::Unsaved(Message::new(format!("{text} is no file name"))))
 }
 
 fn unsaved(error: &io::Error) -> Failure {
-    Failure::Unsaved(error.to_string())
+    Failure::Unsaved(Message::new(error.to_string()))
 }
 
 struct Capped<W: Write> {
@@ -762,6 +764,7 @@ mod tests {
     use crate::lists::tests::{digest, published};
     use crate::lists::upkeep::Stamp;
     use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
+    use crate::message::Message;
     use crate::test_support::NOW;
     use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
 
@@ -1064,12 +1067,10 @@ mod tests {
             .expect("the broken file commits");
         let problem = load(origin, &shelf, Some(&day("20200101")))
             .err()
-            .expect("the broken file is named");
-        assert!(
-            problem.to_string().contains("saved origin-asn list"),
-            "{problem}"
-        );
-        assert!(problem.to_string().contains("GeoIP database"), "{problem}");
+            .expect("the broken file is named")
+            .recorded();
+        assert!(problem.contains("saved origin-asn list"), "{problem}");
+        assert!(problem.contains("GeoIP database"), "{problem}");
         assert!(
             load(origin, &shelf, Some(&day("20200102")))
                 .expect("a missing file is no problem")
@@ -1087,7 +1088,7 @@ mod tests {
             load(entry("cloudflare"), &shelf, None).err(),
             Some(Failure::Saved {
                 list: "cloudflare".to_owned(),
-                reason: "it holds no records".to_owned(),
+                reason: Message::new("it holds no records"),
             })
         );
     }

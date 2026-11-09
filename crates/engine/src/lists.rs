@@ -31,9 +31,9 @@ use std::time::{Duration, Instant, SystemTime};
 
 use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable};
 pub use self::failure::Failure;
-use self::failure::escaped;
 pub use self::formats::ParseError;
 use self::ledger::Ledger;
+pub use self::ledger::LedgerProblem;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
 use self::upkeep::{DownloadState, Memory, Stamp, file_name, next_to_start, next_wake};
 use crate::StaticText;
@@ -43,6 +43,7 @@ use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
 use crate::http::{Exchange, FetchError, Http, HttpsAddress};
 use crate::location::Locations;
+use crate::message::Message;
 use crate::network::Network;
 use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
@@ -97,6 +98,15 @@ pub enum Age {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListsProblem {
+    Unwatched,
+    Folder(FolderError),
+    Ledger(LedgerProblem),
+    Unreadable(Failure),
+    Many(Vec<ListsProblem>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ListStatus<'list> {
     pub key: &'list str,
     pub owner: &'list str,
@@ -104,7 +114,7 @@ pub struct ListStatus<'list> {
     pub age: Age,
     pub is_stale: bool,
     pub is_fetching: bool,
-    pub error: Option<String>,
+    pub error: Option<Failure>,
     pub credit: Option<&'list str>,
 }
 
@@ -227,7 +237,7 @@ pub struct Lists {
     shelved: Vec<Shelved>,
     built_in: Locations,
     is_idle: bool,
-    problem: Option<String>,
+    problem: Option<ListsProblem>,
     trial: Option<Trial>,
     #[cfg(test)]
     snapshots: Arc<AtomicUsize>,
@@ -315,8 +325,8 @@ impl Lists {
     }
 
     #[must_use]
-    pub fn problem(&self) -> Option<&str> {
-        self.problem.as_deref()
+    pub fn problem(&self) -> Option<&ListsProblem> {
+        self.problem.as_ref()
     }
 
     #[must_use]
@@ -333,7 +343,7 @@ impl Lists {
                     age: age(shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
-                    error: upkeep.memory.error().map(ToString::to_string),
+                    error: upkeep.memory.error().cloned(),
                     credit: entry.credit,
                 }
             })
@@ -402,7 +412,7 @@ pub struct ListsService {
     special: Arc<Registry>,
     place: Option<ListCache>,
     watch: Option<Box<dyn Send>>,
-    watch_problem: Option<String>,
+    watch_problem: Option<ListsProblem>,
     running: Option<ListRun>,
     link: Link,
     is_capturing: bool,
@@ -505,7 +515,7 @@ impl ListsService {
         self.publish(lists, now, &problems);
     }
 
-    fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[String]) {
+    fn publish(&mut self, shelved: Vec<Shelved>, now: Moment, problems: &[ListsProblem]) {
         let special = Arc::clone(&self.special);
         self.lists.update(|published| {
             published.shelved = shelved
@@ -520,8 +530,8 @@ impl ListsService {
                 })
                 .collect();
         });
-        if !problems.is_empty() {
-            self.publish_problem(Some(problems.join("; ")));
+        if let Some(problem) = problem(problems) {
+            self.publish_problem(Some(problem));
         }
     }
 
@@ -632,7 +642,11 @@ impl ListsService {
         let stop = Arc::clone(&task.stop);
         match self.spawn(task) {
             Ok(()) => self.mark_running(entry.key, stop),
-            Err(error) => self.accept(entry.key, Err(Failure::Unstarted(error.to_string())), now),
+            Err(error) => self.accept(
+                entry.key,
+                Err(Failure::Unstarted(Message::new(error.to_string()))),
+                now,
+            ),
         }
     }
 
@@ -710,19 +724,19 @@ impl ListsService {
         let problem = self
             .place
             .as_mut()
-            .and_then(|place| place.ledger.save(&place.shelf, &memories).err());
+            .and_then(|place| place.ledger.save(&place.shelf, &memories).err())
+            .map(ListsProblem::Ledger);
         let is_saved = self.place.is_some() && problem.is_none();
         self.publish_problem(problem);
         is_saved
     }
 
-    fn publish_problem(&mut self, problem: Option<String>) {
+    fn publish_problem(&mut self, problem: Option<ListsProblem>) {
         let problem = match (&self.watch_problem, problem) {
-            (Some(watch), Some(problem)) => Some(format!("{watch}; {problem}")),
+            (Some(watch), Some(problem)) => Some(ListsProblem::Many(vec![watch.clone(), problem])),
             (Some(watch), None) => Some(watch.clone()),
             (None, problem) => problem,
         };
-        let problem = problem.map(|problem| escaped(&problem));
         let _ = self.lists.update_if(
             |lists| lists.problem != problem,
             |lists| lists.problem.clone_from(&problem),
@@ -764,14 +778,11 @@ impl Service for ListsService {
         let is_unwatched = self.watch.is_none();
         if is_unwatched {
             self.link = Link::Up;
-            self.watch_problem = Some(
-                "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back"
-                    .to_owned(),
-            );
+            self.watch_problem = Some(ListsProblem::Unwatched);
         }
         let place = match &self.folders {
-            Ok(folders) => ListCache::open(folders).map_err(|error| error.to_string()),
-            Err(error) => Err(error.to_string()),
+            Ok(folders) => ListCache::open(folders),
+            Err(error) => Err(error.clone()),
         };
         match place {
             Ok(mut place) => {
@@ -787,9 +798,7 @@ impl Service for ListsService {
                     lists.shelved = CATALOGUE.iter().map(Shelved::new).collect();
                     lists.is_idle = true;
                 });
-                self.publish_problem(Some(format!(
-                    "Sniffer couldn't find its cache folder: {reason}"
-                )));
+                self.publish_problem(Some(ListsProblem::Folder(reason)));
             }
         }
     }
@@ -830,7 +839,7 @@ impl Service for ListsService {
             let trial = Trial {
                 key: spawn_failure_key,
                 from: spawn_failure_from,
-                outcome: Err(Failure::Unstarted(error.to_string())),
+                outcome: Err(Failure::Unstarted(Message::new(error.to_string()))),
             };
             self.lists.update(|lists| lists.trial = Some(trial.clone()));
             if let Some(reply) = self.trial_replies.remove(&number) {
@@ -957,12 +966,23 @@ fn record(
     shelved.upkeep_mut().is_stale = is_stale;
 }
 
-fn load_ledger(place: &mut ListCache, problems: &mut Vec<String>) -> (Vec<(String, Memory)>, bool) {
+fn problem(problems: &[ListsProblem]) -> Option<ListsProblem> {
+    match problems {
+        [] => None,
+        [problem] => Some(problem.clone()),
+        many => Some(ListsProblem::Many(many.to_vec())),
+    }
+}
+
+fn load_ledger(
+    place: &mut ListCache,
+    problems: &mut Vec<ListsProblem>,
+) -> (Vec<(String, Memory)>, bool) {
     let cache = &place.shelf;
     match place.ledger.load(cache) {
         Ok(memories) => (memories, true),
         Err(problem) => {
-            problems.push(problem);
+            problems.push(ListsProblem::Ledger(problem));
             (Vec::new(), false)
         }
     }
@@ -993,7 +1013,7 @@ fn sweep(place: &mut ListCache, memories: &[(String, Memory)]) {
 fn shelve(
     place: &ListCache,
     memories: &mut Vec<(String, Memory)>,
-    problems: &mut Vec<String>,
+    problems: &mut Vec<ListsProblem>,
 ) -> Vec<Shelved> {
     let cache = &place.shelf;
     CATALOGUE
@@ -1008,7 +1028,7 @@ fn shelve(
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),
                 Err(problem) => {
-                    problems.push(problem.to_string());
+                    problems.push(ListsProblem::Unreadable(problem.clone()));
                     (None, memory.without_index().with_error(problem))
                 }
             };
@@ -1040,9 +1060,9 @@ pub(crate) mod tests {
     use std::{env, fs};
 
     use super::{
-        Age, CATALOGUE, CatalogueEntry, Command as ListsCommand, Failure, ListStatus, Lists,
-        ListsService, ListsSystem, ParseError, SHA_256_BYTES, Settings, Shelved, Sources, Trial,
-        TrialAnswer, age, credits, ledger, record, retiring,
+        Age, CATALOGUE, CatalogueEntry, Command as ListsCommand, Failure, LedgerProblem,
+        ListStatus, Lists, ListsProblem, ListsService, ListsSystem, ParseError, SHA_256_BYTES,
+        Settings, Shelved, Sources, Trial, TrialAnswer, age, credits, ledger, record, retiring,
     };
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
@@ -1154,6 +1174,21 @@ pub(crate) mod tests {
 
     type Asked = Arc<Mutex<Vec<(String, Vec<Header>)>>>;
 
+    #[derive(Clone, Copy)]
+    enum Hashing {
+        Hashes,
+        Refuses,
+    }
+
+    impl Hashing {
+        fn of(self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+            match self {
+                Self::Hashes => digest(bytes),
+                Self::Refuses => None,
+            }
+        }
+    }
+
     #[derive(Clone)]
     pub(crate) struct Computer {
         root: PathBuf,
@@ -1163,6 +1198,7 @@ pub(crate) mod tests {
         reach: Arc<Mutex<Option<Sink<Reach>>>>,
         reports: Option<Reach>,
         has_no_watch: bool,
+        hashing: Hashing,
         can_exchange: bool,
         has_folders: bool,
         folders_problem: Option<String>,
@@ -1191,6 +1227,7 @@ pub(crate) mod tests {
                 reach: Arc::default(),
                 reports: Some(Reach::Internet),
                 has_no_watch: false,
+                hashing: Hashing::Hashes,
                 can_exchange: true,
                 has_folders: true,
                 folders_problem: None,
@@ -1261,7 +1298,7 @@ pub(crate) mod tests {
 
     impl ListsSystem for Computer {
         fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            digest(bytes)
+            self.hashing.of(bytes)
         }
     }
 
@@ -1449,7 +1486,10 @@ pub(crate) mod tests {
         assert!(matches!(cloudflare.age, Age::Updated(_)));
         let nordvpn = refresher.status("nordvpn");
         assert_eq!(nordvpn.age, Age::NotDownloadedYet);
-        assert_eq!(nordvpn.error.as_deref(), Some("the server answered 404"));
+        assert!(matches!(
+            nordvpn.error,
+            Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
+        ));
         let warp = refresher.status("cloudflare-warp");
         assert_eq!(
             (warp.age, warp.records, warp.error),
@@ -1581,10 +1621,10 @@ pub(crate) mod tests {
         };
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(Lists::is_idle));
-        assert_eq!(
-            refresher.status("nordvpn").error.as_deref(),
-            Some("the server answered 404")
-        );
+        assert!(matches!(
+            refresher.status("nordvpn").error,
+            Some(Failure::Fetch(FetchError::Status { code: 404, .. }))
+        ));
         let asked = computer.asked().len();
         assert!(refresher.handle.stop().is_ok());
         let again = Refresher::start(&computer, unsubscribed(), None);
@@ -1616,8 +1656,7 @@ pub(crate) mod tests {
             let cloudflare = status("cloudflare");
             lists.is_idle()
                 && !cloudflare.is_fetching
-                && cloudflare.error.as_deref()
-                    == Some("the download thread stopped before it answered")
+                && cloudflare.error == Some(Failure::Fetch(FetchError::Lost))
                 && status("user-country").records == Some(1)
         }));
         assert!(refresher.handle.stop().is_ok());
@@ -1649,8 +1688,7 @@ pub(crate) mod tests {
         assert!(refresher.has_settled(|lists| {
             lists.is_idle()
                 && lists.statuses().iter().any(|status| {
-                    status.error.as_deref()
-                        == Some("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open")
+                    matches!(status.error, Some(Failure::Fetch(FetchError::Stack(_))))
                 })
         }));
         assert_eq!(
@@ -1669,9 +1707,7 @@ pub(crate) mod tests {
         computer.has_folders = false;
         let homeless = Refresher::start(&computer, unsubscribed(), None);
         assert!(homeless.has_settled(|lists| {
-            lists
-                .problem()
-                .is_some_and(|problem| problem.contains("cache folder"))
+            matches!(lists.problem(), Some(ListsProblem::Folder(_)))
                 && lists.statuses().len() == CATALOGUE.len()
         }));
         assert!(homeless.handle.stop().is_ok());
@@ -1681,8 +1717,7 @@ pub(crate) mod tests {
         assert!(offline.has_settled(|lists| {
             lists.is_idle()
                 && lists.statuses().iter().any(|status| {
-                    status.error.as_deref()
-                        == Some("Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open")
+                    matches!(status.error, Some(Failure::Fetch(FetchError::Stack(_))))
                 })
         }));
         assert!(offline.handle.stop().is_ok());
@@ -1698,11 +1733,10 @@ pub(crate) mod tests {
         );
         assert!(stackless.has_settled(|lists| {
             lists.is_idle()
-                && lists.statuses().iter().any(|status| {
-                    status.error.as_deref().is_some_and(|error| {
-                        error.starts_with("Sniffer couldn't start the download")
-                    })
-                })
+                && lists
+                    .statuses()
+                    .iter()
+                    .any(|status| matches!(status.error, Some(Failure::Unstarted(_))))
         }));
         assert!(stackless.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -1723,11 +1757,26 @@ pub(crate) mod tests {
             .status("cloudflare")
             .error
             .expect("the failed download says why");
-        assert!(
-            error.starts_with("Sniffer couldn't start the download:"),
-            "{error}"
-        );
-        assert!(!error.contains("server"), "{error}");
+        assert!(matches!(error, Failure::Unstarted(_)), "{error:?}");
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&computer.root);
+    }
+
+    #[test]
+    fn says_when_the_pc_cannot_hash_a_download() {
+        let computer = Computer {
+            hashing: Hashing::Refuses,
+            ..Computer::new("unhashed-download")
+        };
+        let refresher = Refresher::start(&computer, unsubscribed(), None);
+        assert!(refresher.has_settled(Lists::is_idle));
+        for key in ["user-country", "origin-asn"] {
+            assert_eq!(
+                refresher.status(key).error,
+                Some(Failure::Unhashed),
+                "{key}"
+            );
+        }
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
     }
@@ -1740,11 +1789,7 @@ pub(crate) mod tests {
         };
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(|lists| {
-            lists.is_idle()
-                && lists.problem().is_some_and(|problem| {
-                    problem.contains("watch whether the PC is online")
-                        && problem.contains("retrying when the network comes back")
-                })
+            lists.is_idle() && matches!(lists.problem(), Some(ListsProblem::Unwatched))
         }));
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -1784,21 +1829,19 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn escapes_a_lists_problem_before_the_screen_shows_it() {
+    fn keeps_a_cache_folder_failure_whole_for_the_screen() {
         let computer = Computer {
             folders_problem: Some("a folder said \u{1b}[31mred".to_owned()),
             ..Computer::new("escaped-problem")
         };
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(|lists| lists.problem().is_some()));
-        let problem = refresher
-            .handle
-            .read(|lists| lists.problem().map(str::to_owned))
-            .unwrap_or_default();
-        assert_eq!(
+        let problem = refresher.handle.read(|lists| lists.problem().cloned());
+        assert!(matches!(
             problem,
-            "Sniffer couldn't find its cache folder: a folder said \\u{1b}[31mred"
-        );
+            Some(ListsProblem::Folder(FolderError::Windows(reason)))
+                if reason == "a folder said \u{1b}[31mred"
+        ));
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
     }
@@ -1810,12 +1853,14 @@ pub(crate) mod tests {
             .expect("a folder where the ledger belongs");
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(Lists::is_idle));
-        let problem = refresher
-            .handle
-            .read(|lists| lists.problem().map(str::to_owned))
-            .unwrap_or_default();
-        assert!(problem.contains("ledger"), "{problem}");
-        assert!(problem.contains("read"), "{problem}");
+        let problem = refresher.handle.read(|lists| lists.problem().cloned());
+        let is_ledger = matches!(
+            problem,
+            Some(ListsProblem::Ledger(
+                LedgerProblem::Read(_) | LedgerProblem::Unreadable(_)
+            ))
+        );
+        assert!(is_ledger, "{problem:?}");
         assert!(computer.shelf().join("ledger.tsv").is_dir());
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
@@ -1828,14 +1873,8 @@ pub(crate) mod tests {
             .expect("a folder where the ledger lock belongs");
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(|lists| lists.problem().is_some() && lists.is_idle()));
-        let problem = refresher
-            .handle
-            .read(|lists| lists.problem().map(str::to_owned))
-            .unwrap_or_default();
-        assert!(
-            problem.contains("couldn't save its list ledger"),
-            "{problem}"
-        );
+        let problem = refresher.handle.read(|lists| lists.problem().cloned());
+        assert!(matches!(problem, Some(ListsProblem::Ledger(_))));
         assert!(refresher.handle.stop().is_ok());
         let _ = fs::remove_dir_all(&computer.root);
     }
@@ -1873,6 +1912,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn joins_every_problem_it_is_given() {
+        let one = ListsProblem::Unwatched;
+        assert_eq!(super::problem(&[]), None);
+        assert_eq!(
+            super::problem(std::slice::from_ref(&one)),
+            Some(one.clone())
+        );
+        let many = super::problem(&[one.clone(), ListsProblem::Folder(FolderError::Unnamed)]);
+        assert_eq!(
+            many,
+            Some(ListsProblem::Many(vec![
+                one,
+                ListsProblem::Folder(FolderError::Unnamed)
+            ]))
+        );
+    }
+
+    #[test]
     fn keeps_a_lists_ledger_from_a_newer_sniffer() {
         let computer = Computer::new("newer-ledger");
         fs::create_dir_all(computer.shelf()).expect("the shelf is made");
@@ -1880,12 +1937,14 @@ pub(crate) mod tests {
         fs::write(computer.shelf().join("ledger.tsv"), ledger).expect("the ledger is kept");
         let refresher = Refresher::start(&computer, unsubscribed(), None);
         assert!(refresher.has_settled(Lists::is_idle));
-        let problem = refresher
-            .handle
-            .read(|lists| lists.problem().map(str::to_owned))
-            .unwrap_or_default();
-        assert!(problem.contains("ledger"), "{problem}");
-        assert!(problem.contains("version"), "{problem}");
+        let problem = refresher.handle.read(|lists| lists.problem().cloned());
+        let is_ledger = matches!(
+            problem,
+            Some(ListsProblem::Ledger(
+                LedgerProblem::Read(_) | LedgerProblem::Unreadable(_)
+            ))
+        );
+        assert!(is_ledger, "{problem:?}");
         assert_eq!(
             fs::read(computer.shelf().join("ledger.tsv")).expect("the ledger is kept"),
             ledger
@@ -1955,7 +2014,7 @@ pub(crate) mod tests {
         assert!(refresher.has_settled(|lists| lists.is_idle()
             && lists.statuses().iter().any(|status| status.key == "ipverse"
                 && !status.is_fetching
-                && status.error.as_deref() == Some("a capture started, so the download waits"))));
+                && status.error == Some(Failure::Stopped))));
         assert!(capture.has_sent(Command::Stop));
         assert!(refresher.has_settled(|lists| {
             lists
@@ -2210,7 +2269,7 @@ pub(crate) mod tests {
         assert!(refresher.has_settled(|lists| {
             lists
                 .problem()
-                .is_some_and(|problem| problem.contains("couldn't save its list ledger"))
+                .is_some_and(|problem| matches!(problem, ListsProblem::Ledger(_)))
                 && lists.statuses().iter().any(|status| {
                     status.key == "origin-asn"
                         && matches!(status.age, Age::Updated(confirmed)
@@ -2291,7 +2350,7 @@ pub(crate) mod tests {
         );
         assert!(
             tried(&refresher, "azure", "https://example.com/none")
-                .is_err_and(|reason| reason.to_string().contains("not JSON"))
+                .is_err_and(|reason| matches!(reason, Failure::Unparsed(_)))
         );
         assert_eq!(
             tried(&refresher, "nordvpn", "https://example.com/hostile"),

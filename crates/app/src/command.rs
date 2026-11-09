@@ -148,7 +148,7 @@ fn finished<T>(
 ) -> Result<T, CommandFailure> {
     match (outcome, stopped) {
         (Ok(result), Ok(())) => Ok(result),
-        (Ok(_), Err(why)) => Err(CommandFailure::Unable(why.to_string())),
+        (Ok(_), Err(why)) => Err(CommandFailure::Unable(wording::stop_error(&why))),
         (Err(failure), _) => Err(failure),
     }
 }

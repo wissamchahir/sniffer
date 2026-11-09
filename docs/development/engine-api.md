@@ -39,7 +39,7 @@ if let Err(why) = sniffer.stop() {
 
 `Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
 Each service handles every command and event already queued in it, runs `end`, and is joined.
-`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its cause.
+`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its `Cause`: `Said(Message)` or `Unsaid`; the app words it in `wording::stop_error`.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `Parts::windows()` exists only on Windows, and its five fields, `capture`, `folders`, `network`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
@@ -49,9 +49,9 @@ Each service handles every command and event already queued in it, runs `end`, a
 `assemble` fails with `service::StartError { thread, failure }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `StartFailure` is `Thread(Message)`, the text Windows gave when it couldn't start the thread, `StoppedBefore(Step)`, the step the service stopped before, or `FeedRefused`, when the capture feed refused a recorder's subscription.
 `Step` is `SessionFeed`, `HistoryFeed`, `SavedAdapterChoice`, `LookupPeers` or `ListFeed`, the join or command that failed.
-`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread, cause })` when the thread had panicked.
+`Handle::finish` handles every command and event already queued, runs `end`, joins the thread, and returns `Err(Stopped { thread, cause: Cause })` when the thread had panicked.
 `Handle::stop` stops at once without draining, waits for its thread, and returns the same `Err` if the thread had panicked; dropping a `Handle` asks its service to stop without waiting.
-`View::died()` gives the cause alone, and `Handle::died` or `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
+`View::died()` gives the `Cause` alone, and `Handle::died` or `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
 
 ## Waiting for changes
 
@@ -144,7 +144,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one sends `Choos
 `StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(ListFailure)`.
 `ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(Message)`, libpcap's own words; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
 `message::Message` is text from outside the engine, such as libpcap's error or a panic payload; the engine never writes it, and the app prints it.
-`capture::CaptureFailure` says why a run failed: `Npcap(Message)`, libpcap's error; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
+`capture::CaptureFailure` says why a run failed: `Npcap(Message)`, libpcap's error; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
 `capture::Unopened` is `NotLoaded`, before Npcap is loaded, or `Thread(Message)`, the capture thread Windows couldn't start.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 `Capturing::start_refusal()` answers the reason a `Start` would give now, and `Capturing::is_settled()` says the Npcap check and the adapter list have finished.
@@ -419,20 +419,21 @@ if let Some(answers) = answers {
 }
 ```
 
-| Type                        | Values                                                                                                                                       |
-| --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                   |
-| `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)` |
-| `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                              |
-| `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                     |
-| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(REASON)`; `Display` writes the sentence the screen shows       |
-| `lookups::Registration`     | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`     |
-| `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                     |
+| Type                        | Values                                                                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                                               |
+| `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
+| `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                                                          |
+| `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                                                 |
+| `lookups::LookupFailure`    | The kind of a failed lookup, such as `Status(429)`, `NoRegistry` or `Hostname(HostnameFailure)`; the app words each kind in `wording::lookup_failure`                    |
+| `lookups::HostnameFailure`  | The kind of a DNS failure: `DifferentQuestion`, `NoResult`, `Refused(STATUS)`, `Record(STATUS)` or `TimedOut(DURATION)`; the app words it in `wording::hostname_failure` |
+| `lookups::Registration`     | `first`, `last`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                                 |
+| `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
 
 `Command::LookUp(IpAddr, Reply<LookUpAnswer>)` asks for a peer the capture hasn't fed, such as one picked from history.
 It answers `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
-`Lookups::problem()` says why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use.
+`Lookups::problem()` is a `LookupProblem`, the kind of why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use; the app words it in `wording::lookup_problem`.
 
 ## IP types and lists
 
@@ -458,11 +459,11 @@ let is_final = matches!(classification, Classification::Known(_));              
 | `ip_types::Classification` | `Known(Typing)`, or `Provisional(Typing)` until RDAP and reverse DNS answer                                                                 |
 | `ip_types::LookupAnswers`  | the trait `classify_on` reads RDAP and reverse DNS answers through: `hostname(address)` and `registered(address)`                           |
 
-`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
-`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` why the lists can't be kept.
+`Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error: Option<Failure>, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
+`Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` gives a `ListsProblem`: `Unwatched`, `Folder(FolderError)`, `Ledger(LedgerProblem)`, `Unreadable(Failure)` or `Many`, which the app words in `wording::lists_problem`.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `lists::Command::Try { key, from: HttpsAddress, reply: Reply<TrialAnswer> }` fetches one list once from another address, answers `TrialAnswer::Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
-`Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal, with `Display` writing the sentence the screen shows.
+`Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.

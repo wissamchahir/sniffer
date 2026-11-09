@@ -60,11 +60,9 @@ fn look_up(
     crate::lists::wait_loaded(sniffer, host)?;
     let answers = read_answers(sniffer, address)?;
     let place = sniffer.lists.read(|lists| lists.place(address));
-    if let Some(problem) = sniffer
-        .lookups
-        .read(|lookups| lookups.problem().map(str::to_owned))
-    {
-        writeln!(output, "{problem}").map_err(|error| unwritable(&error))?;
+    if let Some(problem) = sniffer.lookups.read(|lookups| lookups.problem().cloned()) {
+        writeln!(output, "{}", crate::wording::lookup_problem(&problem))
+            .map_err(|error| unwritable(&error))?;
     }
     write!(output, "{}", render(address, &answers, place)).map_err(|error| unwritable(&error))?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
@@ -178,8 +176,9 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
 }
 
 fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
-    let registration =
-        |read: fn(&Registration) -> String| answers.registration.text(read, "Not registered");
+    let registration = |read: fn(&Registration) -> String| {
+        crate::wording::lookup(&answers.registration, read, "Not registered")
+    };
     let lines = [
         (
             "Organization",
@@ -208,7 +207,7 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
         ),
         (
             "Hostname",
-            answers.hostname.text(ToString::to_string, "None"),
+            crate::wording::lookup(&answers.hostname, ToString::to_string, "None"),
         ),
     ];
     let body: Vec<String> = lines
@@ -236,11 +235,12 @@ mod tests {
     use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
-        Answers, DnsReply, Host as LookupHost, Lookup, LookupFailure, LookupSystem, Pending,
-        Question, Registration, ResolvedHostname,
+        Answers, DnsReply, Host as LookupHost, HostnameFailure, Lookup, LookupFailure,
+        LookupSystem, Pending, Question, Registration, ResolvedHostname,
     };
+    use sniffer_engine::message::Message;
     use sniffer_engine::network::Network;
-    use sniffer_engine::service::Sink;
+    use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
 
     use super::{look_up, read_answers, render, request_within, wait_settled};
@@ -330,7 +330,7 @@ mod tests {
 
     impl LookupSystem for NoShelf {
         fn resolve(&self, _question: &Question, reply: Sink<DnsReply>) {
-            reply.has_delivered(DnsReply::Failed("the fake asks nothing".to_owned()));
+            reply.has_delivered(DnsReply::Failed(HostnameFailure::NoResult));
         }
     }
 
@@ -552,7 +552,7 @@ mod tests {
         let failed = Answers {
             registration: Lookup::Failed(LookupFailure::NoRegistry),
             hostname: Lookup::Pending(Pending::Retrying {
-                reason: LookupFailure::Hostname("timed out".to_owned()),
+                reason: LookupFailure::Hostname(HostnameFailure::TimedOut(Duration::from_secs(10))),
                 host: LookupHost::Open,
             }),
         };
@@ -561,7 +561,9 @@ mod tests {
             rendered
                 .contains("Organization        Couldn't look up: No registry lists this address\n")
         );
-        assert!(rendered.contains("Hostname            Couldn't look up: timed out, trying again"));
+        assert!(rendered.contains(
+            "Hostname            Couldn't look up: Windows didn't answer the DNS query within 10 seconds, trying again"
+        ));
     }
 
     #[test]
@@ -735,7 +737,7 @@ mod tests {
         assert!(
             outcome
                 .output
-                .contains("Hostname            Couldn't look up: the fake asks nothing"),
+                .contains("Hostname            Couldn't look up: Windows gave no DNS result"),
             "{}",
             outcome.output
         );
@@ -796,7 +798,7 @@ mod tests {
             |_| None::<()>,
         );
         assert!(
-            matches!(lists, Waited::Stopped(Some(ref stopped)) if stopped.cause == "the lists service gives up"),
+            matches!(lists, Waited::Stopped(Some(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lists service gives up"))),
             "{lists:?}"
         );
         drop(release);
@@ -808,7 +810,7 @@ mod tests {
             |_| None::<()>,
         );
         assert!(
-            matches!(lookups, Waited::Stopped(Some(ref stopped)) if stopped.cause == "the lookups service gives up"),
+            matches!(lookups, Waited::Stopped(Some(ref stopped)) if stopped.cause == Cause::Said(Message::new("the lookups service gives up"))),
             "{lookups:?}"
         );
         sniffer

@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::fmt;
 use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -105,20 +104,16 @@ pub struct StartError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stopped {
-    pub thread: String,
-    pub cause: String,
-    pub(crate) order: u64,
+pub enum Cause {
+    Said(Message),
+    Unsaid,
 }
 
-impl fmt::Display for Stopped {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            formatter,
-            "Sniffer's {} service stopped: {}",
-            self.thread, self.cause
-        )
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stopped {
+    pub thread: String,
+    pub cause: Cause,
+    pub(crate) order: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -133,7 +128,7 @@ enum ServicePhase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Death {
     order: u64,
-    cause: String,
+    cause: Cause,
 }
 
 struct Lifecycle {
@@ -143,7 +138,7 @@ struct Lifecycle {
 }
 
 impl Lifecycle {
-    fn die(&self, cause: String) {
+    fn die(&self, cause: Cause) {
         let mut death = self.death.write().unwrap_or_else(PoisonError::into_inner);
         if death.is_none() {
             let order = self.deaths.fetch_add(1, Ordering::Relaxed);
@@ -395,13 +390,13 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle) {
     }
 }
 
-pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> String {
+pub(crate) fn cause_of(payload: &(dyn Any + Send)) -> Cause {
     payload
         .downcast_ref::<&str>()
         .map(|cause| (*cause).to_owned())
         .or_else(|| payload.downcast_ref::<String>().cloned())
         .filter(|cause| !cause.is_empty())
-        .unwrap_or_else(|| "it didn't say why".to_owned())
+        .map_or(Cause::Unsaid, |text| Cause::Said(Message::new(text)))
 }
 
 fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>) {
@@ -748,7 +743,7 @@ impl<T> View<T> {
     }
 
     #[must_use]
-    pub fn died(&self) -> Option<String> {
+    pub fn died(&self) -> Option<Cause> {
         self.lifecycle.death().map(|death| death.cause)
     }
 
@@ -772,9 +767,10 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service,
+        Cause, Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service,
         ServicePhase, Sink, StartError, StartFailure, View, cause_of, start, start_on,
     };
+    use crate::message::Message;
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -1306,7 +1302,10 @@ pub(crate) mod tests {
         assert!(has_ended(&changes, &handle.view(), PATIENCE));
         let stopped = handle.stop().expect_err("the counter panicked");
         assert_eq!(stopped.thread, "counter");
-        assert_eq!(stopped.cause, "the counter gives up");
+        assert_eq!(
+            stopped.cause,
+            Cause::Said(Message::new("the counter gives up"))
+        );
     }
 
     #[test]
@@ -1475,7 +1474,10 @@ pub(crate) mod tests {
         assert!(handle.has_sent(()));
         let stopped = handle.finish().expect_err("the service panicked");
         assert_eq!(stopped.thread, "dying");
-        assert_eq!(stopped.cause, "the service gives up");
+        assert_eq!(
+            stopped.cause,
+            Cause::Said(Message::new("the service gives up"))
+        );
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(u32::MAX));
     }
 
@@ -1497,7 +1499,7 @@ pub(crate) mod tests {
         assert!(handle.has_sent(()));
         let stopped = handle.finish().expect_err("the end panicked");
         assert_eq!(stopped.thread, "dying-end");
-        assert_eq!(stopped.cause, "the end gives up");
+        assert_eq!(stopped.cause, Cause::Said(Message::new("the end gives up")));
     }
 
     #[test]
@@ -1521,10 +1523,15 @@ pub(crate) mod tests {
             .finish()
             .expect_err("the service panicked as it dropped");
         assert_eq!(stopped.thread, "dying-drop");
-        assert_eq!(stopped.cause, "the service gives up as it drops");
+        assert_eq!(
+            stopped.cause,
+            Cause::Said(Message::new("the service gives up as it drops"))
+        );
         assert_eq!(
             view.died(),
-            Some("the service gives up as it drops".to_owned())
+            Some(Cause::Said(Message::new(
+                "the service gives up as it drops"
+            )))
         );
     }
 
@@ -1756,13 +1763,16 @@ pub(crate) mod tests {
 
     #[test]
     fn names_the_cause_of_a_panic_in_every_payload_shape() {
-        assert_eq!(cause_of(&"the thread gave up"), "the thread gave up");
+        assert_eq!(
+            cause_of(&"the thread gave up"),
+            Cause::Said(Message::new("the thread gave up"))
+        );
         assert_eq!(
             cause_of(&"the thread gave up".to_owned()),
-            "the thread gave up"
+            Cause::Said(Message::new("the thread gave up"))
         );
-        assert_eq!(cause_of(&7_u8), "it didn't say why");
-        assert_eq!(cause_of(&""), "it didn't say why");
+        assert_eq!(cause_of(&7_u8), Cause::Unsaid);
+        assert_eq!(cause_of(&""), Cause::Unsaid);
     }
 
     #[test]
@@ -1772,7 +1782,10 @@ pub(crate) mod tests {
         let view = handle.view();
         assert!(handle.has_sent(Order::Fail));
         assert!(has_ended(&changes, &view, PATIENCE));
-        assert_eq!(view.died(), Some("the counter gives up".to_owned()));
+        assert_eq!(
+            view.died(),
+            Some(Cause::Said(Message::new("the counter gives up")))
+        );
     }
 
     #[test]
@@ -1794,8 +1807,14 @@ pub(crate) mod tests {
         assert!(has_ended(&changes, &first.view(), PATIENCE));
         let (first_order, first_stopped) = first.death().expect("the first died");
         let (second_order, second_stopped) = second.death().expect("the second died");
-        assert_eq!(first_stopped.cause, "the service gives up");
-        assert_eq!(second_stopped.cause, "the service gives up");
+        assert_eq!(
+            first_stopped.cause,
+            Cause::Said(Message::new("the service gives up"))
+        );
+        assert_eq!(
+            second_stopped.cause,
+            Cause::Said(Message::new("the service gives up"))
+        );
         assert!(second_order < first_order);
         drop((first_numbers, second_numbers));
     }

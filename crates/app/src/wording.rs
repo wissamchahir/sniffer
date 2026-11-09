@@ -2,10 +2,15 @@ use std::time::SystemTime;
 
 use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{CaptureFailure, Unopened};
+use sniffer_engine::folders::FolderError;
+use sniffer_engine::http::{AddressError, FetchError};
+use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
 use sniffer_engine::location::{AsNumber, Place};
+use sniffer_engine::lookups::{HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
-use sniffer_engine::service::{StartFailure, Step};
+use sniffer_engine::service::{Cause, StartFailure, Step, Stopped};
+use sniffer_engine::sniffer::StopError;
 use sniffer_engine::text::{self, Counted};
 
 pub(crate) const UNKNOWN: &str = text::UNKNOWN;
@@ -40,6 +45,7 @@ pub(crate) fn capture_failure(failure: &CaptureFailure) -> String {
         CaptureFailure::Npcap(message) | CaptureFailure::Panicked(message) => {
             message.text().to_owned()
         }
+        CaptureFailure::PanickedUnsaid => "it didn't say why".to_owned(),
         CaptureFailure::UnreadableLink(link_type) => {
             format!("Sniffer can't read this adapter's packets, whose link type is {link_type}")
         }
@@ -105,13 +111,30 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
                 start_failure(&error.failure)
             )
         }
-        RecordingError::Stopped(stopped) => {
-            format!(
-                "Sniffer's {} service stopped: {}",
-                stopped.thread, stopped.cause
-            )
-        }
+        RecordingError::Stopped(stopped) => stopped_text(stopped),
         RecordingError::Failed(failure) => recording_failure(failure),
+    }
+}
+
+pub(crate) fn cause(cause: &Cause) -> String {
+    match cause {
+        Cause::Said(message) => message.text().to_owned(),
+        Cause::Unsaid => "it didn't say why".to_owned(),
+    }
+}
+
+pub(crate) fn stopped_text(stopped: &Stopped) -> String {
+    format!(
+        "Sniffer's {} service stopped: {}",
+        stopped.thread,
+        cause(&stopped.cause)
+    )
+}
+
+pub(crate) fn stop_error(error: &StopError) -> String {
+    match error {
+        StopError::Save(problem) => problem.to_string(),
+        StopError::Service(stopped) => stopped_text(stopped),
     }
 }
 
@@ -130,6 +153,249 @@ pub(crate) fn shown(text: &str) -> String {
     text::shown(text)
 }
 
+pub(crate) fn address_error(error: AddressError) -> String {
+    match error {
+        AddressError::NotHttps => "isn't an HTTPS address with a domain name".to_owned(),
+        AddressError::CarriesAPublicAddress => "carries a public address".to_owned(),
+    }
+}
+
+pub(crate) fn lookup_failure(failure: &LookupFailure) -> String {
+    match failure {
+        LookupFailure::NoRegistry => "No registry lists this address".to_owned(),
+        LookupFailure::BootstrapRefused(refusal) => format!(
+            "The registry's base in IANA's bootstrap file {}",
+            address_error(*refusal)
+        ),
+        LookupFailure::BootstrapUnreadable => {
+            "Sniffer couldn't read IANA's RDAP bootstrap file".to_owned()
+        }
+        LookupFailure::AnswerUnreadable => "The registry's answer couldn't be read".to_owned(),
+        LookupFailure::HttpUnavailable(reason) => format!(
+            "Sniffer couldn't open Windows' HTTP stack: {}",
+            reason.text()
+        ),
+        LookupFailure::Hostname(reason) => hostname_failure(*reason),
+        LookupFailure::Unreachable(reason) => {
+            format!("Couldn't reach the registry: {}", reason.text())
+        }
+        LookupFailure::RedirectRefused | LookupFailure::LeftHttps => {
+            "The registry sent Sniffer away from HTTPS".to_owned()
+        }
+        LookupFailure::Status(code) => format!("The registry answered {code}"),
+        LookupFailure::TooLarge(ceiling) => format!(
+            "The registry's answer passed its ceiling of {} bytes",
+            ceiling.0
+        ),
+        LookupFailure::Interrupted(reason) => {
+            format!("The registry's answer didn't finish: {}", reason.text())
+        }
+        LookupFailure::TimedOut => "The registry didn't answer in time".to_owned(),
+        LookupFailure::Stopped => "Sniffer stopped the request".to_owned(),
+        LookupFailure::Lost => "The lookup thread stopped before it answered".to_owned(),
+        LookupFailure::Unsaved(reason) => {
+            format!("Sniffer couldn't save the answer: {}", reason.text())
+        }
+    }
+}
+
+pub(crate) fn hostname_failure(failure: HostnameFailure) -> String {
+    match failure {
+        HostnameFailure::DifferentQuestion => {
+            "Windows answered a different DNS question".to_owned()
+        }
+        HostnameFailure::NoResult => "Windows gave no DNS result".to_owned(),
+        HostnameFailure::Refused(status) => {
+            format!("Windows refused the DNS query, status {status}")
+        }
+        HostnameFailure::Record(code) => format!("DNS status {code}"),
+        HostnameFailure::TimedOut(timeout) => format!(
+            "Windows didn't answer the DNS query within {} seconds",
+            timeout.as_secs()
+        ),
+    }
+}
+
+pub(crate) fn lookup_problem(problem: &LookupProblem) -> String {
+    match problem {
+        LookupProblem::KeptFolder(error) => {
+            format!(
+                "Sniffer couldn't keep lookup answers: {}",
+                folder_error(error)
+            )
+        }
+        LookupProblem::KeptListing(reason) => format!(
+            "Sniffer couldn't list its kept lookup answers: {}",
+            reason.text()
+        ),
+        LookupProblem::KeptReading(reason) => {
+            format!(
+                "Sniffer couldn't read a kept lookup answer: {}",
+                reason.text()
+            )
+        }
+        LookupProblem::KeptText(reason) => format!(
+            "Sniffer couldn't read a kept lookup answer, since it isn't text: {}",
+            reason.text()
+        ),
+        LookupProblem::KeptRemoving(reason) => format!(
+            "Sniffer couldn't remove an expired lookup answer: {}",
+            reason.text()
+        ),
+        LookupProblem::KeptSaving(reason) => {
+            format!("Sniffer couldn't keep a lookup answer: {}", reason.text())
+        }
+    }
+}
+
+fn folder_error(error: &FolderError) -> String {
+    match error {
+        FolderError::Unnamed => "Sniffer's cache files have no names".to_owned(),
+        FolderError::Windows(reason) => shown(reason),
+    }
+}
+
+pub(crate) fn parse_error(error: &ParseError) -> String {
+    match error {
+        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {reason}"),
+        ParseError::Json(reason) | ParseError::GeoIp(reason) => reason.clone(),
+        ParseError::NoColumns { list, columns } => format!("{list} has no {columns} columns"),
+        ParseError::NoColumn { list, column } => format!("{list} has no {column} column"),
+        ParseError::NoAssignment { line } => format!("line {line} holds no assignment"),
+        ParseError::NoAsNumber { line } => format!("line {line} holds no AS number"),
+        ParseError::NoAsShare { line } => format!("line {line} holds no AS number and share"),
+        ParseError::NoAddressBlock { line } => format!("line {line} holds no address block"),
+        ParseError::NotAnAddress(address) => format!("{address} is no IP address or block"),
+        ParseError::NoChecksum => "the checksum file holds no SHA-256".to_owned(),
+        ParseError::NoPageLink => "the page link needs a start and an end".to_owned(),
+        ParseError::NoPageFile { starts, ends } => {
+            format!("the page names no {starts}…{ends} file")
+        }
+        ParseError::TwoPageFiles { first, second } => {
+            format!("the page names two files, {first} and {second}")
+        }
+        ParseError::NoRegistryRows => "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them".to_owned(),
+    }
+}
+
+pub(crate) fn list_failure(failure: &Failure) -> String {
+    let words = match failure {
+        Failure::Address(address) => format!("{address} is no HTTPS address"),
+        Failure::Fetch(FetchError::Stack(reason)) => {
+            format!("Sniffer couldn't open Windows' HTTP stack: {reason}")
+        }
+        Failure::Fetch(FetchError::Unreachable(reason)) => {
+            format!("the server can't be reached: {reason}")
+        }
+        Failure::Fetch(FetchError::Status { code, .. }) => {
+            format!("the server answered {code}")
+        }
+        Failure::Fetch(FetchError::TooLarge(ceiling)) => {
+            format!("the download passed its ceiling of {} bytes", ceiling.0)
+        }
+        Failure::Fetch(FetchError::RefusedRedirect | FetchError::LeftHttps(_)) => {
+            "the server sent Sniffer away from HTTPS".to_owned()
+        }
+        Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
+            format!("the download didn't finish: {reason}")
+        }
+        Failure::Unsaved(reason) => format!("the download didn't finish: {}", reason.text()),
+        Failure::Unparsed(error) => format!("the download isn't the list: {}", parse_error(error)),
+        Failure::Empty => "the download holds no records".to_owned(),
+        Failure::TooFew { records, held } => {
+            format!("the download holds {records} records, fewer than half of the {held} in use")
+        }
+        Failure::Older { .. } => "the download is older than the copy in use".to_owned(),
+        Failure::Checksum => "the download doesn't match its published SHA-256".to_owned(),
+        Failure::Unhashed => "Sniffer couldn't hash the download to check it".to_owned(),
+        Failure::UnknownList(key) => format!("no list is named {key}"),
+        Failure::Unstarted(reason) => {
+            format!("Sniffer couldn't start the download: {}", reason.text())
+        }
+        Failure::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
+        Failure::Saved { list, reason } => {
+            format!(
+                "Sniffer couldn't read the saved {list} list: {}",
+                reason.text()
+            )
+        }
+        Failure::Stored(words) => words.text().to_owned(),
+        Failure::NotPublished(month) => format!("the file for {month} isn't published yet"),
+        Failure::NoTrial(key) => format!(
+            "{key} takes no other address, since it is built in or checked against its own files"
+        ),
+        Failure::Unpacked(reason) => format!("the download doesn't unpack: {}", reason.text()),
+        Failure::Fetch(FetchError::TimedOut) => "the server didn't answer in time".to_owned(),
+        Failure::Fetch(FetchError::Lost) => {
+            "the download thread stopped before it answered".to_owned()
+        }
+        Failure::Fetch(FetchError::Stopped) | Failure::Stopped => {
+            "a capture started, so the download waits".to_owned()
+        }
+    };
+    shown(&words)
+}
+
+pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
+    match problem {
+        ListsProblem::Unwatched => "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back".to_owned(),
+        ListsProblem::Folder(error) => format!(
+            "Sniffer couldn't find its cache folder: {}",
+            folder_error(error)
+        ),
+        ListsProblem::Ledger(problem) => ledger_problem(problem),
+        ListsProblem::Unreadable(failure) => list_failure(failure),
+        ListsProblem::Many(problems) => problems
+            .iter()
+            .map(lists_problem)
+            .collect::<Vec<_>>()
+            .join("; "),
+    }
+}
+
+fn ledger_problem(problem: &LedgerProblem) -> String {
+    match problem {
+        LedgerProblem::Read(reason) => {
+            format!(
+                "Sniffer couldn't read its list ledger: {}",
+                shown(reason.text())
+            )
+        }
+        LedgerProblem::Save(reason) => {
+            format!(
+                "Sniffer couldn't save its list ledger: {}",
+                shown(reason.text())
+            )
+        }
+        LedgerProblem::Unreadable(reason) => format!(
+            "Sniffer couldn't save its list ledger: the ledger couldn't be read: {}",
+            shown(reason.text())
+        ),
+        LedgerProblem::Held => {
+            "Sniffer couldn't save its list ledger: another Sniffer is using its cache".to_owned()
+        }
+    }
+}
+
+pub(crate) fn lookup<T>(
+    lookup: &Lookup<T>,
+    found: impl FnOnce(&T) -> String,
+    nothing: &str,
+) -> String {
+    match lookup {
+        Lookup::Found(found_value) => found(found_value),
+        Lookup::Nothing => nothing.to_owned(),
+        Lookup::Pending(Pending::Retrying { reason, .. }) => {
+            format!("Couldn't look up: {}, trying again", lookup_failure(reason))
+        }
+        Lookup::Pending(Pending::Queued { .. } | Pending::InFlight { .. }) => {
+            "Looking up".to_owned()
+        }
+        Lookup::Offline => "Not looked up, offline".to_owned(),
+        Lookup::Failed(reason) => format!("Couldn't look up: {}", lookup_failure(reason)),
+    }
+}
+
 pub(crate) fn credits() -> String {
     sniffer_engine::lists::credits()
         .into_iter()
@@ -141,17 +407,27 @@ pub(crate) fn credits() -> String {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::time::Duration;
 
     use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
     use sniffer_engine::capture::{CaptureFailure, Unopened};
+    use sniffer_engine::folders::FolderError;
+    use sniffer_engine::http::{AddressError, Ceiling, FetchError};
+    use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
     use sniffer_engine::location::{AsNumber, Place};
+    use sniffer_engine::lookups::{
+        Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending,
+    };
     use sniffer_engine::message::Message;
     use sniffer_engine::recorder::{RecordingError, RecordingFailure};
-    use sniffer_engine::service::{StartError, StartFailure, Step};
+    use sniffer_engine::service::{Cause, StartError, StartFailure, Step};
+    use sniffer_engine::sniffer::StopError;
+    use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{
-        as_number, capture_failure, listing_failure, place_text, recording_error,
-        recording_failure, start_failure,
+        address_error, as_number, capture_failure, cause, hostname_failure, list_failure,
+        listing_failure, lists_problem, lookup, lookup_failure, lookup_problem, parse_error,
+        place_text, recording_error, recording_failure, start_failure, stop_error,
     };
 
     #[test]
@@ -227,6 +503,7 @@ mod tests {
             CaptureFailure::Unopened(Unopened::NotLoaded),
             CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread"))),
             CaptureFailure::Panicked(Message::new("the capture thread gave up")),
+            CaptureFailure::PanickedUnsaid,
             CaptureFailure::Vanished,
             CaptureFailure::EndedOnItsOwn,
         ]
@@ -239,6 +516,7 @@ mod tests {
                 "Sniffer hasn't loaded Npcap yet",
                 "Sniffer couldn't start the capture: no thread",
                 "the capture thread gave up",
+                "it didn't say why",
                 "The capture stopped without saying why",
                 "The capture ended on its own",
             ]
@@ -271,6 +549,469 @@ mod tests {
                 Ipv4Addr::new(255, 0, 255, 0)
             )))),
             "the console adapter \\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5} has the address 192.168.137.1, which has the netmask 255.0.255.0, so Sniffer can't tell the console's traffic from this PC's."
+        );
+    }
+
+    #[test]
+    fn words_why_a_lookup_failed() {
+        let failures = [
+            (LookupFailure::NoRegistry, "No registry lists this address"),
+            (
+                LookupFailure::BootstrapRefused(AddressError::NotHttps),
+                "The registry's base in IANA's bootstrap file isn't an HTTPS address with a domain name",
+            ),
+            (
+                LookupFailure::BootstrapRefused(AddressError::CarriesAPublicAddress),
+                "The registry's base in IANA's bootstrap file carries a public address",
+            ),
+            (
+                LookupFailure::BootstrapUnreadable,
+                "Sniffer couldn't read IANA's RDAP bootstrap file",
+            ),
+            (
+                LookupFailure::AnswerUnreadable,
+                "The registry's answer couldn't be read",
+            ),
+            (
+                LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP is missing",
+            ),
+            (
+                LookupFailure::Hostname(HostnameFailure::NoResult),
+                "Windows gave no DNS result",
+            ),
+            (
+                LookupFailure::Unreachable(Message::new("timed out")),
+                "Couldn't reach the registry: timed out",
+            ),
+            (
+                LookupFailure::RedirectRefused,
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (
+                LookupFailure::LeftHttps,
+                "The registry sent Sniffer away from HTTPS",
+            ),
+            (LookupFailure::Status(429), "The registry answered 429"),
+            (
+                LookupFailure::TooLarge(Ceiling(73_904)),
+                "The registry's answer passed its ceiling of 73904 bytes",
+            ),
+            (
+                LookupFailure::Interrupted(Message::new("the server promised 10 bytes and sent 3")),
+                "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
+            ),
+            (
+                LookupFailure::TimedOut,
+                "The registry didn't answer in time",
+            ),
+            (LookupFailure::Stopped, "Sniffer stopped the request"),
+            (
+                LookupFailure::Lost,
+                "The lookup thread stopped before it answered",
+            ),
+            (
+                LookupFailure::Unsaved(Message::new("the disk is full")),
+                "Sniffer couldn't save the answer: the disk is full",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(lookup_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_stopping_fell_short() {
+        assert_eq!(
+            stop_error(&StopError::Save(Problem::Failed(ProblemFailure::Refused(
+                "disk I/O error".to_owned()
+            )))),
+            "Sniffer couldn't use its storage: disk I/O error"
+        );
+    }
+
+    #[test]
+    fn words_why_a_service_stopped() {
+        assert_eq!(
+            cause(&Cause::Said(Message::new("the disk vanished"))),
+            "the disk vanished"
+        );
+        assert_eq!(cause(&Cause::Unsaid), "it didn't say why");
+    }
+
+    #[test]
+    fn words_why_the_lists_cannot_be_kept() {
+        let problems = [
+            (
+                ListsProblem::Unwatched,
+                "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back",
+            ),
+            (
+                ListsProblem::Folder(FolderError::Unnamed),
+                "Sniffer couldn't find its cache folder: Sniffer's cache files have no names",
+            ),
+            (
+                ListsProblem::Folder(FolderError::Windows("Element not found.".to_owned())),
+                "Sniffer couldn't find its cache folder: Element not found.",
+            ),
+            (
+                ListsProblem::Ledger(LedgerProblem::Read(Message::new("Permission denied"))),
+                "Sniffer couldn't read its list ledger: Permission denied",
+            ),
+            (
+                ListsProblem::Ledger(LedgerProblem::Save(Message::new("the disk is full"))),
+                "Sniffer couldn't save its list ledger: the disk is full",
+            ),
+            (
+                ListsProblem::Ledger(LedgerProblem::Unreadable(Message::new(
+                    "the first line is no version",
+                ))),
+                "Sniffer couldn't save its list ledger: the ledger couldn't be read: the first line is no version",
+            ),
+            (
+                ListsProblem::Ledger(LedgerProblem::Held),
+                "Sniffer couldn't save its list ledger: another Sniffer is using its cache",
+            ),
+            (
+                ListsProblem::Unreadable(Failure::Empty),
+                "the download holds no records",
+            ),
+            (
+                ListsProblem::Many(vec![
+                    ListsProblem::Unwatched,
+                    ListsProblem::Folder(FolderError::Unnamed),
+                ]),
+                "Sniffer couldn't watch whether the PC is online, so a list that failed waits for its next check instead of retrying when the network comes back; Sniffer couldn't find its cache folder: Sniffer's cache files have no names",
+            ),
+        ];
+        for (problem, sentence) in problems {
+            assert_eq!(lists_problem(&problem), sentence);
+        }
+        assert_eq!(
+            lists_problem(&ListsProblem::Folder(FolderError::Windows(
+                "a folder said \u{1b}[31mred".to_owned()
+            ))),
+            "Sniffer couldn't find its cache folder: a folder said \\u{1b}[31mred"
+        );
+    }
+
+    #[test]
+    fn words_why_a_list_download_failed() {
+        let failures = [
+            (
+                Failure::Address("ftp://x".to_owned()),
+                "ftp://x is no HTTPS address",
+            ),
+            (
+                Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
+            ),
+            (
+                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
+                "the server can't be reached: 0x80072EE7",
+            ),
+            (
+                Failure::Fetch(FetchError::Status {
+                    code: 503,
+                    wait: None,
+                }),
+                "the server answered 503",
+            ),
+            (
+                Failure::Fetch(FetchError::TooLarge(Ceiling(920))),
+                "the download passed its ceiling of 920 bytes",
+            ),
+            (
+                Failure::Fetch(FetchError::RefusedRedirect),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
+                "the download didn't finish: cut",
+            ),
+            (
+                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
+                "the download didn't finish: full",
+            ),
+            (
+                Failure::Unsaved(Message::new("disk")),
+                "the download didn't finish: disk",
+            ),
+            (
+                Failure::Unparsed(ParseError::NoAddressBlock { line: 2 }),
+                "the download isn't the list: line 2 holds no address block",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(list_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_list_could_not_be_kept() {
+        let failures = [
+            (Failure::Empty, "the download holds no records"),
+            (
+                Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                },
+                "the download holds 1 records, fewer than half of the 4 in use",
+            ),
+            (
+                Failure::Older {
+                    built: None,
+                    held: None,
+                },
+                "the download is older than the copy in use",
+            ),
+            (
+                Failure::Checksum,
+                "the download doesn't match its published SHA-256",
+            ),
+            (
+                Failure::Unhashed,
+                "Sniffer couldn't hash the download to check it",
+            ),
+            (
+                Failure::UnknownList("missing".to_owned()),
+                "no list is named missing",
+            ),
+            (
+                Failure::Unstarted(Message::new("Resource temporarily unavailable")),
+                "Sniffer couldn't start the download: Resource temporarily unavailable",
+            ),
+            (
+                Failure::ThreadStopped,
+                "Sniffer's trial thread stopped before it answered",
+            ),
+            (
+                Failure::Saved {
+                    list: "cloudflare".to_owned(),
+                    reason: Message::new("it holds no records"),
+                },
+                "Sniffer couldn't read the saved cloudflare list: it holds no records",
+            ),
+            (
+                Failure::Stored(Message::new("the server answered 503")),
+                "the server answered 503",
+            ),
+            (
+                Failure::NotPublished("2026-11".to_owned()),
+                "the file for 2026-11 isn't published yet",
+            ),
+            (
+                Failure::NoTrial("origin-asn".to_owned()),
+                "origin-asn takes no other address, since it is built in or checked against its own files",
+            ),
+            (
+                Failure::Unpacked(Message::new("corrupt")),
+                "the download doesn't unpack: corrupt",
+            ),
+            (Failure::Stopped, "a capture started, so the download waits"),
+            (
+                Failure::Fetch(FetchError::TimedOut),
+                "the server didn't answer in time",
+            ),
+            (
+                Failure::Fetch(FetchError::Lost),
+                "the download thread stopped before it answered",
+            ),
+            (
+                Failure::Fetch(FetchError::Stopped),
+                "a capture started, so the download waits",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(list_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_list_is_not_the_list() {
+        let errors = [
+            (
+                ParseError::NotText("bad byte".to_owned()),
+                "the list isn't UTF-8 text: bad byte",
+            ),
+            (ParseError::Json("bad json".to_owned()), "bad json"),
+            (ParseError::GeoIp("bad database".to_owned()), "bad database"),
+            (
+                ParseError::NoColumns {
+                    list: "aws".to_owned(),
+                    columns: "IP, region".to_owned(),
+                },
+                "aws has no IP, region columns",
+            ),
+            (
+                ParseError::NoColumn {
+                    list: "aws".to_owned(),
+                    column: "region".to_owned(),
+                },
+                "aws has no region column",
+            ),
+            (
+                ParseError::NoAssignment { line: 3 },
+                "line 3 holds no assignment",
+            ),
+            (
+                ParseError::NoAsNumber { line: 4 },
+                "line 4 holds no AS number",
+            ),
+            (
+                ParseError::NoAsShare { line: 5 },
+                "line 5 holds no AS number and share",
+            ),
+            (
+                ParseError::NoAddressBlock { line: 6 },
+                "line 6 holds no address block",
+            ),
+            (
+                ParseError::NotAnAddress("1.2.3".to_owned()),
+                "1.2.3 is no IP address or block",
+            ),
+            (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
+            (
+                ParseError::NoPageLink,
+                "the page link needs a start and an end",
+            ),
+            (
+                ParseError::NoPageFile {
+                    starts: "a".to_owned(),
+                    ends: ".zip".to_owned(),
+                },
+                "the page names no a….zip file",
+            ),
+            (
+                ParseError::TwoPageFiles {
+                    first: "a.zip".to_owned(),
+                    second: "b.zip".to_owned(),
+                },
+                "the page names two files, a.zip and b.zip",
+            ),
+            (
+                ParseError::NoRegistryRows,
+                "the registry has no rows, no Address Block and Globally Reachable columns, or a row without them",
+            ),
+        ];
+        for (error, sentence) in errors {
+            assert_eq!(parse_error(&error), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_lookup_answers_cannot_be_kept() {
+        let problems = [
+            (
+                LookupProblem::KeptFolder(FolderError::Windows(
+                    "Windows named no folder".to_owned(),
+                )),
+                "Sniffer couldn't keep lookup answers: Windows named no folder",
+            ),
+            (
+                LookupProblem::KeptFolder(FolderError::Unnamed),
+                "Sniffer couldn't keep lookup answers: Sniffer's cache files have no names",
+            ),
+            (
+                LookupProblem::KeptListing(Message::new("Permission denied")),
+                "Sniffer couldn't list its kept lookup answers: Permission denied",
+            ),
+            (
+                LookupProblem::KeptReading(Message::new("the file is gone")),
+                "Sniffer couldn't read a kept lookup answer: the file is gone",
+            ),
+            (
+                LookupProblem::KeptText(Message::new("invalid utf-8")),
+                "Sniffer couldn't read a kept lookup answer, since it isn't text: invalid utf-8",
+            ),
+            (
+                LookupProblem::KeptRemoving(Message::new("read-only folder")),
+                "Sniffer couldn't remove an expired lookup answer: read-only folder",
+            ),
+            (
+                LookupProblem::KeptSaving(Message::new("the disk is full")),
+                "Sniffer couldn't keep a lookup answer: the disk is full",
+            ),
+        ];
+        for (problem, sentence) in problems {
+            assert_eq!(lookup_problem(&problem), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_windows_gave_no_dns_answer() {
+        let timeout = Duration::from_secs(10);
+        let failures = [
+            (
+                HostnameFailure::DifferentQuestion,
+                "Windows answered a different DNS question",
+            ),
+            (HostnameFailure::NoResult, "Windows gave no DNS result"),
+            (
+                HostnameFailure::Refused(9506),
+                "Windows refused the DNS query, status 9506",
+            ),
+            (HostnameFailure::Record(9002), "DNS status 9002"),
+            (
+                HostnameFailure::TimedOut(timeout),
+                "Windows didn't answer the DNS query within 10 seconds",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(hostname_failure(failure), sentence);
+        }
+    }
+
+    #[test]
+    fn names_each_lookup_state() {
+        let states = [
+            (
+                Lookup::Found("dns.google".to_owned()),
+                "dns.google, verified",
+            ),
+            (Lookup::Nothing, "None"),
+            (
+                Lookup::Pending(Pending::Queued { host: Host::Open }),
+                "Looking up",
+            ),
+            (
+                Lookup::Pending(Pending::InFlight { host: Host::Open }),
+                "Looking up",
+            ),
+            (
+                Lookup::Pending(Pending::Retrying {
+                    reason: LookupFailure::Status(503),
+                    host: Host::Open,
+                }),
+                "Couldn't look up: The registry answered 503, trying again",
+            ),
+            (Lookup::Offline, "Not looked up, offline"),
+            (
+                Lookup::Failed(LookupFailure::NoRegistry),
+                "Couldn't look up: No registry lists this address",
+            ),
+        ];
+        for (state, text) in states {
+            assert_eq!(
+                lookup(&state, |found| format!("{found}, verified"), "None"),
+                text
+            );
+        }
+    }
+
+    #[test]
+    fn words_why_an_address_the_registry_named_is_refused() {
+        assert_eq!(
+            address_error(AddressError::NotHttps),
+            "isn't an HTTPS address with a domain name"
+        );
+        assert_eq!(
+            address_error(AddressError::CarriesAPublicAddress),
+            "carries a public address"
         );
     }
 

@@ -458,9 +458,10 @@ mod tests {
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::message::Message;
     use crate::recording::{Entry, entries, first_line};
-    use crate::service::StartFailure;
     use crate::service::tests::is_done_within;
+    use crate::service::{Cause, StartFailure};
     use crate::sniffer::{Parts, Sniffer};
     use crate::test_support::{THIS_COMPUTER, TestCapture};
 
@@ -1099,9 +1100,7 @@ mod tests {
             .has_delivered(
                 0,
                 CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
-                    crate::capture::CaptureFailure::Npcap(crate::message::Message::new(
-                        "read error"
-                    ))
+                    crate::capture::CaptureFailure::Npcap(Message::new("read error"))
                 ))
             )));
         assert!(is_done_within(&sniffer.changes, PATIENCE, || sniffer
@@ -1222,7 +1221,8 @@ mod tests {
         let error = recording.finish().expect_err("the recorder panicked");
         assert!(matches!(
             error,
-            RecordingError::Stopped(ref stopped) if stopped.cause == "the disk vanished"
+            RecordingError::Stopped(ref stopped)
+                if stopped.cause == Cause::Said(Message::new("the disk vanished"))
         ));
     }
 

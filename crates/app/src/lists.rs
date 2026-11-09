@@ -404,7 +404,9 @@ enum ListWaited {
 impl ListWaited {
     fn ready(self, stopped: &str) -> Result<(), CommandFailure> {
         match self {
-            Self::Stopped(Some(stopped)) => Err(CommandFailure::Unable(stopped.to_string())),
+            Self::Stopped(Some(stopped)) => {
+                Err(CommandFailure::Unable(wording::stopped_text(&stopped)))
+            }
             Self::Stopped(None) => Err(CommandFailure::Unable(stopped.to_owned())),
             Self::Done | Self::TimedOut => Ok(()),
         }
@@ -461,7 +463,7 @@ fn layout(lists: &Lists, now: SystemTime) -> String {
 fn notices(lists: &Lists, trial: Option<&Trial>, asked: Option<&(String, HttpsAddress)>) -> String {
     let mut text = String::new();
     if let Some(problem) = lists.problem() {
-        let _ = write!(text, "\n{problem}\n");
+        let _ = write!(text, "\n{}\n", wording::lists_problem(problem));
     }
     match (trial, asked) {
         (Some(trial), _) => {
@@ -520,7 +522,11 @@ impl ListRow {
             records: status
                 .records
                 .map_or_else(String::new, |records| records.to_string()),
-            error: status.error.clone().unwrap_or_default(),
+            error: status
+                .error
+                .as_ref()
+                .map(wording::list_failure)
+                .unwrap_or_default(),
         }
     }
 
@@ -538,8 +544,10 @@ fn tried(trial: &Trial) -> String {
             wording::counted(*records, "record", "records")
         ),
         Err(reason) => format!(
-            "Tried {} once from {}: refused, {reason}; the list in use is unchanged.",
-            trial.key, trial.from
+            "Tried {} once from {}: refused, {}; the list in use is unchanged.",
+            trial.key,
+            trial.from,
+            wording::list_failure(reason)
         ),
     }
 }
@@ -565,8 +573,9 @@ pub(crate) mod tests {
     use sniffer_engine::lists::{Age, ListStatus, ListsSystem, SHA_256_BYTES};
     use sniffer_engine::location::AsNumber;
     use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
+    use sniffer_engine::message::Message;
     use sniffer_engine::network::Network;
-    use sniffer_engine::service::Sink;
+    use sniffer_engine::service::{Cause, Sink};
     use sniffer_engine::sniffer::{Parts, Sniffer};
     use sniffer_engine::storage::{RuleKey, RuleKind};
 
@@ -601,8 +610,9 @@ pub(crate) mod tests {
             Err("the tests reach no server".to_owned())
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            None
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.has_delivered(Reach::Offline);
+            Some(Box::new(()))
         }
     }
 
@@ -673,8 +683,9 @@ pub(crate) mod tests {
             Ok(Box::new(Server))
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-            None
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+            changes.has_delivered(Reach::Internet);
+            Some(Box::new(()))
         }
     }
 
@@ -790,12 +801,13 @@ pub(crate) mod tests {
             Err("the tests reach no server".to_owned())
         }
 
-        fn watch_reach(&self, _changes: Sink<Reach>) -> Option<Box<dyn Send>> {
+        fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
             if thread::current().name() == Some("lists") {
                 let _ = self.entered.lock().expect("the entry reporter").send(());
                 let _ = self.release.lock().expect("the release").recv();
             }
-            None
+            changes.has_delivered(Reach::Internet);
+            Some(Box::new(()))
         }
     }
 
@@ -921,6 +933,23 @@ pub(crate) mod tests {
         ] {
             assert!(first.contains(expected), "{first}");
         }
+    }
+
+    #[test]
+    fn says_no_watch_problem_when_the_served_network_watches_reach() {
+        let root = fresh("served-watch");
+        let outcome = run_creating(
+            &["lists"],
+            kept(root, Vec::new(), Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            !outcome.output.contains("couldn't watch"),
+            "{}",
+            outcome.output
+        );
     }
 
     #[test]
@@ -1923,7 +1952,10 @@ pub(crate) mod tests {
                 &waited,
                 crate::waiting::Waited::Stopped(Some(stopped))
                     if stopped.thread == "lists"
-                        && stopped.cause == "the lists service died after it loaded"
+                        && stopped.cause
+                        == Cause::Said(Message::new(
+                            "the lists service died after it loaded",
+                        ))
             ),
             "{waited:?}"
         );
@@ -1945,7 +1977,8 @@ pub(crate) mod tests {
         assert!(matches!(
             wait(&sniffer, &host, None, |_| false),
             Ok(ListWaited::Stopped(Some(stopped)))
-                if stopped.cause == "the lists service died after it loaded"
+                if stopped.cause
+                == Cause::Said(Message::new("the lists service died after it loaded"))
         ));
         let loaded = LoadedThenDied;
         assert_eq!(loaded.sha256(b"abc"), None);

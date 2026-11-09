@@ -319,6 +319,7 @@ mod tests {
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Every, ListKind, ListSource};
     use crate::lists::failure::Failure;
     use crate::lists::month::Month;
+    use crate::message::Message;
     use crate::retry as retry_policy;
     use crate::test_support::NOW;
 
@@ -425,7 +426,7 @@ mod tests {
     fn a_success_confirms_the_list_and_clears_its_wait_and_error() {
         let mut memory = Memory::default()
             .with_retry(waiting(NOW + 60))
-            .with_error(Failure::Stored("the server answered 503".to_owned()));
+            .with_error(Failure::Stored(Message::new("the server answered 503")));
         memory.succeeded(at(NOW));
         assert_eq!(memory.confirmed, Some(at(NOW)));
         assert_eq!(memory.retry, None);

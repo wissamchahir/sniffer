@@ -284,6 +284,7 @@ mod tests {
     use crate::lookups::{
         Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
     };
+    use crate::message::Message;
     use crate::service::tests::is_done_within;
 
     fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
@@ -645,7 +646,7 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable("no such page in the fake".to_owned())
+            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
         let unreachable = Fake::default();
         let running = run(&unreachable);
@@ -653,7 +654,7 @@ mod tests {
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(has_settled(&running, GOOGLE, |answers| is_retrying(
             answers,
-            &LookupFailure::Unreachable("no such page in the fake".to_owned())
+            &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
         for dropped in [IANA, ARIN] {
             let fake = Fake {
