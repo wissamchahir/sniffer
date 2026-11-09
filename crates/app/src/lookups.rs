@@ -138,12 +138,8 @@ pub(crate) fn settle(
     host: &Host<'_>,
     addresses: impl IntoIterator<Item = impl Into<IpAddr>>,
 ) -> Result<(), CommandFailure> {
-    let lists = sniffer.lists.read(Clone::clone);
     let mut waiting = Vec::new();
     for address in addresses.into_iter().map(Into::into) {
-        if !lists.is_public(address) {
-            continue;
-        }
         if matches!(request(sniffer, host, address)?, LookupRequest::Waiting) {
             waiting.push(address);
         }

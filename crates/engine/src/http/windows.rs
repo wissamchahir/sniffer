@@ -322,8 +322,8 @@ mod tests {
     use super::{Body, Exchanged, WinHttp, milliseconds, text};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
-    const RELEASE: &str =
-        "https://github.com/sapics/ip-location-db/releases/download/latest/user-country-ipv4.mmdb";
+    const RELEASE_PAGE: &str = "https://github.com/sapics/ip-location-db/releases/latest";
+    const BYTES: &str = "https://httpbin.org/bytes/1024";
     const GITHUB_PAGE: &str = "https://github.com/ipverse/as-metadata";
     const STEAM_RELAYS: &str = "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730";
     const MULLVAD_RELAYS: &str = "https://api.mullvad.net/www/relays/all/";
@@ -621,25 +621,18 @@ mod tests {
     }
 
     #[test]
-    fn follows_a_release_download_to_its_final_https_address_over_the_internet() {
+    fn follows_a_release_page_to_its_final_https_address_over_the_internet() {
         let mut http = WinHttp::open().expect("WinHTTP opens");
-        let mut attempts = 0;
-        let incoming = loop {
-            let incoming = http
-                .exchange(&Outgoing {
-                    address: &address(RELEASE),
-                    headers: vec![],
-                    budget: Duration::from_secs(30),
-                })
-                .expect("GitHub answers");
-            if incoming.status != 504 || attempts == 1 {
-                break incoming;
-            }
-            attempts += 1;
-        };
+        let incoming = http
+            .exchange(&Outgoing {
+                address: &address(RELEASE_PAGE),
+                headers: vec![],
+                budget: Duration::from_secs(30),
+            })
+            .expect("GitHub answers");
         assert_eq!(incoming.status, 200);
         assert!(incoming.final_address.starts_with("https://"));
-        assert_ne!(incoming.final_address, RELEASE);
+        assert_ne!(incoming.final_address, RELEASE_PAGE);
     }
 
     #[test]
@@ -669,15 +662,16 @@ mod tests {
         let mut http = WinHttp::open().expect("WinHTTP opens");
         let mut incoming = http
             .exchange(&Outgoing {
-                address: &address(RELEASE),
+                address: &address(BYTES),
                 headers: vec![],
                 budget: Duration::from_secs(30),
             })
-            .expect("GitHub answers");
+            .expect("httpbin answers");
+        assert_eq!(incoming.status, 200);
         let mut file = Vec::new();
         Read::take(&mut incoming.body, WHILE_CAPTURING.0)
             .read_to_end(&mut file)
-            .expect("GitHub sends the file");
+            .expect("httpbin sends the bytes");
         assert_eq!(
             incoming.headers.content_length,
             Some(u64::try_from(file.len()).expect("a small file"))

@@ -1019,7 +1019,13 @@ mod tests {
         );
         let (index, validators) = changed(refreshed).expect("the list is kept");
         assert_eq!(index.records(), 4);
-        assert_eq!(validators.entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(
+            validators
+                .entity_tag
+                .as_ref()
+                .map(crate::http::Validator::text),
+            Some("\"seven\"")
+        );
         assert_eq!(stored(&shelf, "cloudflare").as_deref(), Some(CLOUDFLARE));
         assert_eq!(
             load(entry("cloudflare"), &shelf, None)
@@ -1075,10 +1081,7 @@ mod tests {
     #[test]
     fn asks_whether_a_list_changed_and_keeps_it_when_it_did_not() {
         let (_scratch, shelf, stop, _) = ready("unchanged");
-        let validators = Validators {
-            entity_tag: Some("\"seven\"".to_owned()),
-            last_modified: None,
-        };
+        let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
         let (mut http, heard) = answering(304, b"");
         let refreshed = refresh(
             &order(entry("mullvad"), 566, &stop, &validators),
@@ -1376,7 +1379,10 @@ mod tests {
         let refreshed = refresh(&newer, &mut http, &shelf);
         let (stamp, kept) = kept(refreshed).expect("the database is kept");
         assert_eq!(stamp, Some(day("20261107")));
-        assert_eq!(kept.entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(
+            kept.entity_tag.as_ref().map(crate::http::Validator::text),
+            Some("\"seven\"")
+        );
         assert_eq!(
             load(origin, &shelf, Some(&day("20261107")))
                 .expect("the cache reads")
@@ -1467,10 +1473,7 @@ mod tests {
             "https://download.db-ip.com/free/dbip-city-lite-2026-11.mmdb.gz",
         )
         .expect("an HTTPS address");
-        let validators = Validators {
-            entity_tag: Some("\"seven\"".to_owned()),
-            last_modified: None,
-        };
+        let validators = Validators::parse(Some("\"seven\"".to_owned()), None);
         for expected in packed {
             let request = request(&address, &validators, expected, None);
             assert_eq!(request.conditional, Conditional::Unconditional);

@@ -80,29 +80,13 @@ pub enum Outcome {
     NotMeasured(String),
 }
 
-fn public_name(name: &str) -> &str {
-    let has_ipv4 = name
-        .split(|character: char| !(character.is_ascii_digit() || character == '.'))
-        .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
-    let has_ipv6 = name
-        .split(|character: char| {
-            !(character.is_ascii_hexdigit() || character == ':' || character == '.')
-        })
-        .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
-    if has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty() {
-        "the recording"
-    } else {
-        name
-    }
-}
-
 #[must_use]
 pub fn section(facts: &Facts) -> String {
     let mut text = String::new();
     let _ = writeln!(
         text,
         "{HEADING}\n\n{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{}{EVIDENCE_SEPARATOR}{}{SECONDS_SUFFIX}{EVIDENCE_SEPARATOR}{}{PACKETS_SUFFIX}",
-        public_name(&facts.name),
+        facts.name.text(),
         Microseconds::of(facts.observed),
         facts.packets
     );

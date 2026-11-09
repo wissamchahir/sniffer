@@ -6,7 +6,7 @@ use ipnetwork::{IpNetwork, Ipv4Network};
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::AddressBlock;
 use crate::location::{AsNumber, Location, Place};
-use crate::special::SpecialBlocks;
+use crate::special::{PublicAddress, SpecialBlocks};
 
 #[derive(Clone, Default)]
 pub struct Locations {
@@ -71,6 +71,11 @@ impl Locations {
         self.special
             .as_ref()
             .is_some_and(|special| special.is_public(address))
+    }
+
+    #[must_use]
+    pub fn public(&self, address: impl Into<IpAddr>) -> Option<PublicAddress> {
+        PublicAddress::parse_in(self.special.as_ref()?, address)
     }
 
     pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<AsNumber> {

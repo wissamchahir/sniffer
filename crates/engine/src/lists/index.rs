@@ -57,6 +57,13 @@ impl Category {
             .find(|(category, _)| *category == self)
             .map_or("", |(_, word)| word)
     }
+
+    pub(crate) fn precedence(self) -> u8 {
+        match self {
+            Self::Hosting => 0,
+            Self::Isp => 1,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +100,18 @@ impl<K: Ord, V> Table<K, V> {
     }
 }
 
+impl<K: Ord, V: Copy> Table<K, V> {
+    pub(crate) fn keeping_the_ranked(mut rows: Vec<(K, V)>, rank: impl Fn(V) -> u8) -> Self {
+        rows.sort_by(|(first, held), (second, other)| {
+            first
+                .cmp(second)
+                .then_with(|| rank(*held).cmp(&rank(*other)))
+        });
+        rows.dedup_by(|(first, _), (second, _)| first == second);
+        Self { rows }
+    }
+}
+
 impl<K: Ord, V: Ord> Table<K, V> {
     pub(crate) fn keeping_the_highest(mut rows: Vec<(K, V)>) -> Self {
         rows.sort_unstable_by(|(first, held), (second, other)| {
@@ -113,11 +132,14 @@ mod tests {
 
     #[test]
     fn finds_a_network_in_each_kind_of_network_list() {
-        let categories = Categories::keeping_the_first(vec![
-            (AsNumber(24_940), Category::Hosting),
-            (AsNumber(1), Category::Isp),
-            (AsNumber(24_940), Category::Isp),
-        ]);
+        let categories = Categories::keeping_the_ranked(
+            vec![
+                (AsNumber(24_940), Category::Hosting),
+                (AsNumber(1), Category::Isp),
+                (AsNumber(24_940), Category::Isp),
+            ],
+            Category::precedence,
+        );
         assert_eq!(categories.records(), 2);
         assert_eq!(
             categories.of(&AsNumber(24_940)).copied(),
@@ -160,19 +182,25 @@ mod tests {
 
     #[test]
     fn states_which_row_wins_when_a_key_repeats() {
-        let categories = Categories::keeping_the_first(vec![
-            (AsNumber(7), Category::Hosting),
-            (AsNumber(7), Category::Isp),
-            (AsNumber(7), Category::Isp),
-            (AsNumber(8), Category::Isp),
-            (AsNumber(8), Category::Hosting),
-        ]);
+        let categories = Categories::keeping_the_ranked(
+            vec![
+                (AsNumber(7), Category::Hosting),
+                (AsNumber(7), Category::Isp),
+                (AsNumber(7), Category::Isp),
+                (AsNumber(8), Category::Isp),
+                (AsNumber(8), Category::Hosting),
+            ],
+            Category::precedence,
+        );
         assert_eq!(categories.records(), 2);
         assert_eq!(
             categories.of(&AsNumber(7)).copied(),
             Some(Category::Hosting)
         );
-        assert_eq!(categories.of(&AsNumber(8)).copied(), Some(Category::Isp));
+        assert_eq!(
+            categories.of(&AsNumber(8)).copied(),
+            Some(Category::Hosting)
+        );
         let shares = Shares::keeping_the_highest(vec![
             (AsNumber(7), 1),
             (AsNumber(7), 9),

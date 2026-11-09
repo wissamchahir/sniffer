@@ -99,6 +99,21 @@ const LAYOUT_4: &str = "
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NonEmptyText(String);
+
+impl NonEmptyText {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        has_words(text).then(|| Self(text.to_owned()))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stamped {
     pub text: String,
 }
@@ -133,13 +148,27 @@ pub struct HideRule {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit {
-    Label { peer: IpAddr, text: Option<String> },
-    Note { peer: IpAddr, text: Option<String> },
-    AddToList { list: String, peer: IpAddr },
-    RemoveFromList { list: String, peer: IpAddr },
+    Label {
+        peer: IpAddr,
+        text: Option<NonEmptyText>,
+    },
+    Note {
+        peer: IpAddr,
+        text: Option<NonEmptyText>,
+    },
+    AddToList {
+        list: String,
+        peer: IpAddr,
+    },
+    RemoveFromList {
+        list: String,
+        peer: IpAddr,
+    },
     AddRule(HideRule),
     ChangeRule(HideRule),
-    DeleteRule { key: RuleKey },
+    DeleteRule {
+        key: RuleKey,
+    },
     Choose(Choice),
 }
 
@@ -554,8 +583,8 @@ fn read_rule(row: &Row<'_>) -> Result<Rule, DatabaseError> {
 
 pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditError> {
     database.transaction(|database| match edit {
-        Edit::Label { peer, text } => label(database, *peer, text.as_deref()),
-        Edit::Note { peer, text } => note(database, *peer, text.as_deref()),
+        Edit::Label { peer, text } => label(database, *peer, text.as_ref().map(NonEmptyText::text)),
+        Edit::Note { peer, text } => note(database, *peer, text.as_ref().map(NonEmptyText::text)),
         Edit::AddToList { list, peer } => add_to_list(database, list, *peer),
         Edit::RemoveFromList { list, peer } => remove_from_list(database, list, *peer),
         Edit::AddRule(rule) => add_rule(database, rule),
@@ -684,7 +713,7 @@ fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
 }
 
 fn written(text: Option<&str>) -> Option<Stamped> {
-    text.filter(|text| has_words(text)).map(|text| Stamped {
+    text.map(|text| Stamped {
         text: text.to_owned(),
     })
 }
@@ -720,7 +749,8 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{
-        Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, apply,
+        Edit, EditError, HideRule, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped,
+        apply,
     };
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
@@ -771,11 +801,11 @@ mod tests {
         let changes = [
             Edit::Label {
                 peer: FRIEND.into(),
-                text: Some("Friend from GTA".to_owned()),
+                text: NonEmptyText::parse("Friend from GTA"),
             },
             Edit::Note {
                 peer: FRIEND.into(),
-                text: Some("Plays most evenings".to_owned()),
+                text: NonEmptyText::parse("Plays most evenings"),
             },
             Edit::AddToList {
                 list: "Friends".to_owned(),
@@ -836,11 +866,11 @@ mod tests {
         for change in [
             Edit::Label {
                 peer: FRIEND.into(),
-                text: Some("Friend".to_owned()),
+                text: NonEmptyText::parse("Friend"),
             },
             Edit::Note {
                 peer: FRIEND.into(),
-                text: Some("Kind".to_owned()),
+                text: NonEmptyText::parse("Kind"),
             },
             Edit::AddToList {
                 list: "Friends".to_owned(),
@@ -852,11 +882,11 @@ mod tests {
             },
             Edit::Label {
                 peer: STRANGER,
-                text: Some("Stranger".to_owned()),
+                text: NonEmptyText::parse("Stranger"),
             },
             Edit::Label {
                 peer: STRANGER,
-                text: Some(String::new()),
+                text: NonEmptyText::parse(" \t\n"),
             },
             Edit::Choose(Choice::Named(AdapterId::of("{8EAF1B11-C398}"))),
         ] {
@@ -1354,11 +1384,11 @@ mod tests {
         for edit in [
             Edit::Label {
                 peer: FRIEND.into(),
-                text: Some("Friend".to_owned()),
+                text: NonEmptyText::parse("Friend"),
             },
             Edit::Note {
                 peer: FRIEND.into(),
-                text: Some("Note".to_owned()),
+                text: NonEmptyText::parse("Note"),
             },
         ] {
             assert_eq!(

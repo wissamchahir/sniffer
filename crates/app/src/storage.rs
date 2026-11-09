@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::sniffer::StorageOnly;
 use sniffer_engine::storage::{
-    Command as StorageCommand, Edit, PeerHistory, PeerNotes, Query, ask, has_words,
+    Command as StorageCommand, Edit, NonEmptyText, PeerHistory, PeerNotes, Query, ask, has_words,
 };
 
 use crate::command::{
@@ -74,9 +74,8 @@ fn save(
     })
 }
 
-fn text_of(options: &Options<'_>) -> Option<String> {
-    let text = options.get(TEXT_FLAG)?;
-    has_words(text).then(|| (*text).to_owned())
+fn text_of(options: &Options<'_>) -> Option<NonEmptyText> {
+    NonEmptyText::parse(options.get(TEXT_FLAG)?)
 }
 
 #[derive(Clone, Copy)]
@@ -86,7 +85,7 @@ enum TextKind {
 }
 
 impl TextKind {
-    fn edit(self, peer: IpAddr, text: Option<String>) -> Edit {
+    fn edit(self, peer: IpAddr, text: Option<NonEmptyText>) -> Edit {
         match self {
             Self::Label => Edit::Label { peer, text },
             Self::Note => Edit::Note { peer, text },
@@ -114,7 +113,7 @@ fn text(
     let options = options(arguments, &[PEER_FLAG, TEXT_FLAG])?;
     let peer = address(&options)?;
     let text = text_of(&options);
-    let done = kind.done(peer, text.as_deref());
+    let done = kind.done(peer, text.as_ref().map(NonEmptyText::text));
     save(host, kind.edit(peer, text), output, &done)
 }
 

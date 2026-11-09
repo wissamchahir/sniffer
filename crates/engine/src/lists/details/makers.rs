@@ -14,7 +14,11 @@ impl Lists {
         self.found(|index| {
             index
                 .maker([first, second, third])
-                .filter(|maker| !NOT_MAKERS.contains(maker))
+                .filter(|maker| {
+                    !NOT_MAKERS
+                        .iter()
+                        .any(|name| maker.eq_ignore_ascii_case(name))
+                })
                 .map(str::to_owned)
         })
         .map(|(maker, ..)| maker)
@@ -26,7 +30,7 @@ mod tests {
     use crate::lists::details::holding;
     use crate::test_support::fixtures::CLOUDFLARE_ONE_NETWORK;
 
-    const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\nMA-L,B84C87,IEEE Registration Authority,Piscataway\r\nMA-L,E4F14C,Private,\r\nMA-L,02608C,3COM,\r\nMA-L,111111,Private,\r\n";
+    const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\nMA-L,B84C87,IEEE Registration Authority,Piscataway\r\nMA-L,E4F14C,Private,\r\nMA-L,02608C,3COM,\r\nMA-L,111111,Private,\r\nMA-L,202020,ieee registration authority,Piscataway\r\nMA-L,303030,PRIVATE,\r\n";
 
     #[test]
     fn names_the_maker_of_a_hardware_address() {
@@ -44,6 +48,8 @@ mod tests {
             [0xe4, 0xf1, 0x4c, 0x12, 0x34, 0x56],
             [0x02, 0x60, 0x8c, 0x9a, 0xbc, 0xde],
             [0x11, 0x11, 0x11, 0, 0, 1],
+            [0x20, 0x20, 0x20, 0x12, 0x34, 0x56],
+            [0x30, 0x30, 0x30, 0x12, 0x34, 0x56],
         ] {
             assert_eq!(lists.maker(unmade), None, "{unmade:02x?}");
         }

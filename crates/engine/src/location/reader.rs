@@ -23,6 +23,7 @@ pub(crate) enum MaxMindLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum GeoIpError {
     Unreadable(String),
+    BuiltInUnreadable,
     WrongDatabase { found: String, expected: String },
 }
 
@@ -32,6 +33,10 @@ impl fmt::Display for GeoIpError {
             Self::Unreadable(reason) => {
                 write!(formatter, "the file isn't a GeoIP database: {reason}")
             }
+            Self::BuiltInUnreadable => write!(
+                formatter,
+                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind"
+            ),
             Self::WrongDatabase { found, expected } => {
                 write!(formatter, "the database is {found}, not {expected}")
             }
@@ -57,11 +62,15 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
+        let expected =
+            Self::built_in(layout).map(|database| database.reader.metadata().database_type.clone());
+        Self::opened(download, expected)
+    }
+
+    pub(super) fn opened(download: Vec<u8>, kind: Option<String>) -> Result<Self, GeoIpError> {
+        let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
         let reader = Reader::from_source(Cow::Owned(download))
             .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
-        let expected = Self::built_in(layout)
-            .map(|database| database.reader.metadata().database_type.clone())
-            .unwrap_or_default();
         let found = reader.metadata().database_type.clone();
         if found != expected {
             return Err(GeoIpError::WrongDatabase { found, expected });

@@ -16,7 +16,8 @@ pub use files::FileFailure;
 use files::{File, Unopened};
 pub use history::{PeerHistory, StoredJoin};
 pub use notebook::{
-    Edit, EditError, HideRule, Notebook, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
+    Edit, EditError, HideRule, NonEmptyText, Notebook, PeerNotes, RuleKey, RuleKind, Stamped,
+    has_words,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use rules::StoredRules;
@@ -60,8 +61,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Command, Edit, EditError, Event, File, FileFailure, Problem, ProblemFailure, Query,
-        StorageReply, StorageService, Stored, StoredRules, ask,
+        Command, Edit, EditError, Event, File, FileFailure, NonEmptyText, Problem, ProblemFailure,
+        Query, StorageReply, StorageService, Stored, StoredRules, ask,
     };
     use crate::block::AddressBlock;
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
@@ -107,7 +108,7 @@ mod tests {
     fn label(text: &str) -> Edit {
         Edit::Label {
             peer: FRIEND.into(),
-            text: Some(text.to_owned()),
+            text: NonEmptyText::parse(text),
         }
     }
 
@@ -271,7 +272,7 @@ mod tests {
             ask(&first.storage, |reply| Command::Edit(
                 Edit::Label {
                     peer: IpAddr::V6(FRIEND6),
-                    text: Some("Friend".to_owned()),
+                    text: NonEmptyText::parse("Friend"),
                 },
                 reply
             )),

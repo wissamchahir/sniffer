@@ -19,7 +19,7 @@ use crate::json;
 use crate::network::Network;
 use crate::retry;
 use crate::service::{Mailbox, Moment, Publisher, Reply as ServiceReply, Service};
-use crate::special::Registry;
+use crate::special::{PublicAddress, Registry};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LookUpRefusal {
@@ -184,13 +184,10 @@ impl LookupService {
     }
 
     fn want(&mut self, address: IpAddr, now: Moment) -> LookUpAnswer {
-        match self
-            .lookups
-            .read(|lookups| lookups.admission(address, &self.special))
-        {
-            LookupAdmission::NotPublic => {
-                return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
-            }
+        let Some(address) = PublicAddress::parse(&self.special, address) else {
+            return LookUpAnswer::Refused(LookUpRefusal::NotPublic);
+        };
+        match self.lookups.read(|lookups| lookups.admission(address)) {
             LookupAdmission::AlreadyKnown => {
                 return LookUpAnswer::Refused(LookUpRefusal::AlreadyKnown);
             }
@@ -200,21 +197,30 @@ impl LookupService {
     }
 
     fn peer(&mut self, address: IpAddr, now: Moment) {
-        if !self.lookups.read(|lookups| lookups.is_known(address)) {
+        let Some(address) = PublicAddress::parse(&self.special, address) else {
+            return;
+        };
+        if !self
+            .lookups
+            .read(|lookups| lookups.is_known(address.address()))
+        {
             self.admit(address, now);
         }
     }
 
-    fn admit(&mut self, address: IpAddr, now: Moment) {
+    fn admit(&mut self, address: PublicAddress, now: Moment) {
         let hostname = self
             .kept
             .as_mut()
-            .and_then(|kept| kept.hostname(address, now.wall));
+            .and_then(|kept| kept.hostname(address.address(), now.wall));
         let registration = self
             .kept
             .as_mut()
-            .and_then(|kept| kept.registration(address, now.wall))
-            .or_else(|| self.lookups.read(|lookups| lookups.registration(address)));
+            .and_then(|kept| kept.registration(address.address(), now.wall))
+            .or_else(|| {
+                self.lookups
+                    .read(|lookups| lookups.registration(address.address()))
+            });
         let is_hostname_kept = hostname.is_some();
         let has_registration = registration.is_some();
         let problem = self.kept_problem();
@@ -225,19 +231,21 @@ impl LookupService {
                     registration,
                     hostname,
                 },
-                &self.special,
             );
             lookups.set_problem(problem);
         });
         if !is_hostname_kept {
-            self.hostnames.add(address, now.instant);
+            self.hostnames.add(address.address(), now.instant);
         }
         if !has_registration {
             match self.courier.as_ref().err().cloned() {
                 Some(reason) => {
-                    self.fail_registration(address, LookupFailure::HttpUnavailable(reason));
+                    self.fail_registration(
+                        address.address(),
+                        LookupFailure::HttpUnavailable(reason),
+                    );
                 }
-                None => self.registrations.add(address, now.instant),
+                None => self.registrations.add(address.address(), now.instant),
             }
         }
         self.resolve_next(now);

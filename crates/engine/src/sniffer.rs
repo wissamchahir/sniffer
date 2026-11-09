@@ -384,7 +384,7 @@ mod tests {
     use crate::service::tests::{has_settled_within, is_done_within};
     use crate::service::{Changes, StartError, start};
     use crate::special::Registry;
-    use crate::storage::{Command as StorageCommand, Edit, ask};
+    use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
     use crate::test_support::{GOOGLE, Opening, THIS_COMPUTER, TestCapture};
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -808,7 +808,7 @@ mod tests {
         let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage starts");
         let edit = Edit::Label {
             peer: friend.into(),
-            text: Some("Friend".to_owned()),
+            text: NonEmptyText::parse("Friend"),
         };
         assert_eq!(
             ask(&storage.storage, |reply| StorageCommand::Edit(edit, reply)),
@@ -897,7 +897,7 @@ mod tests {
         let sniffer = Sniffer::assemble(parts(), None).expect("the services start");
         let edit = Edit::Label {
             peer: GOOGLE.into(),
-            text: Some("Friend".to_owned()),
+            text: NonEmptyText::parse("Friend"),
         };
         assert_eq!(
             ask(&sniffer.storage, |reply| StorageCommand::Edit(edit, reply)),

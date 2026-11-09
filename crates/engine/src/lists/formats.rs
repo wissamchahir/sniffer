@@ -29,6 +29,7 @@ pub enum ParseError {
     NoAddressBlock { line: usize },
     NotAnAddress(String),
     NoChecksum,
+    NoPageLink,
     NoPageFile { starts: String, ends: String },
     TwoPageFiles { first: String, second: String },
     NoRegistryRows,
@@ -57,6 +58,7 @@ impl fmt::Display for ParseError {
                 write!(formatter, "{address} is no IP address or block")
             }
             Self::NoChecksum => formatter.write_str("the checksum file holds no SHA-256"),
+            Self::NoPageLink => formatter.write_str("the page link needs a start and an end"),
             Self::NoPageFile { starts, ends } => {
                 write!(formatter, "the page names no {starts}…{ends} file")
             }
@@ -154,6 +156,20 @@ mod tests {
     }
 
     #[test]
+    fn keeps_hosting_when_a_network_is_listed_under_both_categories() {
+        let networks = r#"[{"asn":7,"metadata":{"category":"isp"}},{"asn":7,"metadata":{"category":"hosting"}},{"asn":8,"metadata":{"category":"hosting"}},{"asn":8,"metadata":{"category":"isp"}}]"#;
+        let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
+        assert_eq!(categories.records(), 2);
+        for network in [7, 8] {
+            assert_eq!(
+                categories.of(&AsNumber(network)).copied(),
+                Some(Category::Hosting),
+                "{network}"
+            );
+        }
+    }
+
+    #[test]
     fn names_the_field_a_network_element_carries() {
         assert_eq!(
             field(&[Step::Index(3), Step::Key("asn".into())]),
@@ -218,7 +234,7 @@ mod tests {
                 "{network}"
             );
         }
-        for share in ["1.234", "-1.00", "1.", ".5", "", "1e2", "42949672960.00"] {
+        for share in ["-1.00", "1.", ".5", "", "1e2", "42949672960.00"] {
             let row = format!("AS,% of Country\nAS1,{share}\n");
             assert!(super::shares(row.as_bytes()).is_err(), "{share}");
         }
@@ -232,6 +248,16 @@ mod tests {
             ),
             (Some(300), Some(50))
         );
+    }
+
+    #[test]
+    fn rounds_a_share_with_more_decimals_than_it_keeps() {
+        let report = b"AS,% of Country\nAS1,1.234\nAS2,1.235\nAS3,0.999\nAS4,48.5678\n";
+        let shares = shares(report).expect("a report with finer decimals");
+        assert_eq!(shares.of(&AsNumber(1)).copied(), Some(123));
+        assert_eq!(shares.of(&AsNumber(2)).copied(), Some(124));
+        assert_eq!(shares.of(&AsNumber(3)).copied(), Some(100));
+        assert_eq!(shares.of(&AsNumber(4)).copied(), Some(4857));
     }
 
     #[test]
@@ -283,6 +309,16 @@ mod tests {
             let two = format!("{file}{separator}https://download.microsoft.com/other.json");
             assert!(link(&two, starts, ".json").is_err(), "{separator:?}");
         }
+    }
+
+    #[test]
+    fn refuses_a_link_search_with_an_empty_start_or_end() {
+        let file = "https://download.microsoft.com/download/ServiceTags_Public_20261102.json";
+        assert_eq!(
+            link(file, "https://download.microsoft.com/", ""),
+            Err(ParseError::NoPageLink)
+        );
+        assert_eq!(link(file, "", ".json"), Err(ParseError::NoPageLink));
     }
 
     #[test]
@@ -383,6 +419,15 @@ mod tests {
     }
 
     #[test]
+    fn refuses_a_built_in_block_that_is_no_ip_block() {
+        let broken = AddressFormat::Fixed(&["104.28.0.0/14", "ten"]);
+        assert_eq!(
+            addresses(&broken, b""),
+            Err(ParseError::NotAnAddress("ten".to_owned()))
+        );
+    }
+
+    #[test]
     fn refuses_a_list_with_a_record_that_is_no_ip_block() {
         for (format, list, line) in [
             (&AddressFormat::Lines, "10.0.0.0/8\n<html>\n", 2),
@@ -472,6 +517,10 @@ mod tests {
                 "x is no IP address or block",
             ),
             (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
+            (
+                ParseError::NoPageLink,
+                "the page link needs a start and an end",
+            ),
             (
                 ParseError::NoPageFile {
                     starts: "a".to_owned(),

@@ -68,8 +68,33 @@ pub enum Ending {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordingName(String);
+
+impl RecordingName {
+    #[must_use]
+    pub fn parse(name: &str) -> Self {
+        let has_ipv4 = name
+            .split(|character: char| !(character.is_ascii_digit() || character == '.'))
+            .any(|part| part.trim_matches('.').parse::<std::net::Ipv4Addr>().is_ok());
+        let has_ipv6 = name
+            .split(|character: char| {
+                !(character.is_ascii_hexdigit() || character == ':' || character == '.')
+            })
+            .any(|part| part.trim_matches('.').parse::<std::net::Ipv6Addr>().is_ok());
+        let is_safe =
+            !(has_ipv4 || has_ipv6 || name.chars().any(char::is_control) || name.trim().is_empty());
+        Self(if is_safe { name } else { "the recording" }.to_owned())
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Facts {
-    pub name: String,
+    pub name: RecordingName,
     pub first: Option<u64>,
     pub last: Option<u64>,
     pub observed: u64,
@@ -200,7 +225,7 @@ pub fn gather(
 ) -> Result<Facts, ReadError> {
     let mut tally = Tally {
         facts: Facts {
-            name: name.to_owned(),
+            name: RecordingName::parse(name),
             first: None,
             last: None,
             observed: 0,

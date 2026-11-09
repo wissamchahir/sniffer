@@ -1,5 +1,3 @@
-use std::fmt::Write;
-
 use super::super::catalogue::deepest_path;
 use super::super::index::{Categories, Category};
 use super::{ParseError, text};
@@ -52,7 +50,7 @@ pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     })
     .map_err(|error| ParseError::Json(error.to_string()))?;
     found.extend(complete(entry));
-    Ok(Categories::keeping_the_first(found))
+    Ok(Categories::keeping_the_ranked(found, Category::precedence))
 }
 
 fn complete(
@@ -63,16 +61,15 @@ fn complete(
 }
 
 pub(crate) fn kept_categories(categories: &Categories) -> Vec<u8> {
-    let mut kept = String::from("[");
-    for (index, (network, category)) in categories.iter().enumerate() {
-        let separator = if index == 0 { "" } else { "," };
-        let name = category.word();
-        let _ = write!(
-            kept,
-            "{separator}{{\"{ASN}\":{},\"{METADATA}\":{{\"{CATEGORY}\":\"{name}\"}}}}",
-            network.number()
-        );
-    }
-    kept.push(']');
-    kept.into_bytes()
+    let kept: Vec<String> = categories
+        .iter()
+        .map(|(network, category)| {
+            format!(
+                "{{\"{ASN}\":{},\"{METADATA}\":{{\"{CATEGORY}\":\"{}\"}}}}",
+                network.number(),
+                category.word()
+            )
+        })
+        .collect();
+    format!("[{}]", kept.join(",")).into_bytes()
 }

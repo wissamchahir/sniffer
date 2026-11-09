@@ -17,7 +17,7 @@ use crate::connectivity::Link;
 use crate::http::{AddressError, Ceiling, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::service::Sink;
-use crate::special::Registry;
+use crate::special::PublicAddress;
 
 use ranges::Ranges;
 
@@ -199,7 +199,6 @@ pub(crate) struct KeptAnswers {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LookupAdmission {
     Open,
-    NotPublic,
     AlreadyKnown,
 }
 
@@ -237,15 +236,8 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn admission(
-        &self,
-        address: impl Into<IpAddr>,
-        special: &Registry,
-    ) -> LookupAdmission {
-        let address = address.into();
-        if !special.is_public(address) {
-            LookupAdmission::NotPublic
-        } else if self.is_known(address) {
+    pub(crate) fn admission(&self, address: PublicAddress) -> LookupAdmission {
+        if self.is_known(address.address()) {
             LookupAdmission::AlreadyKnown
         } else {
             LookupAdmission::Open
@@ -258,20 +250,15 @@ impl Lookups {
     }
 
     #[must_use]
-    pub(crate) fn can_admit(&self, address: impl Into<IpAddr>, special: &Registry) -> bool {
-        self.admission(address, special) == LookupAdmission::Open
+    pub(crate) fn can_admit(&self, address: PublicAddress) -> bool {
+        self.admission(address) == LookupAdmission::Open
     }
 
-    pub(crate) fn admit(
-        &mut self,
-        address: impl Into<IpAddr>,
-        kept: KeptAnswers,
-        special: &Registry,
-    ) {
-        let address = address.into();
-        if !self.can_admit(address, special) {
+    pub(crate) fn admit(&mut self, address: PublicAddress, kept: KeptAnswers) {
+        if !self.can_admit(address) {
             return;
         }
+        let address = address.address();
         let registration = kept
             .registration
             .or_else(|| {
@@ -475,7 +462,7 @@ mod tests {
     };
     use crate::network::Network;
     use crate::service::Sink;
-    use crate::special::Registry;
+    use crate::special::{PublicAddress, Registry};
     use crate::test_support::GOOGLE;
     use crate::test_support::approved;
 
@@ -579,20 +566,28 @@ mod tests {
         Registry::built_in()
     }
 
+    fn public(address: impl Into<IpAddr>) -> PublicAddress {
+        PublicAddress::parse(&special(), address).expect("a public address")
+    }
+
     #[test]
     fn admits_a_public_ipv6_address_and_refuses_a_local_one() {
-        let public = IpAddr::V6(
+        let address = IpAddr::V6(
             "2001:4860:4860::8888"
                 .parse::<Ipv6Addr>()
                 .expect("an address"),
         );
+        let public = PublicAddress::parse(&special(), address).expect("a public address");
         let mut lookups = Lookups::default();
-        assert!(lookups.can_admit(public, &special()));
-        lookups.admit(public, KeptAnswers::default(), &special());
-        assert!(!lookups.can_admit(public, &special()));
+        assert!(lookups.can_admit(public));
+        lookups.admit(public, KeptAnswers::default());
+        assert!(!lookups.can_admit(public));
         for local in ["fe80::1", "fc00::1", "::1", "::", "ff02::1", "2001:db8::1"] {
             let address = IpAddr::V6(local.parse::<Ipv6Addr>().expect("an address"));
-            assert!(!lookups.can_admit(address, &special()), "{local}");
+            assert!(
+                PublicAddress::parse(&special(), address).is_none(),
+                "{local}"
+            );
         }
     }
 
@@ -609,9 +604,8 @@ mod tests {
         let mobile_name = Hostname::Verified("host-7.mobile.example.net".to_owned());
         let fixed_name = Hostname::Unverified("host-8.ftth.example.net".to_owned());
         let mut lookups = Lookups::default();
-        let built_in = special();
         for address in [MOBILE, FIXED, FAILED, REJECTED, NO_NAME] {
-            lookups.admit(address, KeptAnswers::default(), &built_in);
+            lookups.admit(public(address), KeptAnswers::default());
         }
         lookups.set_link(Link::Up);
         lookups.settle_registration(MOBILE, Settled::Found(registration));
@@ -671,7 +665,7 @@ mod tests {
             ]
         );
         let mut offline = Lookups::default();
-        offline.admit(FAILED, KeptAnswers::default(), &special());
+        offline.admit(public(FAILED), KeptAnswers::default());
         offline.set_link(Link::Down);
         let offline = offline.answered([FAILED]);
         assert_eq!(
@@ -686,7 +680,7 @@ mod tests {
     #[test]
     fn answers_a_final_failure_as_nothing_and_lets_the_type_settle() {
         let mut lookups = Lookups::default();
-        lookups.admit(REJECTED, KeptAnswers::default(), &special());
+        lookups.admit(public(REJECTED), KeptAnswers::default());
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
         lookups.settle_hostname(REJECTED, Settled::Nothing);
         let answered = lookups.answered([REJECTED]);
@@ -731,7 +725,7 @@ mod tests {
             remarks: Vec::new(),
         };
         let mut lookups = Lookups::default();
-        lookups.admit(address, KeptAnswers::default(), &special());
+        lookups.admit(public(address), KeptAnswers::default());
         lookups.set_link(Link::Up);
         lookups.settle_registration(address, Settled::Found(registration));
         lookups.settle_hostname(
@@ -815,14 +809,13 @@ mod tests {
         let address = Ipv4Addr::new(81, 2, 69, 165);
         let mut lookups = Lookups::default();
         lookups.admit(
-            address,
+            public(address),
             KeptAnswers {
                 registration: Some(Settled::Nothing),
                 hostname: Some(Settled::Found(Hostname::Unverified(
                     "host-9.mobile.example.net".to_owned(),
                 ))),
             },
-            &special(),
         );
         let answered = lookups.answered([address]);
         assert_eq!(
@@ -844,8 +837,8 @@ mod tests {
                 .answers(address)
                 .is_some_and(|answers| answers.hostname.is_in_progress())
         };
-        assert!(lookups.can_admit(address, &special()));
-        lookups.admit(address, KeptAnswers::default(), &special());
+        assert!(lookups.can_admit(public(address)));
+        lookups.admit(public(address), KeptAnswers::default());
         assert!(is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
@@ -889,20 +882,20 @@ mod tests {
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)
         );
-        assert!(!lookups.can_admit(address, &special()));
-        lookups.admit(address, KeptAnswers::default(), &special());
+        assert!(!lookups.can_admit(public(address)));
+        lookups.admit(public(address), KeptAnswers::default());
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
             Some(Lookup::Nothing)
         );
-        assert!(!lookups.can_admit(Ipv4Addr::new(192, 168, 1, 1), &special()));
+        assert!(PublicAddress::parse(&special(), Ipv4Addr::new(192, 168, 1, 1)).is_none());
     }
 
     #[test]
     fn a_lookup_is_settled_only_when_neither_half_is_still_working() {
         let address = Ipv4Addr::new(81, 2, 69, 167);
         let mut lookups = Lookups::default();
-        lookups.admit(address, KeptAnswers::default(), &special());
+        lookups.admit(public(address), KeptAnswers::default());
         let is_settled = |lookups: &Lookups| {
             lookups
                 .answers(address)
@@ -955,8 +948,8 @@ mod tests {
             remarks: vec![],
         };
         let mut lookups = Lookups::default();
-        lookups.admit(first, KeptAnswers::default(), &special());
-        lookups.admit(second, KeptAnswers::default(), &special());
+        lookups.admit(public(first), KeptAnswers::default());
+        lookups.admit(public(second), KeptAnswers::default());
         lookups.settle_registration(first, Settled::Found(registration.clone()));
         assert_eq!(
             lookups.answers(second).map(|answers| answers.registration),
@@ -970,7 +963,7 @@ mod tests {
             lookups.registration(third),
             Some(Settled::Found(registration.clone()))
         );
-        lookups.admit(third, KeptAnswers::default(), &special());
+        lookups.admit(public(third), KeptAnswers::default());
         assert_eq!(
             lookups.answers(third).map(|answers| answers.registration),
             Some(Lookup::Found(registration))
@@ -982,12 +975,11 @@ mod tests {
         let address = Ipv4Addr::new(81, 2, 69, 168);
         let mut lookups = Lookups::default();
         lookups.admit(
-            address,
+            public(address),
             KeptAnswers {
                 registration: Some(Settled::Nothing),
                 hostname: Some(Settled::Found(Hostname::Verified("dns.google".to_owned()))),
             },
-            &special(),
         );
         assert_eq!(
             lookups.answers(address),
