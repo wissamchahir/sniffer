@@ -181,6 +181,15 @@ struct StoredAnswers {
     hostname: StoredAnswer<Hostname>,
 }
 
+impl StoredAnswers {
+    fn nothing() -> Self {
+        Self {
+            registration: StoredAnswer::Settled(Settled::Nothing),
+            hostname: StoredAnswer::Settled(Settled::Nothing),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptAnswers {
     pub(crate) registration: Option<Settled<Registration>>,
@@ -343,9 +352,10 @@ impl Lookups {
                 }
             }
         }
-        if let Some(answers) = self.found.get_mut(&address) {
-            answers.registration = StoredAnswer::Settled(settled);
-        }
+        self.found
+            .entry(address)
+            .or_insert_with(StoredAnswers::nothing)
+            .registration = StoredAnswer::Settled(settled);
     }
 
     pub(crate) fn settle_hostname(
@@ -353,9 +363,10 @@ impl Lookups {
         address: impl Into<IpAddr>,
         settled: Settled<Hostname>,
     ) {
-        if let Some(answers) = self.found.get_mut(&address.into()) {
-            answers.hostname = StoredAnswer::Settled(settled);
-        }
+        self.found
+            .entry(address.into())
+            .or_insert_with(StoredAnswers::nothing)
+            .hostname = StoredAnswer::Settled(settled);
     }
 
     pub(crate) fn has_link(&self, link: Link) -> bool {
@@ -910,6 +921,28 @@ mod tests {
         assert!(!is_settled(&lookups));
         lookups.settle_registration(address, Settled::Nothing);
         assert!(is_settled(&lookups));
+    }
+
+    #[test]
+    fn an_answer_reaches_an_address_no_lookup_asked_for() {
+        let address = Ipv4Addr::new(81, 2, 69, 169);
+        let hostname = Hostname::Verified("dns.google".to_owned());
+        let registration = Registration {
+            first: IpAddr::V4(address),
+            last: IpAddr::V4(address),
+            name: Some("EXAMPLE-NET".to_owned()),
+            organization: Some("Example Mobile".to_owned()),
+            country: None,
+            abuse: None,
+            remarks: Vec::new(),
+        };
+        let mut lookups = Lookups::default();
+        lookups.settle_hostname(address, Settled::Found(hostname.clone()));
+        lookups.settle_registration(address, Settled::Found(registration.clone()));
+        let answers = lookups.answers(address).expect("the answer was kept");
+        assert_eq!(answers.hostname, Lookup::Found(hostname));
+        assert_eq!(answers.registration, Lookup::Found(registration));
+        assert!(answers.is_settled());
     }
 
     #[test]

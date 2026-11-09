@@ -74,7 +74,10 @@ impl Service for SessionService {
 
     fn event(&mut self, feed: Feed, now: Moment) {
         if let Some(lifecycle) = feed.run_lifecycle() {
-            self.session.update(|session| session.apply(lifecycle));
+            self.session.update(|session| {
+                session.apply(lifecycle);
+                session.saw_feed();
+            });
         }
         match feed {
             Feed::Started(run) => {
@@ -95,9 +98,11 @@ impl Service for SessionService {
                     });
                 }
                 let owner = self.owners.owner(datagram.remote);
-                let is_join_start = self
-                    .session
-                    .update(|session| session.has_rejoined(datagram, owner));
+                let is_join_start = self.session.update(|session| {
+                    let is_join_start = session.has_rejoined(datagram, owner);
+                    session.saw_feed();
+                    is_join_start
+                });
                 self.history.has_delivered(StorageEvent::Datagram {
                     datagram,
                     is_join_start,

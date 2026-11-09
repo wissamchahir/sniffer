@@ -623,13 +623,20 @@ mod tests {
     #[test]
     fn follows_a_release_download_to_its_final_https_address_over_the_internet() {
         let mut http = WinHttp::open().expect("WinHTTP opens");
-        let incoming = http
-            .exchange(&Outgoing {
-                address: &address(RELEASE),
-                headers: vec![],
-                budget: Duration::from_secs(30),
-            })
-            .expect("GitHub answers");
+        let mut attempts = 0;
+        let incoming = loop {
+            let incoming = http
+                .exchange(&Outgoing {
+                    address: &address(RELEASE),
+                    headers: vec![],
+                    budget: Duration::from_secs(30),
+                })
+                .expect("GitHub answers");
+            if incoming.status != 504 || attempts == 1 {
+                break incoming;
+            }
+            attempts += 1;
+        };
         assert_eq!(incoming.status, 200);
         assert!(incoming.final_address.starts_with("https://"));
         assert_ne!(incoming.final_address, RELEASE);

@@ -7,6 +7,7 @@ use sniffer_engine::capturing::{Capturing, Command as CaptureCommand, StartAnswe
 use sniffer_engine::lists::Lists;
 use sniffer_engine::lists::hiding::RuleBook;
 use sniffer_engine::service::Reply;
+use sniffer_engine::session::Session;
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::storage::StoredRules;
 
@@ -50,6 +51,15 @@ fn stored(sniffer: &Sniffer) -> Choice {
     sniffer.storage.read(|stored| stored.choice().clone())
 }
 
+fn has_seen_feeds(sniffer: &Sniffer, sent: u64) -> bool {
+    sniffer.session().is_none_or(|session| {
+        session
+            .read(Session::feeds_seen)
+            .saturating_add(session.left_behind())
+            >= sent
+    })
+}
+
 fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
@@ -67,17 +77,25 @@ fn settle_within(
     let Some(deadline) = Instant::now().checked_add(patience) else {
         return Err(CommandFailure::Unable(unsettled(patience)));
     };
+    let is_done = &is_done;
+    let look = |capturing: &Capturing| {
+        if !capturing.is_settled() || !is_done(capturing) {
+            return None;
+        }
+        if !has_seen_feeds(sniffer, capturing.feeds_sent()) && sniffer.died().is_none() {
+            return None;
+        }
+        Some(Frame::of(capturing))
+    };
+    if let Some(frame) = sniffer.capture.read(look) {
+        return Ok(frame);
+    }
     match waiting::until(
         &sniffer.changes,
         &sniffer.capture,
         Some(deadline),
         is_interrupted,
-        |capturing| {
-            if !capturing.is_settled() || !is_done(capturing) {
-                return None;
-            }
-            Some(Frame::of(capturing))
-        },
+        look,
     ) {
         waiting::Waited::Late => Err(CommandFailure::Unable(unsettled(patience))),
         other => other.ready(STOPPED),
@@ -242,6 +260,7 @@ fn show(
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
     shown: &mut Option<String>,
 ) -> Result<(), CommandFailure> {
+    settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, |_| true)?;
     let sightings = sniffer.sightings(book);
     let locations = sniffer.lists.read(Lists::locations);
     let rest = extra()?;
@@ -306,11 +325,11 @@ pub(crate) fn follow(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::io::Write;
-    use std::net::Ipv4Addr;
+    use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::mpsc::Sender;
-    use std::sync::{Arc, Mutex};
+    use std::sync::mpsc::{Receiver, Sender};
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
     use std::time::{Duration, Instant};
     use std::{env, fs, process};
@@ -318,19 +337,21 @@ pub(crate) mod tests {
     use crate::test_support::UnpluggedLookups;
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice};
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
-    use sniffer_engine::capturing::{CaptureState, Command as CaptureCommand, Source};
+    use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use sniffer_engine::folders::Folders;
     use sniffer_engine::npcap::NpcapProblem;
-    use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::session::{Numbers, Owner, Owners};
+    use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
     use super::{
-        STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, stopped,
+        STARTUP_PATIENCE, await_started, await_started_within, follow, has_seen_feeds,
+        settle_within, stopped,
     };
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host};
 
-    use sniffer_engine::test_support::{INTERNET_PEER, THIS_COMPUTER as WI_FI_ADDRESS};
+    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, THIS_COMPUTER as WI_FI_ADDRESS};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
 
     pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
@@ -1128,6 +1149,86 @@ pub(crate) mod tests {
                 "Sniffer's capturing service stopped: this PC's Npcap check fails".to_owned()
             ))
         );
+    }
+
+    struct GatedOwners {
+        reached: Mutex<Option<Sender<()>>>,
+        release: Mutex<Option<Receiver<()>>>,
+    }
+
+    impl Owners for GatedOwners {
+        fn owner(&self, _address: IpAddr) -> Owner {
+            if let Some(reached) = self
+                .reached
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                let _ = reached.send(());
+            }
+            if let Some(release) = self
+                .release
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                let _ = release.recv();
+            }
+            Owner::Unlisted
+        }
+    }
+
+    #[test]
+    fn settle_waits_for_the_session_to_see_the_feed() {
+        let (opening_release, opening_gate) = std::sync::mpsc::channel();
+        let (owner_release, owner_gate) = std::sync::mpsc::channel();
+        let (reached, owner_reached) = std::sync::mpsc::channel();
+        let owners = GatedOwners {
+            reached: Mutex::new(Some(reached)),
+            release: Mutex::new(Some(owner_gate)),
+        };
+        let numbers = Numbers::read(REPORT).expect("the report reads");
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(opening_gate)),
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 100)],
+                ),
+            )
+            .parts(),
+            Some(SessionParts {
+                numbers,
+                owners: Box::new(owners),
+            }),
+        )
+        .expect("the Sniffer starts");
+        await_started(&sniffer, &is_never_interrupted, Some(&Choice::Automatic))
+            .expect("the capture starts");
+        opening_release.send(()).expect("the capture delivers");
+        owner_reached
+            .recv_timeout(PATIENCE)
+            .expect("the session records the datagram");
+        assert!(!has_seen_feeds(
+            &sniffer,
+            sniffer.capture.read(Capturing::feeds_sent)
+        ));
+        assert!(
+            settle_within(
+                &sniffer,
+                &is_never_interrupted,
+                Duration::from_millis(1),
+                |_| true
+            )
+            .is_err(),
+            "settle returned before the session saw the feed"
+        );
+        owner_release.send(()).expect("the session records");
+        assert!(
+            settle_within(&sniffer, &is_never_interrupted, PATIENCE, |_| true).is_ok(),
+            "settle did not return after the session saw the feed"
+        );
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]

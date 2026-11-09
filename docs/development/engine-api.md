@@ -367,6 +367,7 @@ let sniffer = Sniffer::assemble(
 `sniffer.session()` is then `Some(&Handle<SessionService>)`, published as `session::Session`.
 `assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
 `Session::peer(address)`, `phase()` and `numbers()` read one peer, the session's phase and the numbers in use.
+`Session::feeds_seen()` counts the feed items the session has recorded, and `Capturing::feeds_sent()` counts the ones the capture has delivered, so a reader can wait until a frame's feed has been seen before it reads the session.
 
 ```rust
 if let Some(session) = sniffer.session() {

@@ -331,6 +331,7 @@ pub struct Session {
     relay_starts: Vec<RelayStart>,
     seen: Duration,
     deadlines: BTreeMap<Duration, usize>,
+    feeds_seen: u64,
 }
 
 impl Session {
@@ -345,6 +346,7 @@ impl Session {
             relay_starts: Vec::new(),
             seen: Duration::ZERO,
             deadlines: BTreeMap::new(),
+            feeds_seen: 0,
         }
     }
 
@@ -358,6 +360,15 @@ impl Session {
     #[must_use]
     fn phase(&self) -> Phase {
         self.phase
+    }
+
+    #[must_use]
+    pub fn feeds_seen(&self) -> u64 {
+        self.feeds_seen
+    }
+
+    pub(crate) fn saw_feed(&mut self) {
+        self.feeds_seen = self.feeds_seen.saturating_add(1);
     }
 
     fn apply(&mut self, lifecycle: RunLifecycle) {
@@ -404,6 +415,9 @@ impl Session {
     }
 
     fn has_rejoined(&mut self, datagram: Datagram, owner: Owner) -> bool {
+        if self.phase == Phase::Idle {
+            self.start();
+        }
         if self.phase != Phase::Live {
             return false;
         }
@@ -842,6 +856,28 @@ mod tests {
         assert_eq!(
             state(&session, PLAYERS[0]),
             Some((Kind::Unconfirmed, State::Active, 1, 2))
+        );
+    }
+
+    #[test]
+    fn a_datagram_before_the_run_starts_opens_the_run() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        );
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        assert_eq!(session.phase(), Phase::Idle);
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            1_000,
+            Owner::Unlisted,
+        );
+        assert_eq!(session.phase(), Phase::Live);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Unconfirmed, State::Active, 0, 1))
         );
     }
 

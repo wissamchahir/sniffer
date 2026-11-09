@@ -292,6 +292,7 @@ pub struct Capturing {
     unread_ipv6: u64,
     unread_teredo: u64,
     last_run: u64,
+    feeds_sent: u64,
 }
 
 impl Default for Capturing {
@@ -305,6 +306,7 @@ impl Default for Capturing {
             unread_ipv6: 0,
             unread_teredo: 0,
             last_run: 0,
+            feeds_sent: 0,
         }
     }
 }
@@ -380,6 +382,19 @@ impl Capturing {
     #[must_use]
     pub fn unread_teredo(&self) -> u64 {
         self.unread_teredo
+    }
+
+    #[must_use]
+    pub fn feeds_sent(&self) -> u64 {
+        self.feeds_sent
+    }
+
+    fn sent_feed(&mut self) {
+        self.feeds_sent = self.feeds_sent.saturating_add(1);
+    }
+
+    fn sent_feeds(&mut self, count: usize) {
+        self.feeds_sent = self.feeds_sent.saturating_add(count as u64);
     }
 
     #[must_use]
@@ -796,7 +811,11 @@ impl CaptureService {
     }
 
     fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
-        let (result, mut transitions) = self.capturing.update(change);
+        let (result, mut transitions) = self.capturing.update(|capturing| {
+            let (result, transitions) = change(capturing);
+            capturing.sent_feeds(transitions.len());
+            (result, transitions)
+        });
         while let Some(opening) = self.settle_once() {
             if let OpeningRun::Refused(mut more) = opening {
                 transitions.append(&mut more);
@@ -820,10 +839,16 @@ impl CaptureService {
         } else {
             None
         };
-        let admission = self
-            .capturing
-            .update(|capturing| capturing.captured(run, event));
-        if let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission) {
+        let (admission, is_sent) = self.capturing.update(|capturing| {
+            let admission = capturing.captured(run, event);
+            let is_sent = matches!(admission, Some(Admission::Kept { .. }));
+            if is_sent {
+                capturing.sent_feed();
+            }
+            (admission, is_sent)
+        });
+        if is_sent && let (Some(datagram), Some(Admission::Kept { is_new })) = (datagram, admission)
+        {
             if is_new {
                 self.announce(datagram.remote);
             }
@@ -867,11 +892,13 @@ impl CaptureService {
         };
         let listing = self.listing();
         OpeningRun::Refused(self.capturing.update(|capturing| {
-            capturing.end(
+            let transitions = capturing.end(
                 number,
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
                 listing,
-            )
+            );
+            capturing.sent_feeds(transitions.len());
+            transitions
         }))
     }
 
