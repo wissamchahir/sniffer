@@ -99,15 +99,25 @@ mod tests {
 
     const NPCAP_1_88: &str = "Npcap version 1.88, based on libpcap version 1.10.6 (64-bit time_t)";
 
-    fn install(
-        is_service_registered: bool,
-        is_admin_only: bool,
-        library_version: Option<&str>,
-    ) -> NpcapInstall {
+    fn service(library_version: Option<&str>) -> NpcapInstall {
         NpcapInstall {
-            is_service_registered,
-            is_admin_only,
+            is_service_registered: true,
+            is_admin_only: false,
             library_version: library_version.map(str::to_owned),
+        }
+    }
+
+    fn administrator_service(library_version: Option<&str>) -> NpcapInstall {
+        NpcapInstall {
+            is_admin_only: true,
+            ..service(library_version)
+        }
+    }
+
+    fn no_service(library_version: Option<&str>) -> NpcapInstall {
+        NpcapInstall {
+            is_service_registered: false,
+            ..service(library_version)
         }
     }
 
@@ -117,24 +127,18 @@ mod tests {
 
     #[test]
     fn missing_when_neither_the_library_nor_the_service_exists() {
-        assert_eq!(
-            install(false, false, None).check(),
-            Err(NpcapProblem::Missing)
-        );
+        assert_eq!(no_service(None).check(), Err(NpcapProblem::Missing));
     }
 
     #[test]
     fn broken_when_the_service_exists_but_the_library_does_not_load() {
-        assert_eq!(
-            install(true, false, None).check(),
-            Err(NpcapProblem::Broken)
-        );
+        assert_eq!(service(None).check(), Err(NpcapProblem::Broken));
     }
 
     #[test]
     fn broken_when_the_library_loads_without_its_service() {
         assert_eq!(
-            install(false, false, Some(NPCAP_1_88)).check(),
+            no_service(Some(NPCAP_1_88)).check(),
             Err(NpcapProblem::Broken)
         );
     }
@@ -142,17 +146,14 @@ mod tests {
     #[test]
     fn broken_when_the_library_is_not_npcap() {
         let winpcap = "WinPcap version 4.1.3 (packet.dll version 4.1.0.2980), based on libpcap version 1.0 branch 1_0_rel0b (20091008)";
-        assert_eq!(
-            install(true, false, Some(winpcap)).check(),
-            Err(NpcapProblem::Broken)
-        );
+        assert_eq!(service(Some(winpcap)).check(), Err(NpcapProblem::Broken));
     }
 
     #[test]
     fn outdated_below_1_86() {
         let npcap_1_85 = "Npcap version 1.85, based on libpcap version 1.10.6";
         assert_eq!(
-            install(true, true, Some(npcap_1_85)).check(),
+            administrator_service(Some(npcap_1_85)).check(),
             Err(NpcapProblem::Outdated(version(npcap_1_85)))
         );
     }
@@ -161,7 +162,7 @@ mod tests {
     fn installed_from_1_86() {
         let npcap_1_86 = "Npcap version 1.86, based on libpcap version 1.10.6";
         assert_eq!(
-            install(true, false, Some(npcap_1_86)).check(),
+            service(Some(npcap_1_86)).check(),
             Ok(Npcap {
                 version: NpcapVersion::MINIMUM,
                 access: CaptureAccess::StandardUser,
@@ -172,7 +173,7 @@ mod tests {
     #[test]
     fn installed_for_administrators_in_admin_only_mode() {
         assert_eq!(
-            install(true, true, Some(NPCAP_1_88)).check(),
+            administrator_service(Some(NPCAP_1_88)).check(),
             Ok(Npcap {
                 version: version(NPCAP_1_88),
                 access: CaptureAccess::Administrators,
@@ -198,11 +199,11 @@ mod tests {
     #[test]
     fn refuses_a_version_without_numbers() {
         assert_eq!(
-            install(true, false, Some("Npcap version one.two, based on libpcap")).check(),
+            service(Some("Npcap version one.two, based on libpcap")).check(),
             Err(NpcapProblem::Broken)
         );
         assert_eq!(
-            install(true, false, Some("Npcap version 1, based on libpcap")).check(),
+            service(Some("Npcap version 1, based on libpcap")).check(),
             Err(NpcapProblem::Broken)
         );
     }

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress};
 use crate::block::AddressBlock;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
 use crate::capturing::CaptureSystem;
 use crate::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
 use crate::service::Sink;
@@ -15,6 +15,8 @@ use crate::special::Registry;
 
 const POLL: Duration = Duration::from_millis(5);
 const PREFIX_LENGTH: u8 = 24;
+
+pub const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
 
 pub const THIS_PC: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -155,6 +157,18 @@ impl TestCapture {
     }
 
     #[must_use]
+    pub fn unchecked(mut self) -> Self {
+        self.npcap = None;
+        self
+    }
+
+    #[must_use]
+    pub fn refusing(mut self, problem: NpcapProblem) -> Self {
+        self.npcap = Some(Err(problem));
+        self
+    }
+
+    #[must_use]
     pub fn opened() -> Self {
         Self::with(vec![wi_fi()], Opening::Holds)
     }
@@ -205,8 +219,8 @@ impl TestCapture {
             .endings
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .get(index)
-            .and_then(Option::as_ref)
+            .get_mut(index)
+            .and_then(Option::take)
             .is_some_and(|ending| ending.send(end).is_ok())
     }
 
@@ -384,7 +398,7 @@ mod tests {
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::Duration;
 
-    use super::{Opening, TestCapture, adapter, fixtures, standard, wi_fi};
+    use super::{Opening, PATIENCE, TestCapture, adapter, fixtures, standard, wi_fi};
     use crate::adapter::CaptureAdapter;
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure};
@@ -393,7 +407,6 @@ mod tests {
     use crate::service::Sink;
     use crate::special::Registry;
 
-    const PATIENCE: Duration = Duration::from_secs(1);
     const OTHER: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 9);
 
     fn capture() -> CaptureAdapter {

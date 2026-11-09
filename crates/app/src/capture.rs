@@ -14,7 +14,8 @@ use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, chosen, deadline_after,
     options, seconds, unwritable, with_engine, with_session,
 };
-use crate::frame::{self, Frame};
+use crate::display;
+use crate::frame::Frame;
 use crate::lists;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
@@ -46,9 +47,7 @@ pub(crate) const COMMANDS: &[Subcommand<'static>] = &[
 ];
 
 fn stored(sniffer: &Sniffer) -> Choice {
-    sniffer
-        .storage
-        .read(|stored| stored.notebook.choice().clone())
+    sniffer.storage.read(|stored| stored.choice().clone())
 }
 
 fn settle(
@@ -150,7 +149,7 @@ fn adapters(
         let (frame, listing) = sniffer.capture.read(|capturing| {
             (
                 Frame::of(capturing),
-                frame::adapters(capturing.adapters(), capturing.automatic().as_ref()),
+                display::adapters(capturing.adapters(), capturing.automatic().as_ref()),
             )
         });
         let is_listed = frame.snapshot.source.is_listed();
@@ -409,10 +408,8 @@ pub(crate) mod tests {
 
     #[test]
     fn fails_to_list_adapters_without_npcap() {
-        let outcome = adapters(|| Pc {
-            npcap: Some(Err(NpcapProblem::Missing)),
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
-        });
+        let outcome =
+            adapters(|| Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing));
         assert_eq!(outcome.code, 1);
         assert!(outcome.output.starts_with("Npcap is missing."));
     }
@@ -505,9 +502,8 @@ pub(crate) mod tests {
 
     #[test]
     fn fails_with_what_to_do_when_npcap_is_broken() {
-        let outcome = status(&[], || Pc {
-            npcap: Some(Err(NpcapProblem::Broken)),
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        let outcome = status(&[], || {
+            Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Broken)
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -911,9 +907,8 @@ pub(crate) mod tests {
 
     #[test]
     fn says_how_to_get_npcap_when_it_is_missing() {
-        let outcome = watch(&[], || Pc {
-            npcap: Some(Err(NpcapProblem::Missing)),
-            ..Pc::with(vec![wi_fi()], Opening::Panics)
+        let outcome = watch(&[], || {
+            Pc::with(vec![wi_fi()], Opening::Panics).refusing(NpcapProblem::Missing)
         });
         assert_eq!(outcome.code, 1);
         assert_eq!(
@@ -1040,10 +1035,9 @@ pub(crate) mod tests {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
             Pc {
-                npcap: None,
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..Pc::with(vec![wi_fi()], Opening::Panics).unchecked()
             }
             .parts(),
             None,
@@ -1063,10 +1057,9 @@ pub(crate) mod tests {
         let (release, gate) = std::sync::mpsc::channel();
         let sniffer = Sniffer::assemble(
             Pc {
-                npcap: None,
                 should_panic_on_detection: true,
                 gate: Some(Arc::new(Mutex::new(gate))),
-                ..Pc::with(vec![wi_fi()], Opening::Panics)
+                ..Pc::with(vec![wi_fi()], Opening::Panics).unchecked()
             }
             .parts(),
             None,

@@ -1,0 +1,57 @@
+use super::super::SHA_256_BYTES;
+use super::{ParseError, text};
+
+const HEX_DIGITS_PER_BYTE: usize = 2;
+const SHA_256_HEX_DIGITS: usize = SHA_256_BYTES * HEX_DIGITS_PER_BYTE;
+
+pub(crate) fn link<'page>(
+    page: &'page str,
+    starts: &str,
+    ends: &str,
+) -> Result<&'page str, ParseError> {
+    let mut found: Option<&str> = None;
+    let mut rest = page;
+    while let Some(start) = rest.find(starts) {
+        let tail = rest.get(start..).unwrap_or_default();
+        let end = tail
+            .get(starts.len()..)
+            .and_then(|path| {
+                path.find(|character: char| {
+                    !(character.is_ascii_alphanumeric()
+                        || matches!(character, '/' | '_' | '.' | '-'))
+                })
+            })
+            .map_or(tail.len(), |path_end| starts.len() + path_end);
+        let candidate = tail.get(..end).unwrap_or_default();
+        if candidate.ends_with(ends) {
+            if found.is_some_and(|known| known != candidate) {
+                return Err(ParseError(format!(
+                    "the page names two files, {} and {candidate}",
+                    found.unwrap_or_default()
+                )));
+            }
+            found = Some(candidate);
+        }
+        rest = tail.get(end..).unwrap_or_default();
+    }
+    found.ok_or_else(|| ParseError(format!("the page names no {starts}…{ends} file")))
+}
+
+pub(crate) fn checksum(download: &[u8]) -> Result<[u8; SHA_256_BYTES], ParseError> {
+    let refusal = || ParseError("the checksum file holds no SHA-256".to_owned());
+    let digits = text(download)?
+        .split_whitespace()
+        .next()
+        .ok_or_else(refusal)?;
+    if digits.len() != SHA_256_HEX_DIGITS || !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(refusal());
+    }
+    let mut digest = [0; SHA_256_BYTES];
+    for (index, byte) in digest.iter_mut().enumerate() {
+        *byte = digits
+            .get(index * HEX_DIGITS_PER_BYTE..(index + 1) * HEX_DIGITS_PER_BYTE)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .ok_or_else(refusal)?;
+    }
+    Ok(digest)
+}

@@ -430,7 +430,7 @@ mod tests {
     use crate::sniffer::{Parts, Sniffer};
     use crate::test_support::THIS_PC;
 
-    const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn scratch() -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -763,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_the_kernel_statistics_once_each_time_they_change() {
+    fn writes_one_kernel_statistics_row_while_it_stays_the_same() {
         let statistics = Statistics {
             received: 32,
             dropped: 0,
@@ -797,6 +797,65 @@ mod tests {
                 ..
             } if found.run == RunNumber::of(1) && found.statistics == statistics
         )));
+        let kinds = kinds(&saved);
+        assert_eq!(kinds.first().map(String::as_str), Some("started"));
+        assert_eq!(kinds.last().map(String::as_str), Some("ended"));
+        assert_eq!(
+            kinds.get(kinds.len().saturating_sub(2)).map(String::as_str),
+            Some("closed")
+        );
+        assert!(kinds.iter().any(|kind| kind == "datagram"));
+    }
+
+    #[test]
+    fn writes_the_kernel_statistics_once_each_time_they_change() {
+        let first = Statistics {
+            received: 32,
+            dropped: 0,
+        };
+        let second = Statistics {
+            received: 64,
+            dropped: 1,
+        };
+        let pc = Pc::opened();
+        let sniffer = engine(&pc);
+        let file = File::default();
+        let recording = recording(&sniffer, &file);
+        let statistics_rows = || {
+            file.entries()
+                .iter()
+                .filter(|entry| matches!(entry, Entry::Statistics { .. }))
+                .count()
+        };
+        assert!(sniffer.capture.send(CaptureCommand::start()));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.capture.read(
+            |capturing| matches!(capturing.state(), CaptureState::Capturing { .. })
+        )));
+        assert!(until(&sniffer.changes, PATIENCE, || pc
+            .deliver(0, CaptureEvent::Statistics(first))));
+        assert!(until(&sniffer.changes, PATIENCE, || statistics_rows() == 1));
+        assert!(pc.deliver(0, CaptureEvent::Datagram(datagram(48))));
+        assert!(until(&sniffer.changes, PATIENCE, || recording
+            .progress()
+            .datagrams
+            == 1));
+        assert!(pc.deliver(0, CaptureEvent::Statistics(second)));
+        assert!(until(&sniffer.changes, PATIENCE, || statistics_rows() == 2));
+        assert!(pc.deliver(0, CaptureEvent::Statistics(second)));
+        thread::sleep(STATISTICS_INTERVAL + STATISTICS_INTERVAL / 2);
+        assert_eq!(statistics_rows(), 2);
+        let progress = recording.finish().expect("the recording finishes");
+        assert_eq!(progress.closed, Some(RunNumber::of(1)));
+        let saved = file.entries();
+        for statistics in [first, second] {
+            assert!(saved.iter().any(|entry| matches!(
+                entry,
+                Entry::Statistics {
+                    statistics: found,
+                    ..
+                } if found.run == RunNumber::of(1) && found.statistics == statistics
+            )));
+        }
         let kinds = kinds(&saved);
         assert_eq!(kinds.first().map(String::as_str), Some("started"));
         assert_eq!(kinds.last().map(String::as_str), Some("ended"));

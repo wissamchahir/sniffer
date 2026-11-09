@@ -94,23 +94,28 @@ pub(crate) fn encode<'memory>(
     ledger.push('\n');
     for (key, memory) in memories {
         let error = memory
-            .error
-            .as_deref()
+            .error()
             .map(|error| error.replace(['\t', '\r', '\n'], " "));
-        let retry = memory.retry.and_then(|retry| {
-            let not_before = seconds(Some(retry.not_before));
-            (!not_before.is_empty()).then(|| (retry.streak.to_string(), not_before))
+        let retry = memory.retry().and_then(|retry| {
+            let not_before = seconds(Some(retry.not_before()));
+            (!not_before.is_empty()).then(|| (retry.streak().to_string(), not_before))
         });
         let (streak, not_before) = retry.unwrap_or_default();
-        let stamp = memory.stamp.as_ref().map(Stamp::name);
+        let stamp = memory.stamp().map(Stamp::name);
         let _ = writeln!(
             ledger,
             "{key}\t{}\t{}\t{}\t{streak}\t{not_before}\t{}\t{}",
-            seconds(memory.confirmed),
-            escape(memory.validators.entity_tag.as_deref().unwrap_or_default()),
+            seconds(memory.confirmed()),
             escape(
                 memory
-                    .validators
+                    .validators()
+                    .entity_tag
+                    .as_deref()
+                    .unwrap_or_default()
+            ),
+            escape(
+                memory
+                    .validators()
                     .last_modified
                     .as_deref()
                     .unwrap_or_default()
@@ -172,22 +177,22 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
         .and_then(|text| Stamp::parse(&text));
     Some((
         key.to_owned(),
-        Memory {
+        Memory::new(
             confirmed,
-            validators: Validators {
+            Validators {
                 entity_tag,
                 last_modified,
             },
-            retry: retry(streak, not_before),
+            retry(streak, not_before),
             error,
             stamp,
-        },
+        ),
     ))
 }
 
 fn retry(streak: Option<u32>, not_before: Option<SystemTime>) -> Option<Retry> {
     match (streak, not_before) {
-        (Some(streak), Some(not_before)) => Some(Retry { not_before, streak }),
+        (Some(streak), Some(not_before)) => Some(Retry::new(not_before, streak)),
         _ => None,
     }
 }
@@ -271,19 +276,16 @@ mod tests {
     }
 
     fn remembered() -> Memory {
-        Memory {
-            confirmed: Some(at(NOW)),
-            validators: Validators {
+        Memory::new(
+            Some(at(NOW)),
+            Validators {
                 entity_tag: Some("\"6aedb464-9668\"".to_owned()),
                 last_modified: Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             },
-            retry: Some(Retry {
-                not_before: at(NOW + 60),
-                streak: 1,
-            }),
-            error: Some("Mullvad answered 503".to_owned()),
-            stamp: Some(Stamp::Day("20261107".to_owned())),
-        }
+            Some(Retry::new(at(NOW + 60), 1)),
+            Some("Mullvad answered 503".to_owned()),
+            Some(Stamp::Day("20261107".to_owned())),
+        )
     }
 
     fn scratch(test: &str) -> (PathBuf, Shelf) {
@@ -317,9 +319,12 @@ mod tests {
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("an old ledger"))
                 .expect("one list");
         assert_eq!(key, "mullvad");
-        assert_eq!(memory.confirmed, Some(at(NOW)));
-        assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"seven\""));
-        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
+        assert_eq!(memory.confirmed(), Some(at(NOW)));
+        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"seven\""));
+        assert_eq!(
+            memory.stamp().cloned(),
+            Some(Stamp::Day("20261107".to_owned()))
+        );
     }
 
     #[test]
@@ -328,9 +333,12 @@ mod tests {
         let [(key, memory)] =
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
-        assert_eq!(memory.confirmed, Some(at(NOW)));
-        assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"tag\""));
-        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
+        assert_eq!(memory.confirmed(), Some(at(NOW)));
+        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"tag\""));
+        assert_eq!(
+            memory.stamp().cloned(),
+            Some(Stamp::Day("20261107".to_owned()))
+        );
     }
 
     #[test]
@@ -339,17 +347,14 @@ mod tests {
         let [(key, memory)] =
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
-        assert_eq!(memory.confirmed, None);
+        assert_eq!(memory.confirmed(), None);
+        assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2)));
+        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\"tag\""));
+        assert_eq!(memory.error(), Some("an error"));
         assert_eq!(
-            memory.retry,
-            Some(Retry {
-                not_before: at(NOW + 60),
-                streak: 2
-            })
+            memory.stamp().cloned(),
+            Some(Stamp::Day("20261107".to_owned()))
         );
-        assert_eq!(memory.validators.entity_tag.as_deref(), Some("\"tag\""));
-        assert_eq!(memory.error.as_deref(), Some("an error"));
-        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
     }
 
     #[test]
@@ -361,23 +366,24 @@ mod tests {
 
     #[test]
     fn keeps_a_line_whole_when_a_field_holds_a_tab_or_a_line_break() {
-        let memory = Memory {
-            validators: Validators {
+        let memory = Memory::new(
+            Some(at(NOW)),
+            Validators {
                 entity_tag: Some("\"a\tb\\c\rd\"".to_owned()),
                 last_modified: Some("Fri, 06 Nov\n2026".to_owned()),
             },
-            error: Some("line one\r\nline\ttwo".to_owned()),
-            stamp: Some(Stamp::Day("20261107".to_owned())),
-            ..remembered()
-        };
+            Some(Retry::new(at(NOW + 60), 1)),
+            Some("line one\r\nline\ttwo".to_owned()),
+            Some(Stamp::Day("20261107".to_owned())),
+        );
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
             decode(&encode([("aws", &memory)])).expect("a ledger"),
         )
         .expect("one list");
         assert_eq!(key, "aws");
-        assert_eq!(decoded.validators, memory.validators);
-        assert_eq!(decoded.stamp, memory.stamp);
-        assert_eq!(decoded.error.as_deref(), Some("line one  line two"));
+        assert_eq!(decoded.validators(), memory.validators());
+        assert_eq!(decoded.stamp(), memory.stamp());
+        assert_eq!(decoded.error(), Some("line one  line two"));
     }
 
     #[test]
@@ -386,8 +392,11 @@ mod tests {
         let [(key, memory)] =
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
-        assert_eq!(memory.validators.entity_tag.as_deref(), Some("\\q\\"));
-        assert_eq!(memory.stamp, Some(Stamp::Day("20261107".to_owned())));
+        assert_eq!(memory.validators().entity_tag.as_deref(), Some("\\q\\"));
+        assert_eq!(
+            memory.stamp().cloned(),
+            Some(Stamp::Day("20261107".to_owned()))
+        );
     }
 
     #[test]
@@ -398,24 +407,20 @@ mod tests {
 
     #[test]
     fn keeps_a_line_whose_retry_time_it_cannot_write() {
-        let memory = Memory {
-            retry: Some(Retry {
-                not_before: UNIX_EPOCH - Duration::from_secs(1),
-                streak: 2,
-            }),
-            ..remembered()
-        };
-        let decoded = decode(&encode([("mullvad", &memory)])).expect("a ledger");
-        assert_eq!(
-            decoded,
-            [(
-                "mullvad".to_owned(),
-                Memory {
-                    retry: None,
-                    ..remembered()
-                }
-            )]
+        let remembered = remembered();
+        let memory = Memory::new(
+            remembered.confirmed(),
+            remembered.validators().clone(),
+            Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2)),
+            remembered.error().map(str::to_owned),
+            remembered.stamp().cloned(),
         );
+        let decoded = decode(&encode([("mullvad", &memory)])).expect("a ledger");
+        let [(key, decoded)] = <[(String, Memory); 1]>::try_from(decoded).expect("one list");
+        assert_eq!(key, "mullvad");
+        assert_eq!(decoded.retry(), None);
+        assert_eq!(decoded.error(), remembered.error());
+        assert_eq!(decoded.stamp(), remembered.stamp());
     }
 
     #[test]
@@ -425,10 +430,7 @@ mod tests {
             decode(ledger).expect("a ledger"),
             [(
                 "aws".to_owned(),
-                Memory {
-                    confirmed: Some(at(NOW)),
-                    ..Memory::default()
-                }
+                Memory::new(Some(at(NOW)), Validators::default(), None, None, None)
             )]
         );
     }

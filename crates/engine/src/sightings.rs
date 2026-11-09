@@ -185,7 +185,7 @@ impl Sniffer {
             let labels: HashMap<IpAddr, String> = addresses
                 .iter()
                 .filter_map(|address| {
-                    let label = stored.notebook.peer(*address)?.label.as_ref()?;
+                    let label = stored.label(*address)?;
                     Some((*address, label.text.clone()))
                 })
                 .collect();

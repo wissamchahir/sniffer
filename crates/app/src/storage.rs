@@ -198,12 +198,9 @@ fn peer(
     let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
     let text = with_storage(host, |storage| {
-        let (notes, unavailable) = storage.storage.read(|stored| {
-            (
-                stored.notebook.peer(peer).cloned().unwrap_or_default(),
-                stored.unavailable.clone(),
-            )
-        });
+        let (notes, unavailable) = storage
+            .storage
+            .read(|stored| (stored.notes(peer), stored.unavailable.clone()));
         if let Some(problem) = unavailable {
             return Err(CommandFailure::Unable(problem.to_string()));
         }
@@ -301,6 +298,7 @@ mod tests {
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::Parts;
     use sniffer_engine::storage::{Problem, StorageReply, StoredRules};
+    use sniffer_engine::test_support::WI_FI_ID;
 
     use crate::capture::tests::{IntoParts, Opening, Pc, wi_fi};
     use crate::command::tests::{Outcome, run_with};
@@ -527,6 +525,22 @@ mod tests {
         assert_eq!(
             scratch.run(&["status"]).output,
             fresh.run(&["status"]).output
+        );
+        let chosen = scratch.run(&["choose", "--adapter", WI_FI_ID]);
+        assert_eq!(chosen.code, 0);
+        assert_eq!(
+            chosen.output,
+            format!("Sniffer will capture on the adapter {WI_FI_ID}.\n")
+        );
+        assert_eq!(chosen.errors, "");
+        let watched = scratch.run_on(&["watch", "--for", "1"], Vec::new());
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched
+                .output
+                .contains("Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\n"),
+            "{}",
+            watched.output
         );
     }
 
@@ -764,7 +778,7 @@ mod tests {
             StoredRules::open(&sniffer.storage).expect("a notebook"),
         ))
         .expect("a book");
-        book.switch(RuleId(1), false).expect("the rule exists");
+        book.turn_off(RuleId(1)).expect("the rule exists");
         assert!(sniffer.stop().is_ok());
         let event = CaptureEvent::Datagram(Datagram {
             ports: sniffer_engine::datagram::Ports {

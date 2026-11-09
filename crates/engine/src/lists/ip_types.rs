@@ -2,49 +2,16 @@ use std::net::IpAddr;
 
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::Category;
+use super::names::{
+    FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, names_a_fixed_line,
+    names_a_mobile_line, registers_a_mobile_network,
+};
 use super::refresh::Index;
 use super::{Lists, Shelved};
-use crate::company::{ROCKSTAR_NETWORKS, SONY_NETWORKS};
 use crate::location::AsNumber;
 
-const GAME_NETWORKS: [(&str, &[u32]); 6] = [
-    ("Rockstar", ROCKSTAR_NETWORKS),
-    ("Sony", SONY_NETWORKS),
-    ("Valve", &[32_590]),
-    ("Blizzard", &[57_976]),
-    ("Riot", &[6_507]),
-    ("Bungie", &[394_073]),
-];
-const SATELLITE_NETWORKS: [(&str, &[u32]); 8] = [
-    ("Starlink", &[14_593]),
-    ("Viasat", &[7_155]),
-    ("Hughes", &[6_621, 28_613, 265_705, 17_648]),
-    ("Eutelsat", &[29_286, 800]),
-    ("SES", &[12_684, 60_725]),
-    ("Kacific", &[135_409]),
-    ("Yahsat", &[206_283]),
-    ("Hispasat", &[197_991]),
-];
-const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
-const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;
-const MOBILE_PARTS: [&str; 3] = ["mobile", "wireless", "mbb"];
-const MOBILE_DOMAINS: [&str; 4] = [
-    "myvzw.com",
-    "mycingular.net",
-    "threembb.co.uk",
-    "coucou-networks.fr",
-];
-const FIXED_WORDS: [&str; 7] = [
-    "ftth",
-    "dsl",
-    "cable",
-    "hfc",
-    "fixed",
-    "bredband",
-    "broadband",
-];
-const REGISTRY_WORDS: [&str; 6] = ["MOBILE", "H3G", "HI3G", "UMTS", "MBB", "GPRS"];
-const REGISTRY_WHOLE_WORDS: [&str; 3] = ["3G", "4G", "5G"];
+type CompanyTable<'text> = [(&'text str, &'text [u32])];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum IpType {
@@ -105,6 +72,64 @@ impl IpType {
         })
     }
 }
+
+#[derive(Clone, Copy)]
+enum Check {
+    Local,
+    Listed(Role),
+    Company(&'static CompanyTable<'static>),
+    Mobile,
+    RegisteredHosting,
+    RegisteredIsp,
+}
+
+struct Precedence {
+    ip_type: IpType,
+    check: Check,
+}
+
+const PRECEDENCE: [Precedence; 10] = [
+    Precedence {
+        ip_type: IpType::Local,
+        check: Check::Local,
+    },
+    Precedence {
+        ip_type: IpType::GameServer,
+        check: Check::Listed(Role::GameServer),
+    },
+    Precedence {
+        ip_type: IpType::GameServer,
+        check: Check::Company(&GAME_NETWORKS),
+    },
+    Precedence {
+        ip_type: IpType::Vpn,
+        check: Check::Listed(Role::Vpn),
+    },
+    Precedence {
+        ip_type: IpType::Satellite,
+        check: Check::Listed(Role::Satellite),
+    },
+    Precedence {
+        ip_type: IpType::Satellite,
+        check: Check::Company(&SATELLITE_NETWORKS),
+    },
+    Precedence {
+        ip_type: IpType::Hosting,
+        check: Check::Listed(Role::Hosting),
+    },
+    Precedence {
+        ip_type: IpType::Mobile,
+        check: Check::Mobile,
+    },
+    Precedence {
+        ip_type: IpType::Hosting,
+        check: Check::RegisteredHosting,
+    },
+    Precedence {
+        ip_type: IpType::Isp,
+        check: Check::RegisteredIsp,
+    },
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Matched<'list> {
@@ -209,56 +234,76 @@ impl Lists {
         lookups: &dyn LookupAnswers,
     ) -> Classification<'static> {
         let address = address.into();
-        let listed = |role| self.listed(address, role);
-        let company = |companies, ip_type| self.company(network, companies, ip_type);
-        let settled = self
-            .local(address)
-            .or_else(|| listed(Role::GameServer))
-            .or_else(|| company(&GAME_NETWORKS, IpType::GameServer))
-            .or_else(|| listed(Role::Vpn))
-            .or_else(|| listed(Role::Satellite))
-            .or_else(|| company(&SATELLITE_NETWORKS, IpType::Satellite))
-            .or_else(|| listed(Role::Hosting));
-        if let Some(typing) = settled {
-            return Classification::Known(typing);
-        }
+        let mut heard: Option<Names> = None;
+        PRECEDENCE
+            .iter()
+            .find_map(|row| match row.check {
+                Check::Local => self.local(address).map(Classification::Known),
+                Check::Listed(role) => self
+                    .listed(address, role, row.ip_type)
+                    .map(Classification::Known),
+                Check::Company(companies) => self
+                    .company(network, companies, row.ip_type)
+                    .map(Classification::Known),
+                Check::Mobile => {
+                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                    (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
+                        let typing = Typing {
+                            ip_type: IpType::Mobile,
+                            matched: if heard.named_mobile == Evidence::Yes {
+                                Matched::HostName
+                            } else {
+                                Matched::Registration
+                            },
+                            is_stale: false,
+                        };
+                        decided(typing, heard.is_pending())
+                    })
+                }
+                Check::RegisteredHosting => {
+                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                    self.registered_hosting(network)
+                        .map(|typing| decided(typing, heard.is_pending()))
+                }
+                Check::RegisteredIsp => {
+                    let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                    self.registered_isp(network)
+                        .map(|typing| decided(typing, heard.is_pending()))
+                }
+            })
+            .unwrap_or_else(|| {
+                let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
+                decided(
+                    Typing {
+                        ip_type: IpType::Unknown,
+                        matched: Matched::Nothing,
+                        is_stale: self.is_network_list_stale(),
+                    },
+                    heard.is_pending(),
+                )
+            })
+    }
+
+    fn names(address: IpAddr, lookups: &dyn LookupAnswers) -> Names {
         let host_name = lookups.host_name(address);
-        let names = |says: fn(&str) -> bool| {
+        let named = |says: fn(&str) -> bool| {
             reading(host_name, |host_name| {
                 host_name.is_verified && says(host_name.name)
             })
         };
-        let is_named_fixed = names(names_a_fixed_line);
-        let is_named_mobile = names(names_a_mobile_line);
-        let is_registered_mobile = reading(lookups.registered(address), |registered| {
+        let fixed = named(names_a_fixed_line);
+        let named_mobile = named(names_a_mobile_line);
+        let registered_mobile = reading(lookups.registered(address), |registered| {
             registered
                 .name
                 .iter()
                 .chain(&registered.remarks)
                 .any(|text| registers_a_mobile_network(text))
         });
-        let otherwise = network
-            .and_then(|network| self.registered(network))
-            .unwrap_or(Typing {
-                ip_type: IpType::Unknown,
-                matched: Matched::Nothing,
-                is_stale: self.is_network_list_stale(),
-            });
-        let is_mobile = is_named_mobile.or(is_registered_mobile);
-        let mobile = Typing {
-            ip_type: IpType::Mobile,
-            matched: if is_named_mobile == Evidence::Yes {
-                Matched::HostName
-            } else {
-                Matched::Registration
-            },
-            is_stale: false,
-        };
-        match is_named_fixed.not().and(is_mobile) {
-            Evidence::Yes => Classification::Known(mobile),
-            Evidence::No => Classification::Known(otherwise),
-            Evidence::Pending if is_mobile == Evidence::Yes => Classification::Provisional(mobile),
-            Evidence::Pending => Classification::Provisional(otherwise),
+        Names {
+            fixed,
+            named_mobile,
+            mobile: named_mobile.or(registered_mobile),
         }
     }
 
@@ -275,15 +320,19 @@ impl Lists {
     fn local(&self, address: IpAddr) -> Option<Typing<'static>> {
         (!self.locations().is_public(address)).then(|| {
             let held = self.held(|kind| matches!(kind, ListKind::Special));
+            let owner = CATALOGUE
+                .iter()
+                .find(|entry| matches!(entry.kind, ListKind::Special))
+                .map_or("", |entry| entry.owner);
             Typing {
                 ip_type: IpType::Local,
-                matched: Matched::List(held.map_or("IANA", |(entry, _)| entry.owner)),
+                matched: Matched::List(owner),
                 is_stale: held.is_some_and(|(_, shelved)| shelved.is_stale()),
             }
         })
     }
 
-    fn listed(&self, address: IpAddr, wanted: Role) -> Option<Typing<'static>> {
+    fn listed(&self, address: IpAddr, wanted: Role, ip_type: IpType) -> Option<Typing<'static>> {
         CATALOGUE
             .iter()
             .zip(&self.shelved)
@@ -292,7 +341,7 @@ impl Lists {
                     if *role == wanted && blocks.contains(address) =>
                 {
                     Some(Typing {
-                        ip_type: ip_type(wanted),
+                        ip_type,
                         matched: Matched::List(entry.owner),
                         is_stale: shelved.is_stale(),
                     })
@@ -320,56 +369,112 @@ impl Lists {
         })
     }
 
-    fn registered(&self, network: AsNumber) -> Option<Typing<'static>> {
-        let category = self.found(|index| match index {
-            Index::Categories(categories) => categories.of(&network).copied(),
-            _ => None,
-        });
-        let share = self.found(|index| match index {
-            Index::Shares(shares) => Some(shares.of(&network).copied()),
-            _ => None,
-        });
-        let flagged = self.found(|index| {
-            matches!(index, Index::Networks(networks) if networks.of(&network).is_some())
-                .then_some(())
-        });
-        let is_flagged = flagged.is_some();
-        let is_network_list_stale = self.is_network_list_stale();
-        let typing = |ip_type, entry: &CatalogueEntry<'static>, is_stale| Typing {
-            ip_type,
-            matched: Matched::Network {
-                owner: entry.owner,
-                network,
-            },
-            is_stale,
+    fn registered_hosting(&self, network: Option<AsNumber>) -> Option<Typing<'static>> {
+        let network = network?;
+        let facts = self.registered_facts(network);
+        let (Category::Hosting, entry, shelved) = facts.category? else {
+            return None;
         };
-        match (category, share) {
-            (Some((Category::Hosting, entry, shelved)), Some((highest, _, share_shelved)))
-                if highest.unwrap_or(0) < HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
-                    || (is_flagged
-                        && highest.unwrap_or(0)
-                            <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT) =>
-            {
-                let is_stale = is_network_list_stale
-                    || shelved.is_stale()
-                    || share_shelved.is_stale()
-                    || (is_flagged && flagged.is_some_and(|((), _, shelved)| shelved.is_stale()));
-                Some(typing(IpType::Hosting, entry, is_stale))
-            }
-            (_, Some((Some(_), entry, shelved))) | (Some((Category::Isp, entry, shelved)), _) => {
-                Some(typing(
-                    IpType::Isp,
-                    entry,
-                    is_network_list_stale || shelved.is_stale(),
-                ))
-            }
-            _ => None,
+        let (highest, _, share_shelved) = facts.share?;
+        let highest = highest.unwrap_or(0);
+        let is_flagged = facts.flagged.is_some();
+        if highest >= HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT
+            && !(is_flagged && highest <= FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT)
+        {
+            return None;
+        }
+        let is_stale = self.is_network_list_stale()
+            || shelved.is_stale()
+            || share_shelved.is_stale()
+            || facts
+                .flagged
+                .is_some_and(|((), _, shelved)| shelved.is_stale());
+        Some(registered(IpType::Hosting, entry, network, is_stale))
+    }
+
+    fn registered_isp(&self, network: Option<AsNumber>) -> Option<Typing<'static>> {
+        let network = network?;
+        let facts = self.registered_facts(network);
+        let ((Some((Some(_), entry, shelved)), _) | (_, Some((Category::Isp, entry, shelved)))) =
+            (facts.share, facts.category)
+        else {
+            return None;
+        };
+        Some(registered(
+            IpType::Isp,
+            entry,
+            network,
+            self.is_network_list_stale() || shelved.is_stale(),
+        ))
+    }
+
+    fn registered_facts(&self, network: AsNumber) -> RegisteredFacts<'_> {
+        RegisteredFacts {
+            category: self.found(|index| match index {
+                Index::Categories(categories) => categories.of(&network).copied(),
+                _ => None,
+            }),
+            share: self.found(|index| match index {
+                Index::Shares(shares) => Some(shares.of(&network).copied()),
+                _ => None,
+            }),
+            flagged: self.found(|index| {
+                matches!(index, Index::Networks(networks) if networks.of(&network).is_some())
+                    .then_some(())
+            }),
         }
     }
 
     fn is_network_list_stale(&self) -> bool {
         self.held(|kind| matches!(kind, ListKind::Networks))
             .is_some_and(|(_, shelved)| shelved.is_stale())
+    }
+}
+
+struct RegisteredFacts<'lists> {
+    category: Option<(Category, &'lists CatalogueEntry<'static>, &'lists Shelved)>,
+    share: Option<(
+        Option<u32>,
+        &'lists CatalogueEntry<'static>,
+        &'lists Shelved,
+    )>,
+    flagged: Option<((), &'lists CatalogueEntry<'static>, &'lists Shelved)>,
+}
+
+#[derive(Clone, Copy)]
+struct Names {
+    fixed: Evidence,
+    named_mobile: Evidence,
+    mobile: Evidence,
+}
+
+impl Names {
+    fn is_pending(self) -> bool {
+        self.fixed.not().and(self.mobile) == Evidence::Pending
+    }
+}
+
+fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static> {
+    if is_pending {
+        Classification::Provisional(typing)
+    } else {
+        Classification::Known(typing)
+    }
+}
+
+fn registered(
+    ip_type: IpType,
+    entry: &CatalogueEntry<'static>,
+    network: AsNumber,
+    is_stale: bool,
+) -> Typing<'static> {
+    Typing {
+        ip_type,
+        matched: Matched::Network {
+            owner: entry.owner,
+            network,
+        },
+        is_stale,
     }
 }
 
@@ -386,15 +491,6 @@ pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
             network: AsNumber(*network),
         })
     })
-}
-
-fn ip_type(role: Role) -> IpType {
-    match role {
-        Role::GameServer => IpType::GameServer,
-        Role::Vpn => IpType::Vpn,
-        Role::Satellite => IpType::Satellite,
-        Role::Hosting => IpType::Hosting,
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -444,34 +540,6 @@ fn reading<T>(answer: Answer<T>, says: impl Fn(T) -> bool) -> Evidence {
     }
 }
 
-fn names_a_fixed_line(host_name: &str) -> bool {
-    let host_name = host_name.to_ascii_lowercase();
-    FIXED_WORDS.iter().any(|word| host_name.contains(word))
-}
-
-fn names_a_mobile_line(host_name: &str) -> bool {
-    let host_name = host_name.to_ascii_lowercase();
-    let host_name = host_name.trim_end_matches('.');
-    let has_a_mobile_part = host_name
-        .split(|character: char| matches!(character, '.' | '-' | '_') || character.is_ascii_digit())
-        .any(|part| MOBILE_PARTS.contains(&part));
-    let is_in_a_mobile_domain = MOBILE_DOMAINS.iter().any(|domain| {
-        host_name == *domain
-            || host_name
-                .strip_suffix(domain)
-                .is_some_and(|rest| rest.ends_with('.'))
-    });
-    has_a_mobile_part || is_in_a_mobile_domain
-}
-
-fn registers_a_mobile_network(text: &str) -> bool {
-    let text = text.to_ascii_uppercase();
-    REGISTRY_WORDS.iter().any(|word| text.contains(word))
-        || text
-            .split(|character: char| !character.is_ascii_alphanumeric())
-            .any(|word| REGISTRY_WHOLE_WORDS.contains(&word))
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -479,8 +547,8 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        Answer, Classification, Evidence, HostName, IpType, LookupAnswers, Matched, Registered,
-        Typing, names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
+        Answer, Classification, Evidence, HostName, IpType, LookupAnswers, Matched, PRECEDENCE,
+        Registered, Typing, names_a_fixed_line, names_a_mobile_line, registers_a_mobile_network,
     };
     use crate::block::IpRange;
     use crate::lists::catalogue::CATALOGUE;
@@ -620,6 +688,21 @@ mod tests {
 
     fn by(owner: &str, network: AsNumber) -> Matched<'_> {
         Matched::Network { owner, network }
+    }
+
+    #[test]
+    fn gives_every_type_but_unknown_a_row_in_the_precedence_table() {
+        for ip_type in IpType::ALL {
+            let name = ip_type.name();
+            assert_eq!(IpType::of(name), Some(ip_type));
+            if ip_type == IpType::Unknown {
+                continue;
+            }
+            assert!(
+                PRECEDENCE.iter().any(|row| row.ip_type == ip_type),
+                "{name}"
+            );
+        }
     }
 
     #[test]
@@ -1132,6 +1215,7 @@ mod tests {
             "109.56.0.2.mobile.3.dk",
             "x.coucou-networks.fr.",
             "a-mbb-b.example.net",
+            "myvzw.com",
         ] {
             assert!(names_a_mobile_line(name), "{name}");
         }

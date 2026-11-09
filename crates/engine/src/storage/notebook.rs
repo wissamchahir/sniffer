@@ -199,6 +199,82 @@ pub struct Notebook {
     choice: Choice,
 }
 
+type KindText<'text> = &'text str;
+
+struct RuleKindEntry {
+    kind: RuleKind,
+    name: KindText<'static>,
+    option: KindText<'static>,
+    expects: fn() -> String,
+    parse: fn(&str) -> Option<Target>,
+    show: fn(&str) -> String,
+}
+
+const RULE_KINDS: [RuleKindEntry; 5] = [
+    RuleKindEntry {
+        kind: RuleKind::Address,
+        name: "address",
+        option: "--hide-address",
+        expects: || "an IP address".to_owned(),
+        parse: |text| text.parse().ok().map(Target::Address),
+        show: |pattern| format!("address {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Block,
+        name: "block",
+        option: "--hide-block",
+        expects: || "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
+        parse: |text| AddressBlock::try_from(text).ok().map(Target::Block),
+        show: |pattern| format!("block {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Network,
+        name: "network",
+        option: "--hide-network",
+        expects: || "an AS number like AS46555".to_owned(),
+        parse: |text| {
+            text.strip_prefix(AS_PREFIX)
+                .or_else(|| text.strip_prefix(AS_PREFIX_LOWERCASE))
+                .unwrap_or(text)
+                .parse::<u32>()
+                .ok()
+                .map(AsNumber)
+                .map(Target::Network)
+        },
+        show: |pattern| format!("network {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Organization,
+        name: "organization",
+        option: "--hide-organization",
+        expects: || "an organization's name".to_owned(),
+        parse: |text| (!text.trim().is_empty()).then(|| Target::Organization(text.to_owned())),
+        show: |pattern| format!("organization {pattern}"),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Type,
+        name: "type",
+        option: "--hide-type",
+        expects: || {
+            format!(
+                "one of {}",
+                IpType::ALL
+                    .iter()
+                    .map(|ip_type| ip_type.key())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
+        },
+        parse: |text| IpType::of(text).map(Target::Type),
+        show: |pattern| {
+            format!(
+                "type {}",
+                IpType::of(pattern).unwrap_or(IpType::Unknown).name()
+            )
+        },
+    },
+];
+
 impl RuleKind {
     pub const ALL: [Self; 5] = [
         Self::Address,
@@ -208,26 +284,21 @@ impl RuleKind {
         Self::Type,
     ];
 
+    fn entry(self) -> &'static RuleKindEntry {
+        RULE_KINDS
+            .iter()
+            .find(|entry| entry.kind == self)
+            .unwrap_or(&RULE_KINDS[0])
+    }
+
     #[must_use]
     pub fn name<'name>(self) -> &'name str {
-        match self {
-            Self::Address => "address",
-            Self::Block => "block",
-            Self::Network => "network",
-            Self::Organization => "organization",
-            Self::Type => "type",
-        }
+        self.entry().name
     }
 
     #[must_use]
     pub fn option<'option>(self) -> &'option str {
-        match self {
-            Self::Address => "--hide-address",
-            Self::Block => "--hide-block",
-            Self::Network => "--hide-network",
-            Self::Organization => "--hide-organization",
-            Self::Type => "--hide-type",
-        }
+        self.entry().option
     }
 
     #[must_use]
@@ -244,20 +315,7 @@ impl RuleKind {
 
     #[must_use]
     pub fn expects(self) -> String {
-        match self {
-            Self::Address => "an IP address".to_owned(),
-            Self::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
-            Self::Network => "an AS number like AS46555".to_owned(),
-            Self::Organization => "an organization's name".to_owned(),
-            Self::Type => format!(
-                "one of {}",
-                IpType::ALL
-                    .iter()
-                    .map(|ip_type| ip_type.key())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            ),
-        }
+        (self.entry().expects)()
     }
 }
 
@@ -279,24 +337,7 @@ impl RuleKey {
 
     #[must_use]
     pub fn target(&self) -> Option<Target> {
-        match self.kind {
-            RuleKind::Address => self.pattern.parse().ok().map(Target::Address),
-            RuleKind::Block => AddressBlock::try_from(self.pattern.as_str())
-                .ok()
-                .map(Target::Block),
-            RuleKind::Network => self
-                .pattern
-                .strip_prefix(AS_PREFIX)
-                .or_else(|| self.pattern.strip_prefix(AS_PREFIX_LOWERCASE))
-                .unwrap_or(&self.pattern)
-                .parse::<u32>()
-                .ok()
-                .map(AsNumber)
-                .map(Target::Network),
-            RuleKind::Organization => (!self.pattern.trim().is_empty())
-                .then(|| Target::Organization(self.pattern.clone())),
-            RuleKind::Type => IpType::of(&self.pattern).map(Target::Type),
-        }
+        (self.kind.entry().parse)(&self.pattern)
     }
 
     #[must_use]
@@ -322,17 +363,7 @@ impl RuleKey {
 
 impl fmt::Display for RuleKey {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.kind {
-            RuleKind::Address => write!(formatter, "address {}", self.pattern),
-            RuleKind::Block => write!(formatter, "block {}", self.pattern),
-            RuleKind::Network => write!(formatter, "network {}", self.pattern),
-            RuleKind::Organization => write!(formatter, "organization {}", self.pattern),
-            RuleKind::Type => write!(
-                formatter,
-                "type {}",
-                IpType::of(&self.pattern).unwrap_or(IpType::Unknown).name()
-            ),
-        }
+        formatter.write_str(&(self.kind.entry().show)(&self.pattern))
     }
 }
 
@@ -370,17 +401,14 @@ impl Notebook {
             |row| {
                 Ok((
                     address(&row.required_text(0)?)?,
-                    PeerNotes {
-                        label: stamped(row.text(1)?, row.integer(2)?)?,
-                        note: stamped(row.text(3)?, row.integer(4)?)?,
-                        lists: BTreeSet::new(),
-                    },
+                    stamped(row.text(1)?, row.integer(2)?)?,
+                    stamped(row.text(3)?, row.integer(4)?)?,
                 ))
             },
         )?;
         skipped += peers.skipped;
-        for (peer, notes) in peers.rows {
-            notebook.peers.insert(peer, notes);
+        for (peer, label, note) in peers.rows {
+            notebook.note_label(peer, label, note);
         }
         let lists = read(database, "SELECT name FROM lists", &[], |row| {
             row.required_text(0)
@@ -392,7 +420,7 @@ impl Notebook {
         })?;
         skipped += members.skipped;
         for (list, peer) in members.rows {
-            notebook.peers.entry(peer).or_default().lists.insert(list);
+            notebook.add_to_list(peer, list);
         }
         let rules = read(
             database,
@@ -427,7 +455,7 @@ impl Notebook {
             }
             Change::AddedToList { list, peer } => {
                 self.lists.insert(list.clone());
-                self.notes(peer).lists.insert(list);
+                self.add_to_list(peer, list);
             }
             Change::RemovedFromList { list, peer } => {
                 if let Some(notes) = self.peers.get_mut(&peer) {
@@ -445,6 +473,16 @@ impl Notebook {
             Change::RemovedRule(id) => self.rules.retain(|rule| rule.id != id),
             Change::Chose(choice) => self.choice = choice,
         }
+    }
+
+    fn note_label(&mut self, peer: IpAddr, label: Option<Stamped>, note: Option<Stamped>) {
+        let notes = self.notes(peer);
+        notes.label = label;
+        notes.note = note;
+    }
+
+    fn add_to_list(&mut self, peer: IpAddr, list: String) {
+        self.notes(peer).lists.insert(list);
     }
 
     fn notes(&mut self, peer: IpAddr) -> &mut PeerNotes {
@@ -539,7 +577,7 @@ fn label(
     changed: Value<'_>,
 ) -> Result<Change, EditError> {
     let text = written(text, now);
-    save_text(database, SET_LABEL, peer, text.as_ref(), changed)?;
+    save_text(database, "label", peer, text.as_ref(), changed)?;
     Ok(Change::Label { peer, text })
 }
 
@@ -551,20 +589,25 @@ fn note(
     changed: Value<'_>,
 ) -> Result<Change, EditError> {
     let text = written(text, now);
-    save_text(database, SET_NOTE, peer, text.as_ref(), changed)?;
+    save_text(database, "note", peer, text.as_ref(), changed)?;
     Ok(Change::Note { peer, text })
 }
 
 fn save_text(
     database: &Database,
-    sql: &str,
+    column: &str,
     peer: IpAddr,
     text: Option<&Stamped>,
     changed: Value<'_>,
 ) -> Result<(), EditError> {
+    let sql = format!(
+        "INSERT INTO peers(address, {column}, {column}_changed) VALUES (?, ?, ?) \
+         ON CONFLICT(address) DO UPDATE SET {column} = excluded.{column}, \
+         {column}_changed = excluded.{column}_changed"
+    );
     set(
         database,
-        sql,
+        &sql,
         peer,
         text.map(|stamped| stamped.text.as_str()),
         changed,
@@ -661,9 +704,6 @@ fn choose(database: &Database, choice: &Choice) -> Result<Change, EditError> {
     Ok(Change::Chose(choice.clone()))
 }
 
-const SET_LABEL: &str = "INSERT INTO peers(address, label, label_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET label = excluded.label, label_changed = excluded.label_changed";
-const SET_NOTE: &str = "INSERT INTO peers(address, note, note_changed) VALUES (?, ?, ?) ON CONFLICT(address) DO UPDATE SET note = excluded.note, note_changed = excluded.note_changed";
-
 fn written(text: Option<&str>, changed: SystemTime) -> Option<Stamped> {
     text.filter(|text| has_words(text)).map(|text| Stamped {
         text: text.to_owned(),
@@ -741,11 +781,18 @@ mod tests {
         Notebook::load(database).expect("it reads back").notebook
     }
 
-    fn rule(kind: RuleKind, pattern: &str, note: Option<&str>, is_on: bool) -> HideRule {
+    fn on_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
         HideRule {
             key: RuleKey::parse(kind, pattern).expect("a rule").0,
             note: note.map(str::to_owned),
-            is_on,
+            is_on: true,
+        }
+    }
+
+    fn off_rule(kind: RuleKind, pattern: &str, note: Option<&str>) -> HideRule {
+        HideRule {
+            is_on: false,
+            ..on_rule(kind, pattern, note)
         }
     }
 
@@ -778,8 +825,8 @@ mod tests {
                 list: "Watch".to_owned(),
                 peer: STRANGER,
             },
-            Edit::AddRule(rule(RuleKind::Network, "AS13335", Some("Cloudflare"), true)),
-            Edit::AddRule(rule(RuleKind::Type, "Hosting", None, false)),
+            Edit::AddRule(on_rule(RuleKind::Network, "AS13335", Some("Cloudflare"))),
+            Edit::AddRule(off_rule(RuleKind::Type, "Hosting", None)),
             Edit::Choose(Choice::Named(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
@@ -914,7 +961,7 @@ mod tests {
             .expect("a broken file");
         let added = apply(
             &database,
-            &Edit::AddRule(rule(RuleKind::Type, "Hosting", None, true)),
+            &Edit::AddRule(on_rule(RuleKind::Type, "Hosting", None)),
             at(1),
         );
         assert_eq!(
@@ -927,13 +974,13 @@ mod tests {
     fn changes_and_deletes_only_rules_that_exist() {
         let scratch = Scratch::new("notebook-rules");
         let database = File::Notebook.open(scratch.path()).expect("it opens");
-        let address = rule(RuleKind::Address, "203.0.113.7", None, true);
+        let address = on_rule(RuleKind::Address, "203.0.113.7", None);
         assert_eq!(edit(&database, &Edit::AddRule(address.clone()), 1), Ok(()));
         assert_eq!(
             edit(&database, &Edit::AddRule(address), 2),
             Err(EditError::DuplicateRule)
         );
-        let quiet = rule(RuleKind::Address, "203.0.113.7", Some("A server"), false);
+        let quiet = off_rule(RuleKind::Address, "203.0.113.7", Some("A server"));
         assert_eq!(edit(&database, &Edit::ChangeRule(quiet.clone()), 3), Ok(()));
         assert_eq!(
             kept(&loaded(&database)),
@@ -944,7 +991,7 @@ mod tests {
                 false
             )]
         );
-        let missing = rule(RuleKind::Block, "203.0.113.0/24", None, true);
+        let missing = on_rule(RuleKind::Block, "203.0.113.0/24", None);
         assert_eq!(
             edit(&database, &Edit::ChangeRule(missing), 4),
             Err(EditError::NoSuchRule)
@@ -998,11 +1045,7 @@ mod tests {
             (RuleKind::Organization, "x"),
         ] {
             assert_eq!(
-                edit(
-                    &database,
-                    &Edit::AddRule(rule(kind, pattern, None, true)),
-                    8
-                ),
+                edit(&database, &Edit::AddRule(on_rule(kind, pattern, None)), 8),
                 Ok(())
             );
         }
@@ -1020,6 +1063,16 @@ mod tests {
                 Target::Organization("x".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn gives_every_rule_kind_its_own_table_entry() {
+        for kind in RuleKind::ALL {
+            assert_eq!(kind.entry().kind, kind);
+            assert_eq!(RuleKind::named(kind.name()), Some(kind));
+            assert_eq!(RuleKind::of_option(kind.option()), Some(kind));
+            assert!(kind.option().starts_with("--hide-"));
+        }
     }
 
     #[test]

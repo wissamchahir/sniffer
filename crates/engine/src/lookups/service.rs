@@ -58,6 +58,15 @@ struct Waiting {
     not_before: Instant,
 }
 
+impl Waiting {
+    fn due(&self, bootstrap: &Bootstrap, paused: &HashMap<String, Instant>) -> Instant {
+        bootstrap
+            .base(self.address)
+            .and_then(|base| paused.get(base.host()).copied())
+            .map_or(self.not_before, |until| until.max(self.not_before))
+    }
+}
+
 #[derive(Default)]
 struct Queue {
     waiting: VecDeque<Waiting>,
@@ -272,14 +281,9 @@ impl LookupService {
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
         loop {
             let bootstrap = self.bootstrap.as_ref()?;
-            let waiting = self.registrations.take_where(|waiting| {
-                waiting.not_before <= now.instant
-                    && bootstrap.base(waiting.address).is_none_or(|base| {
-                        self.paused
-                            .get(base.host())
-                            .is_none_or(|until| *until <= now.instant)
-                    })
-            })?;
+            let waiting = self
+                .registrations
+                .take_where(|waiting| waiting.due(bootstrap, &self.paused) <= now.instant)?;
             let address = waiting.address;
             if self
                 .lookups
@@ -591,12 +595,7 @@ impl Service for LookupService {
                 Some(bootstrap) => self
                     .registrations
                     .each()
-                    .map(|waiting| {
-                        bootstrap
-                            .base(waiting.address)
-                            .and_then(|base| self.paused.get(base.host()).copied())
-                            .map_or(waiting.not_before, |until| until.max(waiting.not_before))
-                    })
+                    .map(|waiting| waiting.due(bootstrap, &self.paused))
                     .min(),
             })
             .flatten();

@@ -4,8 +4,7 @@ use std::time::Duration;
 
 const LONGEST_NAME: usize = 253;
 const LONGEST_LABEL: usize = 63;
-#[cfg(any(windows, test))]
-const LONGEST_TTL: u32 = i32::MAX.unsigned_abs();
+pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hostname {
@@ -259,9 +258,20 @@ pub(crate) enum Data {
 #[cfg(any(windows, test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct DnsRecord {
-    pub(crate) section: Section,
-    pub(crate) data: Data,
-    pub(crate) seconds: u32,
+    section: Section,
+    data: Data,
+    seconds: u32,
+}
+
+#[cfg(any(windows, test))]
+impl DnsRecord {
+    pub(crate) fn new(section: Section, content: Data, seconds: u32) -> Self {
+        Self {
+            section,
+            data: content,
+            seconds,
+        }
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -321,9 +331,12 @@ pub(crate) fn reply(status: Status, records: &[DnsRecord], question: &Question) 
 
 #[cfg(any(windows, test))]
 fn seconds(found: Option<u32>) -> Duration {
-    Duration::from_secs(u64::from(
-        found.filter(|seconds| *seconds <= LONGEST_TTL).unwrap_or(0),
-    ))
+    let lifetime = Duration::from_secs(found.map_or(0, u64::from));
+    if lifetime <= HOSTNAME_LIFETIME {
+        lifetime
+    } else {
+        Duration::ZERO
+    }
 }
 
 fn hostname_text(name: &str) -> Option<String> {
@@ -354,8 +367,8 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        Data, DnsRecord, DnsReply, Fallback, Hostname, LookupProgress, Question, Resolution,
-        Section, Status, reply,
+        Data, DnsRecord, DnsReply, Fallback, HOSTNAME_LIFETIME, Hostname, LookupProgress, Question,
+        Resolution, Section, Status, reply,
     };
 
     use crate::test_support::GOOGLE;
@@ -378,12 +391,8 @@ mod tests {
         }
     }
 
-    fn record(section: Section, data: Data, seconds: u32) -> DnsRecord {
-        DnsRecord {
-            section,
-            data,
-            seconds,
-        }
+    fn record(section: Section, content: Data, seconds: u32) -> DnsRecord {
+        DnsRecord::new(section, content, seconds)
     }
 
     #[test]
@@ -418,6 +427,34 @@ mod tests {
             DnsReply::Names {
                 names: vec![],
                 lifetime: Duration::ZERO
+            }
+        );
+    }
+
+    #[test]
+    fn keeps_no_answer_longer_than_the_hostname_lifetime() {
+        let records = [record(
+            Section::Answer,
+            Data::Name("dns.google".to_owned()),
+            i32::MAX.unsigned_abs() + 1,
+        )];
+        assert_eq!(
+            reply(Status::Answered, &records, &Question::Pointer(GOOGLE)),
+            DnsReply::Names {
+                names: vec!["dns.google".to_owned()],
+                lifetime: Duration::ZERO
+            }
+        );
+        let longest = [record(
+            Section::Answer,
+            Data::Name("dns.google".to_owned()),
+            i32::MAX.unsigned_abs(),
+        )];
+        assert_eq!(
+            reply(Status::Answered, &longest, &Question::Pointer(GOOGLE)),
+            DnsReply::Names {
+                names: vec!["dns.google".to_owned()],
+                lifetime: HOSTNAME_LIFETIME
             }
         );
     }

@@ -4,6 +4,7 @@ mod replay;
 mod service;
 
 use std::collections::{BTreeMap, HashMap};
+use std::fmt;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
@@ -36,6 +37,17 @@ pub enum Kind {
     Service,
 }
 
+impl fmt::Display for Kind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Unconfirmed => "Unconfirmed",
+            Self::Player => "Player",
+            Self::Relay => "Relay",
+            Self::Service => "Service",
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Active,
@@ -43,6 +55,18 @@ pub enum State {
     BehindRelay(IpAddr),
     Left,
     Paused,
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Active => formatter.write_str("active"),
+            Self::Quiet => formatter.write_str("quiet"),
+            Self::BehindRelay(relay) => write!(formatter, "behind relay {relay}"),
+            Self::Left => formatter.write_str("left"),
+            Self::Paused => formatter.write_str("paused"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -810,6 +834,30 @@ mod tests {
             state(&session, PLAYERS[0]),
             Some((Kind::Unconfirmed, State::Active, 1, 2))
         );
+    }
+
+    #[test]
+    fn a_resume_before_a_start_opens_the_run() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        );
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        assert_eq!(session.phase(), Phase::Idle);
+        session.apply(crate::recording::RunLifecycle::Resumed);
+        assert_eq!((session.phase(), session.peers().count()), (Phase::Live, 0));
+    }
+
+    #[test]
+    fn a_close_before_a_start_leaves_the_run_idle() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        );
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        assert_eq!(session.phase(), Phase::Idle);
+        session.apply(crate::recording::RunLifecycle::Closed);
+        assert_eq!(session.phase(), Phase::Idle);
     }
 
     #[test]

@@ -2,6 +2,10 @@
 mod capture;
 #[cfg(any(windows, test))]
 mod command;
+
+#[cfg(any(windows, test))]
+mod display;
+
 #[cfg(any(windows, test))]
 mod frame;
 #[cfg(any(windows, test))]

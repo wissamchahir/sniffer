@@ -1,0 +1,241 @@
+use std::net::IpAddr;
+use std::time::SystemTime;
+
+use super::Sniff;
+use crate::database::{Database, DatabaseError, Statement, Value};
+use crate::peers::Traffic;
+use crate::storage::columns::millis;
+
+pub(crate) const LAYOUT_1: &str = "
+    CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
+    CREATE TABLE joins(
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL,
+        PRIMARY KEY(sniff, address, first)
+    ) STRICT;
+    CREATE INDEX joins_by_address ON joins(address, first);
+    CREATE TABLE peers(
+        address INTEGER PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        sniffs INTEGER NOT NULL,
+        joins INTEGER NOT NULL
+    ) STRICT;
+";
+
+pub(crate) const LAYOUT_2: &str = "
+    CREATE TABLE joins_by_number(
+        number INTEGER PRIMARY KEY,
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address INTEGER NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO joins_by_number(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
+        SELECT rowid, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
+    DROP TABLE joins;
+    ALTER TABLE joins_by_number RENAME TO joins;
+    CREATE INDEX joins_by_address ON joins(address, first);
+";
+
+pub(crate) const LAYOUT_3: &str = "ALTER TABLE sniffs DROP COLUMN started;";
+
+pub(crate) const LAYOUT_4: &str = "
+    CREATE TABLE joins_by_text(
+        number INTEGER PRIMARY KEY,
+        sniff INTEGER NOT NULL REFERENCES sniffs(number),
+        address TEXT NOT NULL,
+        first INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        packets_sent INTEGER NOT NULL,
+        bytes_sent INTEGER NOT NULL,
+        packets_received INTEGER NOT NULL,
+        bytes_received INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO joins_by_text(number, sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received)
+        SELECT number, sniff, printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins;
+    DROP TABLE joins;
+    ALTER TABLE joins_by_text RENAME TO joins;
+    CREATE INDEX joins_by_address ON joins(address, first);
+    CREATE TABLE peers_by_text(
+        address TEXT PRIMARY KEY,
+        first_seen INTEGER NOT NULL,
+        last_seen INTEGER NOT NULL,
+        sniffs INTEGER NOT NULL,
+        joins INTEGER NOT NULL
+    ) STRICT;
+    INSERT INTO peers_by_text(address, first_seen, last_seen, sniffs, joins)
+        SELECT printf('%d.%d.%d.%d', (address >> 24) & 255, (address >> 16) & 255, (address >> 8) & 255, address & 255), first_seen, last_seen, sniffs, joins FROM peers;
+    DROP TABLE peers;
+    ALTER TABLE peers_by_text RENAME TO peers;
+";
+
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
+
+pub(super) struct WrittenSniff {
+    pub(super) number: i64,
+    pub(super) joins: Vec<WrittenJoin>,
+}
+
+pub(super) struct WrittenJoin {
+    pub(super) peer: IpAddr,
+    pub(super) index: usize,
+    pub(super) number: i64,
+}
+
+struct JoinRow {
+    sniff: i64,
+    address: String,
+    first: SystemTime,
+    last: SystemTime,
+    sent: Traffic,
+    received: Traffic,
+}
+
+impl JoinRow {
+    fn inserting(&self) -> [(&str, Value<'_>); 8] {
+        [
+            (":sniff", Value::Integer(self.sniff)),
+            (":address", Value::Text(&self.address)),
+            (":first", Value::Integer(millis(self.first))),
+            (":last", Value::Integer(millis(self.last))),
+            (":packets_sent", Value::Integer(stored(self.sent.packets))),
+            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
+            (
+                ":packets_received",
+                Value::Integer(stored(self.received.packets)),
+            ),
+            (
+                ":bytes_received",
+                Value::Integer(stored(self.received.bytes)),
+            ),
+        ]
+    }
+
+    fn updating(&self, number: i64) -> [(&str, Value<'_>); 7] {
+        [
+            (":first", Value::Integer(millis(self.first))),
+            (":last", Value::Integer(millis(self.last))),
+            (":packets_sent", Value::Integer(stored(self.sent.packets))),
+            (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
+            (
+                ":packets_received",
+                Value::Integer(stored(self.received.packets)),
+            ),
+            (
+                ":bytes_received",
+                Value::Integer(stored(self.received.bytes)),
+            ),
+            (":number", Value::Integer(number)),
+        ]
+    }
+}
+
+fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<i64, DatabaseError> {
+    let mut number = 0;
+    insert.rows_named(&row.inserting(), |answer| {
+        number = answer.required_integer(0)?;
+        Ok(())
+    })?;
+    Ok(number)
+}
+
+pub(super) fn write_sniff(
+    history: &Database,
+    sniff: &Sniff,
+) -> Result<WrittenSniff, DatabaseError> {
+    let sniff_number = if let Some(sniff_number) = sniff.number {
+        sniff_number
+    } else {
+        let mut inserted = 0;
+        history
+            .prepare("INSERT INTO sniffs DEFAULT VALUES RETURNING number")?
+            .rows(&[], |row| {
+                inserted = row.required_integer(0)?;
+                Ok(())
+            })?;
+        inserted
+    };
+    let mut insert = history.prepare(INSERT_JOIN)?;
+    let mut update = history.prepare(UPDATE_JOIN)?;
+    let mut count = history.prepare(COUNT_PEER)?;
+    let mut written = Vec::new();
+    for (peer, joins) in sniff.joins.iter().filter(|(_, joins)| joins.is_dirty()) {
+        let address = peer.to_string();
+        for (index, open) in joins
+            .each()
+            .enumerate()
+            .filter(|(_, open)| open.state.is_dirty())
+        {
+            let first = Value::Integer(millis(open.first));
+            let last = Value::Integer(millis(open.last));
+            let row = JoinRow {
+                sniff: sniff_number,
+                address: address.clone(),
+                first: open.first,
+                last: open.last,
+                sent: open.sent,
+                received: open.received,
+            };
+            match open.state.number() {
+                None => {
+                    let join_number = insert_join(&mut insert, &row)?;
+                    written.push(WrittenJoin {
+                        peer: *peer,
+                        index,
+                        number: join_number,
+                    });
+                    let sniffs = Value::Integer(i64::from(!open.is_rejoin));
+                    count.run(&[
+                        Value::Text(&address),
+                        first,
+                        last,
+                        sniffs,
+                        Value::Integer(1),
+                    ])?;
+                }
+                Some(join_number) => {
+                    let number = if update.run_named(&row.updating(join_number))? == 0 {
+                        insert_join(&mut insert, &row)?
+                    } else {
+                        join_number
+                    };
+                    written.push(WrittenJoin {
+                        peer: *peer,
+                        index,
+                        number,
+                    });
+                    count.run(&[
+                        Value::Text(&address),
+                        first,
+                        last,
+                        Value::Integer(0),
+                        Value::Integer(0),
+                    ])?;
+                }
+            }
+        }
+    }
+    Ok(WrittenSniff {
+        number: sniff_number,
+        joins: written,
+    })
+}
+
+const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received) RETURNING number";
+const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received WHERE number = :number";
+const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
+
+fn stored(count: u64) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}

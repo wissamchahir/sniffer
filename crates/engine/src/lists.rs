@@ -7,6 +7,8 @@ pub mod hiding;
 mod index;
 pub mod ip_types;
 mod ledger;
+mod month;
+mod names;
 mod refresh;
 mod upkeep;
 #[cfg(windows)]
@@ -26,11 +28,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
-use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind, ListSource};
+use self::catalogue::{CATALOGUE, CatalogueEntry, Downloadable, ListKind};
 use self::failure::{Failure, escaped};
 use self::ledger::Ledger;
 use self::refresh::{Existing, Index, Order, Refresh, Refreshed};
-use self::upkeep::{Memory, Stamp, file_name, next_to_start, next_wake};
+use self::upkeep::{DownloadState, Memory, Stamp, file_name, next_to_start, next_wake};
 use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::capturing::Feed;
 use crate::connectivity::Link;
@@ -78,7 +80,8 @@ enum Happening {
         result: Result<Refreshed, Failure>,
     },
     Link(Link),
-    Capture(bool),
+    CaptureStarted,
+    CaptureStopped,
     Tried(u64, Trial),
 }
 
@@ -287,7 +290,7 @@ impl Lists {
                     age: age(entry, shelved),
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
-                    error: upkeep.memory.error.clone(),
+                    error: upkeep.memory.error().map(str::to_owned),
                     credit: entry.credit,
                 }
             })
@@ -303,21 +306,13 @@ pub fn credits<'list>() -> Vec<(&'list str, &'list str)> {
         .collect()
 }
 
-fn is_built_in(entry: &CatalogueEntry<'_>) -> bool {
-    matches!(entry.source, ListSource::BuiltIn)
-        || matches!(
-            entry.kind,
-            ListKind::Special | ListKind::Countries | ListKind::Networks
-        )
-}
-
 fn age(entry: &CatalogueEntry<'_>, shelved: &Shelved) -> Age {
     if let Shelved::Held { upkeep, .. } = shelved
-        && let Some(confirmed) = upkeep.memory.confirmed
+        && let Some(confirmed) = upkeep.memory.confirmed()
     {
         return Age::Updated(confirmed);
     }
-    if is_built_in(entry) {
+    if entry.is_built_in {
         return Age::BuiltIn;
     }
     if matches!(shelved, Shelved::Held { .. }) {
@@ -420,10 +415,10 @@ impl ListsService {
             network,
             folders,
         } = sources;
-        let capture = mailbox.sink(|is_capturing| Event(Happening::Capture(is_capturing)));
+        let capture = mailbox.sink(Event);
         subscribe(Sink::new(move |feed| match feed {
-            Feed::Started(_) | Feed::Resumed(_) => capture.deliver(true),
-            Feed::Paused(_) | Feed::Closed(_) => capture.deliver(false),
+            Feed::Started(_) | Feed::Resumed(_) => capture.deliver(Happening::CaptureStarted),
+            Feed::Paused(_) | Feed::Closed(_) => capture.deliver(Happening::CaptureStopped),
             Feed::Datagram(_) => true,
         }));
         Self {
@@ -463,7 +458,7 @@ impl ListsService {
                 let stamp = memories
                     .iter()
                     .find(|(key, _)| key == entry.key)
-                    .and_then(|(_, memory)| memory.stamp.as_ref());
+                    .and_then(|(_, memory)| memory.stamp());
                 file_name(entry, stamp)
             })
             .collect();
@@ -485,26 +480,12 @@ impl ListsService {
                     .position(|(key, _)| key == entry.key)
                     .map(|position| memories.swap_remove(position).1)
                     .unwrap_or_default();
-                match refresh::load(entry, cache, memory.stamp.as_ref()) {
+                match refresh::load(entry, cache, memory.stamp()) {
                     Ok(Some(index)) => (Some(index), memory),
-                    Ok(None) => (
-                        None,
-                        Memory {
-                            retry: memory.retry,
-                            error: memory.error,
-                            ..Memory::default()
-                        },
-                    ),
+                    Ok(None) => (None, memory.without_index()),
                     Err(problem) => {
                         problems.push(problem.clone());
-                        (
-                            None,
-                            Memory {
-                                retry: memory.retry,
-                                error: Some(escaped(&problem)),
-                                ..Memory::default()
-                            },
-                        )
+                        (None, memory.without_index().with_error(escaped(&problem)))
                     }
                 }
             })
@@ -546,6 +527,16 @@ impl ListsService {
         self.link.can_download()
     }
 
+    fn download_state(&self) -> DownloadState {
+        if self.running.is_some() || !self.can_download() {
+            DownloadState::Unavailable
+        } else if self.is_capturing {
+            DownloadState::Capturing
+        } else {
+            DownloadState::Ready
+        }
+    }
+
     fn pump(&mut self, now: Moment) {
         if self.running.is_some() || self.link == Link::Unsure {
             return;
@@ -561,14 +552,14 @@ impl ListsService {
                 .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
             return;
         };
-        let is_capturing = self.is_capturing;
+        let state = self.download_state();
         let due = self.lists.read(|lists| {
             next_to_start(
                 CATALOGUE
                     .iter()
                     .zip(&lists.shelved)
                     .map(|(entry, shelved)| (entry, shelved.memory())),
-                is_capturing,
+                state,
                 now.wall,
             )
         });
@@ -623,10 +614,10 @@ impl ListsService {
                 entry,
                 download,
                 held: Existing {
-                    validators: &held.memory().validators,
+                    validators: held.memory().validators(),
                     records: held.records().unwrap_or(0),
                     built: held.built(),
-                    stamp: held.memory().stamp.as_ref(),
+                    stamp: held.memory().stamp(),
                 },
                 stop: &job_stop,
                 now: now.wall,
@@ -663,7 +654,7 @@ impl ListsService {
         self.running = self.running.take().filter(|running| running.list != list);
         let held = self
             .lists
-            .read(|lists| lists.shelved.get(list)?.memory().stamp.clone());
+            .read(|lists| lists.shelved.get(list)?.memory().stamp().cloned());
         let retiring = retiring(entry, held.as_ref(), &result);
         let special = Arc::clone(&self.special);
         self.lists.update(|lists| {
@@ -801,10 +792,10 @@ impl Service for ListsService {
                 }
                 (Some((entry, shelved)), Ok(exchange)) => {
                     let held = Existing {
-                        validators: &shelved.memory().validators,
+                        validators: shelved.memory().validators(),
                         records: shelved.records().unwrap_or(0),
                         built: shelved.built(),
-                        stamp: shelved.memory().stamp.as_ref(),
+                        stamp: shelved.memory().stamp(),
                     };
                     refresh::trial(entry, &from, &held, &mut Http::new(exchange))
                         .map_err(|failure| failure.to_string())
@@ -856,10 +847,9 @@ impl Service for ListsService {
                     reply.send(TrialAnswer::Tried(trial));
                 }
             }
-            Happening::Capture(is_capturing) => {
-                self.is_capturing = is_capturing;
+            Happening::CaptureStarted => {
+                self.is_capturing = true;
                 if let Some(running) = &self.running
-                    && is_capturing
                     && CATALOGUE
                         .get(running.list)
                         .is_some_and(CatalogueEntry::is_large)
@@ -868,20 +858,22 @@ impl Service for ListsService {
                 }
                 self.pump(now);
             }
+            Happening::CaptureStopped => {
+                self.is_capturing = false;
+                self.pump(now);
+            }
         }
     }
 
     fn due(&self, now: Moment) -> Option<Instant> {
-        let is_waiting = self.running.is_none() && self.can_download();
-        let is_capturing = self.is_capturing;
+        let state = self.download_state();
         let wake = self.lists.read(|lists| {
             next_wake(
                 CATALOGUE
                     .iter()
                     .zip(&lists.shelved)
                     .map(|(entry, shelved)| (entry, shelved.memory())),
-                is_waiting,
-                is_capturing,
+                state,
                 now.wall,
             )
         });
@@ -942,9 +934,7 @@ fn record(
             install_special(special, &index);
             shelved.hold(Arc::new(index));
             let memory = shelved.memory_mut();
-            memory.validators = validators;
-            memory.stamp = stamp;
-            memory.succeeded(now);
+            memory.refreshed(validators, stamp, now);
         }
         Err(Failure::Stopped) => shelved.memory_mut().stopped(),
         Err(failure) => shelved.memory_mut().failed(&failure, entry.every, now),
@@ -972,7 +962,8 @@ pub(crate) mod tests {
 
     use super::{
         Age, CATALOGUE, Command as ListsCommand, ListStatus, Lists, ListsService, ListsSystem,
-        SHA_256_BYTES, Settings, Sources, Trial, TrialAnswer, credits, ledger, retiring,
+        SHA_256_BYTES, Settings, Shelved, Sources, Trial, TrialAnswer, age, credits, ledger,
+        retiring,
     };
     use crate::cache::{FileName, LISTS_SHELF};
     use crate::capture::CaptureEvent;
@@ -990,6 +981,27 @@ pub(crate) mod tests {
     use crate::test_support::{Opening, THIS_PC};
 
     #[test]
+    fn shows_a_built_in_age_only_for_the_four_lists_that_ship_inside_the_program() {
+        let built_in: Vec<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.is_built_in)
+            .map(|entry| entry.key)
+            .collect();
+        assert_eq!(
+            built_in,
+            ["iana", "cloudflare-warp", "user-country", "origin-asn"]
+        );
+        for entry in CATALOGUE {
+            let expected = if built_in.contains(&entry.key) {
+                Age::BuiltIn
+            } else {
+                Age::NotDownloadedYet
+            };
+            assert_eq!(age(entry, &Shelved::default()), expected, "{}", entry.key);
+        }
+    }
+
+    #[test]
     fn credits_exactly_the_lists_whose_license_asks_for_it() {
         let credits = credits();
         assert!(credits.iter().any(|&(owner, credit)| owner == "DB-IP"
@@ -1004,7 +1016,7 @@ pub(crate) mod tests {
         assert_eq!(credits.len(), 3);
     }
 
-    const PATIENCE: Duration = Duration::from_secs(10);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
     const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
@@ -1028,9 +1040,10 @@ pub(crate) mod tests {
         reach: Arc<Mutex<Option<Sink<Reach>>>>,
         reports: Option<Reach>,
         has_no_watch: bool,
-        pub(crate) can_exchange: bool,
+        can_exchange: bool,
         has_folders: bool,
         folders_problem: Option<String>,
+        retry_after: Option<(String, String)>,
     }
 
     impl Pc {
@@ -1058,6 +1071,7 @@ pub(crate) mod tests {
                 can_exchange: true,
                 has_folders: true,
                 folders_problem: None,
+                retry_after: None,
             }
         }
 
@@ -1174,40 +1188,52 @@ pub(crate) mod tests {
                     .is_some_and(|panics| address.contains(panics)),
                 "the fetch gave up"
             );
-            let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
-                trickling if trickling.contains(self.0.trickles.as_str()) => {
-                    (200, Box::new(Trickle))
-                }
-                _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
-                _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
-                _ if address.contains("example.com/one") => {
-                    (200, Box::new(b"10.0.0.0/8\n".as_slice()))
-                }
-                _ if address.contains("example.com/hostile") => (
-                    200,
-                    Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
-                ),
-                _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
-                _ if address.contains("example.com/none") => {
-                    (200, Box::new(b"# nothing\n".as_slice()))
-                }
-                _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
-                _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
-                _ if address.contains("checksum/user-country.mmdb.sha256") => {
-                    (200, Box::new(io::Cursor::new(published(COUNTRIES))))
-                }
-                _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
-                _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
-                    (200, Box::new(io::Cursor::new(published(NETWORKS))))
-                }
-                _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
-                _ => (404, Box::new(io::empty())),
+            let (status, body, headers): (u16, Box<dyn Read>, Headers) = if let Some((key, wait)) =
+                &self.0.retry_after
+                && address.contains(key)
+            {
+                let headers = Headers {
+                    retry_after: Some(wait.clone()),
+                    ..Headers::default()
+                };
+                (429, Box::new(io::empty()), headers)
+            } else {
+                let (status, body): (u16, Box<dyn Read>) = match address.as_str() {
+                    trickling if trickling.contains(self.0.trickles.as_str()) => {
+                        (200, Box::new(Trickle))
+                    }
+                    _ if address.contains("ips-v4") => (200, Box::new(CLOUDFLARE)),
+                    _ if address.contains("ips-v6") => (200, Box::new(CLOUDFLARE_V6)),
+                    _ if address.contains("example.com/one") => {
+                        (200, Box::new(b"10.0.0.0/8\n".as_slice()))
+                    }
+                    _ if address.contains("example.com/hostile") => (
+                        200,
+                        Box::new(br#"[{"station":"1.2.3.4\nfake\u001b[31m"}]"#.as_slice()),
+                    ),
+                    _ if address.contains("example.com/panic") => panic!("the fetch gave up"),
+                    _ if address.contains("example.com/none") => {
+                        (200, Box::new(b"# nothing\n".as_slice()))
+                    }
+                    _ if address.contains("iana-ipv4-special") => (200, Box::new(IANA)),
+                    _ if address.contains("mullvad") && is_asking => (304, Box::new(io::empty())),
+                    _ if address.contains("checksum/user-country.mmdb.sha256") => {
+                        (200, Box::new(io::Cursor::new(published(COUNTRIES))))
+                    }
+                    _ if address.contains("latest/user-country") => (200, Box::new(COUNTRIES)),
+                    _ if address.contains("checksum/origin-asn.mmdb.sha256") => {
+                        (200, Box::new(io::Cursor::new(published(NETWORKS))))
+                    }
+                    _ if address.contains("latest/origin-asn") => (200, Box::new(NETWORKS)),
+                    _ => (404, Box::new(io::empty())),
+                };
+                (status, body, Headers::default())
             };
             Ok(Incoming {
                 status,
                 final_address: address,
                 received: SystemTime::now(),
-                headers: Headers::default(),
+                headers,
                 body,
             })
         }
@@ -1635,6 +1661,62 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_when_the_lists_ledger_cannot_be_saved() {
+        let pc = Pc::new("unsaveable-ledger");
+        fs::create_dir_all(pc.shelf().join(ledger::LOCK))
+            .expect("a folder where the ledger lock belongs");
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(refresher.settle(|lists| lists.problem().is_some() && lists.is_idle()));
+        let problem = refresher
+            .handle
+            .read(|lists| lists.problem().map(str::to_owned))
+            .unwrap_or_default();
+        assert!(
+            problem.contains("couldn't save its list ledger"),
+            "{problem}"
+        );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
+    fn waits_for_the_retry_after_a_list_server_sends() {
+        let mut pc = Pc::new("retry-after");
+        pc.retry_after = Some(("cloudflare".to_owned(), "120".to_owned()));
+        let refresher = Refresher::start(&pc, unsubscribed(), None);
+        assert!(
+            refresher.settle(|lists| lists.statuses().iter().any(|status| {
+                status.key == "cloudflare" && !status.is_fetching && status.error.is_some()
+            }))
+        );
+        let retry = refresher
+            .handle
+            .read(|lists| {
+                let index = CATALOGUE
+                    .iter()
+                    .position(|entry| entry.key == "cloudflare")
+                    .expect("a list");
+                lists
+                    .shelved
+                    .get(index)
+                    .and_then(|shelved| shelved.memory().retry())
+            })
+            .expect("the list waits to retry");
+        let now = SystemTime::now();
+        let not_before = retry.not_before();
+        assert!(
+            not_before >= now + Duration::from_secs(100),
+            "{not_before:?}"
+        );
+        assert!(
+            not_before <= now + Duration::from_secs(130),
+            "{not_before:?}"
+        );
+        assert!(refresher.handle.stop().is_ok());
+        let _ = fs::remove_dir_all(&pc.root);
+    }
+
+    #[test]
     fn keeps_a_lists_ledger_from_a_newer_sniffer() {
         let pc = Pc::new("newer-ledger");
         fs::create_dir_all(pc.shelf()).expect("the shelf is made");
@@ -1739,14 +1821,16 @@ pub(crate) mod tests {
             pc.shelf().join("ledger.tsv"),
             ledger::encode([(
                 "mullvad",
-                &Memory {
-                    confirmed: Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
-                    validators: Validators {
+                &Memory::new(
+                    Some(UNIX_EPOCH + Duration::from_secs(1_700_000_000)),
+                    Validators {
                         entity_tag: Some(TAG.to_owned()),
                         last_modified: None,
                     },
-                    ..Memory::default()
-                },
+                    None,
+                    None,
+                    None,
+                ),
             )]),
         )
         .expect("the ledger is kept");

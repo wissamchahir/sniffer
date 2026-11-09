@@ -1004,7 +1004,7 @@ mod tests {
     const OTHER_HOTSPOT: &str = "\\Device\\NPF_{5F6D7EB5-C054-4B7F-BDE6-06AD4C77DA12}";
     const PLAYER: [u8; 4] = [74, 125, 250, 129];
     const BLUETOOTH: &str = "\\Device\\NPF_{1F2E3D4C-5B6A-4798-8A9B-0C1D2E3F4A5B}";
-    const PATIENCE: Duration = Duration::from_secs(1);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn npcap() -> Npcap {
         Npcap {
@@ -1652,13 +1652,6 @@ mod tests {
                 }
             ]
         ));
-    }
-
-    #[test]
-    fn names_a_run_by_its_number() {
-        assert_eq!(RunNumber::of(3).to_string(), "3");
-        assert_eq!("3".parse::<RunNumber>(), Ok(RunNumber::of(3)));
-        assert!("three".parse::<RunNumber>().is_err());
     }
 
     fn named(name: &str) -> Choice {
@@ -2592,13 +2585,19 @@ mod tests {
             assert!(bench.handle.send(Command::start()));
             assert!(bench.opened(1));
             if is_failure_first {
-                bench.with(|machine| machine.adapters = Some(Ok(pc(HOME, IDLE, IDLE))));
                 assert!(bench.capture(
                     0,
                     CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(
                         "read error".to_owned()
                     )))
                 ));
+                assert!(
+                    bench.settle(|capturing| matches!(
+                        capturing.state(),
+                        CaptureState::Failed { .. }
+                    ))
+                );
+                bench.change_addresses(pc(HOME, IDLE, IDLE));
             } else {
                 bench.change_addresses(pc(HOME, IDLE, IDLE));
             }
@@ -2810,14 +2809,22 @@ mod tests {
     }
 
     #[test]
-    fn a_dead_history_sink_stops_hearing_the_feed() {
+    fn a_dead_feed_sink_stops_hearing_the_feed() {
         let bench = Bench::start(working(pc(HOME, SHARED, IDLE)));
+        let (live_feed, live) = std::sync::mpsc::channel();
+        assert!(
+            bench
+                .handle
+                .subscribe(Subscription::Feed(Sink::new(move |item| {
+                    live_feed.send(item).is_ok()
+                })))
+        );
         let visits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let counter = Arc::clone(&visits);
         assert!(
             bench
                 .handle
-                .subscribe(Subscription::History(Sink::new(move |_| {
+                .subscribe(Subscription::Feed(Sink::new(move |_| {
                     counter.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                     false
                 })))
@@ -2827,21 +2834,19 @@ mod tests {
         assert!(until(&bench.changes, PATIENCE, || visits
             .load(std::sync::atomic::Ordering::Acquire)
             > 0));
-        let (live_feed, live) = std::sync::mpsc::channel();
-        assert!(
-            bench
-                .handle
-                .subscribe(Subscription::History(Sink::new(move |item| {
-                    live_feed.send(item).is_ok()
-                })))
-        );
         assert!(matches!(
             live.recv_timeout(PATIENCE),
-            Ok(Feed::Resumed(Run {
+            Ok(Feed::Started(Run {
                 number: RunNumber(1),
                 ..
             }))
         ));
+        assert!(bench.capture(0, datagram(Direction::Sent)));
+        assert!(matches!(
+            live.recv_timeout(PATIENCE),
+            Ok(Feed::Datagram(Datagram { .. }))
+        ));
+        assert_eq!(visits.load(std::sync::atomic::Ordering::Acquire), 1);
     }
     #[cfg(windows)]
     mod snapshot_benchmark {

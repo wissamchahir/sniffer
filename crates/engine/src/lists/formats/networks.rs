@@ -1,0 +1,78 @@
+use super::super::AS_PREFIX;
+use super::super::csv::records;
+use super::super::index::{Networks, Shares};
+use super::{ParseError, text};
+use crate::location::AsNumber;
+
+pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> {
+    let mut rows = records(text(download)?);
+    if rows
+        .next()
+        .is_none_or(|header| header.fields.first().map(String::as_str) != Some("ASN"))
+    {
+        return Err(ParseError("the list has no ASN column".to_owned()));
+    }
+    rows.filter(|row| !row.is_blank())
+        .map(|row| {
+            row.fields
+                .first()
+                .and_then(|network| network_number(network.trim()))
+                .map(|network| (network, ()))
+                .ok_or_else(|| ParseError(format!("line {} holds no AS number", row.line)))
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Networks::keeping_the_first)
+}
+
+pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
+    let report = String::from_utf8_lossy(download);
+    let mut rows = records(&report);
+    let (network_column, share_column) = rows
+        .by_ref()
+        .find_map(|row| {
+            let header = row.fields;
+            Some((
+                header.iter().position(|name| name == "AS")?,
+                header.iter().position(|name| name == "% of Country")?,
+            ))
+        })
+        .ok_or_else(|| ParseError("the report has no AS and % of Country columns".to_owned()))?;
+    rows.filter(|row| !row.is_blank())
+        .map(|row| {
+            row.fields
+                .get(network_column)
+                .and_then(|network| network_number(network.strip_prefix(AS_PREFIX)?))
+                .zip(
+                    row.fields
+                        .get(share_column)
+                        .and_then(|share| hundredths(share)),
+                )
+                .ok_or_else(|| {
+                    ParseError(format!("line {} holds no AS number and share", row.line))
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Shares::keeping_the_highest)
+}
+
+fn network_number(digits: &str) -> Option<AsNumber> {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok().map(AsNumber)
+}
+
+fn hundredths(share: &str) -> Option<u32> {
+    let (whole, fraction) = share.split_once('.').unwrap_or((share, "0"));
+    let is_digits =
+        |digits: &str| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit());
+    if !(is_digits(whole) && is_digits(fraction) && fraction.len() <= 2) {
+        return None;
+    }
+    let fraction: u32 = format!("{fraction:0<2}").parse().ok()?;
+    whole
+        .parse::<u32>()
+        .ok()?
+        .checked_mul(100)?
+        .checked_add(fraction)
+}

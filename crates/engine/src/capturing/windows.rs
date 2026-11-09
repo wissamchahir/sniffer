@@ -74,7 +74,7 @@ mod tests {
 
     use super::WindowsCapture;
 
-    const PATIENCE: Duration = Duration::from_secs(5);
+    const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     fn settle(sniffer: &Sniffer, within: Duration, is_done: impl Fn(&Capturing) -> bool) -> bool {
         settle_within(&sniffer.changes, &sniffer.capture, within, is_done)

@@ -41,8 +41,8 @@ pub struct Traffic {
 
 impl Traffic {
     pub(crate) fn add(&mut self, bytes: u16) {
-        self.packets += 1;
-        self.bytes += u64::from(bytes);
+        self.packets = self.packets.saturating_add(1);
+        self.bytes = self.bytes.saturating_add(u64::from(bytes));
     }
 }
 
@@ -157,7 +157,7 @@ impl Roster {
     pub(crate) fn record(&mut self, datagram: Datagram) -> Admission {
         match self.peers.record(datagram, self.limit) {
             Admission::Kept { is_new } => {
-                self.devices.record(datagram, self.limit);
+                self.devices.record(datagram);
                 Admission::Kept { is_new }
             }
             Admission::Unanswered => {
@@ -316,6 +316,22 @@ mod tests {
     }
 
     #[test]
+    fn stops_a_traffic_count_at_the_largest_number() {
+        let mut traffic = Traffic {
+            packets: u64::MAX,
+            bytes: u64::MAX,
+        };
+        traffic.add(1);
+        assert_eq!(
+            traffic,
+            Traffic {
+                packets: u64::MAX,
+                bytes: u64::MAX
+            }
+        );
+    }
+
+    #[test]
     fn lists_peers_in_the_order_they_first_appeared() {
         let mut roster = Roster::default();
         assert!(roster.peers().is_empty());
@@ -400,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn bounds_the_devices_by_the_same_limit() {
+    fn keeps_a_peers_new_hardware_address() {
         let mut roster = Roster::holding(1);
         let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
         let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
@@ -412,6 +428,6 @@ mod tests {
             roster.record(from_device([74, 125, 250, 129], random, Direction::Sent, 2)),
             Admission::Kept { is_new: false }
         );
-        assert_eq!(roster.devices().count(), 1);
+        assert_eq!(roster.devices().count(), 2);
     }
 }

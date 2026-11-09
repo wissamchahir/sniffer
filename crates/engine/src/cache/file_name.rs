@@ -1,0 +1,104 @@
+pub(super) const PARTIAL: &str = ".partial";
+pub(super) const LONGEST_FILE_NAME: usize = 255;
+
+const DEVICE_NAMES: [&str; 22] = [
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileName(String);
+
+impl FileName {
+    #[must_use]
+    pub fn new(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        let is_plain = name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'));
+        let has_a_plain_start = name
+            .bytes()
+            .next()
+            .is_some_and(|byte| byte.is_ascii_alphanumeric());
+        let has_a_plain_end = !name.ends_with('.');
+        let stem = name.split_once('.').map_or(name.as_str(), |(stem, _)| stem);
+        let is_device = DEVICE_NAMES
+            .iter()
+            .any(|device| device.eq_ignore_ascii_case(stem));
+        let is_partial = name.ends_with(PARTIAL);
+        let has_room_for_a_partial_file =
+            partial_file_name(&name, u32::MAX, u64::MAX).len() <= LONGEST_FILE_NAME;
+        (is_plain
+            && has_a_plain_start
+            && has_a_plain_end
+            && !is_device
+            && !is_partial
+            && has_room_for_a_partial_file)
+            .then_some(Self(name))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub(crate) fn known(name: &str) -> Self {
+        Self(name.to_owned())
+    }
+}
+
+pub(super) fn partial_file_name(name: &str, process: u32, stage: u64) -> String {
+    format!("{name}.{process}-{stage}{PARTIAL}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::FileName;
+
+    #[test]
+    fn accepts_one_plain_file_name_only() {
+        for plain in [
+            "mullvad.json",
+            "as13335.json",
+            "geo-whois-asn-country_2026-11-07.mmdb",
+            "com10",
+            "console.json",
+            "nul-list.json",
+        ] {
+            assert_eq!(FileName::new(plain), Some(FileName(plain.to_owned())));
+        }
+        for refused in [
+            "",
+            ".",
+            "..",
+            ".hidden",
+            "-dash",
+            "lists/mullvad.json",
+            "lists\\mullvad.json",
+            "C:mullvad.json",
+            "mullvad json",
+            "mullvad.json.",
+            "mullvad.json.partial",
+            "MULLVAD.JSON.PARTIAL",
+            "con",
+            "NUL.txt",
+            "Com1.tar.gz",
+            "LPT9",
+            "COM\u{b9}",
+            "gr\u{fc}n.json",
+        ] {
+            assert_eq!(FileName::new(refused), None, "{refused}");
+        }
+        assert_eq!(FileName::new("AS13335.json"), FileName::new("as13335.json"));
+    }
+
+    #[test]
+    fn refuses_a_name_whose_partial_file_name_would_be_too_long() {
+        let longest = 255 - ".4294967295-18446744073709551615.partial".len();
+        for too_long in [longest + 1, 248, 255] {
+            assert_eq!(FileName::new(&"a".repeat(too_long)), None, "{too_long}");
+        }
+        assert!(FileName::new(&"a".repeat(longest)).is_some());
+    }
+}

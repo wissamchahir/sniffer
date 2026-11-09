@@ -755,7 +755,7 @@ pub(crate) mod tests {
         ServicePhase, Sink, StartError, View, cause_of, start, start_on,
     };
 
-    pub(crate) const PATIENCE: Duration = Duration::from_secs(1);
+    pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
     #[derive(Clone, Debug, Default, PartialEq, Eq)]
     struct Tally {

@@ -1,11 +1,12 @@
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime};
 
 use super::catalogue::{CatalogueEntry, Downloadable, Every, ListSource};
 use super::failure::Failure;
+use super::month::{Month, date_name};
 use crate::cache::FileName;
 use crate::http::{FetchError, Validators};
 use crate::retry;
-use crate::time::{SECONDS_PER_DAY, date_of_days};
+use crate::time::SECONDS_PER_DAY;
 
 const MISSED_FOR_STALE: u32 = 3;
 const LONGEST_MONTH_IN_DAYS: u64 = 31;
@@ -13,17 +14,31 @@ const DATABASE: &str = ".mmdb";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Retry {
-    pub(crate) not_before: SystemTime,
-    pub(crate) streak: u32,
+    not_before: SystemTime,
+    streak: u32,
+}
+
+impl Retry {
+    pub(crate) fn new(not_before: SystemTime, streak: u32) -> Self {
+        Self { not_before, streak }
+    }
+
+    pub(crate) fn not_before(&self) -> SystemTime {
+        self.not_before
+    }
+
+    pub(crate) fn streak(&self) -> u32 {
+        self.streak
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Memory {
-    pub(crate) confirmed: Option<SystemTime>,
-    pub(crate) validators: Validators,
-    pub(crate) retry: Option<Retry>,
-    pub(crate) error: Option<String>,
-    pub(crate) stamp: Option<Stamp>,
+    confirmed: Option<SystemTime>,
+    validators: Validators,
+    retry: Option<Retry>,
+    error: Option<String>,
+    stamp: Option<Stamp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,6 +93,66 @@ pub(crate) fn file_name(entry: &CatalogueEntry<'_>, stamp: Option<&Stamp>) -> Op
 }
 
 impl Memory {
+    pub(crate) fn new(
+        confirmed: Option<SystemTime>,
+        validators: Validators,
+        retry: Option<Retry>,
+        error: Option<String>,
+        stamp: Option<Stamp>,
+    ) -> Self {
+        Self {
+            confirmed,
+            validators,
+            retry,
+            error,
+            stamp,
+        }
+    }
+
+    pub(crate) fn confirmed(&self) -> Option<SystemTime> {
+        self.confirmed
+    }
+
+    pub(crate) fn validators(&self) -> &Validators {
+        &self.validators
+    }
+
+    pub(crate) fn retry(&self) -> Option<Retry> {
+        self.retry
+    }
+
+    pub(crate) fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+
+    pub(crate) fn stamp(&self) -> Option<&Stamp> {
+        self.stamp.as_ref()
+    }
+
+    pub(crate) fn without_index(&self) -> Self {
+        Self {
+            retry: self.retry,
+            error: self.error.clone(),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn with_error(mut self, error: String) -> Self {
+        self.error = Some(error);
+        self
+    }
+
+    pub(crate) fn refreshed(
+        &mut self,
+        validators: Validators,
+        stamp: Option<Stamp>,
+        now: SystemTime,
+    ) {
+        self.validators = validators;
+        self.stamp = stamp;
+        self.succeeded(now);
+    }
+
     pub(crate) fn succeeded(&mut self, now: SystemTime) {
         self.confirmed = Some(now);
         self.retry = None;
@@ -138,104 +213,46 @@ impl Memory {
     }
 }
 
-pub(crate) fn can_start(entry: &CatalogueEntry<'_>, is_capturing: bool) -> bool {
-    !is_capturing || !entry.is_large()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DownloadState {
+    Unavailable,
+    Ready,
+    Capturing,
+}
+
+impl DownloadState {
+    pub(crate) fn can_start(self, entry: &CatalogueEntry<'_>) -> bool {
+        match self {
+            Self::Unavailable => false,
+            Self::Ready => true,
+            Self::Capturing => !entry.is_large(),
+        }
+    }
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
     lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
-    is_capturing: bool,
+    state: DownloadState,
     now: SystemTime,
 ) -> Option<(usize, &'list CatalogueEntry<'list>, Downloadable<'list>)> {
     lists.enumerate().find_map(|(position, (entry, memory))| {
         let download = entry.downloadable()?;
-        (can_start(entry, is_capturing) && memory.is_due(entry.every, now))
+        (state.can_start(entry) && memory.is_due(entry.every, now))
             .then_some((position, entry, download))
     })
 }
 
 pub(crate) fn next_wake<'list, 'memory>(
     lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
-    is_waiting: bool,
-    is_capturing: bool,
+    state: DownloadState,
     now: SystemTime,
 ) -> Option<SystemTime> {
-    if !is_waiting {
-        return None;
-    }
     lists
-        .filter(|(entry, _)| can_start(entry, is_capturing))
+        .filter(|(entry, _)| state.can_start(entry))
         .filter_map(|(_, memory)| memory.retry)
         .map(|retry| retry.not_before)
         .filter(|not_before| *not_before >= now)
         .min()
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct Month {
-    year: i64,
-    month: u8,
-}
-
-impl Month {
-    pub(crate) fn of(time: SystemTime) -> Self {
-        let (year, month, _) = civil(time);
-        Self {
-            year,
-            month: u8::try_from(month).unwrap_or(1),
-        }
-    }
-
-    pub(crate) fn previous(self) -> Self {
-        if self.month == 1 {
-            Self {
-                year: self.year - 1,
-                month: 12,
-            }
-        } else {
-            Self {
-                year: self.year,
-                month: self.month - 1,
-            }
-        }
-    }
-
-    pub(crate) fn name(self) -> String {
-        format!("{:04}-{:02}", self.year, self.month)
-    }
-
-    pub(crate) fn parse(name: &str) -> Option<Self> {
-        let (year, month) = name.split_once('-')?;
-        let is_digits = |digits: &str, width: usize| {
-            digits.len() == width && digits.bytes().all(|byte| byte.is_ascii_digit())
-        };
-        if !(is_digits(year, 4) && is_digits(month, 2)) {
-            return None;
-        }
-        let month: u8 = month.parse().ok()?;
-        (1..=12).contains(&month).then_some(Self {
-            year: year.parse().ok()?,
-            month,
-        })
-    }
-
-    fn count(self) -> i64 {
-        self.year * 12 + i64::from(self.month)
-    }
-}
-
-pub(crate) fn date_name(time: SystemTime) -> String {
-    let (year, month, day) = civil(time);
-    format!("{year:04}{month:02}{day:02}")
-}
-
-fn civil(time: SystemTime) -> (i64, i64, i64) {
-    let days = time
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_secs() / SECONDS_PER_DAY.unsigned_abs()).ok())
-        .unwrap_or(0);
-    date_of_days(days)
 }
 
 pub(crate) fn retry(
@@ -271,12 +288,13 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     use super::{
-        Memory, Month, Retry, Stamp, can_start, file_name, is_day, next_to_start, next_wake, retry,
+        DownloadState, Memory, Retry, Stamp, file_name, is_day, next_to_start, next_wake, retry,
     };
     use crate::cache::FileName;
     use crate::http::FetchError;
     use crate::lists::catalogue::{CATALOGUE, CatalogueEntry, Every, ListKind, ListSource};
     use crate::lists::failure::Failure;
+    use crate::lists::month::Month;
     use crate::retry as retry_policy;
     use crate::test_support::NOW;
 
@@ -508,23 +526,7 @@ mod tests {
     }
 
     #[test]
-    fn names_the_month_of_a_moment_in_utc() {
-        for (seconds, name) in [
-            (NOW, "2026-11"),
-            (0, "1970-01"),
-            (951_782_400, "2000-02"),
-            (1_709_251_199, "2024-02"),
-            (1_709_251_200, "2024-03"),
-            (946_684_799, "1999-12"),
-            (1_793_491_200, "2026-11"),
-            (1_793_491_199, "2026-10"),
-        ] {
-            assert_eq!(Month::of(at(seconds)).name(), name, "{seconds}");
-        }
-        assert_eq!(
-            Month::of(UNIX_EPOCH - Duration::from_secs(1)).name(),
-            "1970-01"
-        );
+    fn names_the_stamp_of_a_day_or_a_month() {
         assert_eq!(Stamp::day(at(NOW)), Stamp::Day("20261107".to_owned()));
         assert_eq!(Stamp::Month(month("2026-11")).name(), "2026-11");
         assert_eq!(
@@ -559,11 +561,6 @@ mod tests {
         }
         assert!(is_day("20261107"));
         assert!(!is_day("2026-11"));
-        assert_eq!(month("2026-01").previous().name(), "2025-12");
-        assert_eq!(month("2026-11").previous().name(), "2026-10");
-        for name in ["2026-13", "2026-00", "26-11", "2026-1", "abcd-ef", "2026"] {
-            assert_eq!(Month::parse(name), None, "{name}");
-        }
     }
 
     #[test]
@@ -594,6 +591,7 @@ mod tests {
             owner: "somebody",
             kind: ListKind::Special,
             source: ListSource::BuiltIn,
+            is_built_in: true,
             every: Every::Never,
             credit: None,
         };
@@ -604,16 +602,33 @@ mod tests {
     fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
         let now = at(NOW);
         let due = Memory::default();
-        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, is_capturing| {
-            next_to_start([(entry, memory)].into_iter(), is_capturing, now)
-                .map(|(_, entry, _)| entry.key)
+        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, state| {
+            next_to_start([(entry, memory)].into_iter(), state, now).map(|(_, entry, _)| entry.key)
         };
-        assert_eq!(start(entry("cloudflare"), &due, false), Some("cloudflare"));
-        assert_eq!(start(entry("cloudflare"), &due, true), Some("cloudflare"));
-        assert_eq!(start(entry("ipverse"), &due, false), Some("ipverse"));
-        assert_eq!(start(entry("ipverse"), &due, true), None);
-        assert_eq!(start(entry("cloudflare-warp"), &due, false), None);
-        assert_eq!(start(entry("cloudflare"), &confirmed(NOW), false), None);
+        assert_eq!(
+            start(entry("cloudflare"), &due, DownloadState::Ready),
+            Some("cloudflare")
+        );
+        assert_eq!(
+            start(entry("cloudflare"), &due, DownloadState::Capturing),
+            Some("cloudflare")
+        );
+        assert_eq!(
+            start(entry("ipverse"), &due, DownloadState::Ready),
+            Some("ipverse")
+        );
+        assert_eq!(
+            start(entry("ipverse"), &due, DownloadState::Capturing),
+            None
+        );
+        assert_eq!(
+            start(entry("cloudflare-warp"), &due, DownloadState::Ready),
+            None
+        );
+        assert_eq!(
+            start(entry("cloudflare"), &confirmed(NOW), DownloadState::Ready),
+            None
+        );
         assert_eq!(
             start(
                 entry("cloudflare"),
@@ -621,13 +636,14 @@ mod tests {
                     retry: Some(waiting(NOW + 60)),
                     ..Memory::default()
                 },
-                false
+                DownloadState::Ready
             ),
             None
         );
-        assert!(can_start(entry("cloudflare"), true));
-        assert!(!can_start(entry("ipverse"), true));
-        assert!(can_start(entry("ipverse"), false));
+        assert!(DownloadState::Ready.can_start(entry("cloudflare")));
+        assert!(DownloadState::Capturing.can_start(entry("cloudflare")));
+        assert!(!DownloadState::Capturing.can_start(entry("ipverse")));
+        assert!(!DownloadState::Unavailable.can_start(entry("cloudflare")));
     }
 
     #[test]
@@ -644,8 +660,14 @@ mod tests {
         memories[position("nordvpn")].retry = Some(waiting(NOW + 120));
         memories[position("mullvad")].retry = Some(waiting(NOW - 1));
         let lists = || CATALOGUE.iter().zip(&memories);
-        assert_eq!(next_wake(lists(), true, false, now), Some(at(NOW + 60)));
-        assert_eq!(next_wake(lists(), true, true, now), Some(at(NOW + 120)));
-        assert_eq!(next_wake(lists(), false, false, now), None);
+        assert_eq!(
+            next_wake(lists(), DownloadState::Ready, now),
+            Some(at(NOW + 60))
+        );
+        assert_eq!(
+            next_wake(lists(), DownloadState::Capturing, now),
+            Some(at(NOW + 120))
+        );
+        assert_eq!(next_wake(lists(), DownloadState::Unavailable, now), None);
     }
 }
