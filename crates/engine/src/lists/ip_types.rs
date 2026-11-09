@@ -373,11 +373,18 @@ impl Lists {
     }
 }
 
-pub(crate) fn game_networks() -> impl Iterator<Item = (String, AsNumber)> {
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompanyNetwork {
+    pub company: String,
+    pub network: AsNumber,
+}
+
+pub(crate) fn game_networks() -> impl Iterator<Item = CompanyNetwork> {
     GAME_NETWORKS.iter().flat_map(|(name, networks)| {
-        networks
-            .iter()
-            .map(move |network| ((*name).to_owned(), AsNumber(*network)))
+        networks.iter().map(move |network| CompanyNetwork {
+            company: (*name).to_owned(),
+            network: AsNumber(*network),
+        })
     })
 }
 

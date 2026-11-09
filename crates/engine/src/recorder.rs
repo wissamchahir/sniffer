@@ -7,9 +7,9 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
 
-use crate::capture::{STATISTICS_INTERVAL, Statistics};
+use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
-use crate::recording::{Entry, Note, Opening, first_line};
+use crate::recording::{Entry, Note, Opening, RunStatistics, first_line};
 use crate::service::{
     self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
     Stopped, View,
@@ -107,7 +107,7 @@ pub struct Recorder {
     written: Progress,
     output: Option<Output>,
     capture: View<Capturing>,
-    statistics: Option<(RunNumber, Statistics)>,
+    statistics: Option<RunStatistics>,
     next_save: Option<Instant>,
     is_joined: Arc<AtomicBool>,
 }
@@ -277,21 +277,21 @@ impl Recorder {
     fn statistics(&mut self, now: Moment) {
         let latest = self.capture.read(|capturing| {
             let state = capturing.state();
-            Some((state.live_run()?.number, state.statistics()?))
+            Some(RunStatistics {
+                run: state.live_run()?.number,
+                statistics: state.statistics()?,
+            })
         });
-        if let Some((run, statistics)) = latest {
-            self.record_statistics(now, run, Some(statistics));
-        }
+        self.record_statistics(now, latest);
     }
 
-    fn record_statistics(&mut self, now: Moment, run: RunNumber, statistics: Option<Statistics>) {
-        if let Some(statistics) = statistics
-            && self.statistics != Some((run, statistics))
+    fn record_statistics(&mut self, now: Moment, latest: Option<RunStatistics>) {
+        if let Some(statistics) = latest
+            && self.statistics != latest
         {
-            self.statistics = Some((run, statistics));
+            self.statistics = latest;
             self.write(&Entry::Statistics {
                 time: now.wall,
-                run,
                 statistics,
             });
         }
@@ -372,14 +372,14 @@ impl Service for Recorder {
                 Entry::Datagram(datagram)
             }
             Feed::Paused(closing) => {
-                self.record_statistics(now, closing.run, closing.statistics);
+                self.record_statistics(now, closing.run_statistics());
                 Entry::Paused {
                     time,
                     run: closing.run,
                 }
             }
             Feed::Closed(closing) => {
-                self.record_statistics(now, closing.run, closing.statistics);
+                self.record_statistics(now, closing.run_statistics());
                 self.written.closed = Some(closing.run);
                 Entry::Closed {
                     time,
@@ -793,10 +793,9 @@ mod tests {
         assert!(saved.iter().any(|entry| matches!(
             entry,
             Entry::Statistics {
-                run,
                 statistics: found,
                 ..
-            } if *run == RunNumber::of(1) && *found == statistics
+            } if found.run == RunNumber::of(1) && found.statistics == statistics
         )));
         let kinds = kinds(&saved);
         assert_eq!(kinds.first().map(String::as_str), Some("started"));
@@ -927,10 +926,9 @@ mod tests {
                 saved.iter().any(|entry| matches!(
                     entry,
                     Entry::Statistics {
-                        run,
                         statistics: found,
                         ..
-                    } if *run == RunNumber::of(1) && *found == statistics
+                    } if found.run == RunNumber::of(1) && found.statistics == statistics
                 )),
                 "{saved:?}"
             );

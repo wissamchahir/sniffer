@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 
 use super::Lists;
-use super::ip_types::{self, Answer, Classification, IpType, LookupAnswers};
+use super::ip_types::{self, Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
 use crate::block::AddressBlock;
 use crate::location::{AsNumber, Locations};
 
@@ -89,7 +89,7 @@ pub struct Approved {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Warned {
-    pub networks: Vec<(String, AsNumber)>,
+    pub networks: Vec<CompanyNetwork>,
     approved: Approved,
 }
 
@@ -162,11 +162,11 @@ impl RuleBook {
             }
             _ => Vec::new(),
         };
-        let networks: Vec<(String, AsNumber)> = ip_types::game_networks()
-            .filter(|(company, network)| match &approved.target {
-                Target::Network(hidden) => hidden == network,
-                Target::Block(_) | Target::Address(_) => inside.contains(network),
-                Target::Organization(name) => has_company_name(name, company),
+        let networks: Vec<CompanyNetwork> = ip_types::game_networks()
+            .filter(|company_network| match &approved.target {
+                Target::Network(hidden) => hidden == &company_network.network,
+                Target::Block(_) | Target::Address(_) => inside.contains(&company_network.network),
+                Target::Organization(name) => has_company_name(name, &company_network.company),
                 Target::Type(ip_type) => *ip_type == IpType::GameServer,
             })
             .collect();
@@ -253,7 +253,8 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::lists::Lists;
     use crate::lists::ip_types::{
-        Answer, Classification, HostName, IpType, LookupAnswers, Matched, Registered, Typing,
+        Answer, Classification, CompanyNetwork, HostName, IpType, LookupAnswers, Matched,
+        Registered, Typing,
     };
     use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
@@ -276,6 +277,13 @@ mod tests {
 
     fn block(text: &str) -> AddressBlock {
         AddressBlock::try_from(text).expect("a valid block")
+    }
+
+    fn company_network(company: &str, network: AsNumber) -> CompanyNetwork {
+        CompanyNetwork {
+            company: company.to_owned(),
+            network,
+        }
     }
 
     fn peer(
@@ -474,13 +482,16 @@ mod tests {
         };
         assert_eq!(warning(Target::Network(AsNumber(16_509))), None);
         let warned = warning(Target::Network(AsNumber(46_555))).expect("a game network warns");
-        assert_eq!(warned.networks, [("Rockstar".to_owned(), AsNumber(46_555))]);
+        assert_eq!(
+            warned.networks,
+            [company_network("Rockstar", AsNumber(46_555))]
+        );
         let every = warning(Target::Type(IpType::GameServer)).expect("game servers warn");
         assert_eq!(every.networks.len(), 8);
         assert!(
             every
                 .networks
-                .contains(&("Bungie".to_owned(), AsNumber(394_073)))
+                .contains(&company_network("Bungie", AsNumber(394_073)))
         );
         assert_eq!(warning(Target::Type(IpType::Hosting)), None);
         let mut book = book(Vec::new());
@@ -506,7 +517,7 @@ mod tests {
         let relay = AddressBlock::new(Ipv4Addr::new(104, 255, 104, 0), 24).expect("a block");
         assert_eq!(
             warning(Target::Block(relay)),
-            Some(vec![("Rockstar".to_owned(), AsNumber(46_555))])
+            Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         let elsewhere = AddressBlock::new(Ipv4Addr::new(8, 8, 8, 0), 24).expect("a block");
         assert_eq!(warning(Target::Block(elsewhere)), None);
@@ -538,7 +549,7 @@ mod tests {
         };
         assert_eq!(
             warning(Target::Address(Ipv4Addr::new(104, 255, 104, 10).into())),
-            Some(vec![("Rockstar".to_owned(), AsNumber(46_555))])
+            Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         assert_eq!(warning(Target::Address(GOOGLE.into())), None);
     }
@@ -553,8 +564,8 @@ mod tests {
         assert_eq!(
             warning(Target::Organization("Rockstar".to_owned())),
             Some(vec![
-                ("Rockstar".to_owned(), AsNumber(46_555)),
-                ("Rockstar".to_owned(), AsNumber(202_021)),
+                company_network("Rockstar", AsNumber(46_555)),
+                company_network("Rockstar", AsNumber(202_021)),
             ])
         );
         assert_eq!(
@@ -562,8 +573,8 @@ mod tests {
                 "Sony Interactive Entertainment LLC".to_owned()
             )),
             Some(vec![
-                ("Sony".to_owned(), AsNumber(33_353)),
-                ("Sony".to_owned(), AsNumber(25_562))
+                company_network("Sony", AsNumber(33_353)),
+                company_network("Sony", AsNumber(25_562)),
             ])
         );
         assert_eq!(

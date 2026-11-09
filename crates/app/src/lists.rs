@@ -316,7 +316,13 @@ fn approve(
                 let networks: Vec<String> = warned
                     .networks
                     .iter()
-                    .map(|(company, network)| format!("{company} {}", wording::as_number(*network)))
+                    .map(|company_network| {
+                        format!(
+                            "{} {}",
+                            company_network.company,
+                            wording::as_number(company_network.network)
+                        )
+                    })
                     .collect();
                 return Err(CommandFailure::Usage(format!(
                     "{} would hide Game server networks: {}. Game relays live there, and players behind a relay show only as that relay. To hide them anyway, add {} to --confirm.",

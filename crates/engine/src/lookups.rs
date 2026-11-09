@@ -24,7 +24,7 @@ use ranges::Ranges;
 pub use bootstrap::Bootstrap;
 pub use hostname::{DnsReply, Hostname, Question};
 pub use registration::Registration;
-pub use registry::{Fetch, Job, Wanted};
+pub use registry::{Fetch, Job};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 #[cfg(windows)]
 pub use windows::WindowsLookups;

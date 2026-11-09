@@ -15,7 +15,7 @@ use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
-use crate::recording::RunLifecycle;
+use crate::recording::{RunLifecycle, RunStatistics};
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
 
@@ -128,6 +128,15 @@ impl Source {
 pub struct Closing {
     pub run: RunNumber,
     pub statistics: Option<Statistics>,
+}
+
+impl Closing {
+    pub(crate) fn run_statistics(&self) -> Option<RunStatistics> {
+        Some(RunStatistics {
+            run: self.run,
+            statistics: self.statistics?,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

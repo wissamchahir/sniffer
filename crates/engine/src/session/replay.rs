@@ -34,7 +34,7 @@ mod tests {
     use crate::capturing::RunNumber;
     use crate::datagram::{AddressReading, Datagram, Direction, Ports};
     use crate::location;
-    use crate::recording::{self, Entry, Note, Opening, ReadError};
+    use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::{
         EveryAddressUnlisted, Kind, Number, Numbers, Phase, Refusal, Session, State,
@@ -121,10 +121,12 @@ mod tests {
         entries.extend(played(PLAYERS[2], 90_000..95_000));
         entries.push(Entry::Statistics {
             time: at(95_000),
-            run: RunNumber::of(2),
-            statistics: Statistics {
-                received: 9,
-                dropped: 0,
+            statistics: RunStatistics {
+                run: RunNumber::of(2),
+                statistics: Statistics {
+                    received: 9,
+                    dropped: 0,
+                },
             },
         });
         entries.push(Entry::Closed {

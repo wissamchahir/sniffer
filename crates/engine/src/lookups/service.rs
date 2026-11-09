@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use super::hostname::{DnsReply, LookupProgress, Resolution};
 use super::kept::Kept;
-use super::registry::{Fetch, Job, Wanted, pause_after_refusal, spacing, start_courier};
+use super::registry::{Fetch, Job, pause_after_refusal, spacing, start_courier};
 use super::{
     Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupSystem, Lookups, Pending,
     Registration, Settled,
@@ -58,6 +58,59 @@ struct Waiting {
     not_before: Instant,
 }
 
+#[derive(Default)]
+struct Queue {
+    waiting: VecDeque<Waiting>,
+    failures: HashMap<Ipv4Addr, u32>,
+}
+
+impl Queue {
+    fn add(&mut self, address: Ipv4Addr, not_before: Instant) {
+        self.waiting.push_back(Waiting {
+            address,
+            not_before,
+        });
+    }
+
+    fn add_first(&mut self, address: Ipv4Addr, not_before: Instant) {
+        self.waiting.push_front(Waiting {
+            address,
+            not_before,
+        });
+    }
+
+    fn due(&mut self, now: Moment) -> Option<Waiting> {
+        self.take_where(|waiting| waiting.not_before <= now.instant)
+    }
+
+    fn take_where(&mut self, is_wanted: impl FnMut(&Waiting) -> bool) -> Option<Waiting> {
+        let position = self.waiting.iter().position(is_wanted)?;
+        self.waiting.remove(position)
+    }
+
+    fn fail(&mut self, address: Ipv4Addr) -> u32 {
+        let failures = self.failures.entry(address).or_insert(0);
+        *failures = failures.saturating_add(1);
+        *failures
+    }
+
+    fn succeed(&mut self, address: Ipv4Addr) {
+        self.failures.remove(&address);
+    }
+
+    fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    fn each(&self) -> impl Iterator<Item = &Waiting> {
+        self.waiting.iter()
+    }
+
+    fn next_time(&self) -> Option<Instant> {
+        self.waiting.iter().map(|waiting| waiting.not_before).min()
+    }
+}
+
 pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
@@ -67,18 +120,16 @@ pub struct LookupService {
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     link: Link,
-    hostnames: VecDeque<Waiting>,
+    hostnames: Queue,
     resolution: Option<Resolution>,
-    failures: HashMap<Ipv4Addr, u32>,
     courier: Result<Sender<Job>, String>,
     bootstrap: Option<Bootstrap>,
     bootstrap_failures: u32,
     bootstrap_not_before: Option<Instant>,
-    registrations: VecDeque<Waiting>,
+    registrations: Queue,
     is_fetching: bool,
     paused: HashMap<String, Instant>,
     refusals: HashMap<String, u32>,
-    registration_failures: HashMap<Ipv4Addr, u32>,
     kept: Option<Kept>,
     shelf_problem: Option<String>,
 }
@@ -102,18 +153,16 @@ impl LookupService {
             special,
             watch: None,
             link: Link::Unsure,
-            hostnames: VecDeque::new(),
+            hostnames: Queue::default(),
             resolution: None,
-            failures: HashMap::new(),
             courier: Err(String::new()),
             bootstrap: None,
             bootstrap_failures: 0,
             bootstrap_not_before: None,
-            registrations: VecDeque::new(),
+            registrations: Queue::default(),
             is_fetching: false,
             paused: HashMap::new(),
             refusals: HashMap::new(),
-            registration_failures: HashMap::new(),
             kept: None,
             shelf_problem: None,
         }
@@ -169,20 +218,14 @@ impl LookupService {
             lookups.set_problem(problem);
         });
         if !is_hostname_kept {
-            self.hostnames.push_back(Waiting {
-                address,
-                not_before: now.instant,
-            });
+            self.hostnames.add(address, now.instant);
         }
         if !has_registration {
             match self.courier.as_ref().err().cloned() {
                 Some(reason) => {
                     self.fail_registration(address, LookupFailure::HttpUnavailable(reason));
                 }
-                None => self.registrations.push_back(Waiting {
-                    address,
-                    not_before: now.instant,
-                }),
+                None => self.registrations.add(address, now.instant),
             }
         }
         self.resolve_next(now);
@@ -213,12 +256,12 @@ impl LookupService {
         let Some(job) = job else {
             return;
         };
-        let wanted = job.wanted;
+        let peer = job.peer();
         let is_sent = self
             .courier
             .as_ref()
             .is_ok_and(|courier| courier.send(job).is_ok());
-        if is_sent && let Wanted::Registration(address) = wanted {
+        if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight);
             });
@@ -229,7 +272,7 @@ impl LookupService {
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
         loop {
             let bootstrap = self.bootstrap.as_ref()?;
-            let position = self.registrations.iter().position(|waiting| {
+            let waiting = self.registrations.take_where(|waiting| {
                 waiting.not_before <= now.instant
                     && bootstrap.base(waiting.address).is_none_or(|base| {
                         self.paused
@@ -237,7 +280,7 @@ impl LookupService {
                             .is_none_or(|until| *until <= now.instant)
                     })
             })?;
-            let address = self.registrations.remove(position)?.address;
+            let address = waiting.address;
             if self
                 .lookups
                 .read(|lookups| lookups.registration(address).is_some())
@@ -260,9 +303,10 @@ impl LookupService {
 
     fn fetched(&mut self, fetch: Fetch, now: Moment) {
         self.is_fetching = false;
-        match fetch.job.wanted {
-            Wanted::Bootstrap => self.bootstrap_fetched(fetch.outcome, now),
-            Wanted::Registration(address) => {
+        match &fetch.job {
+            Job::Bootstrap { .. } => self.bootstrap_fetched(fetch.outcome, now),
+            Job::Registration { peer, .. } => {
+                let address = *peer;
                 let host = fetch.job.host().to_owned();
                 let spaced = now.instant + spacing(&host);
                 let paused = self.paused.entry(host.clone()).or_insert(spaced);
@@ -303,7 +347,7 @@ impl LookupService {
         };
         let waiting: Vec<Ipv4Addr> = self
             .registrations
-            .iter()
+            .each()
             .map(|waiting| waiting.address)
             .collect();
         for address in waiting {
@@ -322,7 +366,7 @@ impl LookupService {
             Ok(bytes) => {
                 match json::parse(&bytes).and_then(|answer| Registration::read(&answer, address)) {
                     Some(registration) => {
-                        self.registration_failures.remove(&address);
+                        self.registrations.succeed(address);
                         self.refusals.remove(host);
                         self.keep_registration(address, Settled::Found(registration), now);
                     }
@@ -342,10 +386,7 @@ impl LookupService {
                 let until = pause_after_refusal(host, wait, retry::delay(*refusals), now);
                 let paused = self.paused.entry(host.to_owned()).or_insert(until);
                 *paused = (*paused).max(until);
-                self.registrations.push_front(Waiting {
-                    address,
-                    not_before: now.instant,
-                });
+                self.registrations.add_first(address, now.instant);
                 self.retry_registration(address, LookupFailure::Status(code));
             }
             Err(_) if !self.link.can_download() => self.waiting_again(address, now),
@@ -370,22 +411,14 @@ impl LookupService {
     }
 
     fn waiting_again(&mut self, address: Ipv4Addr, now: Moment) {
-        self.registrations.push_front(Waiting {
-            address,
-            not_before: now.instant,
-        });
+        self.registrations.add_first(address, now.instant);
         self.lookups
             .update(|lookups| lookups.work_registration(address, Pending::Queued));
     }
 
     fn registration_failed(&mut self, address: Ipv4Addr, reason: LookupFailure, now: Moment) {
-        let failures = self.registration_failures.entry(address).or_insert(0);
-        *failures = failures.saturating_add(1);
-        let delay = retry::delay(*failures);
-        self.registrations.push_back(Waiting {
-            address,
-            not_before: now.instant + delay,
-        });
+        let delay = retry::delay(self.registrations.fail(address));
+        self.registrations.add(address, now.instant + delay);
         self.retry_registration(address, reason);
     }
 
@@ -401,11 +434,7 @@ impl LookupService {
     }
 
     fn take_due(&mut self, now: Moment) -> Option<Waiting> {
-        let position = self
-            .hostnames
-            .iter()
-            .position(|waiting| waiting.not_before <= now.instant)?;
-        self.hostnames.remove(position)
+        self.hostnames.due(now)
     }
 
     fn resolve_next(&mut self, now: Moment) {
@@ -435,7 +464,7 @@ impl LookupService {
                 hostname,
                 lifetime,
             } => {
-                self.failures.remove(&peer);
+                self.hostnames.succeed(peer);
                 let hostname = hostname.map_or(Settled::Nothing, Settled::Found);
                 if let Some(kept) = &mut self.kept {
                     kept.keep_hostname(peer, &hostname, lifetime, now.wall);
@@ -448,22 +477,14 @@ impl LookupService {
                 self.resolve_next(now);
             }
             LookupProgress::Failed { peer, .. } if !self.link.can_download() => {
-                self.hostnames.push_front(Waiting {
-                    address: peer,
-                    not_before: now.instant,
-                });
+                self.hostnames.add_first(peer, now.instant);
                 self.lookups
                     .update(|lookups| lookups.work_hostname(peer, Pending::Queued));
                 self.resolve_next(now);
             }
             LookupProgress::Failed { peer, reason } => {
-                let failures = self.failures.entry(peer).or_insert(0);
-                *failures = failures.saturating_add(1);
-                let delay = retry::delay(*failures);
-                self.hostnames.push_back(Waiting {
-                    address: peer,
-                    not_before: now.instant + delay,
-                });
+                let delay = retry::delay(self.hostnames.fail(peer));
+                self.hostnames.add(peer, now.instant + delay);
                 self.lookups.update(|lookups| {
                     lookups.work_hostname(
                         peer,
@@ -562,19 +583,14 @@ impl Service for LookupService {
 
     fn due(&self, _now: Moment) -> Option<Instant> {
         let hostname = (self.link.can_download() && self.resolution.is_none())
-            .then(|| {
-                self.hostnames
-                    .iter()
-                    .map(|waiting| waiting.not_before)
-                    .min()
-            })
+            .then(|| self.hostnames.next_time())
             .flatten();
         let registration = (self.link.can_download() && !self.is_fetching && self.courier.is_ok())
             .then(|| match &self.bootstrap {
                 None => self.bootstrap_not_before,
                 Some(bootstrap) => self
                     .registrations
-                    .iter()
+                    .each()
                     .map(|waiting| {
                         bootstrap
                             .base(waiting.address)
@@ -601,9 +617,9 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::path::PathBuf;
     use std::sync::{Arc, Mutex, PoisonError};
-    use std::time::{Duration, SystemTime};
+    use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, not_before};
+    use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService, Queue, not_before};
     use crate::connectivity::{Link, Reach};
     use crate::folders::{FolderError, Folders};
     use crate::http::{AddressError, Exchange, Headers, Incoming, Outgoing};
@@ -615,7 +631,7 @@ pub(crate) mod tests {
     use crate::network::Network;
     use crate::retry;
     use crate::service::tests::{settle_within, until};
-    use crate::service::{Changes, Handle, Reply as ServiceReply, Sink, start};
+    use crate::service::{Changes, Handle, Moment, Reply as ServiceReply, Sink, start};
     use crate::special::Registry;
     use crate::test_support::GOOGLE;
 
@@ -635,7 +651,7 @@ pub(crate) mod tests {
         pub(crate) panics_on: Option<String>,
         pub(crate) pages: Pages,
         pub(crate) fetched: Arc<Mutex<Vec<String>>>,
-        pub(crate) fetched_at: Arc<Mutex<Vec<(String, std::time::Instant)>>>,
+        pub(crate) fetched_at: Arc<Mutex<Vec<(String, Instant)>>>,
         pub(crate) has_broken_http: bool,
         pub(crate) shelf_root: Option<PathBuf>,
         pub(crate) shelf_problem: Option<String>,
@@ -665,7 +681,7 @@ pub(crate) mod tests {
                 .fetched_at
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
-                .push((address.clone(), std::time::Instant::now()));
+                .push((address.clone(), Instant::now()));
             let (status, body, retry_after) = self
                 .pages
                 .lock()
@@ -1484,6 +1500,34 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn keeps_the_waiting_addresses_and_failure_streaks_of_one_queue_together() {
+        let now = Moment {
+            instant: Instant::now(),
+            wall: SystemTime::UNIX_EPOCH,
+        };
+        let mut queue = Queue::default();
+        assert!(queue.is_empty());
+        assert_eq!(queue.next_time(), None);
+        queue.add(GOOGLE, now.instant + Duration::from_mins(1));
+        queue.add_first(CONSOLE, now.instant);
+        assert_eq!(queue.next_time(), Some(now.instant));
+        assert_eq!(queue.due(now).map(|waiting| waiting.address), Some(CONSOLE));
+        assert!(queue.due(now).is_none());
+        assert!(!queue.is_empty());
+        assert_eq!(queue.fail(GOOGLE), 1);
+        assert_eq!(queue.fail(GOOGLE), 2);
+        queue.succeed(GOOGLE);
+        assert_eq!(queue.fail(GOOGLE), 1);
+        assert_eq!(
+            queue
+                .each()
+                .map(|waiting| waiting.address)
+                .collect::<Vec<_>>(),
+            [GOOGLE]
+        );
+    }
+
+    #[test]
     fn retries_after_one_minute_doubling_up_to_six_hours() {
         let minutes: Vec<u64> = [1, 2, 3, 9, 10, 40]
             .map(|failures| retry::delay(failures).as_secs() / 60)
@@ -1493,7 +1537,7 @@ pub(crate) mod tests {
 
     #[test]
     fn waits_for_the_later_of_its_own_backoff_and_the_server() {
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let minute = Duration::from_mins(1);
         let hour = Duration::from_hours(1);
         assert_eq!(not_before(now, minute, None), now + minute);
