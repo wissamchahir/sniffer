@@ -12,17 +12,23 @@ use crate::rates::Rates;
 use crate::service::Moment;
 
 mod query;
+mod seen;
 mod table;
 
 use self::query::{JoinNumber, SniffNumber};
 use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
+pub use seen::SeenCounts;
 #[cfg(test)]
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4};
 pub(crate) use table::{LAYOUTS, TABLES};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+
+pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
+    u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Health {
@@ -358,7 +364,9 @@ pub(crate) mod tests {
     use std::sync::Arc;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Health, HistoryRecorder, SAVE_INTERVAL, SniffNumber, StoredJoin, everyone, peer};
+    use super::{
+        Health, HistoryRecorder, SAVE_INTERVAL, SeenCounts, SniffNumber, StoredJoin, everyone, peer,
+    };
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::datagram::{Datagram, Direction};
@@ -475,6 +483,221 @@ pub(crate) mod tests {
         }
     }
 
+    fn at_now() -> SystemTime {
+        wall(60)
+    }
+
+    fn seen_from(first: usize) -> SeenCounts {
+        SeenCounts {
+            day: u64::from(first == 0),
+            week: u64::from(first <= 1),
+            month: u64::from(first <= 2),
+            year: u64::from(first <= 3),
+            all_time: 1,
+        }
+    }
+
+    fn saved_session(
+        recorder: &mut HistoryRecorder,
+        history: &Database,
+        clock: &Clock,
+        run: &Run,
+        peer: IpAddr,
+        last: SystemTime,
+    ) {
+        feed(recorder, history, &Feed::Started(run.clone()), clock.at(0));
+        recorder.heard_at(
+            peer,
+            Datagram {
+                time: last,
+                ..Datagram::sample(peer)
+            },
+            false,
+            clock.at(0),
+        );
+        recorder.save(history, clock.at(0)).expect("it saves");
+    }
+
+    #[test]
+    fn counts_each_rolling_period_at_the_edge_of_its_last_packet() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        let periods = [
+            Duration::from_hours(24),
+            Duration::from_hours(168),
+            Duration::from_hours(720),
+            Duration::from_hours(8_760),
+        ];
+        let now = wall(1_000_000);
+        for (index, period) in periods.iter().enumerate() {
+            let offset = u8::try_from(index).expect("a small index");
+            let inside: IpAddr = Ipv4Addr::new(198, 51, 100, 10 + offset).into();
+            let outside: IpAddr = Ipv4Addr::new(198, 51, 100, 20 + offset).into();
+            let exact: IpAddr = Ipv4Addr::new(198, 51, 100, 30 + offset).into();
+            for (address, last, expected) in [
+                (
+                    inside,
+                    now - *period + Duration::from_millis(1),
+                    seen_from(index),
+                ),
+                (
+                    outside,
+                    now - *period - Duration::from_millis(1),
+                    seen_from(index + 1),
+                ),
+                (exact, now - *period, seen_from(index)),
+            ] {
+                saved_session(&mut recorder, &history, &clock, &run, address, last);
+                assert_eq!(
+                    peer(&history, address, now)
+                        .expect("a query")
+                        .expect("the peer")
+                        .seen,
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn everyone_carries_each_peers_seen_counts() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        saved_session(
+            &mut recorder,
+            &history,
+            &clock,
+            &run,
+            FRIEND.into(),
+            wall(1),
+        );
+        let found = everyone(&history, at_now()).expect("a query");
+        assert_eq!(found.len(), 1);
+        assert_eq!(
+            found[0].seen,
+            SeenCounts {
+                day: 1,
+                week: 1,
+                month: 1,
+                year: 1,
+                all_time: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn two_joins_in_one_session_count_once() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        let now = wall(1_000_000);
+        let friend: IpAddr = FRIEND.into();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        recorder.heard_at(
+            friend,
+            Datagram {
+                time: now - Duration::from_hours(1),
+                ..Datagram::sample(friend)
+            },
+            false,
+            clock.at(0),
+        );
+        recorder.heard_at(
+            friend,
+            Datagram {
+                time: now - Duration::from_mins(30),
+                ..Datagram::sample(friend)
+            },
+            true,
+            clock.at(0),
+        );
+        recorder.save(&history, clock.at(0)).expect("it saves");
+        let found = peer(&history, friend, now)
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!((found.sniffs, found.join_count), (1, 2));
+        assert_eq!(
+            found.seen,
+            SeenCounts {
+                day: 1,
+                week: 1,
+                month: 1,
+                year: 1,
+                all_time: 1,
+            }
+        );
+    }
+
+    #[test]
+    fn counts_an_ipv6_peer_the_same_way_as_an_ipv4_peer() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        let now = wall(1_000_000);
+        let peers: [IpAddr; 2] = [
+            Ipv4Addr::new(198, 51, 100, 40).into(),
+            "2001:4860:4860::8888".parse().expect("an address"),
+        ];
+        for address in peers {
+            saved_session(
+                &mut recorder,
+                &history,
+                &clock,
+                &run,
+                address,
+                now - Duration::from_hours(1),
+            );
+            saved_session(
+                &mut recorder,
+                &history,
+                &clock,
+                &run,
+                address,
+                now - Duration::from_hours(960),
+            );
+        }
+        let ipv4 = peer(&history, peers[0], now)
+            .expect("a query")
+            .expect("the IPv4 peer");
+        let ipv6 = peer(&history, peers[1], now)
+            .expect("a query")
+            .expect("the IPv6 peer");
+        assert_eq!(ipv4.seen, ipv6.seen);
+        assert_eq!(
+            ipv6.seen,
+            SeenCounts {
+                day: 1,
+                week: 1,
+                month: 1,
+                year: 2,
+                all_time: 2,
+            }
+        );
+    }
+
     #[test]
     fn a_rejoining_datagram_starts_a_new_join_so_the_later_packet_is_not_in_the_old_one() {
         let Opened {
@@ -506,7 +729,7 @@ pub(crate) mod tests {
             clock.at(4),
         );
         recorder.save(&history, clock.at(5)).expect("it saves");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
@@ -570,7 +793,7 @@ pub(crate) mod tests {
         recorder
             .save(&history, clock.at(11))
             .expect("it saves the join whose first moved");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
@@ -717,7 +940,7 @@ pub(crate) mod tests {
             clock.at(13),
         );
         assert_eq!(recorder.due(), None);
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 1, 0));
@@ -736,13 +959,16 @@ pub(crate) mod tests {
                 ..counted_join()
             }]
         );
-        let addresses: Vec<IpAddr> = everyone(&history)
+        let addresses: Vec<IpAddr> = everyone(&history, at_now())
             .expect("a query")
             .iter()
             .map(|found| found.address)
             .collect();
         assert_eq!(addresses, [IpAddr::from(SERVER), IpAddr::from(FRIEND)]);
-        assert_eq!(peer(&history, Ipv4Addr::new(192, 0, 2, 1).into()), Ok(None));
+        assert_eq!(
+            peer(&history, Ipv4Addr::new(192, 0, 2, 1).into(), at_now()),
+            Ok(None)
+        );
     }
 
     #[test]
@@ -805,7 +1031,7 @@ pub(crate) mod tests {
             clock.at(10),
         );
         recorder.save(&history, clock.at(15)).expect("it saves");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (2, 2));
@@ -859,8 +1085,8 @@ pub(crate) mod tests {
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);
         history.execute("DROP TABLE peers;").expect("a broken file");
-        assert!(peer(&history, FRIEND.into()).is_err());
-        assert!(everyone(&history).is_err());
+        assert!(peer(&history, FRIEND.into(), at_now()).is_err());
+        assert!(everyone(&history, at_now()).is_err());
     }
 
     #[test]
@@ -923,7 +1149,7 @@ pub(crate) mod tests {
         recorder.save(&history, clock.at(12)).expect("it saves now");
         assert_eq!(joins(&history), 1);
         assert_eq!(
-            peer(&history, FRIEND.into())
+            peer(&history, FRIEND.into(), at_now())
                 .expect("a query")
                 .expect("the friend")
                 .join_count,
@@ -984,7 +1210,7 @@ pub(crate) mod tests {
     }
 
     fn join_spans(history: &Database, address: IpAddr) -> Vec<(SystemTime, SystemTime, u64, u64)> {
-        peer(history, address)
+        peer(history, address, at_now())
             .expect("a query")
             .map(|found| {
                 found
@@ -1004,7 +1230,7 @@ pub(crate) mod tests {
     }
 
     fn spans(history: &Database) -> Vec<(SniffNumber, SystemTime, SystemTime)> {
-        peer(history, FRIEND.into())
+        peer(history, FRIEND.into(), at_now())
             .expect("a query")
             .map(|found| {
                 found
@@ -1134,7 +1360,7 @@ pub(crate) mod tests {
                 (SniffNumber::of(2), wall(11), wall(11))
             ]
         );
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (2, 2));
@@ -1277,7 +1503,7 @@ pub(crate) mod tests {
         recorder
             .save(&history, clock.at(5))
             .expect("it saves again");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!((found.sniffs, found.join_count), (1, 1));
@@ -1328,7 +1554,7 @@ pub(crate) mod tests {
         recorder.save(&history, clock.at(6)).expect("it saves");
         drop(history);
         let history = File::History.open(folder).expect("it reopens");
-        let found = peer(&history, friend)
+        let found = peer(&history, friend, at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!(
@@ -1350,7 +1576,7 @@ pub(crate) mod tests {
             (1, 100, 1, 60)
         );
         assert_eq!(
-            everyone(&history)
+            everyone(&history, at_now())
                 .expect("a query")
                 .iter()
                 .map(|found| found.address)
@@ -1379,7 +1605,7 @@ pub(crate) mod tests {
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
         assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
-        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
         assert_eq!(
@@ -1428,7 +1654,7 @@ pub(crate) mod tests {
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
         assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
-        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
         assert_eq!(
@@ -1484,7 +1710,7 @@ pub(crate) mod tests {
             clock.at(2),
         );
         recorder.save(&history, clock.at(5)).expect("it saves");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!(
@@ -1536,12 +1762,12 @@ pub(crate) mod tests {
             clock.at(1),
         );
         recorder.save(&history, clock.at(1)).expect("it saves");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!(found.joins[0].sent_peaks, Peaks::default());
         recorder.save(&history, clock.at(2)).expect("it saves");
-        let found = peer(&history, FRIEND.into())
+        let found = peer(&history, FRIEND.into(), at_now())
             .expect("a query")
             .expect("the friend");
         assert_eq!(
@@ -1650,7 +1876,9 @@ pub(crate) mod tests {
             .execute("INSERT INTO peers VALUES ('8589934592', 0, 0, 1, 1)")
             .expect("SQLite stores any text");
         assert_eq!(
-            everyone(&history).err().map(|error| error.to_string()),
+            everyone(&history, at_now())
+                .err()
+                .map(|error| error.to_string()),
             Some("the storage holds a value that isn't an address".to_owned())
         );
     }
@@ -1663,7 +1891,9 @@ pub(crate) mod tests {
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 0, -1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
-            everyone(&history).err().map(|error| error.to_string()),
+            everyone(&history, at_now())
+                .err()
+                .map(|error| error.to_string()),
             Some("the storage holds a count below zero".to_owned())
         );
     }
@@ -1676,7 +1906,9 @@ pub(crate) mod tests {
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, -1, 1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
-            everyone(&history).err().map(|error| error.to_string()),
+            everyone(&history, at_now())
+                .err()
+                .map(|error| error.to_string()),
             Some("the storage holds a time Sniffer never saved".to_owned())
         );
     }
@@ -1690,7 +1922,9 @@ pub(crate) mod tests {
             .execute("INSERT INTO peers VALUES ('203.0.113.7', 0, 9223372036854775807, 1, 1)")
             .expect("SQLite stores any number");
         assert_eq!(
-            everyone(&history).err().map(|error| error.to_string()),
+            everyone(&history, at_now())
+                .err()
+                .map(|error| error.to_string()),
             Some("the storage holds a time Sniffer never saved".to_owned())
         );
     }
@@ -1709,7 +1943,7 @@ pub(crate) mod tests {
             )
             .expect("half a peak");
         assert_eq!(
-            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
                 .map(|error| error.to_string()),
             Some("the storage holds half a peak".to_owned())
@@ -1724,7 +1958,7 @@ pub(crate) mod tests {
             )
             .expect("a rate above its count");
         assert_eq!(
-            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
                 .err()
                 .map(|error| error.to_string()),
             Some("the storage holds a rate above its count".to_owned())

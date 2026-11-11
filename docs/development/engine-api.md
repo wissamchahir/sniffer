@@ -289,15 +289,15 @@ let choice = sniffer.choice();                     // the remembered adapter Cho
 
 Every edit is saved the moment it is made.
 
-| Method                                                     | Answer                                    |
-| ---------------------------------------------------------- | ----------------------------------------- |
-| `StorageOnly::edit(Edit)`                                  | `Ok(())`, or the `Problem`                |
-| `StorageOnly::history(Query)`                              | every peer, or one, with its joins        |
-| `StorageOnly::notes(peer)`                                 | one peer's label, note and lists          |
-| `Sniffer::rules()`                                         | the saved rules, or the `Problem`         |
-| `Sniffer::add_rule(Approved)`                              | the saved rule's number, or the `Problem` |
-| `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)`  | `Ok(())`, or the `Problem`                |
-| `Sniffer::remove_rule(RuleId)`                             | `Ok(())`, or the `Problem`                |
+| Method                                                    | Answer                                             |
+| --------------------------------------------------------- | -------------------------------------------------- |
+| `StorageOnly::edit(Edit)`                                 | `Ok(())`, or the `Problem`                         |
+| `StorageOnly::history(Query)`                             | every peer, or one, with its joins and seen counts |
+| `StorageOnly::notes(peer)`                                | one peer's label, note and lists                   |
+| `Sniffer::rules()`                                        | the saved rules, or the `Problem`                  |
+| `Sniffer::add_rule(Approved)`                             | the saved rule's number, or the `Problem`          |
+| `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)` | `Ok(())`, or the `Problem`                         |
+| `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
 `storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`; and `LineTarget(IpAddr)`.
 A rule is added, switched or removed only through `Sniffer::add_rule`, `turn_rule_on`, `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
@@ -314,13 +314,15 @@ let everyone = storage.history(Query::Everyone)
 `StorageOnly::edit` and `history` block until storage answers, so a window calls them off its own thread.
 A request dropped unanswered reads as `Problem::Stopped`.
 
-| Type                   | Fields                                                                                                                                   |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()` |
-| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                             |
+| Type                   | Fields                                                                                                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`; `seen: SeenCounts`, its sessions in each rolling period |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                                                                                      |
+| `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                              |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
+`PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
 
 ## Limits on the peer table
 

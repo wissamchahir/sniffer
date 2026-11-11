@@ -91,7 +91,7 @@ fn history_of(found: Option<PeerHistory>) -> Vec<String> {
     match found {
         None => vec!["Never seen.".to_owned()],
         Some(found) => {
-            let mut lines = vec![found.summary()];
+            let mut lines = vec![found.summary(), found.seen.summary()];
             lines.extend(found.joins.iter().flat_map(|join| {
                 [
                     format!(

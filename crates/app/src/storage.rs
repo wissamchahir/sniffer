@@ -553,6 +553,28 @@ mod tests {
     }
 
     #[test]
+    fn peer_prints_how_many_sessions_it_shared_in_each_period() {
+        let scratch = Scratch::new();
+        let peer = "74.125.250.129";
+        let event = CaptureEvent::Datagram(Datagram {
+            bytes: 48,
+            time: SystemTime::now() - Duration::from_secs(3_600),
+            ..Datagram::sample(peer.parse().expect("an address"))
+        });
+        let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        let printed = run(&scratch, &["peer", "--peer", peer]);
+        assert_eq!(printed.code, 0, "{}", printed.errors);
+        assert!(
+            printed.output.contains(
+                "Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all\n"
+            ),
+            "{}",
+            printed.output
+        );
+    }
+
+    #[test]
     fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         let scratch = Scratch::new();
         let google = "74.125.250.129";
