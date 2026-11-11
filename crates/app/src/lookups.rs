@@ -743,6 +743,7 @@ mod tests {
             Parts {
                 network: network.clone(),
                 lists: network,
+                line: Box::new(crate::test_support::SteadyPinger),
                 ..TestCapture::with(vec![], Opening::Panics).parts()
             },
             None,

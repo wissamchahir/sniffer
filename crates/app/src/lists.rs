@@ -170,6 +170,7 @@ fn report(
         (host.clock)(),
         locations,
         SightingsLayout::Types,
+        None,
     );
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -581,6 +582,7 @@ pub(crate) mod tests {
                 Opening::Delivers(events.clone()),
             )),
             lists: Arc::new(Served),
+            line: Box::new(crate::test_support::SteadyPinger),
         }
     }
 
@@ -651,6 +653,7 @@ pub(crate) mod tests {
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
             lists: lists.clone(),
+            line: Box::new(crate::test_support::SteadyPinger),
         };
         let runner = thread::spawn(move || {
             run_creating(
@@ -724,6 +727,7 @@ pub(crate) mod tests {
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
             lists: lists.clone(),
+            line: Box::new(crate::test_support::SteadyPinger),
         };
         let runner = thread::spawn(move || {
             run_creating(
@@ -790,6 +794,7 @@ pub(crate) mod tests {
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
             lists: lists.clone(),
+            line: Box::new(crate::test_support::SteadyPinger),
         };
         let runner = thread::spawn(move || {
             run_creating(&["details", "1.2.3.4"], parts, "", crate::recording::create)
@@ -1533,6 +1538,7 @@ pub(crate) mod tests {
                 )),
                 network: Arc::new(TrialDying),
                 lists: Arc::new(TrialDying),
+                line: Box::new(crate::test_support::SteadyPinger),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             "",
@@ -1551,6 +1557,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Served),
+                line: Box::new(crate::test_support::SteadyPinger),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1577,6 +1584,7 @@ pub(crate) mod tests {
         let sniffer = Sniffer::assemble(
             Parts {
                 lists: Arc::new(Served),
+                line: Box::new(crate::test_support::SteadyPinger),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1612,6 +1620,7 @@ pub(crate) mod tests {
                 folders: Ok(root.folders()),
                 network: Arc::new(Served),
                 lists: Arc::new(Served),
+                line: Box::new(crate::test_support::SteadyPinger),
                 ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
             },
             None,
@@ -1734,6 +1743,7 @@ pub(crate) mod tests {
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
                 lists: Arc::new(LoadedThenDied),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             None,
         )
@@ -1796,6 +1806,7 @@ pub(crate) mod tests {
                 || Parts {
                     network: Arc::new(Died),
                     lists: Arc::new(Died),
+                    line: Box::new(crate::test_support::SteadyPinger),
                     ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts()
                 },
                 "",
@@ -1855,6 +1866,7 @@ pub(crate) mod tests {
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
                 lists: Arc::new(Served),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             "",
             crate::recording::create,

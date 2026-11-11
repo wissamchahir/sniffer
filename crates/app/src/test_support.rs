@@ -1,4 +1,4 @@
-pub(crate) use sniffer_engine::test_support::UnpluggedLookups;
+pub(crate) use sniffer_engine::test_support::{SteadyPinger, UnpluggedLookups, UnpluggedPinger};
 
 #[cfg(test)]
 pub(crate) struct TestPacer {

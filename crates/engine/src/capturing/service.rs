@@ -16,6 +16,7 @@ use super::discovery::StartRefusal;
 
 pub enum Subscription {
     Feed(Sink<Feed>),
+    Runs(Sink<Feed>),
     History(Sink<Feed>),
     Peers(Sink<IpAddr>),
 }
@@ -67,6 +68,7 @@ pub struct CaptureService {
     watch: Option<Box<dyn Send>>,
     open_run: Option<OpenRun>,
     subscribers: Vec<Sink<Feed>>,
+    run_subscribers: Vec<Sink<Feed>>,
     peer_subscribers: Vec<Sink<IpAddr>>,
     history: Option<Sink<Feed>>,
 }
@@ -97,6 +99,7 @@ impl CaptureService {
             watch: None,
             open_run: None,
             subscribers: Vec::new(),
+            run_subscribers: Vec::new(),
             peer_subscribers: Vec::new(),
             history: None,
         }
@@ -240,11 +243,16 @@ impl CaptureService {
         }
         self.subscribers
             .retain(|subscriber| subscriber.has_delivered(item.clone()));
+        if !matches!(item, Feed::Datagram(_)) {
+            self.run_subscribers
+                .retain(|subscriber| subscriber.has_delivered(item.clone()));
+        }
     }
 
     fn join(&mut self, subscription: Subscription) {
         match subscription {
             Subscription::Feed(subscriber) => self.subscribe_feed(subscriber),
+            Subscription::Runs(subscriber) => self.subscribe_runs(subscriber),
             Subscription::History(history) => self.route_history(history),
             Subscription::Peers(subscriber) => self.subscribe_peers(subscriber),
         }
@@ -256,6 +264,15 @@ impl CaptureService {
             .read(|capturing| capturing.state().live_run().cloned());
         if live.is_none_or(|run| subscriber.has_delivered(Feed::Resumed(run))) {
             self.subscribers.push(subscriber);
+        }
+    }
+
+    fn subscribe_runs(&mut self, subscriber: Sink<Feed>) {
+        let live = self
+            .capturing
+            .read(|capturing| capturing.state().live_run().cloned());
+        if live.is_none_or(|run| subscriber.has_delivered(Feed::Resumed(run))) {
+            self.run_subscribers.push(subscriber);
         }
     }
 

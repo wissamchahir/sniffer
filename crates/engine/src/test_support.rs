@@ -19,6 +19,7 @@ use crate::folders::{FolderError, Folders};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
 };
+use crate::line::Pinger;
 use crate::lists::ListsSystem;
 use crate::lists::hiding::{Approved, Proposal, RuleBook, Target};
 use crate::location::Locations;
@@ -99,12 +100,31 @@ impl LookupSystem for UnpluggedLookups {
     }
 }
 
+pub const STEADY_DELAY: Duration = Duration::from_millis(14);
+
+pub struct SteadyPinger;
+
+impl Pinger for SteadyPinger {
+    fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        Some(STEADY_DELAY)
+    }
+}
+
+pub struct UnpluggedPinger;
+
+impl Pinger for UnpluggedPinger {
+    fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+        None
+    }
+}
+
 pub struct TestEngine {
     capture: Box<dyn CaptureSystem>,
     folders: Result<Folders, FolderError>,
     network: Arc<dyn Network>,
     lookups: Box<dyn LookupSystem>,
     lists: Arc<dyn ListsSystem>,
+    line: Box<dyn Pinger>,
     session: Option<SessionParts>,
 }
 
@@ -119,6 +139,7 @@ impl TestEngine {
             network: Arc::new(UnpluggedNetwork),
             lookups: Box::new(UnpluggedLookups),
             lists,
+            line: Box::new(SteadyPinger),
             session: None,
         }
     }
@@ -154,6 +175,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn pinging(mut self, line: impl Pinger + 'static) -> Self {
+        self.line = Box::new(line);
+        self
+    }
+
+    #[must_use]
     pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
         self.session = Some(SessionParts {
             numbers,
@@ -170,6 +197,7 @@ impl TestEngine {
                 network: self.network,
                 lookups: self.lookups,
                 lists: self.lists,
+                line: self.line,
             },
             self.session,
         )

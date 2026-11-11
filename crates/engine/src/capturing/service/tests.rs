@@ -694,6 +694,28 @@ fn a_later_history_sink_takes_the_feed_from_the_one_before() {
 }
 
 #[test]
+fn a_run_sink_hears_each_run_but_no_datagram() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (feed, heard) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Runs(Sink::new(move |item| {
+                feed.send(item).is_ok()
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_settled(|capturing| capturing.peers().count() == 1));
+    assert!(heard.try_recv().is_err());
+    assert!(bench.handle.has_sent(Command::Stop));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Closed(_))));
+    assert!(heard.try_recv().is_err());
+}
+
+#[test]
 fn a_dead_feed_sink_stops_hearing_the_feed() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     let live = subscribed(&bench);

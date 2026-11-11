@@ -21,6 +21,7 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
+Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate
 Country  City     Address         Network                     Sent              Received          Last packet     Type                      Organization      Label            Session
 US       Unknown  74.125.250.129  Google LLC (AS15169)        288 B, 6 packets  360 B, 6 packets  11 seconds ago  Hosting, ipverse AS15169  Google LLC                         Unmeasured
@@ -28,6 +29,9 @@ US       Unknown  162.159.207.0   Cloudflare, Inc. (AS13335)  288 B, 6 packets  
 ```
 
 ## Read the table
+
+The `Your line` line is about your own internet, not a peer: the last round trip to `1.1.1.1` and the jitter over consecutive answers, then this session's lost echoes out of those sent.
+It runs only while Sniffer captures, and before the first answer it says `no answer yet`.
 
 | Column       | Shows                                                                                           |
 | ------------ | ----------------------------------------------------------------------------------------------- |

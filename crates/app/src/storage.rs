@@ -259,6 +259,7 @@ mod tests {
                     Opening::Delivers(events.clone()),
                 )),
                 folders: Ok(folders.clone()),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             "",
             crate::recording::create,
@@ -671,6 +672,7 @@ mod tests {
                 &folder.join("Roaming"),
                 &folder.join("Local"),
             )),
+            line: Box::new(crate::test_support::SteadyPinger),
         };
         let host = Host {
             parts: &parts,
@@ -726,6 +728,7 @@ mod tests {
                     &folder.join("Roaming"),
                     &folder.join("Local"),
                 )),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             None,
         )
@@ -766,6 +769,7 @@ mod tests {
                     &folder.join("Roaming"),
                     &folder.join("Local"),
                 )),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             None,
         )

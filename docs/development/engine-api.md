@@ -37,13 +37,13 @@ if let Err(why) = sniffer.stop() {
 }
 ```
 
-`Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, then storage last.
+`Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, the line, and storage last.
 Each service handles every command and event already queued in it, runs `end`, and is joined.
 `StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its `Cause`: `Said(Message)` or `Unsaid`; the app words it in `wording::stop_error`.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
-`Parts::windows()` exists only on Windows, and its five fields, `capture`, `folders`, `network`, `lookups` and `lists`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its six fields, `capture`, `folders`, `network`, `lookups`, `lists` and `line`, are public, so tests and previews can build fake ones.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -55,7 +55,7 @@ Each service handles every command and event already queued in it, runs `end`, a
 ## Waiting for changes
 
 `Sniffer::wait(longest)` returns after any service publishes or after `longest`, whichever comes first.
-`Sniffer::wait_capture`, `wait_lists` and `wait_lookups` wait for one service's state to satisfy a closure, and answer `service::Waited<T>`: `Ready(T)` when it did, `Stopped(Option<Stopped>)` when the service ended, `Late` at the deadline, or `Interrupted` when the caller asked to stop.
+`Sniffer::wait_capture`, `wait_lists`, `wait_lookups` and `wait_line` wait for one service's state to satisfy a closure, and answer `service::Waited<T>`: `Ready(T)` when it did, `Stopped(Option<Stopped>)` when the service ended, `Late` at the deadline, or `Interrupted` when the caller asked to stop.
 
 ```rust
 use std::time::Duration;
@@ -229,6 +229,36 @@ It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the
 `connectivity::Link::from_reach` turns that into `Unsure`, `Down` or `Up`, and `Link::can_download` is true only for `Up`, so no list download or lookup starts until Windows reports the network.
 Only `Down` shows a waiting lookup as `Offline`; `Unsure` shows it as pending.
 
+## Your line
+
+`Sniffer::line(read)` is one read of the line service's state, `line::LineState`.
+The service sends one ICMP echo a second to the saved target while a capture runs, and never to a peer, a player or any address from the peer table.
+It starts with the other services, and sends nothing until the capture feed says a run started or resumed.
+
+```rust
+use sniffer_engine::line::LineState;
+
+let line = sniffer.line(Clone::clone);
+let delay = line.delay.map(|delay| delay.last);   // None until the first answer
+let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
+```
+
+| Type                                         | Fields                                                                                                                                               |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `line::LineState`                            | `target: IpAddr`; `sent` and `lost`, this session's echoes and unanswered ones; `delay: Option<Delay>`; `jitter: Option<Duration>`; `log: Vec<Echo>` |
+| `line::Delay`                                | `last`, `smallest` and `largest`, the session's round-trip times                                                                                     |
+| `line::Echo`                                 | `at: SystemTime`, `delay: Option<Duration>`; `None` is an unanswered echo                                                                            |
+| `line::Pinger`                               | `ping(target, timeout) -> Option<Duration>`, the trait a test replaces                                                                               |
+| `line::LineState::new(target)`               | a fresh state whose `delay` and `jitter` are `None`                                                                                                  |
+| `line::DEFAULT_TARGET`                       | `1.1.1.1`, the target a notebook without one uses                                                                                                    |
+| `line::ECHO_INTERVAL` / `line::ECHO_TIMEOUT` | 1 second each, so one echo runs at a time                                                                                                            |
+| `line::LOG_LIMIT`                            | 3,600, the latest results the log keeps, one hour at one a second                                                                                    |
+
+`jitter` is the RFC 3550 section 6.4.1 estimate over consecutive answered round-trip times, and it is 0 from the first answer.
+`Sniffer::wait_line(deadline, is_interrupted, look)` waits for the state to satisfy `look`.
+`Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
+A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
+
 ## Storage
 
 Storage keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
@@ -269,7 +299,7 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)`  | `Ok(())`, or the `Problem`                |
 | `Sniffer::remove_rule(RuleId)`                             | `Ok(())`, or the `Problem`                |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; and `Choose(Choice)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`; and `LineTarget(IpAddr)`.
 A rule is added, switched or removed only through `Sniffer::add_rule`, `turn_rule_on`, `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust

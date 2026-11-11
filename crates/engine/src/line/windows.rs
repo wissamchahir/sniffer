@@ -1,0 +1,153 @@
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::time::Duration;
+
+use windows::Win32::NetworkManagement::IpHelper::{
+    ICMPV6_ECHO_REPLY_LH, IP_SUCCESS, Icmp6CreateFile, Icmp6SendEcho2, IcmpCloseHandle,
+    IcmpCreateFile, IcmpSendEcho2Ex,
+};
+use windows::Win32::Networking::WinSock::{AF_INET6, SOCKADDR_IN6};
+
+use super::Pinger;
+
+const REQUEST_BYTES: usize = 32;
+const TAIL_BYTES: usize = 32;
+
+#[cfg(target_pointer_width = "32")]
+type EchoReply = windows::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY;
+
+#[cfg(target_pointer_width = "64")]
+type EchoReply = windows::Win32::NetworkManagement::IpHelper::ICMP_ECHO_REPLY32;
+
+#[repr(C)]
+struct Ipv4Reply {
+    reply: EchoReply,
+    data: [u8; REQUEST_BYTES],
+    tail: [u8; TAIL_BYTES],
+}
+
+impl Default for Ipv4Reply {
+    fn default() -> Self {
+        Self {
+            reply: EchoReply::default(),
+            data: [0; REQUEST_BYTES],
+            tail: [0; TAIL_BYTES],
+        }
+    }
+}
+
+#[repr(C)]
+struct Ipv6Reply {
+    reply: ICMPV6_ECHO_REPLY_LH,
+    data: [u8; REQUEST_BYTES],
+    tail: [u8; TAIL_BYTES],
+}
+
+impl Default for Ipv6Reply {
+    fn default() -> Self {
+        Self {
+            reply: ICMPV6_ECHO_REPLY_LH::default(),
+            data: [0; REQUEST_BYTES],
+            tail: [0; TAIL_BYTES],
+        }
+    }
+}
+
+pub struct WindowsPinger;
+
+impl Pinger for WindowsPinger {
+    fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
+        match target {
+            IpAddr::V4(address) => ping_ipv4(address, timeout),
+            IpAddr::V6(address) => ping_ipv6(address, timeout),
+        }
+    }
+}
+
+fn milliseconds(timeout: Duration) -> u32 {
+    u32::try_from(timeout.as_millis()).unwrap_or(u32::MAX)
+}
+
+fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
+    let request = [0_u8; REQUEST_BYTES];
+    let mut reply = Ipv4Reply::default();
+    let handle = unsafe { IcmpCreateFile() }.ok()?;
+    let replies = unsafe {
+        IcmpSendEcho2Ex(
+            handle,
+            None,
+            None,
+            None,
+            0,
+            u32::from_ne_bytes(address.octets()),
+            request.as_ptr().cast::<c_void>(),
+            u16::try_from(REQUEST_BYTES).ok()?,
+            None,
+            (&raw mut reply).cast::<c_void>(),
+            u32::try_from(size_of::<Ipv4Reply>()).unwrap_or(u32::MAX),
+            milliseconds(timeout),
+        )
+    };
+    let _ = unsafe { IcmpCloseHandle(handle) };
+    if replies == 0 || reply.reply.Status != IP_SUCCESS {
+        return None;
+    }
+    Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))
+}
+
+fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
+    let request = [0_u8; REQUEST_BYTES];
+    let mut reply = Ipv6Reply::default();
+    let source = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        ..SOCKADDR_IN6::default()
+    };
+    let mut destination = SOCKADDR_IN6 {
+        sin6_family: AF_INET6,
+        ..SOCKADDR_IN6::default()
+    };
+    destination.sin6_addr.u.Byte = address.octets();
+    let handle = unsafe { Icmp6CreateFile() }.ok()?;
+    let replies = unsafe {
+        Icmp6SendEcho2(
+            handle,
+            None,
+            None,
+            None,
+            &raw const source,
+            &raw const destination,
+            request.as_ptr().cast::<c_void>(),
+            u16::try_from(REQUEST_BYTES).ok()?,
+            None,
+            (&raw mut reply).cast::<c_void>(),
+            u32::try_from(size_of::<Ipv6Reply>()).unwrap_or(u32::MAX),
+            milliseconds(timeout),
+        )
+    };
+    let _ = unsafe { IcmpCloseHandle(handle) };
+    if replies == 0 || reply.reply.Status != IP_SUCCESS {
+        return None;
+    }
+    Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowsPinger;
+    use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger};
+
+    #[test]
+    fn pings_cloudflares_public_resolver() {
+        let answered = WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT);
+        assert!(
+            answered.is_some(),
+            "1.1.1.1 did not answer an echo within a second"
+        );
+    }
+
+    #[test]
+    fn reads_the_timeout_it_is_given() {
+        assert_eq!(super::milliseconds(ECHO_TIMEOUT), 1_000);
+    }
+}

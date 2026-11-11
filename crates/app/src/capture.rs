@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{Capturing, StartAnswer, StartRefusal};
+use sniffer_engine::line::ECHO_TIMEOUT;
 use sniffer_engine::lists::Lists;
 use sniffer_engine::service::Waited;
 use sniffer_engine::sniffer::Sniffer;
@@ -224,15 +225,25 @@ fn show(
     shown: &mut Option<String>,
 ) -> Result<(), CommandFailure> {
     settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, |_| true)?;
+    if frame.snapshot.state.live_run().is_some() && sniffer.line(|line| line.sent == 0) {
+        let deadline = Instant::now().checked_add(ECHO_TIMEOUT);
+        let _ = sniffer.wait_line(deadline, host.is_interrupted, |line| {
+            (line.sent > 0).then_some(())
+        });
+        stopped(sniffer)?;
+    }
     let sightings = sniffer.sightings();
     let locations = sniffer.lists(Lists::locations);
     let rest = extra()?;
+    let state = sniffer.line(Clone::clone);
+    let line = (state.sent > 0).then_some(&state);
     let key = sightings::render(
         frame,
         &sightings,
         SystemTime::UNIX_EPOCH,
         &locations,
         SightingsLayout::Watch,
+        line,
     ) + &rest;
     if shown.as_ref() != Some(&key) {
         let text = sightings::render(
@@ -241,6 +252,7 @@ fn show(
             (host.clock)(),
             &locations,
             SightingsLayout::Watch,
+            line,
         ) + &rest;
         let separator = if shown.is_some() { "\n" } else { "" };
         if let Some(error) = write!(output, "{separator}{text}").err() {
@@ -349,6 +361,7 @@ pub(crate) mod tests {
                 network: Arc::new(sniffer_engine::network::UnpluggedNetwork),
                 lookups: Box::new(UnpluggedLookups),
                 lists: Arc::new(crate::lists::tests::Served),
+                line: Box::new(crate::test_support::SteadyPinger),
             }
         }
     }
@@ -574,6 +587,7 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
+                 Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
                  Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n"
             )
@@ -616,6 +630,7 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
+                 Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
                  Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n\
                  Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unmeasured\n"
@@ -691,6 +706,7 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
+                 Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
                  Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session\n\
                  US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Player, active\n\
                  Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unconfirmed, active\n"
@@ -767,6 +783,54 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn says_no_answer_and_both_loss_counts_when_the_target_never_answers() {
+        let outcome = run_creating(
+            &["watch", "--for", "1"],
+            || {
+                let mut parts =
+                    TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
+                parts.line = Box::new(crate::test_support::UnpluggedPinger);
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let frame = last_frame(&outcome.output);
+        assert!(frame.contains("Your line: no answer yet, "), "{frame}");
+        assert!(frame.contains(" lost, to 1.1.1.1\n"), "{frame}");
+    }
+
+    struct SlowPinger(Duration);
+
+    impl sniffer_engine::line::Pinger for SlowPinger {
+        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+            thread::sleep(self.0);
+            Some(Duration::from_millis(14))
+        }
+    }
+
+    #[test]
+    fn waits_for_the_lines_first_echo_before_the_first_frame() {
+        let outcome = run_creating(
+            &["watch", "--for", "0"],
+            || {
+                let mut parts =
+                    TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts();
+                parts.line = Box::new(SlowPinger(Duration::from_millis(100)));
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            last_frame(&outcome.output)
+                .contains("Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1")
+        );
+    }
+
+    #[test]
     fn prints_a_frame_only_when_it_changes() {
         let outcome = watch(&["--for", "2"], || {
             TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
@@ -774,7 +838,9 @@ pub(crate) mod tests {
         assert_eq!(outcome.code, 0);
         assert_eq!(
             outcome.output,
-            format!("{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n0 peers\n")
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
+            )
         );
     }
 
@@ -845,8 +911,14 @@ pub(crate) mod tests {
         let text = String::from_utf8(output.written).expect("the output is text");
         let frames: Vec<&str> = text.split("\n\n").collect();
         assert_eq!(frames.len(), 2, "{text}");
-        assert!(frames[0].ends_with("0 peers"), "{text}");
-        assert!(frames[1].contains("\n1 peer\n"), "{text}");
+        assert!(
+            frames[0].contains("\n0 peers\nYour line: 14 ms delay"),
+            "{text}"
+        );
+        assert!(
+            frames[1].contains("\n1 peer\nYour line: 14 ms delay"),
+            "{text}"
+        );
     }
 
     #[test]
@@ -932,7 +1004,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             format!(
-                "{STANDARD_LINE}Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\nCapturing, run 1\n0 peers\n"
+                "{STANDARD_LINE}Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\nCapturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }
@@ -1004,7 +1076,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }
@@ -1019,7 +1091,8 @@ pub(crate) mod tests {
             last_frame(&outcome.output),
             format!(
                 "{STANDARD_LINE}Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, Your choice, 192.168.1.0/24\n\
-                 Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n"
+                 Paused, run 1: the adapter went away, and Sniffer goes on when it comes back\n0 peers\n\
+                 Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }
@@ -1033,7 +1106,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}Microsoft Wi-Fi Direct Virtual Adapter #2 appeared for a console, with Mobile Hotspot. Run sniffer watch again to capture it.\nCapturing, run 1\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}Microsoft Wi-Fi Direct Virtual Adapter #2 appeared for a console, with Mobile Hotspot. Run sniffer watch again to capture it.\nCapturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }
@@ -1052,7 +1125,7 @@ pub(crate) mod tests {
         assert_eq!(
             last_frame(&outcome.output),
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }
@@ -1066,7 +1139,7 @@ pub(crate) mod tests {
         assert_eq!(
             outcome.output,
             format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.\nCapturing, run 1\n0 peers\n"
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Windows doesn't report address changes, so Sniffer won't see the adapter go away or come back.\nCapturing, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
             )
         );
     }

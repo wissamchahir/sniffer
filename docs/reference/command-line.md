@@ -87,24 +87,29 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
+Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate
 Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session
 US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured
 US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
 ```
 
-| Line    | Shows                                                                                                                           |
-| ------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Npcap   | Its version, and whether a capture asks for administrator approval                                                              |
-| Adapter | Its name, why Sniffer picked it, and its network                                                                                |
-| Notice  | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                   |
-| State   | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                   |
-| Peers   | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers    |
-| Devices | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                           |
-| Table   | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label |
+| Line      | Shows                                                                                                                           |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Npcap     | Its version, and whether a capture asks for administrator approval                                                              |
+| Adapter   | Its name, why Sniffer picked it, and its network                                                                                |
+| Notice    | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                   |
+| State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                   |
+| Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run           |
+| Peers     | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers    |
+| Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                           |
+| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label |
 
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
+The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
+Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
+It waits up to one second for the first echo before the first frame, and it appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.

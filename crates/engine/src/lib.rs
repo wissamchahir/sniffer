@@ -19,6 +19,7 @@ pub mod devices;
 pub mod folders;
 pub mod http;
 mod json;
+pub mod line;
 pub mod lists;
 pub mod location;
 pub mod lookups;
