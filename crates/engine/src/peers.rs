@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use crate::datagram::Datagram;
 use crate::devices::Devices;
+use crate::rates::Rates;
 use crate::text;
 
 pub const PEER_LIMIT: usize = 20_000;
@@ -50,23 +51,13 @@ impl Traffic {
 
 impl fmt::Display for Traffic {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let size = match self.bytes {
-            0..1_000 => format!("{} B", self.bytes),
-            1_000..1_000_000 => tenths(self.bytes, 1_000, "kB"),
-            1_000_000..1_000_000_000 => tenths(self.bytes, 1_000_000, "MB"),
-            _ => tenths(self.bytes, 1_000_000_000, "GB"),
-        };
         write!(
             formatter,
-            "{size}, {}",
+            "{}, {}",
+            text::size(self.bytes),
             text::counted(self.packets, "packet", "packets")
         )
     }
-}
-
-fn tenths(bytes: u64, unit: u64, name: &str) -> String {
-    let tenths = bytes / (unit / 10);
-    format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +65,8 @@ pub struct Peer {
     pub address: IpAddr,
     pub sent: Traffic,
     pub received: Traffic,
+    pub sent_rates: Rates,
+    pub received_rates: Rates,
     pub last_packet: SystemTime,
 }
 
@@ -83,6 +76,8 @@ impl Peer {
             address: datagram.remote,
             sent: Traffic::default(),
             received: Traffic::default(),
+            sent_rates: Rates::default(),
+            received_rates: Rates::default(),
             last_packet: datagram.time,
         };
         peer.add(datagram);
@@ -94,6 +89,10 @@ impl Peer {
             .direction
             .pick(&mut self.sent, &mut self.received)
             .add(datagram.bytes);
+        datagram
+            .direction
+            .pick(&mut self.sent_rates, &mut self.received_rates)
+            .add(datagram.time, datagram.bytes);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
@@ -224,7 +223,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{Admission, Peer, Roster, Traffic};
+    use super::{Admission, Roster, Traffic};
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
@@ -320,19 +319,60 @@ mod tests {
             Admission::Kept { is_new: false }
         );
         assert_eq!(
-            roster.peers().iter().copied().collect::<Vec<_>>(),
-            [Peer {
-                address: INTERNET_PEER.into(),
-                sent: Traffic {
+            roster
+                .peers()
+                .iter()
+                .map(|peer| (peer.address, peer.sent, peer.received, peer.last_packet))
+                .collect::<Vec<_>>(),
+            [(
+                INTERNET_PEER.into(),
+                Traffic {
                     packets: 2,
                     bytes: 96
                 },
-                received: Traffic {
+                Traffic {
                     packets: 1,
                     bytes: 60
                 },
-                last_packet: at(12),
-            }]
+                at(12),
+            )]
+        );
+        let peer = roster.peers().iter().next().copied().expect("a peer");
+        assert_eq!(
+            peer.sent_rates.at(at(13)),
+            crate::rates::Rate {
+                packets: 1,
+                bytes: 48
+            }
+        );
+        assert_eq!(
+            peer.received_rates.at(at(12)),
+            crate::rates::Rate {
+                packets: 1,
+                bytes: 60
+            }
+        );
+    }
+
+    #[test]
+    fn counts_an_older_packet_in_the_totals_without_moving_its_rate_back() {
+        let mut roster = Roster::default();
+        roster.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 20));
+        roster.record(datagram([1, 1, 1, 1], Direction::Sent, 64, 19));
+        let peer = roster.peers().iter().next().copied().expect("a peer");
+        assert_eq!(
+            peer.sent,
+            Traffic {
+                packets: 2,
+                bytes: 96
+            }
+        );
+        assert_eq!(
+            peer.sent_rates.at(at(21)),
+            crate::rates::Rate {
+                packets: 1,
+                bytes: 32
+            }
         );
     }
 

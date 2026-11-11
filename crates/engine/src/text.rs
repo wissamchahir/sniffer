@@ -21,6 +21,12 @@ impl Counted for u64 {
     }
 }
 
+impl Counted for u32 {
+    fn number(self) -> u64 {
+        u64::from(self)
+    }
+}
+
 impl Counted for usize {
     fn number(self) -> u64 {
         u64::try_from(self).unwrap_or(u64::MAX)
@@ -32,6 +38,21 @@ pub fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
     let count = count.number();
     let unit = if count == 1 { singular } else { plural };
     format!("{count} {unit}")
+}
+
+#[must_use]
+pub fn size(bytes: u64) -> String {
+    match bytes {
+        0..1_000 => format!("{bytes} B"),
+        1_000..1_000_000 => tenths(bytes, 1_000, "kB"),
+        1_000_000..1_000_000_000 => tenths(bytes, 1_000_000, "MB"),
+        _ => tenths(bytes, 1_000_000_000, "GB"),
+    }
+}
+
+fn tenths(bytes: u64, unit: u64, name: &str) -> String {
+    let tenths = bytes / (unit / 10);
+    format!("{}.{} {name}", tenths / 10, tenths % 10)
 }
 
 #[must_use]
@@ -86,7 +107,7 @@ pub fn utc(time: SystemTime) -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, shown, utc};
+    use super::{ago, counted, shown, size, utc};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -97,6 +118,17 @@ mod tests {
         assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
         assert_eq!(counted(1_usize, "record", "records"), "1 record");
         assert_eq!(counted(4_usize, "record", "records"), "4 records");
+    }
+
+    #[test]
+    fn writes_a_size_in_whole_bytes_or_one_decimal_of_a_larger_unit() {
+        assert_eq!(size(0), "0 B");
+        assert_eq!(size(999), "999 B");
+        assert_eq!(size(1_000), "1.0 kB");
+        assert_eq!(size(11_437), "11.4 kB");
+        assert_eq!(size(999_999), "999.9 kB");
+        assert_eq!(size(1_000_000), "1.0 MB");
+        assert_eq!(size(4_512_000_000), "4.5 GB");
     }
 
     #[test]

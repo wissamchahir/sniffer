@@ -9,6 +9,7 @@ use crate::lists::ip_types::Classification;
 use crate::location::Place;
 use crate::lookups::{AnswerSet, Lookup, ResolvedHostname};
 use crate::peers::{Peer, Traffic};
+use crate::rates::Rates;
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
 use crate::storage::Problem;
@@ -24,6 +25,8 @@ pub struct SessionSighting {
 pub struct TrafficSighting {
     pub sent: Traffic,
     pub received: Traffic,
+    pub sent_rates: Rates,
+    pub received_rates: Rates,
     pub last_packet: SystemTime,
 }
 
@@ -111,6 +114,8 @@ impl Sniffer {
                     traffic: peers.get(&observed.address).map(|peer| TrafficSighting {
                         sent: peer.sent,
                         received: peer.received,
+                        sent_rates: peer.sent_rates,
+                        received_rates: peer.received_rates,
                         last_packet: peer.last_packet,
                     }),
                     place: places.get(&observed.address).cloned(),

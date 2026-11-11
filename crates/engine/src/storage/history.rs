@@ -8,6 +8,7 @@ use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
 use crate::datagram::Datagram;
 use crate::peers::Traffic;
+use crate::rates::Rates;
 use crate::service::Moment;
 
 mod query;
@@ -18,7 +19,7 @@ use self::table::write_run;
 pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
 #[cfg(test)]
-use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3};
+use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4};
 pub(crate) use table::{LAYOUTS, TABLES};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -100,6 +101,8 @@ struct OpenJoin {
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
+    sent_rates: Rates,
+    received_rates: Rates,
 }
 
 impl OpenJoin {
@@ -111,6 +114,8 @@ impl OpenJoin {
             last: datagram.time,
             sent: Traffic::default(),
             received: Traffic::default(),
+            sent_rates: Rates::default(),
+            received_rates: Rates::default(),
         }
     }
 
@@ -118,6 +123,13 @@ impl OpenJoin {
         Self {
             kind: JoinKind::Rejoin,
             ..Self::starting(datagram)
+        }
+    }
+
+    fn finish_rates(&mut self, now: SystemTime) {
+        let is_finished = self.sent_rates.finish(now) | self.received_rates.finish(now);
+        if is_finished {
+            self.state = self.state.changed();
         }
     }
 }
@@ -141,6 +153,10 @@ impl Joins {
 
     fn each(&self) -> impl Iterator<Item = &OpenJoin> {
         self.earlier.iter().chain(iter::once(&self.latest))
+    }
+
+    fn each_mut(&mut self) -> impl Iterator<Item = &mut OpenJoin> {
+        self.earlier.iter_mut().chain(iter::once(&mut self.latest))
     }
 
     fn at_mut(&mut self, index: usize) -> Option<&mut OpenJoin> {
@@ -201,7 +217,7 @@ impl HistoryRecorder {
     pub(crate) fn feed(&mut self, feed: &Feed, history: &Database, now: Moment) {
         match feed {
             Feed::Started(_) => {
-                self.end_run();
+                self.end_run(now);
                 self.pending.push(Pending::Open(StoredRun::new()));
                 let _ = self.save(history, now);
             }
@@ -215,7 +231,7 @@ impl HistoryRecorder {
                 let _ = self.save(history, now);
             }
             Feed::Closed(_) => {
-                self.end_run();
+                self.end_run(now);
                 let _ = self.save(history, now);
             }
         }
@@ -228,13 +244,27 @@ impl HistoryRecorder {
         }
     }
 
-    fn end_run(&mut self) {
+    fn end_run(&mut self, now: Moment) {
+        self.finish_rates(now.wall);
         match self.pending.pop() {
             Some(Pending::Open(run)) if run.is_dirty() => {
                 self.pending.push(Pending::Closed(run));
             }
             Some(Pending::Open(_)) | None => {}
             Some(closed @ Pending::Closed(_)) => self.pending.push(closed),
+        }
+    }
+
+    fn finish_rates(&mut self, now: SystemTime) {
+        for pending in &mut self.pending {
+            let run = match pending {
+                Pending::Open(run) | Pending::Closed(run) => run,
+            };
+            for joins in run.joins.values_mut() {
+                for open in joins.each_mut() {
+                    open.finish_rates(now);
+                }
+            }
         }
     }
 
@@ -259,6 +289,10 @@ impl HistoryRecorder {
         let open = &mut joins.latest;
         let traffic = datagram.direction.pick(&mut open.sent, &mut open.received);
         traffic.add(datagram.bytes);
+        let rates = datagram
+            .direction
+            .pick(&mut open.sent_rates, &mut open.received_rates);
+        rates.add(datagram.time, datagram.bytes);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
         open.state = open.state.changed();
@@ -266,6 +300,7 @@ impl HistoryRecorder {
     }
 
     pub(crate) fn save(&mut self, history: &Database, now: Moment) -> Result<(), DatabaseError> {
+        self.finish_rates(now.wall);
         if !self.pending.iter().any(Pending::is_dirty) {
             self.health = Health::Clean;
             return Ok(());
@@ -281,7 +316,7 @@ impl HistoryRecorder {
             let run = match &mut pending {
                 Pending::Open(run) | Pending::Closed(run) => run,
             };
-            match history.transaction(|history| write_run(history, run)) {
+            match history.transaction(|history| write_run(history, run, now.wall)) {
                 Ok(written) => {
                     run.number = Some(written.number);
                     for saved in &written.joins {
@@ -328,6 +363,7 @@ pub(crate) mod tests {
     use crate::database::Database;
     use crate::datagram::{Datagram, Direction};
     use crate::peers::Traffic;
+    use crate::rates::{Peak, Peaks, Rate};
     use crate::service::{Changes, Moment, start};
     use crate::special::Registry;
     use crate::storage::files::{File, read_integer};
@@ -562,6 +598,54 @@ pub(crate) mod tests {
         );
     }
 
+    fn counted_join() -> StoredJoin {
+        StoredJoin {
+            sniff: SniffNumber::of(1),
+            first: wall(1),
+            last: wall(9),
+            sent: Traffic {
+                packets: 2,
+                bytes: 140,
+            },
+            received: Traffic {
+                packets: 1,
+                bytes: 60,
+            },
+            sent_peaks: Peaks {
+                packets: Some(Peak {
+                    rate: Rate {
+                        packets: 1,
+                        bytes: 100,
+                    },
+                    start: wall(1),
+                }),
+                bytes: Some(Peak {
+                    rate: Rate {
+                        packets: 1,
+                        bytes: 100,
+                    },
+                    start: wall(1),
+                }),
+            },
+            received_peaks: Peaks {
+                packets: Some(Peak {
+                    rate: Rate {
+                        packets: 1,
+                        bytes: 60,
+                    },
+                    start: wall(2),
+                }),
+                bytes: Some(Peak {
+                    rate: Rate {
+                        packets: 1,
+                        bytes: 60,
+                    },
+                    start: wall(2),
+                }),
+            },
+        }
+    }
+
     #[test]
     fn counts_in_memory_and_saves_five_seconds_after_the_first_unsaved_packet() {
         let Opened {
@@ -641,9 +725,6 @@ pub(crate) mod tests {
         assert_eq!(
             found.joins,
             [StoredJoin {
-                sniff: SniffNumber::of(1),
-                first: wall(1),
-                last: wall(9),
                 sent: Traffic {
                     packets: 2,
                     bytes: 140
@@ -652,6 +733,7 @@ pub(crate) mod tests {
                     packets: 1,
                     bytes: 60
                 },
+                ..counted_join()
             }]
         );
         let addresses: Vec<IpAddr> = everyone(&history)
@@ -1296,7 +1378,7 @@ pub(crate) mod tests {
             .expect("a layout three history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
             .expect("a query")
             .expect("the peer");
@@ -1317,6 +1399,161 @@ pub(crate) mod tests {
             ),
             (4, 400, 5, 500)
         );
+        assert_eq!(found.joins[0].sent_peaks, Peaks::default());
+        assert_eq!(found.joins[0].received_peaks, Peaks::default());
+    }
+
+    #[test]
+    fn moves_a_saved_layout_four_join_to_peaks_with_none_saved() {
+        let scratch = Scratch::new();
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        for layout in [
+            super::LAYOUT_1,
+            super::LAYOUT_2,
+            super::LAYOUT_3,
+            super::LAYOUT_4,
+        ] {
+            history.execute(layout).expect("an older layout");
+        }
+        history
+            .execute(
+                "PRAGMA user_version = 4; \
+                 INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, '203.0.113.7', 2000, 3000, 4, 400, 5, 500); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 2000, 3000, 1, 1);",
+            )
+            .expect("a layout four history");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+            .expect("a query")
+            .expect("the peer");
+        assert_eq!(
+            (found.first_seen, found.last_seen),
+            (
+                SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
+                SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            )
+        );
+        assert_eq!(
+            (found.joins[0].sent.packets, found.joins[0].sent.bytes),
+            (4, 400)
+        );
+        assert_eq!(found.joins[0].sent_peaks, Peaks::default());
+        assert_eq!(found.joins[0].received_peaks, Peaks::default());
+    }
+
+    #[test]
+    fn saves_the_highest_packet_and_byte_seconds_with_their_times() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        for (millis, bytes) in [(0, 100), (200, 200), (500, 300)] {
+            recorder.heard(
+                Datagram {
+                    direction: Direction::Sent,
+                    bytes,
+                    time: wall(1) + Duration::from_millis(millis),
+                    ..Datagram::sample(FRIEND.into())
+                },
+                false,
+                clock.at(1),
+            );
+        }
+        recorder.heard(
+            Datagram {
+                direction: Direction::Sent,
+                bytes: 1_000,
+                time: wall(2) + Duration::from_millis(100),
+                ..Datagram::sample(FRIEND.into())
+            },
+            false,
+            clock.at(2),
+        );
+        recorder.save(&history, clock.at(5)).expect("it saves");
+        let found = peer(&history, FRIEND.into())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(
+            found.joins[0].sent_peaks.packets,
+            Some(Peak {
+                rate: Rate {
+                    packets: 3,
+                    bytes: 600
+                },
+                start: wall(1)
+            })
+        );
+        assert_eq!(
+            found.joins[0].sent_peaks.bytes,
+            Some(Peak {
+                rate: Rate {
+                    packets: 1,
+                    bytes: 1_000
+                },
+                start: wall(2)
+            })
+        );
+        assert_eq!(found.joins[0].received_peaks, Peaks::default());
+    }
+
+    #[test]
+    fn saves_a_peak_only_once_its_whole_second_has_ended() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        recorder.heard(
+            Datagram {
+                direction: Direction::Sent,
+                bytes: 100,
+                time: wall(1) + Duration::from_millis(100),
+                ..Datagram::sample(FRIEND.into())
+            },
+            false,
+            clock.at(1),
+        );
+        recorder.save(&history, clock.at(1)).expect("it saves");
+        let found = peer(&history, FRIEND.into())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(found.joins[0].sent_peaks, Peaks::default());
+        recorder.save(&history, clock.at(2)).expect("it saves");
+        let found = peer(&history, FRIEND.into())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(
+            found.joins[0].sent_peaks.packets,
+            Some(Peak {
+                rate: Rate {
+                    packets: 1,
+                    bytes: 100
+                },
+                start: wall(1)
+            })
+        );
     }
 
     #[test]
@@ -1336,7 +1573,7 @@ pub(crate) mod tests {
             .expect("an old join");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
         assert_eq!(
             read_integer(&history, "PRAGMA application_id"),
             Ok(File::History.application())
@@ -1394,7 +1631,7 @@ pub(crate) mod tests {
             .expect("a layout two sniff");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(4));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
         assert_eq!(
             read_integer(
                 &history,
@@ -1455,6 +1692,42 @@ pub(crate) mod tests {
         assert_eq!(
             everyone(&history).err().map(|error| error.to_string()),
             Some("the storage holds a time Sniffer never saved".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_a_saved_join_with_half_a_peak_or_too_many_packets() {
+        let scratch = Scratch::new();
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute(
+                "INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent) \
+                 VALUES (1, '203.0.113.7', 0, 0, 1, 48, 0, 0, 1); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 0, 0, 1, 1);",
+            )
+            .expect("half a peak");
+        assert_eq!(
+            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+                .err()
+                .map(|error| error.to_string()),
+            Some("the storage holds half a peak".to_owned())
+        );
+        history
+            .execute(
+                "DELETE FROM joins; DELETE FROM peers; \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at) \
+                 VALUES (1, '203.0.113.7', 0, 0, 1, 48, 0, 0, 4294967296, 48, 0); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 0, 0, 1, 1);",
+            )
+            .expect("a rate above its count");
+        assert_eq!(
+            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into())
+                .err()
+                .map(|error| error.to_string()),
+            Some("the storage holds a rate above its count".to_owned())
         );
     }
 

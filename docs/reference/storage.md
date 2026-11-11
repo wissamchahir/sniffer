@@ -15,6 +15,7 @@ An earlier version kept the notebook in `%APPDATA%\Sniffer`, and the first run o
 If a move stops part way, the next start finishes it, so the labels, lists, notes and hide rules left in its log still arrive.
 
 History keeps one entry per join, not one per peer per capture.
+Each entry also keeps its highest packet second and highest byte second, each with that second's start.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
 Sniffer finds its folders through Windows' known folders, not environment variables.

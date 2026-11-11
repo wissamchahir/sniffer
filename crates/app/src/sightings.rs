@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
 use sniffer_engine::storage::RuleKey;
@@ -72,12 +73,21 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
 }
 
 fn header(layout: SightingsLayout) -> Vec<String> {
+    let is_watch = layout == SightingsLayout::Watch;
     let mut header: Vec<String> = vec!["Country".to_owned()];
-    if layout == SightingsLayout::Watch {
+    if is_watch {
         header.push("City".to_owned());
     }
-    header.extend(["Address", "Network", "Sent", "Received", "Last packet"].map(str::to_owned));
-    if layout == SightingsLayout::Watch {
+    header.extend(["Address", "Network", "Sent"].map(str::to_owned));
+    if is_watch {
+        header.push("Sent rate".to_owned());
+    }
+    header.push("Received".to_owned());
+    if is_watch {
+        header.push("Received rate".to_owned());
+    }
+    header.push("Last packet".to_owned());
+    if is_watch {
         header.extend(["Type", "Organization", "Label"].map(str::to_owned));
     }
     header.push("Session".to_owned());
@@ -106,9 +116,24 @@ fn row(
             .as_ref()
             .map_or_else(|| UNKNOWN.to_owned(), ToString::to_string),
         traffic(sighting.traffic.map(|traffic| traffic.sent)),
-        traffic(sighting.traffic.map(|traffic| traffic.received)),
-        since(sighting.traffic.map(|traffic| traffic.last_packet), now),
     ]);
+    if layout == SightingsLayout::Watch {
+        cells.push(rate(
+            sighting.traffic.map(|traffic| traffic.sent_rates),
+            now,
+        ));
+    }
+    cells.push(traffic(sighting.traffic.map(|traffic| traffic.received)));
+    if layout == SightingsLayout::Watch {
+        cells.push(rate(
+            sighting.traffic.map(|traffic| traffic.received_rates),
+            now,
+        ));
+    }
+    cells.push(since(
+        sighting.traffic.map(|traffic| traffic.last_packet),
+        now,
+    ));
     if layout == SightingsLayout::Watch {
         cells.push(sighting.classification.to_string());
         cells.push(
@@ -218,6 +243,10 @@ fn traffic(traffic: Option<Traffic>) -> String {
     traffic.map_or_else(|| UNKNOWN.to_owned(), wording::traffic)
 }
 
+fn rate(rates: Option<Rates>, now: SystemTime) -> String {
+    rates.map_or_else(|| UNKNOWN.to_owned(), |rates| rates.at(now).to_string())
+}
+
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),
@@ -240,11 +269,12 @@ mod tests {
     use sniffer_engine::lookups::ResolvedHostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
+    use sniffer_engine::rates::Rates;
     use sniffer_engine::session::{Kind, State};
     use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
-    use super::{SightingsLayout, classification_rows, render, session_text, since, traffic};
+    use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
     use crate::frame::Frame;
 
     use sniffer_engine::test_support::clock as now;
@@ -268,6 +298,8 @@ mod tests {
                     packets: 0,
                     bytes: 0,
                 },
+                sent_rates: Rates::default(),
+                received_rates: Rates::default(),
                 last_packet: now() - Duration::from_secs(120),
             }),
             place: Some(place(Some("Uusimaa"), Some("Helsinki"))),
@@ -308,6 +340,46 @@ mod tests {
     #[test]
     fn words_missing_traffic_as_unknown() {
         assert_eq!(traffic(None), "Unknown");
+        assert_eq!(rate(None, now()), "Unknown");
+    }
+
+    #[test]
+    fn shows_each_directions_rate_for_the_last_whole_second_only_in_the_watch_layout() {
+        let mut shown = sighting([74, 125, 250, 129], None);
+        let mut sent_rates = Rates::default();
+        sent_rates.add(now() - Duration::from_secs(1), 1_400);
+        let mut received_rates = Rates::default();
+        received_rates.add(now() - Duration::from_secs(1), 60);
+        let traffic = shown.traffic.as_mut().expect("traffic");
+        traffic.sent_rates = sent_rates;
+        traffic.received_rates = received_rates;
+        let sightings = Sightings {
+            rows: vec![shown],
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Watch,
+        );
+        assert!(
+            text.lines().any(|line| line.contains("74.125.250.129")
+                && line.contains("1 packet/s, 1.4 kB/s")
+                && line.contains("1 packet/s, 60 B/s")),
+            "{text}"
+        );
+        assert!(text.contains("Sent rate"), "{text}");
+        assert!(text.contains("Received rate"), "{text}");
+        let types = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Types,
+        );
+        assert!(!types.contains("packet/s"), "{types}");
     }
 
     #[test]

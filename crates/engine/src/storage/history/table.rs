@@ -5,6 +5,7 @@ use super::query::{JoinNumber, SniffNumber};
 use super::{JoinKind, StoredRun};
 use crate::database::{Database, DatabaseError, Statement, Value};
 use crate::peers::Traffic;
+use crate::rates::{Peak, Peaks};
 use crate::storage::columns::milliseconds;
 
 pub(crate) const LAYOUT_1: &str = "
@@ -81,8 +82,23 @@ pub(crate) const LAYOUT_4: &str = "
     ALTER TABLE peers_by_text RENAME TO peers;
 ";
 
+pub(crate) const LAYOUT_5: &str = "
+    ALTER TABLE joins ADD COLUMN most_packets_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN most_packets_sent_bytes INTEGER;
+    ALTER TABLE joins ADD COLUMN most_packets_sent_at INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_sent_packets INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_sent_at INTEGER;
+    ALTER TABLE joins ADD COLUMN most_packets_received INTEGER;
+    ALTER TABLE joins ADD COLUMN most_packets_received_bytes INTEGER;
+    ALTER TABLE joins ADD COLUMN most_packets_received_at INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_received_packets INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_received INTEGER;
+    ALTER TABLE joins ADD COLUMN most_bytes_received_at INTEGER;
+";
+
 pub(crate) const TABLES: &[&str] = &["joins", "peers", "sniffs"];
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4];
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 pub(super) struct WrittenRun {
     pub(super) number: SniffNumber,
@@ -103,6 +119,8 @@ struct JoinRow {
     last: SystemTime,
     sent: Traffic,
     received: Traffic,
+    sent_peaks: Peaks,
+    received_peaks: Peaks,
 }
 
 struct Statements<'database> {
@@ -127,8 +145,8 @@ enum SavedJoin {
 }
 
 impl JoinRow {
-    fn inserting(&self) -> [(&str, Value<'_>); 8] {
-        [
+    fn inserting(&self) -> Vec<(&str, Value<'_>)> {
+        let mut values = vec![
             (":sniff", Value::Integer(self.sniff.value())),
             (":address", Value::Text(&self.address)),
             (":first", Value::Integer(milliseconds(self.first))),
@@ -143,11 +161,38 @@ impl JoinRow {
                 ":bytes_received",
                 Value::Integer(stored(self.received.bytes)),
             ),
-        ]
+        ];
+        values.extend(peak_values(
+            (
+                ":most_packets_sent",
+                ":most_packets_sent_bytes",
+                ":most_packets_sent_at",
+            ),
+            (
+                ":most_bytes_sent_packets",
+                ":most_bytes_sent",
+                ":most_bytes_sent_at",
+            ),
+            self.sent_peaks,
+        ));
+        values.extend(peak_values(
+            (
+                ":most_packets_received",
+                ":most_packets_received_bytes",
+                ":most_packets_received_at",
+            ),
+            (
+                ":most_bytes_received_packets",
+                ":most_bytes_received",
+                ":most_bytes_received_at",
+            ),
+            self.received_peaks,
+        ));
+        values
     }
 
-    fn updating(&self, number: JoinNumber) -> [(&str, Value<'_>); 7] {
-        [
+    fn updating(&self, number: JoinNumber) -> Vec<(&str, Value<'_>)> {
+        let mut values = vec![
             (":first", Value::Integer(milliseconds(self.first))),
             (":last", Value::Integer(milliseconds(self.last))),
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
@@ -160,9 +205,65 @@ impl JoinRow {
                 ":bytes_received",
                 Value::Integer(stored(self.received.bytes)),
             ),
-            (":number", Value::Integer(number.value())),
-        ]
+        ];
+        values.extend(peak_values(
+            (
+                ":most_packets_sent",
+                ":most_packets_sent_bytes",
+                ":most_packets_sent_at",
+            ),
+            (
+                ":most_bytes_sent_packets",
+                ":most_bytes_sent",
+                ":most_bytes_sent_at",
+            ),
+            self.sent_peaks,
+        ));
+        values.extend(peak_values(
+            (
+                ":most_packets_received",
+                ":most_packets_received_bytes",
+                ":most_packets_received_at",
+            ),
+            (
+                ":most_bytes_received_packets",
+                ":most_bytes_received",
+                ":most_bytes_received_at",
+            ),
+            self.received_peaks,
+        ));
+        values.push((":number", Value::Integer(number.value())));
+        values
     }
+}
+
+fn peak_values<'names>(
+    (packets_name, packets_bytes_name, packets_at_name): (&'names str, &'names str, &'names str),
+    (bytes_packets_name, bytes_name, bytes_at_name): (&'names str, &'names str, &'names str),
+    peaks: Peaks,
+) -> Vec<(&'names str, Value<'static>)> {
+    vec![
+        (packets_name, peak_packets(peaks.packets)),
+        (packets_bytes_name, peak_bytes(peaks.packets)),
+        (packets_at_name, peak_start(peaks.packets)),
+        (bytes_packets_name, peak_packets(peaks.bytes)),
+        (bytes_name, peak_bytes(peaks.bytes)),
+        (bytes_at_name, peak_start(peaks.bytes)),
+    ]
+}
+
+fn peak_packets(peak: Option<Peak>) -> Value<'static> {
+    peak.map_or(Value::Null, |peak| {
+        Value::Integer(i64::from(peak.rate.packets))
+    })
+}
+
+fn peak_bytes(peak: Option<Peak>) -> Value<'static> {
+    peak.map_or(Value::Null, |peak| Value::Integer(stored(peak.rate.bytes)))
+}
+
+fn peak_start(peak: Option<Peak>) -> Value<'static> {
+    peak.map_or(Value::Null, |peak| Value::Integer(milliseconds(peak.start)))
 }
 
 fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<JoinNumber, DatabaseError> {
@@ -217,7 +318,11 @@ fn count_peers(
     Ok(())
 }
 
-pub(super) fn write_run(history: &Database, run: &StoredRun) -> Result<WrittenRun, DatabaseError> {
+pub(super) fn write_run(
+    history: &Database,
+    run: &StoredRun,
+    now: SystemTime,
+) -> Result<WrittenRun, DatabaseError> {
     let run_number = if let Some(run_number) = run.number {
         run_number
     } else {
@@ -247,6 +352,8 @@ pub(super) fn write_run(history: &Database, run: &StoredRun) -> Result<WrittenRu
                 last: open.last,
                 sent: open.sent,
                 received: open.received,
+                sent_peaks: open.sent_rates.peaks(now),
+                received_peaks: open.received_rates.peaks(now),
             };
             let saved = save_run(&mut statements, &row, open.state.number())?;
             count_peers(&mut statements, &row, &saved)?;
@@ -265,8 +372,8 @@ pub(super) fn write_run(history: &Database, run: &StoredRun) -> Result<WrittenRu
     })
 }
 
-const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received) RETURNING number";
-const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received WHERE number = :number";
+const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received, :most_packets_sent, :most_packets_sent_bytes, :most_packets_sent_at, :most_bytes_sent_packets, :most_bytes_sent, :most_bytes_sent_at, :most_packets_received, :most_packets_received_bytes, :most_packets_received_at, :most_bytes_received_packets, :most_bytes_received, :most_bytes_received_at) RETURNING number";
+const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received, most_packets_sent = :most_packets_sent, most_packets_sent_bytes = :most_packets_sent_bytes, most_packets_sent_at = :most_packets_sent_at, most_bytes_sent_packets = :most_bytes_sent_packets, most_bytes_sent = :most_bytes_sent, most_bytes_sent_at = :most_bytes_sent_at, most_packets_received = :most_packets_received, most_packets_received_bytes = :most_packets_received_bytes, most_packets_received_at = :most_packets_received_at, most_bytes_received_packets = :most_bytes_received_packets, most_bytes_received = :most_bytes_received, most_bytes_received_at = :most_bytes_received_at WHERE number = :number";
 const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 fn stored(count: u64) -> i64 {
