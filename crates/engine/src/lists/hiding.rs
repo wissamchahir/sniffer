@@ -4,6 +4,7 @@ use super::Lists;
 use super::ip_types::{Answer, Classification, CompanyNetwork, IpType, LookupAnswers};
 use crate::block::AddressBlock;
 use crate::location::{AsNumber, Locations};
+use crate::source::Source;
 
 mod filter;
 mod proposal;
@@ -110,6 +111,7 @@ pub struct Observed {
     pub network: Option<AsNumber>,
     pub organization: Option<String>,
     pub classification: Classification<'static>,
+    pub classification_source: Option<Source>,
 }
 
 impl Lists {
@@ -117,6 +119,8 @@ impl Lists {
     pub fn observe(&self, address: impl Into<IpAddr>, lookups: &dyn LookupAnswers) -> Observed {
         let address = address.into();
         let network = self.network(address);
+        let (classification, classification_source) =
+            self.classify_with_source(address, network, lookups);
         Observed {
             address,
             network,
@@ -124,7 +128,8 @@ impl Lists {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },
-            classification: self.classify_on(address, network, lookups),
+            classification,
+            classification_source,
         }
     }
 }
@@ -242,6 +247,7 @@ mod tests {
             } else {
                 Classification::Provisional(typing)
             },
+            classification_source: None,
         }
     }
 

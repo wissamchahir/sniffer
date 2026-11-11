@@ -10,7 +10,7 @@ mod windows;
 use std::borrow::Borrow;
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 
 use crate::connectivity::Link;
 use crate::folders::FolderError;
@@ -18,6 +18,7 @@ use crate::http::{AddressError, Ceiling, FetchError};
 use crate::lists::ip_types::{self, Answer, Registered};
 use crate::message::Message;
 use crate::service::Sink;
+use crate::source::{Source, Sourced};
 use crate::special::PublicAddress;
 
 pub use bootstrap::Bootstrap;
@@ -100,13 +101,6 @@ pub(crate) enum Settled<T> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum StoredAnswer<T> {
-    Pending(Pending),
-    Failed(LookupFailure),
-    Settled(Settled<T>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Lookup<T> {
     Pending(Pending),
     Offline,
@@ -139,6 +133,25 @@ impl Answers {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourcedAnswers {
+    pub registration: Lookup<Sourced<Registration>>,
+    pub hostname: Lookup<Sourced<ResolvedHostname>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum StoredAnswer<T> {
+    Pending(Pending),
+    Failed(LookupFailure),
+    Settled(SettledAnswer<T>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SettledAnswer<T> {
+    pub(crate) answer: Settled<T>,
+    pub(crate) at: SystemTime,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct StoredAnswers {
     registration: StoredAnswer<Registration>,
     hostname: StoredAnswer<ResolvedHostname>,
@@ -147,16 +160,22 @@ struct StoredAnswers {
 impl StoredAnswers {
     fn nothing() -> Self {
         Self {
-            registration: StoredAnswer::Settled(Settled::Nothing),
-            hostname: StoredAnswer::Settled(Settled::Nothing),
+            registration: StoredAnswer::Settled(SettledAnswer {
+                answer: Settled::Nothing,
+                at: SystemTime::UNIX_EPOCH,
+            }),
+            hostname: StoredAnswer::Settled(SettledAnswer {
+                answer: Settled::Nothing,
+                at: SystemTime::UNIX_EPOCH,
+            }),
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct KeptAnswers {
-    pub(crate) registration: Option<Settled<Registration>>,
-    pub(crate) hostname: Option<Settled<ResolvedHostname>>,
+    pub(crate) registration: Option<SettledAnswer<Registration>>,
+    pub(crate) hostname: Option<SettledAnswer<ResolvedHostname>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -193,6 +212,15 @@ impl Lookups {
     }
 
     #[must_use]
+    pub fn sourced_answers(&self, address: impl Into<IpAddr>) -> Option<SourcedAnswers> {
+        let found = self.found.get(&address.into())?;
+        Some(SourcedAnswers {
+            registration: self.shown_sourced(&found.registration, Source::rdap),
+            hostname: self.shown_sourced(&found.hostname, Source::reverse_dns),
+        })
+    }
+
+    #[must_use]
     pub fn problem(&self) -> Option<&LookupProblem> {
         self.problem.as_ref()
     }
@@ -202,8 +230,29 @@ impl Lookups {
             StoredAnswer::Pending(_) if self.link == Link::Down => Lookup::Offline,
             StoredAnswer::Pending(pending) => Lookup::Pending(pending.clone()),
             StoredAnswer::Failed(reason) => Lookup::Failed(reason.clone()),
-            StoredAnswer::Settled(Settled::Nothing) => Lookup::Nothing,
-            StoredAnswer::Settled(Settled::Found(found)) => Lookup::Found(found.clone()),
+            StoredAnswer::Settled(settled) => match &settled.answer {
+                Settled::Nothing => Lookup::Nothing,
+                Settled::Found(found) => Lookup::Found(found.clone()),
+            },
+        }
+    }
+
+    fn shown_sourced<T: Clone>(
+        &self,
+        stored: &StoredAnswer<T>,
+        make_source: fn(SystemTime) -> Source,
+    ) -> Lookup<Sourced<T>> {
+        match stored {
+            StoredAnswer::Pending(_) if self.link == Link::Down => Lookup::Offline,
+            StoredAnswer::Pending(pending) => Lookup::Pending(pending.clone()),
+            StoredAnswer::Failed(reason) => Lookup::Failed(reason.clone()),
+            StoredAnswer::Settled(settled) => match &settled.answer {
+                Settled::Nothing => Lookup::Nothing,
+                Settled::Found(found) => Lookup::Found(Sourced {
+                    value: found.clone(),
+                    source: make_source(settled.at),
+                }),
+            },
         }
     }
 
@@ -278,22 +327,30 @@ impl Lookups {
         &mut self,
         address: impl Into<IpAddr>,
         settled: Settled<Registration>,
+        at: SystemTime,
     ) {
         self.found
             .entry(address.into())
             .or_insert_with(StoredAnswers::nothing)
-            .registration = StoredAnswer::Settled(settled);
+            .registration = StoredAnswer::Settled(SettledAnswer {
+            answer: settled,
+            at,
+        });
     }
 
     pub(crate) fn settle_hostname(
         &mut self,
         address: impl Into<IpAddr>,
         settled: Settled<ResolvedHostname>,
+        at: SystemTime,
     ) {
         self.found
             .entry(address.into())
             .or_insert_with(StoredAnswers::nothing)
-            .hostname = StoredAnswer::Settled(settled);
+            .hostname = StoredAnswer::Settled(SettledAnswer {
+            answer: settled,
+            at,
+        });
     }
 
     pub(crate) fn has_link(&self, link: Link) -> bool {
@@ -394,11 +451,12 @@ fn lent<Held: Borrow<Lent>, Lent: ?Sized>(answer: Option<&Answer<Held>>) -> Answ
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
-    use std::time::Duration;
+    use std::time::{Duration, SystemTime};
 
     use super::{
         AnswerSet, Answers, DnsReply, Host, HostnameFailure, KeptAnswers, Lookup, LookupFailure,
         LookupSystem, Lookups, Pending, Question, Registration, ResolvedHostname, Settled,
+        SettledAnswer,
     };
     use crate::connectivity::{Link, Reach};
     use crate::http::{Ceiling, FetchError, HttpsAddress, Outgoing};
@@ -410,6 +468,7 @@ mod tests {
     use crate::message::Message;
     use crate::network::Network;
     use crate::service::Sink;
+    use crate::source::{Source, Sourced};
     use crate::special::{PublicAddress, Registry};
     use crate::test_support::{GOOGLE, UnpluggedLookups};
 
@@ -419,6 +478,14 @@ mod tests {
     const UNASKED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 163);
     const NO_NAME: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 164);
     const REJECTED: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 166);
+
+    fn at() -> SystemTime {
+        crate::test_support::clock()
+    }
+
+    fn kept_answer<T>(answer: Settled<T>) -> SettledAnswer<T> {
+        SettledAnswer { answer, at: at() }
+    }
 
     #[test]
     fn keeps_each_http_failure_as_its_own_kind() {
@@ -473,6 +540,37 @@ mod tests {
         assert_eq!(refusal, LookupFailure::Status(429));
     }
 
+    #[test]
+    fn names_rdap_and_reverse_dns_as_the_source_of_their_answers() {
+        let registration = Registration {
+            first_address: GOOGLE.into(),
+            last_address: GOOGLE.into(),
+            organization: Some("Google LLC".to_owned()),
+            ..Registration::default()
+        };
+        let hostname = ResolvedHostname::Verified("dns.google".to_owned());
+        let at = at();
+        let mut lookups = Lookups::default();
+        lookups.admit(public(GOOGLE), KeptAnswers::default());
+        lookups.set_link(Link::Up);
+        lookups.settle_registration(GOOGLE, Settled::Found(registration.clone()), at);
+        lookups.settle_hostname(GOOGLE, Settled::Found(hostname.clone()), at);
+        assert_eq!(
+            lookups.sourced_answers(GOOGLE),
+            Some(super::SourcedAnswers {
+                registration: Lookup::Found(Sourced {
+                    value: registration,
+                    source: Source::rdap(at),
+                }),
+                hostname: Lookup::Found(Sourced {
+                    value: hostname,
+                    source: Source::reverse_dns(at),
+                }),
+            })
+        );
+        assert_eq!(lookups.sourced_answers(Ipv4Addr::new(8, 8, 4, 4)), None);
+    }
+
     fn special() -> Registry {
         Registry::built_in()
     }
@@ -519,11 +617,11 @@ mod tests {
             lookups.admit(public(address), KeptAnswers::default());
         }
         lookups.set_link(Link::Up);
-        lookups.settle_registration(MOBILE, Settled::Found(registration));
-        lookups.settle_hostname(MOBILE, Settled::Found(mobile_name));
-        lookups.settle_registration(FIXED, Settled::Nothing);
-        lookups.settle_hostname(FIXED, Settled::Found(fixed_name));
-        lookups.settle_registration(FAILED, Settled::Nothing);
+        lookups.settle_registration(MOBILE, Settled::Found(registration), at());
+        lookups.settle_hostname(MOBILE, Settled::Found(mobile_name), at());
+        lookups.settle_registration(FIXED, Settled::Nothing, at());
+        lookups.settle_hostname(FIXED, Settled::Found(fixed_name), at());
+        lookups.settle_registration(FAILED, Settled::Nothing, at());
         lookups.work_hostname(
             FAILED,
             Pending::Retrying {
@@ -532,9 +630,9 @@ mod tests {
             },
         );
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
-        lookups.settle_hostname(REJECTED, Settled::Nothing);
-        lookups.settle_registration(NO_NAME, Settled::Nothing);
-        lookups.settle_hostname(NO_NAME, Settled::Nothing);
+        lookups.settle_hostname(REJECTED, Settled::Nothing, at());
+        lookups.settle_registration(NO_NAME, Settled::Nothing, at());
+        lookups.settle_hostname(NO_NAME, Settled::Nothing, at());
         lookups.answered([MOBILE, FIXED, FAILED, REJECTED, NO_NAME, UNASKED])
     }
 
@@ -615,7 +713,7 @@ mod tests {
         let mut lookups = Lookups::default();
         lookups.admit(public(REJECTED), KeptAnswers::default());
         lookups.fail_registration(REJECTED, LookupFailure::NoRegistry);
-        lookups.settle_hostname(REJECTED, Settled::Nothing);
+        lookups.settle_hostname(REJECTED, Settled::Nothing, at());
         let answered = lookups.answered([REJECTED]);
         assert_eq!(answered.registered(IpAddr::V4(REJECTED)), Answer::Nothing);
         assert_eq!(
@@ -660,10 +758,11 @@ mod tests {
         let mut lookups = Lookups::default();
         lookups.admit(public(address), KeptAnswers::default());
         lookups.set_link(Link::Up);
-        lookups.settle_registration(address, Settled::Found(registration));
+        lookups.settle_registration(address, Settled::Found(registration), at());
         lookups.settle_hostname(
             address,
             Settled::Found(ResolvedHostname::Verified("host.example.net".to_owned())),
+            at(),
         );
         let answered = lookups.answered([address]);
         assert_eq!(
@@ -750,10 +849,10 @@ mod tests {
         lookups.admit(
             public(address),
             KeptAnswers {
-                registration: Some(Settled::Nothing),
-                hostname: Some(Settled::Found(ResolvedHostname::Unverified(
+                registration: Some(kept_answer(Settled::Nothing)),
+                hostname: Some(kept_answer(Settled::Found(ResolvedHostname::Unverified(
                     "host-9.mobile.example.net".to_owned(),
-                ))),
+                )))),
             },
         );
         let answered = lookups.answered([address]);
@@ -820,7 +919,7 @@ mod tests {
                 host: Host::Open,
             }))
         );
-        lookups.settle_hostname(address, Settled::Nothing);
+        lookups.settle_hostname(address, Settled::Nothing, at());
         assert!(!is_in_progress(&lookups));
         assert_eq!(
             lookups.answers(address).map(|answers| answers.hostname),
@@ -849,9 +948,9 @@ mod tests {
         assert!(!is_settled(&lookups));
         lookups.work_hostname(address, Pending::InFlight { host: Host::Open });
         assert!(!is_settled(&lookups));
-        lookups.settle_hostname(address, Settled::Nothing);
+        lookups.settle_hostname(address, Settled::Nothing, at());
         assert!(!is_settled(&lookups));
-        lookups.settle_registration(address, Settled::Nothing);
+        lookups.settle_registration(address, Settled::Nothing, at());
         assert!(is_settled(&lookups));
     }
 
@@ -869,8 +968,8 @@ mod tests {
             remarks: Vec::new(),
         };
         let mut lookups = Lookups::default();
-        lookups.settle_hostname(address, Settled::Found(hostname.clone()));
-        lookups.settle_registration(address, Settled::Found(registration.clone()));
+        lookups.settle_hostname(address, Settled::Found(hostname.clone()), at());
+        lookups.settle_registration(address, Settled::Found(registration.clone()), at());
         let answers = lookups.answers(address).expect("the answer was kept");
         assert_eq!(answers.hostname, Lookup::Found(hostname));
         assert_eq!(answers.registration, Lookup::Found(registration));
@@ -894,13 +993,18 @@ mod tests {
         lookups.settle_hostname(
             hostname_address,
             Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
+            at(),
         );
         let hosted = lookups
             .answers(hostname_address)
             .expect("the hostname answer was kept");
         assert_eq!(hosted.registration, Lookup::Nothing);
         assert!(hosted.is_settled());
-        lookups.settle_registration(registration_address, Settled::Found(registration.clone()));
+        lookups.settle_registration(
+            registration_address,
+            Settled::Found(registration.clone()),
+            at(),
+        );
         let registered = lookups
             .answers(registration_address)
             .expect("the registration answer was kept");
@@ -925,7 +1029,7 @@ mod tests {
         let mut lookups = Lookups::default();
         lookups.admit(public(first), KeptAnswers::default());
         lookups.admit(public(second), KeptAnswers::default());
-        lookups.settle_registration(first, Settled::Found(registration.clone()));
+        lookups.settle_registration(first, Settled::Found(registration.clone()), at());
         assert_eq!(
             lookups.answers(first).map(|answers| answers.registration),
             Some(Lookup::Found(registration.clone()))
@@ -934,7 +1038,7 @@ mod tests {
             lookups.answers(second).map(|answers| answers.registration),
             Some(Lookup::Pending(Pending::Queued { host: Host::Open }))
         );
-        lookups.settle_registration(second, Settled::Found(registration.clone()));
+        lookups.settle_registration(second, Settled::Found(registration.clone()), at());
         assert_eq!(
             lookups.answers(second).map(|answers| answers.registration),
             Some(Lookup::Found(registration))
@@ -948,10 +1052,10 @@ mod tests {
         lookups.admit(
             public(address),
             KeptAnswers {
-                registration: Some(Settled::Nothing),
-                hostname: Some(Settled::Found(ResolvedHostname::Verified(
+                registration: Some(kept_answer(Settled::Nothing)),
+                hostname: Some(kept_answer(Settled::Found(ResolvedHostname::Verified(
                     "dns.google".to_owned(),
-                ))),
+                )))),
             },
         );
         assert_eq!(

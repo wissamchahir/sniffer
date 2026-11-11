@@ -14,7 +14,7 @@ use sniffer_engine::storage::{
 
 use crate::command::{
     ADAPTER_FLAG, ADD_FLAG, CommandFailure, FLAG_PREFIX, FROM_FLAG, Host, Options, PEER_FLAG,
-    REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable,
+    REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable, with_engine,
     with_storage,
 };
 
@@ -46,7 +46,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "peer",
         usage: "sniffer peer --peer ADDRESS",
-        summary: "Prints a peer's label, note, lists, history, packet sizes and time between packets",
+        summary: "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets",
         run: peer,
     },
     Subcommand {
@@ -343,12 +343,23 @@ fn peer(
 ) -> Result<(), CommandFailure> {
     let options = options(arguments, &[PEER_FLAG])?;
     let peer = address(&options)?;
-    let text = with_storage(host, |storage| {
-        let notes = storage
+    let text = with_engine(host, |sniffer| {
+        let notes = sniffer
             .notes(peer)
             .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
-        let found = histories(storage, Query::Peer(peer))?.pop();
-        Ok(render::peer(peer, &notes, found))
+        let found = sniffer
+            .history(Query::Peer(peer))
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?
+            .pop();
+        crate::lists::wait_loaded(sniffer, host)?;
+        crate::lookups::settle(sniffer, host, [peer])?;
+        let sightings = sniffer.sightings_of(&[peer]);
+        let details = sightings
+            .rows
+            .first()
+            .map(crate::sightings::peer_details)
+            .unwrap_or_default();
+        Ok(render::peer(peer, &notes, found, &details))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))
 }
@@ -441,6 +452,27 @@ mod tests {
         )
     }
 
+    fn assert_peer(outcome: &Outcome, address: &str, lines: &[&str]) {
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(outcome.errors, "");
+        assert_eq!(outcome.output.lines().next(), Some(address));
+        for line in lines {
+            assert!(
+                outcome.output.lines().any(|found| found == *line),
+                "{line}\n{}",
+                outcome.output
+            );
+        }
+        assert!(
+            outcome
+                .output
+                .lines()
+                .any(|line| line.starts_with("IP type: Local, IANA, from IANA iana, ")),
+            "{}",
+            outcome.output
+        );
+    }
+
     fn is_never_interrupted() -> bool {
         false
     }
@@ -466,7 +498,8 @@ mod tests {
         };
         for arguments in [
             &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
-            &["peer", "--peer", "203.0.113.7"],
+            &["note", "--peer", "203.0.113.7", "--text", "Friend"],
+            &["list", "--peer", "203.0.113.7", "--add", "Friends"],
             &["history"],
             &["export", &exported],
             &["import", &notebook],
@@ -518,13 +551,15 @@ mod tests {
             )),
             (0, "Took 203.0.113.7 off Watch.\n", "")
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: Friend\nNote: Plays evenings\nLists: Friends\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: Friend",
+                "Note: Plays evenings",
+                "Lists: Friends",
+                "Never seen.",
+            ],
         );
         assert_eq!(
             said(&run(&scratch, &["label", "--peer", "203.0.113.7"])),
@@ -541,13 +576,10 @@ mod tests {
             )),
             (0, "Took 203.0.113.7 off Friends.\n", "")
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: none\nNote: none\nLists: none\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &["Label: none", "Note: none", "Lists: none", "Never seen."],
         );
     }
 
@@ -611,21 +643,20 @@ mod tests {
                 ""
             )
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: Own\nNote: Own note\nLists: Friends, Watch\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: Own",
+                "Note: Own note",
+                "Lists: Friends, Watch",
+                "Never seen.",
+            ],
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "198.51.100.20"])),
-            (
-                0,
-                "198.51.100.20\nLabel: New\nNote: none\nLists: none\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
+            "198.51.100.20",
+            &["Label: New", "Note: none", "Lists: none", "Never seen."],
         );
         assert_eq!(
             said(&run(&scratch, &["import", path, "--replace"])),
@@ -635,13 +666,15 @@ mod tests {
                 ""
             )
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: File\nNote: File note\nLists: Friends, Watch\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: File",
+                "Note: File note",
+                "Lists: Friends, Watch",
+                "Never seen.",
+            ],
         );
     }
 
@@ -666,13 +699,10 @@ mod tests {
                 .as_str()
             )
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "198.51.100.20"])),
-            (
-                0,
-                "198.51.100.20\nLabel: none\nNote: none\nLists: none\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "198.51.100.20"]),
+            "198.51.100.20",
+            &["Label: none", "Note: none", "Lists: none", "Never seen."],
         );
     }
 
@@ -689,20 +719,19 @@ mod tests {
             )),
             (0, "Added to Friends: 2 added, 0 kept, 0 replaced.\n", "")
         );
-        for (peer, lists) in [
-            ("203.0.113.7", "Friends"),
-            ("2001:4860:4860::8888", "Friends"),
-        ] {
-            assert_eq!(
-                said(&run(&scratch, &["peer", "--peer", peer])),
-                (
-                    0,
-                    format!("{peer}\nLabel: none\nNote: none\nLists: {lists}\nNever seen.\n")
-                        .as_str(),
-                    ""
-                )
-            );
-        }
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &["Label: none", "Note: none", "Lists: Friends", "Never seen."],
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "2001:4860:4860::8888"])),
+            (
+                0,
+                "2001:4860:4860::8888\nLabel: none\nNote: none\nLists: Friends\nNever seen.\n",
+                ""
+            )
+        );
         std::fs::write(path, "198.51.100.20\nnot-an-address\n").expect("a bad list");
         assert_eq!(
             said(&run(&scratch, &["list", "--add", "Watch", "--from", path])),
@@ -713,13 +742,10 @@ mod tests {
                     .as_str()
             )
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: none\nNote: none\nLists: Friends\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &["Label: none", "Note: none", "Lists: Friends", "Never seen."],
         );
     }
 
@@ -1242,6 +1268,23 @@ mod tests {
     }
 
     #[test]
+    fn peer_prints_the_source_and_date_of_each_value_a_list_gave() {
+        let scratch = Scratch::new();
+        let printed = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
+        assert_eq!(printed.code, 0, "{}", printed.errors);
+        for line in [
+            "Country: US, from ip-location-db user-country, ",
+            "Network: Google LLC (AS15169), from ip-location-db origin-asn, ",
+        ] {
+            assert!(
+                printed.output.lines().any(|found| found.starts_with(line)),
+                "{line}\n{}",
+                printed.output
+            );
+        }
+    }
+
+    #[test]
     fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         let scratch = Scratch::new();
         let google = "74.125.250.129";
@@ -1581,13 +1624,15 @@ mod tests {
             .code,
             0
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: Odd\\tList\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: a\\nLabel: Fake",
+                "Note: none",
+                "Lists: Odd\\tList",
+                "Never seen.",
+            ],
         );
     }
 
@@ -1608,13 +1653,15 @@ mod tests {
             )),
             (0, "Saved 203.0.113.7's label, a\\nLabel: Fake.\n", "")
         );
-        assert_eq!(
-            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
-            (
-                0,
-                "203.0.113.7\nLabel: a\\nLabel: Fake\nNote: none\nLists: none\nNever seen.\n",
-                ""
-            )
+        assert_peer(
+            &run(&scratch, &["peer", "--peer", "203.0.113.7"]),
+            "203.0.113.7",
+            &[
+                "Label: a\\nLabel: Fake",
+                "Note: none",
+                "Lists: none",
+                "Never seen.",
+            ],
         );
     }
 

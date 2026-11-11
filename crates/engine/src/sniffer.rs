@@ -479,6 +479,20 @@ impl Sniffer {
         self.storage.read(|stored| stored.choice().clone())
     }
 
+    pub fn history(&self, query: Query) -> Result<Vec<PeerHistory>, Problem> {
+        ask(&self.storage, |reply| StorageCommand::History(query, reply))
+    }
+
+    pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
+        let (notes, unavailable) = self
+            .storage
+            .read(|stored| (stored.notes(peer), stored.notebook_problem.clone()));
+        match unavailable {
+            Some(problem) => Err(problem),
+            None => Ok(notes),
+        }
+    }
+
     #[must_use]
     pub fn is_lists_running(&self) -> bool {
         self.lists.is_running()

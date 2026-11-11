@@ -332,6 +332,7 @@ mod tests {
                 matched: Matched::Hostname,
                 is_stale: false,
             }),
+            classification_source: None,
         };
         let (shown, hidden) = first.storage_handle().read(|stored| {
             let sorted = stored.rules.book().sort([
@@ -452,6 +453,7 @@ mod tests {
                     matched: Matched::Hostname,
                     is_stale: false,
                 }),
+                classification_source: None,
             }]);
             (
                 rules,
@@ -1080,6 +1082,58 @@ mod tests {
             )),
             Err(problem)
         );
+    }
+
+    #[test]
+    fn reads_a_peers_notes_from_the_storage_alone() {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(folders(&scratch))).expect("the storage opens");
+        assert_eq!(
+            storage
+                .notes(FRIEND.into())
+                .map(|notes| notes.label.map(|label| label.text)),
+            Ok(None)
+        );
+        storage.edit(label("Friend")).expect("the label is saved");
+        assert_eq!(
+            storage
+                .notes(FRIEND.into())
+                .map(|notes| notes.label.map(|label| label.text)),
+            Ok(Some("Friend".to_owned()))
+        );
+        assert!(storage.stop().is_ok());
+        let lost = StorageOnly::open(Err(FolderError::Unnamed)).expect("the storage opens");
+        assert!(matches!(lost.notes(FRIEND.into()), Err(Problem::Failed(_))));
+        assert!(lost.stop().is_ok());
+    }
+
+    #[test]
+    fn reads_a_peers_notes_while_the_other_services_run() {
+        let scratch = Scratch::new();
+        let running = sniffer(Ok(folders(&scratch)), TestCapture::opened());
+        assert_eq!(
+            running
+                .notes(FRIEND.into())
+                .map(|notes| notes.label.map(|label| label.text)),
+            Ok(None)
+        );
+        assert_eq!(
+            ask(running.storage_handle(), |reply| Command::Edit(
+                label("Friend"),
+                reply
+            )),
+            Ok(())
+        );
+        assert_eq!(
+            running
+                .notes(FRIEND.into())
+                .map(|notes| notes.label.map(|label| label.text)),
+            Ok(Some("Friend".to_owned()))
+        );
+        assert!(running.stop().is_ok());
+        let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
+        assert!(matches!(lost.notes(FRIEND.into()), Err(Problem::Failed(_))));
+        assert!(lost.stop().is_ok());
     }
 
     #[test]

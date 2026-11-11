@@ -29,7 +29,7 @@ The [Npcap SDK](https://npcap.com/#download) is a separate download from Npcap i
 ## What the build does
 
 - `crates/app/build.rs` delay-loads `wpcap.dll`, so `sniffer.exe` starts without Npcap, and loads it from `C:\Windows\System32\Npcap\` itself once it has checked Npcap.
-- `crates/engine/build.rs` does the same for the engine's tests, and turns the two ip-location-db files, kept as hex text in `src/location/`, into the `.mmdb` files built into the .exe, refusing one that holds an odd number of digits or anything but hexadecimal digits and whitespace.
+- `crates/engine/build.rs` does the same for the engine's tests, turns the two ip-location-db files, kept as hex text in `src/location/`, into the `.mmdb` files built into the .exe, refusing one that holds an odd number of digits or anything but hexadecimal digits and whitespace, and records the build date that dates the data built into the .exe.
 - SQLite isn't a crate: on Windows the engine links Windows' own `winsqlite3.dll`, and elsewhere the system's SQLite, for the tests.
 - Nothing in the build downloads anything once Cargo has fetched the crates.
 

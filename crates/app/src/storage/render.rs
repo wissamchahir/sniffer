@@ -79,18 +79,28 @@ fn and_list([first, second, third]: [String; 3]) -> String {
     format!("{first}, {second} and {third}")
 }
 
-pub(super) fn peer(peer: IpAddr, notes: &PeerNotes, found: Option<PeerHistory>) -> String {
+pub(super) fn peer(
+    peer: IpAddr,
+    notes: &PeerNotes,
+    found: Option<PeerHistory>,
+    details: &[String],
+) -> String {
     let mut lines = notes_of(peer, notes);
+    lines.extend(details.iter().cloned());
+    lines.extend(history_of(found));
+    lines.join("\n")
+}
+
+fn history_of(found: Option<PeerHistory>) -> Vec<String> {
     match found {
-        None => lines.push("Never seen.".to_owned()),
+        None => vec!["Never seen.".to_owned()],
         Some(found) => {
-            lines.push(found.summary());
-            lines.push(found.seen.summary());
+            let mut lines = vec![found.summary(), found.seen.summary()];
             lines.extend(times_of(PeerTimes::of_history(&found)));
             lines.extend(joins_of(&found));
+            lines
         }
     }
-    lines.join("\n")
 }
 
 pub(super) fn history(found: &[PeerHistory]) -> String {

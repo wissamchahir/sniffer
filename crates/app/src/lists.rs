@@ -934,7 +934,7 @@ pub(crate) mod tests {
         for expected in [
             "Country  City",
             "Helsinki, Uusimaa",
-            "Device 192.168.137.23, Nokia Shanghai Bell Co., Ltd.\n",
+            "Device 192.168.137.23, Nokia Shanghai Bell Co., Ltd., from IEEE ieee-oui, ",
             "Device 192.168.137.50\n",
         ] {
             assert!(outcome.output.contains(expected), "{}", outcome.output);

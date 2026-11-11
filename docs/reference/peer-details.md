@@ -1,5 +1,9 @@
 # Peer details
 
+Each value below carries a source: the catalogue entry of the list that gave it, with the date that list was downloaded or built into the .exe, or RDAP or reverse DNS, with the date that answer was kept.
+`sniffer peer` prints each value it knows with its source, such as `Country: US, from ip-location-db user-country, 2026-11-09`.
+A value no list or lookup matched has no source, and `sniffer peer` prints no line for it.
+
 ## Address
 
 | Detail       | Source                                                                 |
