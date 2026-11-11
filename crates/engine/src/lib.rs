@@ -45,6 +45,7 @@ mod teredo;
 pub mod test_support;
 pub mod text;
 pub mod time;
+pub mod times;
 
 #[cfg(test)]
 mod tests {

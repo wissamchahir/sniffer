@@ -357,11 +357,11 @@ let everyone = storage.history(Query::Everyone)
 `StorageOnly::edit` and `history` block until storage answers, so a window calls them off its own thread.
 A request dropped unanswered reads as `Problem::Stopped`.
 
-| Type                   | Fields                                                                                                                                                                                            |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`; `seen: SeenCounts`, its sessions in each rolling period |
-| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                                                                                      |
-| `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                              |
+| Type                   | Fields                                                                                                                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`, `last_rejoin()`, `stayed()`, `latest_session()`; `seen: SeenCounts`, its sessions in each rolling period |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                                                                                                                                       |
+| `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                                                                               |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
 
@@ -398,6 +398,8 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
+`last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the newest sniff's `Times`.
+`PeerTimes::of_history(&PeerHistory)` puts the newest sniff's times in `session` and every join's times in `all_time`, so a front end reads both sides from one value.
 
 ## Limits on the peer table
 
@@ -467,26 +469,30 @@ let sniffer = Sniffer::assemble(
 
 `Sniffer::has_seen_feeds(sent)` is true once the session model has recorded every feed item the capture had delivered, so a reader waits until a frame's feed has been seen before it reads the session.
 `assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
-`Sniffer::sightings` joins each peer's session state, and a row's `session` field says its `kind`, `state` and `rejoins`.
+`Sniffer::sightings` joins each peer's session state, and a row's `session` field says its `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin` and `stayed`.
 
 ```rust
 let sightings = sniffer.sightings();
 for row in &sightings.rows {
     let Some(session) = row.session else { continue };
-    // session.kind, session.state, session.rejoins
+    // session.kind, session.state, session.rejoins, session.first_seen,
+    // session.last_seen, session.last_rejoin, session.stayed
 }
 ```
 
-| Type                   | Values                                                                                                                                      |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session::Kind`        | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                 |
-| `session::State`       | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                  |
-| `session::PeerSession` | `address`, `kind`, `state`, `rejoins`, `latest: Join`, `earlier: &[Join]`                                                                   |
-| `session::Join`        | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
-| `session::Phase`       | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |
-| `session::Owner`       | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all |
-| `session::Numbers`     | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                      |
-| `session::Refusal`     | why a report can't be used, naming the number                                                                                               |
+| Type                         | Values                                                                                                                                      |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                 |
+| `session::State`             | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                  |
+| `session::PeerSession`       | `address`, `kind`, `state`, `rejoins`, `times: Times`, `latest: Join`, `earlier: &[Join]`                                                   |
+| `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
+| `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                |
+| `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                 |
+| `times::PeerTimes`           | `session: Option<Times>`, `all_time: Option<Times>`                                                                                         |
+| `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |
+| `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all |
+| `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                      |
+| `session::Refusal`           | why a report can't be used, naming the number                                                                                               |
 
 ## Lookups
 
@@ -593,7 +599,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
 `Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.

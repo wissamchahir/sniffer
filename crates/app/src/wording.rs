@@ -75,6 +75,10 @@ pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
     text::ago(now, then)
 }
 
+pub(crate) fn duration(duration: Duration) -> String {
+    text::duration(duration)
+}
+
 pub(crate) fn utc(time: SystemTime) -> String {
     text::utc(time)
 }

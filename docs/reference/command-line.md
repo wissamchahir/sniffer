@@ -111,9 +111,9 @@ Capturing, run 1, kernel drops 0
 2 peers
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured
+Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured  Unknown
 ```
 
 | Line      | Shows                                                                                                                           |
@@ -126,6 +126,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Peers     | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers    |
 | Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                           |
 | Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label |
+| Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`         |
 
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
@@ -135,6 +136,7 @@ It waits up to one second for the first echo before the first frame, and it appe
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
 A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
+With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
 
 Under the frame, `watch` adds a `Lookups` block with each peer's organization and hostname once RDAP and reverse DNS answer.
@@ -169,6 +171,27 @@ A missing or whitespace-only `--text` clears the label or note, and `--remove LI
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
 For a peer in your history, it also prints how many sessions it shared in the last 24 hours, the last 7 days, the last 30 days and the last 365 days, and in all time, such as `Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all`.
 A session counts in a period when the peer's last packet in it falls inside that period, counted back from now, and a session with more than one join counts once.
+Once a peer is in your history, `sniffer peer` adds two columns, `This session` for its newest session and `All time` for every session, with its rejoins, first and last seen, last rejoin and time stayed.
+
+```text
+> sniffer peer --peer 74.125.250.129
+74.125.250.129
+Label: none
+Note: none
+Lists: none
+Seen in 2 sniffs, 3 joins, 1 rejoin, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:18:15 UTC
+Seen in 2 sessions in the last 24 hours, 2 in 7 days, 2 in 30 days, 2 in 365 days, 2 in all
+             This session             All time
+Rejoins      0                        1
+First seen   2025-11-07 14:18:05 UTC  2025-11-07 14:16:25 UTC
+Last seen    2025-11-07 14:18:15 UTC  2025-11-07 14:18:15 UTC
+Last rejoin  Never                    2025-11-07 14:17:35 UTC
+Time stayed  10 seconds               30 seconds
+```
+
+`This session` is the newest session in `History.sqlite`, and `All time` adds every stay, so time away is left out.
+A peer that never rejoined says `Never` in `Last rejoin`.
+Its per-join lines are left out here.
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`

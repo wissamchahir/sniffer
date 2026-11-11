@@ -1,0 +1,71 @@
+use std::time::{Duration, SystemTime};
+
+use crate::storage::PeerHistory;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Times {
+    pub rejoins: u64,
+    pub first_seen: SystemTime,
+    pub last_seen: SystemTime,
+    pub last_rejoin: Option<SystemTime>,
+    pub stayed: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PeerTimes {
+    pub session: Option<Times>,
+    pub all_time: Option<Times>,
+}
+
+impl PeerTimes {
+    #[must_use]
+    pub fn of_history(history: &PeerHistory) -> Self {
+        Self {
+            session: history.latest_session(),
+            all_time: Some(Times {
+                rejoins: history.rejoins(),
+                first_seen: history.first_seen,
+                last_seen: history.last_seen,
+                last_rejoin: history.last_rejoin(),
+                stayed: history.stayed(),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::time::{Duration, SystemTime};
+
+    use super::{PeerTimes, Times};
+    use crate::storage::{PeerHistory, SeenCounts};
+
+    #[test]
+    fn a_history_without_joins_has_no_session_side() {
+        let first = SystemTime::UNIX_EPOCH + Duration::from_secs(10);
+        let last = first + Duration::from_secs(100);
+        let history = PeerHistory {
+            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+            first_seen: first,
+            last_seen: last,
+            sniffs: 2,
+            joins: Vec::new(),
+            join_count: 3,
+            seen: SeenCounts::default(),
+        };
+        assert_eq!(
+            PeerTimes::of_history(&history),
+            PeerTimes {
+                session: None,
+                all_time: Some(Times {
+                    rejoins: 1,
+                    first_seen: first,
+                    last_seen: last,
+                    last_rejoin: None,
+                    stayed: Duration::ZERO,
+                }),
+            }
+        );
+    }
+}

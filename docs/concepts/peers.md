@@ -36,6 +36,13 @@ A packet either way from a quiet or behind-relay peer makes it active again, wit
 A packet either way after left starts a new join and counts a rejoin.
 A peer behind a relay also counts as left when its relay leaves.
 
+## A peer's times
+
+A join is one stay, from a peer's first packet to its last.
+A peer's time stayed is the sum of its stays, so the time it was away is left out.
+A stay still open ends at its last packet, not at now.
+`sniffer peer` shows the newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
+
 ## Relays
 
 Some games move a player onto a relay when a direct link fails, often because of NAT.
