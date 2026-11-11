@@ -295,6 +295,7 @@ mod tests {
     use sniffer_engine::sightings::{
         DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
     };
+    use sniffer_engine::sizes::Sizes;
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
@@ -316,10 +317,15 @@ mod tests {
                 sent: Traffic {
                     packets: 1,
                     bytes: 48,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48,
+                    }),
                 },
                 received: Traffic {
                     packets: 0,
                     bytes: 0,
+                    sizes: None,
                 },
                 sent_rates: Rates::default(),
                 received_rates: Rates::default(),

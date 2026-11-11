@@ -18,7 +18,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                   |
 | `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                |
 | `sniffer choose --adapter (ID \| automatic)`                                    | Remembers the adapter that `status`, `watch` and `record` capture on                                                |
-| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists and history                                                                      |
+| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, history and packet sizes                                                        |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                    |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                 |
 | `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`               |
@@ -193,6 +193,21 @@ Time stayed  10 seconds               30 seconds
 A peer that never rejoined says `Never` in `Last rejoin`.
 Its per-join lines are left out here.
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
+A peer in your history shows each join, and under it each direction's packet sizes:
+
+```text
+> sniffer peer --peer 203.0.113.7
+203.0.113.7
+Label: none
+Note: none
+Lists: none
+Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC
+  Sniff 1, from 2026-11-07 14:58:00 UTC to 2026-11-07 14:58:14 UTC, sent 96 B, 2 packets, received 60 B, 1 packet
+    Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest
+    Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest
+```
+
+A direction with no packet says `none`, and a join saved before Sniffer kept packet sizes says `not recorded`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
 

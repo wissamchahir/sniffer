@@ -225,7 +225,7 @@ fn show(
     shown: &mut Option<String>,
 ) -> Result<(), CommandFailure> {
     settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, |_| true)?;
-    if frame.snapshot.state.live_run().is_some() && sniffer.line(|line| line.sent == 0) {
+    if frame.snapshot.state.run().is_some() && sniffer.line(|line| line.sent == 0) {
         let deadline = Instant::now().checked_add(ECHO_TIMEOUT);
         let _ = sniffer.wait_line(deadline, host.is_interrupted, |line| {
             (line.sent > 0).then_some(())
@@ -809,6 +809,31 @@ pub(crate) mod tests {
             thread::sleep(self.0);
             Some(Duration::from_millis(14))
         }
+    }
+
+    #[test]
+    fn waits_for_the_lines_first_echo_before_a_failed_captures_frame() {
+        let outcome = run_creating(
+            &["watch", "--for", "0"],
+            || {
+                let mut parts = TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Fails(CaptureFailure::Npcap(Message::new(
+                        "The adapter refused Npcap",
+                    ))),
+                )
+                .parts();
+                parts.line = Box::new(SlowPinger(Duration::from_millis(100)));
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(
+            last_frame(&outcome.output)
+                .contains("Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1")
+        );
     }
 
     #[test]

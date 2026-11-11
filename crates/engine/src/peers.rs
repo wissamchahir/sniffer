@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use crate::datagram::Datagram;
 use crate::devices::Devices;
 use crate::rates::Rates;
+use crate::sizes::{Average, Sizes};
 use crate::text;
 
 pub const PEER_LIMIT: usize = 20_000;
@@ -40,12 +41,22 @@ impl PacketsBeforeConsoleSent {
 pub struct Traffic {
     pub packets: u64,
     pub bytes: u64,
+    pub sizes: Option<Sizes>,
 }
 
 impl Traffic {
     pub(crate) fn add(&mut self, bytes: u16) {
         self.packets = self.packets.saturating_add(1);
         self.bytes = self.bytes.saturating_add(u64::from(bytes));
+        match &mut self.sizes {
+            Some(sizes) => sizes.add(bytes),
+            None => self.sizes = Some(Sizes::starting(bytes)),
+        }
+    }
+
+    #[must_use]
+    pub fn average_size(&self) -> Option<Average> {
+        Average::of(self.bytes, self.packets)
     }
 }
 
@@ -225,6 +236,7 @@ mod tests {
 
     use super::{Admission, Roster, Traffic};
     use crate::datagram::{Datagram, Direction, Ports};
+    use crate::sizes::Sizes;
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     fn at(seconds: u64) -> SystemTime {
@@ -328,11 +340,19 @@ mod tests {
                 INTERNET_PEER.into(),
                 Traffic {
                     packets: 2,
-                    bytes: 96
+                    bytes: 96,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48
+                    })
                 },
                 Traffic {
                     packets: 1,
-                    bytes: 60
+                    bytes: 60,
+                    sizes: Some(Sizes {
+                        smallest: 60,
+                        largest: 60
+                    })
                 },
                 at(12),
             )]
@@ -364,7 +384,11 @@ mod tests {
             peer.sent,
             Traffic {
                 packets: 2,
-                bytes: 96
+                bytes: 96,
+                sizes: Some(Sizes {
+                    smallest: 32,
+                    largest: 64
+                })
             }
         );
         assert_eq!(
@@ -377,17 +401,62 @@ mod tests {
     }
 
     #[test]
+    fn keeps_each_directions_smallest_and_largest_packets() {
+        let mut roster = Roster::default();
+        for (direction, bytes) in [
+            (Direction::Sent, 48),
+            (Direction::Sent, 120),
+            (Direction::Received, 60),
+        ] {
+            roster.record(datagram([74, 125, 250, 129], direction, bytes, 1));
+        }
+        let peer = roster.peers().get(INTERNET_PEER.into()).expect("the peer");
+        assert_eq!(
+            peer.sent.sizes,
+            Some(Sizes {
+                smallest: 48,
+                largest: 120
+            })
+        );
+        assert_eq!(
+            peer.received.sizes,
+            Some(Sizes {
+                smallest: 60,
+                largest: 60
+            })
+        );
+        assert_eq!(
+            peer.sent.average_size().map(|average| average.to_string()),
+            Some("84.0 B".to_owned())
+        );
+    }
+
+    #[test]
+    fn leaves_a_direction_without_a_packet_without_sizes() {
+        let mut roster = Roster::default();
+        roster.record(datagram([74, 125, 250, 129], Direction::Sent, 48, 1));
+        let peer = roster.peers().get(INTERNET_PEER.into()).expect("the peer");
+        assert_eq!(peer.received.sizes, None);
+        assert_eq!(peer.received.average_size(), None);
+    }
+
+    #[test]
     fn stops_a_traffic_count_at_the_largest_number() {
         let mut traffic = Traffic {
             packets: u64::MAX,
             bytes: u64::MAX,
+            sizes: None,
         };
         traffic.add(1);
         assert_eq!(
             traffic,
             Traffic {
                 packets: u64::MAX,
-                bytes: u64::MAX
+                bytes: u64::MAX,
+                sizes: Some(Sizes {
+                    smallest: 1,
+                    largest: 1
+                })
             }
         );
     }
@@ -494,7 +563,14 @@ mod tests {
 
     #[test]
     fn words_traffic_in_its_size_and_count() {
-        let written = |bytes, packets| Traffic { packets, bytes }.to_string();
+        let written = |bytes, packets| {
+            Traffic {
+                packets,
+                bytes,
+                sizes: None,
+            }
+            .to_string()
+        };
         assert_eq!(written(0, 0), "0 B, 0 packets");
         assert_eq!(written(999, 1), "999 B, 1 packet");
         assert_eq!(written(1_000, 2), "1.0 kB, 2 packets");

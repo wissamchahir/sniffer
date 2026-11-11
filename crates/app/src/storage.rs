@@ -46,7 +46,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "peer",
         usage: "sniffer peer --peer ADDRESS",
-        summary: "Prints a peer's label, note, lists and history",
+        summary: "Prints a peer's label, note, lists, history and packet sizes",
         run: peer,
     },
     Subcommand {
@@ -1032,6 +1032,34 @@ mod tests {
             "  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n",
             "  Highest sent: 1 packet/s at 2025-11-07 14:16:25 UTC, 48 B/s at 2025-11-07 14:16:25 UTC\n",
             "  Highest received: 1 packet/s at 2025-11-07 14:16:25 UTC, 60 B/s at 2025-11-07 14:16:25 UTC\n",
+            "    Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest\n",
+            "    Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest\n",
+        ] {
+            assert!(peer.output.contains(line), "{}", peer.output);
+        }
+    }
+
+    #[test]
+    fn peer_prints_packet_sizes_and_none_for_a_direction_without_packets() {
+        let scratch = Scratch::new();
+        let event = |bytes| {
+            CaptureEvent::Datagram(Datagram {
+                direction: Direction::Sent,
+                bytes,
+                time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+                ..Datagram::sample("74.125.250.129".parse().expect("an address"))
+            })
+        };
+        let watched = run_on(
+            &scratch,
+            &["watch", "--for", "1"],
+            vec![event(48), event(60), event(112)],
+        );
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
+        for line in [
+            "    Sent packet sizes: 48 B smallest, 73.3 B average, 112 B largest\n",
+            "    Received packet sizes: none\n",
         ] {
             assert!(peer.output.contains(line), "{}", peer.output);
         }

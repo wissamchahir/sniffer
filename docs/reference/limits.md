@@ -12,6 +12,7 @@ Where each number comes from is in [measurements.md](measurements.md).
 | UDP only                           | TCP carries the store, logins and updates, not the game's peers                                                                                                                                                                                   |
 | No ports 53 and 123                | They carry DNS and NTP                                                                                                                                                                                                                            |
 | IPv4 fragments only                | A fragmented IPv4 datagram counts once, from its first fragment, which carries its ports. The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read                                             |
+| Packet sizes are IP packet sizes   | Each packet's size is its IPv4 total length or its IPv6 payload length plus 40, header included, so a fragmented IPv4 datagram counts once at its first fragment's size                                                                           |
 | No VLAN-tagged frames              | The reader refuses them                                                                                                                                                                                                                           |
 | One adapter at a time              | A capture runs on one adapter                                                                                                                                                                                                                     |
 | Ethernet and raw IP links only     | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                                                                                                             |
@@ -23,10 +24,11 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
 An address joins only once your console sends to it, so strangers' packets never fill the table.
+Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
-At 20,000 peers the table held 11,862,032 bytes, and 23,507,008 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-The test now also fails above 723 bytes a peer: it held 723,984 bytes at 1,000 peers, 5,931,024 bytes at 10,000 and 11,862,032 bytes at 20,000.
-That test fails above 12,455,133 bytes, 5% over the measured value.
+At 20,000 peers the table held 12,386,320 bytes, and 24,555,584 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+The test now also fails above 756 bytes a peer: it held 756,752 bytes at 1,000 peers, 6,193,168 bytes at 10,000 and 12,386,320 bytes at 20,000.
+That test fails above 13,005,636 bytes, 5% over the measured value.
 
 ## Snapshots
 

@@ -35,3 +35,12 @@
 | Detail                                                                                           | Source                                                                                                                            |
 | ------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
 | Sessions in the last 24 hours, the last 7 days, the last 30 days, the last 365 days and all time | Each join's last packet in `History.sqlite`, counted in the period rolled back from the moment of the read, one count per session |
+
+## Packet sizes
+
+| Detail                                         | Source                                                                                                                                                                                           |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Smallest, average and largest packet, each way | The IPv4 header's total length, or an IPv6 packet's payload length plus 40, header included; a fragmented IPv4 datagram counts once at its first fragment's size, as [limits.md](limits.md) says |
+
+The average is the stored byte total divided by the stored packet count, so it never comes from a separate packet size.
+A direction with no packet has no size, and a join saved before Sniffer kept sizes has none either, never 0.

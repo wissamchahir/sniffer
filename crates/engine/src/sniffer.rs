@@ -1036,7 +1036,11 @@ mod tests {
             row.traffic.map(|traffic| traffic.sent),
             Some(Traffic {
                 packets: 1,
-                bytes: 100
+                bytes: 100,
+                sizes: Some(crate::sizes::Sizes {
+                    smallest: 100,
+                    largest: 100
+                })
             })
         );
         assert!(row.hidden_by.is_none());

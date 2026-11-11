@@ -271,6 +271,7 @@ mod tests {
     use crate::datagram::{Datagram, Ports, Unread};
     use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
+    use crate::sizes::Sizes;
     use crate::special::Registry;
     use crate::test_support::INTERNET_PEER;
 
@@ -391,10 +392,18 @@ mod tests {
                 Traffic {
                     packets: 4,
                     bytes: 192,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48,
+                    }),
                 },
                 Traffic {
                     packets: 4,
                     bytes: 240,
+                    sizes: Some(Sizes {
+                        smallest: 60,
+                        largest: 60,
+                    }),
                 },
             ),
             (
@@ -402,10 +411,18 @@ mod tests {
                 Traffic {
                     packets: 8,
                     bytes: 384,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48,
+                    }),
                 },
                 Traffic {
                     packets: 8,
                     bytes: 480,
+                    sizes: Some(Sizes {
+                        smallest: 60,
+                        largest: 60,
+                    }),
                 },
             ),
             (
@@ -413,6 +430,10 @@ mod tests {
                 Traffic {
                     packets: 2,
                     bytes: 64,
+                    sizes: Some(Sizes {
+                        smallest: 32,
+                        largest: 32,
+                    }),
                 },
                 Traffic::default(),
             ),
@@ -455,6 +476,10 @@ mod tests {
             Traffic {
                 packets: 1,
                 bytes: 1500,
+                sizes: Some(Sizes {
+                    smallest: 1500,
+                    largest: 1500,
+                }),
             },
             Traffic::default(),
         )];
@@ -477,6 +502,54 @@ mod tests {
                 CaptureEvent::Unread(Unread::Teredo) => (ipv6, teredo + 1),
                 _ => (ipv6, teredo),
             })
+    }
+
+    fn expected_peers_beside_unread_packets() -> Vec<(String, Traffic, Traffic)> {
+        vec![
+            (
+                "2001:4860::7".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                    sizes: Some(Sizes {
+                        smallest: 58,
+                        largest: 58,
+                    }),
+                },
+                Traffic {
+                    packets: 1,
+                    bytes: 58,
+                    sizes: Some(Sizes {
+                        smallest: 58,
+                        largest: 58,
+                    }),
+                },
+            ),
+            (
+                "74.125.250.129".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 48,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48,
+                    }),
+                },
+                Traffic::default(),
+            ),
+            (
+                "81.12.40.7".to_owned(),
+                Traffic {
+                    packets: 1,
+                    bytes: 92,
+                    sizes: Some(Sizes {
+                        smallest: 92,
+                        largest: 92,
+                    }),
+                },
+                Traffic::default(),
+            ),
+        ]
     }
 
     #[test]
@@ -533,35 +606,7 @@ mod tests {
         .map(|frame| (1_793_999_534, 0, frame))
         .collect();
         let recording = Recording::of(&frames, 0);
-        let expected = vec![
-            (
-                "2001:4860::7".to_owned(),
-                Traffic {
-                    packets: 1,
-                    bytes: 58,
-                },
-                Traffic {
-                    packets: 1,
-                    bytes: 58,
-                },
-            ),
-            (
-                "74.125.250.129".to_owned(),
-                Traffic {
-                    packets: 1,
-                    bytes: 48,
-                },
-                Traffic::default(),
-            ),
-            (
-                "81.12.40.7".to_owned(),
-                Traffic {
-                    packets: 1,
-                    bytes: 92,
-                },
-                Traffic::default(),
-            ),
-        ];
+        let expected = expected_peers_beside_unread_packets();
         let (events, end) = replay(&mut recording.open());
         assert_eq!(end, CaptureEnd::Finished);
         assert_eq!(counted(&events), (2, 1));
@@ -605,10 +650,18 @@ mod tests {
                 Traffic {
                     packets: 1,
                     bytes: 58,
+                    sizes: Some(Sizes {
+                        smallest: 58,
+                        largest: 58,
+                    }),
                 },
                 Traffic {
                     packets: 1,
                     bytes: 58,
+                    sizes: Some(Sizes {
+                        smallest: 58,
+                        largest: 58,
+                    }),
                 },
             ),
             (
@@ -616,6 +669,10 @@ mod tests {
                 Traffic {
                     packets: 1,
                     bytes: 48,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 48,
+                    }),
                 },
                 Traffic::default(),
             ),

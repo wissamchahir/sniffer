@@ -2,6 +2,7 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
@@ -205,6 +206,8 @@ fn joins_of(found: &PeerHistory) -> Vec<String> {
                 ),
                 peaks("sent", join.sent_peaks),
                 peaks("received", join.received_peaks),
+                size_line("Sent", join.sent),
+                size_line("Received", join.received),
             ]
         })
         .collect()
@@ -233,13 +236,27 @@ fn peak(given: Option<Peak>, written: impl FnOnce(Peak) -> String) -> String {
     given.map_or_else(|| "none".to_owned(), written)
 }
 
+fn size_line(direction: &str, traffic: Traffic) -> String {
+    match (traffic.sizes, traffic.average_size()) {
+        (Some(sizes), Some(average)) => format!(
+            "    {direction} packet sizes: {} smallest, {average} average, {} largest",
+            text::size(u64::from(sizes.smallest)),
+            text::size(u64::from(sizes.largest))
+        ),
+        _ if traffic.packets == 0 => format!("    {direction} packet sizes: none"),
+        _ => format!("    {direction} packet sizes: not recorded"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
 
+    use sniffer_engine::peers::Traffic;
     use sniffer_engine::rates::{Peak, Rate};
+    use sniffer_engine::sizes::Sizes;
 
-    use super::{Peaks, peaks};
+    use super::{Peaks, peaks, size_line};
 
     #[test]
     fn words_a_join_with_no_whole_second_as_none() {
@@ -261,6 +278,46 @@ mod tests {
         assert_eq!(
             peaks("sent", packets),
             "  Highest sent: 1 packet/s at 1970-01-01 00:00:00 UTC, none"
+        );
+    }
+
+    #[test]
+    fn words_each_directions_packet_sizes() {
+        assert_eq!(
+            size_line(
+                "Sent",
+                Traffic {
+                    packets: 2,
+                    bytes: 168,
+                    sizes: Some(Sizes {
+                        smallest: 48,
+                        largest: 120
+                    })
+                }
+            ),
+            "    Sent packet sizes: 48 B smallest, 84.0 B average, 120 B largest"
+        );
+        assert_eq!(
+            size_line(
+                "Received",
+                Traffic {
+                    packets: 0,
+                    bytes: 0,
+                    sizes: None
+                }
+            ),
+            "    Received packet sizes: none"
+        );
+        assert_eq!(
+            size_line(
+                "Sent",
+                Traffic {
+                    packets: 2,
+                    bytes: 168,
+                    sizes: None
+                }
+            ),
+            "    Sent packet sizes: not recorded"
         );
     }
 }

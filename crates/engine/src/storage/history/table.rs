@@ -97,8 +97,15 @@ pub(crate) const LAYOUT_5: &str = "
     ALTER TABLE joins ADD COLUMN most_bytes_received_at INTEGER;
 ";
 
+pub(crate) const LAYOUT_6: &str = "
+    ALTER TABLE joins ADD COLUMN smallest_bytes_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN largest_bytes_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN smallest_bytes_received INTEGER;
+    ALTER TABLE joins ADD COLUMN largest_bytes_received INTEGER;
+";
+
 pub(crate) const TABLES: &[&str] = &["joins", "peers", "sniffs"];
-pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
+pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6];
 
 pub(super) struct WrittenRun {
     pub(super) number: SniffNumber,
@@ -154,12 +161,28 @@ impl JoinRow {
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
+                ":smallest_bytes_sent",
+                stored_size(self.sent.sizes.map(|sizes| sizes.smallest)),
+            ),
+            (
+                ":largest_bytes_sent",
+                stored_size(self.sent.sizes.map(|sizes| sizes.largest)),
+            ),
+            (
                 ":packets_received",
                 Value::Integer(stored(self.received.packets)),
             ),
             (
                 ":bytes_received",
                 Value::Integer(stored(self.received.bytes)),
+            ),
+            (
+                ":smallest_bytes_received",
+                stored_size(self.received.sizes.map(|sizes| sizes.smallest)),
+            ),
+            (
+                ":largest_bytes_received",
+                stored_size(self.received.sizes.map(|sizes| sizes.largest)),
             ),
         ];
         values.extend(peak_values(
@@ -198,12 +221,28 @@ impl JoinRow {
             (":packets_sent", Value::Integer(stored(self.sent.packets))),
             (":bytes_sent", Value::Integer(stored(self.sent.bytes))),
             (
+                ":smallest_bytes_sent",
+                stored_size(self.sent.sizes.map(|sizes| sizes.smallest)),
+            ),
+            (
+                ":largest_bytes_sent",
+                stored_size(self.sent.sizes.map(|sizes| sizes.largest)),
+            ),
+            (
                 ":packets_received",
                 Value::Integer(stored(self.received.packets)),
             ),
             (
                 ":bytes_received",
                 Value::Integer(stored(self.received.bytes)),
+            ),
+            (
+                ":smallest_bytes_received",
+                stored_size(self.received.sizes.map(|sizes| sizes.smallest)),
+            ),
+            (
+                ":largest_bytes_received",
+                stored_size(self.received.sizes.map(|sizes| sizes.largest)),
             ),
         ];
         values.extend(peak_values(
@@ -264,6 +303,10 @@ fn peak_bytes(peak: Option<Peak>) -> Value<'static> {
 
 fn peak_start(peak: Option<Peak>) -> Value<'static> {
     peak.map_or(Value::Null, |peak| Value::Integer(milliseconds(peak.start)))
+}
+
+fn stored_size(size: Option<u16>) -> Value<'static> {
+    size.map_or(Value::Null, |bytes| Value::Integer(i64::from(bytes)))
 }
 
 fn insert_join(insert: &mut Statement<'_>, row: &JoinRow) -> Result<JoinNumber, DatabaseError> {
@@ -372,8 +415,8 @@ pub(super) fn write_run(
     })
 }
 
-const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received, :most_packets_sent, :most_packets_sent_bytes, :most_packets_sent_at, :most_bytes_sent_packets, :most_bytes_sent, :most_bytes_sent_at, :most_packets_received, :most_packets_received_bytes, :most_packets_received_at, :most_bytes_received_packets, :most_bytes_received, :most_bytes_received_at) RETURNING number";
-const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received, most_packets_sent = :most_packets_sent, most_packets_sent_bytes = :most_packets_sent_bytes, most_packets_sent_at = :most_packets_sent_at, most_bytes_sent_packets = :most_bytes_sent_packets, most_bytes_sent = :most_bytes_sent, most_bytes_sent_at = :most_bytes_sent_at, most_packets_received = :most_packets_received, most_packets_received_bytes = :most_packets_received_bytes, most_packets_received_at = :most_packets_received_at, most_bytes_received_packets = :most_bytes_received_packets, most_bytes_received = :most_bytes_received, most_bytes_received_at = :most_bytes_received_at WHERE number = :number";
+const INSERT_JOIN: &str = "INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received) VALUES (:sniff, :address, :first, :last, :packets_sent, :bytes_sent, :packets_received, :bytes_received, :most_packets_sent, :most_packets_sent_bytes, :most_packets_sent_at, :most_bytes_sent_packets, :most_bytes_sent, :most_bytes_sent_at, :most_packets_received, :most_packets_received_bytes, :most_packets_received_at, :most_bytes_received_packets, :most_bytes_received, :most_bytes_received_at, :smallest_bytes_sent, :largest_bytes_sent, :smallest_bytes_received, :largest_bytes_received) RETURNING number";
+const UPDATE_JOIN: &str = "UPDATE joins SET first = :first, last = :last, packets_sent = :packets_sent, bytes_sent = :bytes_sent, packets_received = :packets_received, bytes_received = :bytes_received, most_packets_sent = :most_packets_sent, most_packets_sent_bytes = :most_packets_sent_bytes, most_packets_sent_at = :most_packets_sent_at, most_bytes_sent_packets = :most_bytes_sent_packets, most_bytes_sent = :most_bytes_sent, most_bytes_sent_at = :most_bytes_sent_at, most_packets_received = :most_packets_received, most_packets_received_bytes = :most_packets_received_bytes, most_packets_received_at = :most_packets_received_at, most_bytes_received_packets = :most_bytes_received_packets, most_bytes_received = :most_bytes_received, most_bytes_received_at = :most_bytes_received_at, smallest_bytes_sent = :smallest_bytes_sent, largest_bytes_sent = :largest_bytes_sent, smallest_bytes_received = :smallest_bytes_received, largest_bytes_received = :largest_bytes_received WHERE number = :number";
 const COUNT_PEER: &str = "INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(address) DO UPDATE SET first_seen = min(first_seen, excluded.first_seen), last_seen = max(last_seen, excluded.last_seen), sniffs = sniffs + excluded.sniffs, joins = joins + excluded.joins";
 
 fn stored(count: u64) -> i64 {
