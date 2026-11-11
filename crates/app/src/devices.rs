@@ -1,0 +1,322 @@
+use std::fmt::Write as _;
+use std::io::Write;
+use std::net::IpAddr;
+
+use sniffer_engine::capturing::Source;
+use sniffer_engine::devices::{Neighbour, Neighbourhood};
+use sniffer_engine::lists::Lists;
+
+use crate::command::{
+    ADAPTER_FLAG, CommandFailure, Host, Subcommand, adapter_choice, options, unwritable,
+    with_engine,
+};
+use crate::frame::Frame;
+use crate::table;
+use crate::wording::{self, UNKNOWN};
+
+const HEADER: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
+
+pub(crate) const COMMANDS: &[Subcommand] = &[Subcommand {
+    name: "devices",
+    usage: "sniffer devices [--adapter ID]",
+    summary: "Lists each device on the adapter's network, with its maker and the sources that named it",
+    run: devices,
+}];
+
+fn devices(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let options = options(arguments, &[ADAPTER_FLAG])?;
+    let asked = adapter_choice(&options);
+    with_engine(host, |sniffer| {
+        if let Some(choice) = &asked {
+            let _ = sniffer.choose(choice.clone());
+        }
+        let choice = asked.unwrap_or_else(|| sniffer.choice());
+        let frame =
+            crate::capture::settle(sniffer, host, |capturing| capturing.choice() == &choice)?;
+        let Some(adapter) = shown_adapter(&frame) else {
+            write!(output, "{}", frame.render(frame.peer_count()))
+                .map_err(|error| unwritable(&error))?;
+            return Err(CommandFailure::Reported);
+        };
+        crate::lists::wait_loaded(sniffer, host)?;
+        let lists = sniffer.lists(Clone::clone);
+        let neighbourhood = sniffer.neighbours(&adapter);
+        let text = render(&lists, &neighbourhood);
+        write!(output, "{text}").map_err(|error| unwritable(&error))
+    })
+}
+
+fn shown_adapter(frame: &Frame) -> Option<sniffer_engine::adapter::CaptureAdapter> {
+    match &frame.snapshot.source {
+        Source::Found(adapter) => Some(adapter.clone()),
+        Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
+    }
+}
+
+fn render(lists: &Lists, neighbourhood: &Neighbourhood) -> String {
+    let mut lines = table::lines(
+        std::iter::once(HEADER.iter().map(|title| (*title).to_owned()).collect()).chain(
+            neighbourhood
+                .neighbours
+                .iter()
+                .map(|neighbour| row(lists, neighbour)),
+        ),
+    );
+    lines.extend(
+        neighbourhood
+            .problems
+            .iter()
+            .map(wording::neighbour_problem),
+    );
+    format!("{}\n", lines.join("\n"))
+}
+
+fn row(lists: &Lists, neighbour: &Neighbour) -> Vec<String> {
+    vec![
+        hardware(neighbour.hardware),
+        addresses(&neighbour.addresses),
+        lists
+            .maker(neighbour.hardware)
+            .unwrap_or_else(|| UNKNOWN.to_owned()),
+        neighbour.seen_by.to_string(),
+    ]
+}
+
+fn hardware(hardware: [u8; 6]) -> String {
+    let mut text = String::new();
+    for (position, byte) in hardware.iter().enumerate() {
+        if position > 0 {
+            text.push(':');
+        }
+        let _ = write!(text, "{byte:02X}");
+    }
+    text
+}
+
+fn addresses(addresses: &[IpAddr]) -> String {
+    if addresses.is_empty() {
+        return UNKNOWN.to_owned();
+    }
+    addresses
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    use sniffer_engine::adapter::CaptureAdapter;
+    use sniffer_engine::devices::{
+        Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading, merge,
+    };
+    use sniffer_engine::lists::Lists;
+    use sniffer_engine::message::Message;
+    use sniffer_engine::sniffer::Parts;
+
+    use super::render;
+    use crate::capture::tests::{Opening, Scratch, TestCapture, WI_FI_ID, hotspot, wi_fi};
+    use crate::command::tests::{Outcome, run_creating};
+
+    #[derive(Clone)]
+    struct Naming {
+        reading: Reading,
+        seen: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl Naming {
+        fn new(reading: Reading) -> Self {
+            Self {
+                reading,
+                seen: Arc::default(),
+            }
+        }
+
+        fn names(&self) -> Vec<String> {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl Neighbours for Naming {
+        fn read(&self, adapter: &CaptureAdapter) -> Reading {
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(adapter.name.clone());
+            self.reading.clone()
+        }
+    }
+
+    const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+
+    fn row(address: &str, hardware: [u8; 6]) -> NeighbourRow {
+        NeighbourRow {
+            hardware,
+            addresses: vec![address.parse().expect("an address")],
+            state: NeighbourState::Usable,
+        }
+    }
+
+    fn with_adapters(
+        adapters: Vec<sniffer_engine::adapter::Adapter>,
+        root: Scratch,
+        naming: Naming,
+    ) -> impl Fn() -> Parts + Send + 'static {
+        move || Parts {
+            capture: Box::new(TestCapture::with(adapters.clone(), Opening::Panics)),
+            folders: Ok(root.folders()),
+            network: Arc::new(crate::lists::tests::Served),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
+            lists: Arc::new(crate::lists::tests::Served),
+            line: Box::new(crate::test_support::SteadyPinger),
+            neighbours: Box::new(naming.clone()),
+        }
+    }
+
+    fn parts(root: Scratch, naming: Naming) -> impl Fn() -> Parts + Send + 'static {
+        with_adapters(vec![wi_fi()], root, naming)
+    }
+
+    fn reading() -> Reading {
+        Reading {
+            neighbour_table: Ok(vec![row("192.168.137.23", SONY)]),
+            hotspot: Hotspot::Clients(vec![row("192.168.137.23", SONY)]),
+            own_hardware: Vec::new(),
+        }
+    }
+
+    fn devices(arguments: &[&str], parts: impl Fn() -> Parts + Send + 'static) -> Outcome {
+        let arguments: Vec<&str> = ["devices"].iter().chain(arguments).copied().collect();
+        run_creating(&arguments, parts, "", crate::recording::create)
+    }
+
+    #[test]
+    fn prints_each_device_with_its_maker_and_sources() {
+        let root = Scratch::new();
+        let prepared = run_creating(
+            &["lists"],
+            parts(root.clone(), Naming::new(reading())),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(prepared.code, 0, "{}", prepared.errors);
+        let outcome = devices(&[], parts(root, Naming::new(reading())));
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            outcome.output.starts_with("Hardware address   Address"),
+            "{}",
+            outcome.output
+        );
+        assert!(
+            outcome
+                .output
+                .contains("28:6F:B9:01:02:03  192.168.137.23  Nokia Shanghai Bell Co., Ltd."),
+            "{}",
+            outcome.output
+        );
+        assert!(
+            outcome.output.contains("Mobile Hotspot, neighbour table"),
+            "{}",
+            outcome.output
+        );
+    }
+
+    #[test]
+    fn says_which_source_could_not_be_read() {
+        let reading = Reading {
+            neighbour_table: Err(Message::new("the table refused")),
+            hotspot: Hotspot::Unreadable(Message::new("the hotspot refused")),
+            own_hardware: Vec::new(),
+        };
+        let outcome = devices(&[], parts(Scratch::new(), Naming::new(reading)));
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            outcome
+                .output
+                .contains("Sniffer couldn't read Windows' neighbour table: the table refused"),
+            "{}",
+            outcome.output
+        );
+        assert!(
+            outcome
+                .output
+                .contains("Sniffer couldn't read the Mobile Hotspot clients: the hotspot refused"),
+            "{}",
+            outcome.output
+        );
+    }
+
+    #[test]
+    fn asks_the_system_about_the_adapter_it_is_given() {
+        let root = Scratch::new();
+        let naming = Naming::new(reading());
+        let prepared = run_creating(
+            &["lists"],
+            with_adapters(vec![hotspot(), wi_fi()], root.clone(), naming.clone()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(prepared.code, 0, "{}", prepared.errors);
+        let outcome = devices(
+            &["--adapter", WI_FI_ID],
+            with_adapters(vec![hotspot(), wi_fi()], root, naming.clone()),
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(naming.names(), [wi_fi().name]);
+    }
+
+    #[test]
+    fn prints_why_it_cannot_read_an_adapter() {
+        let outcome = devices(
+            &[],
+            with_adapters(Vec::new(), Scratch::new(), Naming::new(reading())),
+        );
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome
+                .output
+                .contains("No console adapter and no internet connection."),
+            "{}",
+            outcome.output
+        );
+    }
+
+    #[test]
+    fn refuses_an_option_it_does_not_take() {
+        let outcome = devices(&["--for", "10"], || unreachable!("no engine"));
+        assert_eq!(outcome.code, 2);
+        assert_eq!(
+            outcome.errors,
+            "Unknown option --for.\nUsage: sniffer devices [--adapter ID]\n"
+        );
+    }
+
+    #[test]
+    fn names_an_address_that_no_source_named() {
+        let text = render(
+            &Lists::default(),
+            &merge(
+                Reading {
+                    neighbour_table: Ok(Vec::new()),
+                    hotspot: Hotspot::Clients(vec![NeighbourRow {
+                        hardware: [0x02, 0x00, 0x00, 0x00, 0x00, 0x01],
+                        addresses: Vec::new(),
+                        state: NeighbourState::Usable,
+                    }]),
+                    own_hardware: Vec::new(),
+                },
+                [],
+            ),
+        );
+        assert!(text.contains("02:00:00:00:00:01  Unknown"), "{text}");
+    }
+}

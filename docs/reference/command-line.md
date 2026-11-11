@@ -10,6 +10,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer help`                                                                  | Lists every command with its usage                                                                                  |
 | `sniffer about`                                                                 | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                           |
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                               |
+| `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                            |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                              |
 | `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, prints the peer table each time it changes, and keeps peers your hide rules hide out of it                |
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                 |
@@ -37,7 +38,7 @@ With no command, Sniffer prints the help.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
 - An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
-- Without `--adapter`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
+- Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
 
@@ -69,6 +70,23 @@ LOOPBACK                                Adapter for loopback traffic capture    
 
 The Automatic column names why Automatic picks that adapter: `This PC`, `Mobile Hotspot` or `Internet Connection Sharing`.
 It captures nothing.
+
+### `sniffer devices`
+
+From a real run:
+
+```text
+Hardware address   Address                Maker    Seen by
+B4:14:E6:01:02:03  192.168.1.1, fe80::1  Unknown  neighbour table
+B2:E8:59:76:0C:90  192.168.1.61          Unknown  neighbour table
+```
+
+It reads Windows' neighbour table for the adapter's interface, the Mobile Hotspot client list while a hotspot runs, and the devices a capture saw send, and merges them by hardware address.
+It sends no ARP request, ping or scan, starts no capture, and works while no capture runs.
+The Seen by column names `Mobile Hotspot`, `neighbour table` and `captured packets`, in the order they named the device.
+`Unknown` stands in for an address no source named, and for a maker the IEEE list does not name; `sniffer lists` downloads that list.
+When it has no adapter to read, it prints the frame's reason and exits with 1.
+A row from the neighbour table stays while Windows keeps it, so a device that has not exchanged a packet with this PC recently may be missing.
 
 ### `sniffer status`
 

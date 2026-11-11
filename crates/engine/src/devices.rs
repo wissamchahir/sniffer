@@ -1,7 +1,14 @@
 use std::collections::HashMap;
+use std::fmt;
 use std::net::IpAddr;
 
+use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;
+use crate::message::Message;
+
+const MOBILE_HOTSPOT: &str = "Mobile Hotspot";
+const NEIGHBOUR_TABLE: &str = "neighbour table";
+const CAPTURED_PACKETS: &str = "captured packets";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Device {
@@ -55,19 +62,225 @@ impl Devices {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SeenBy {
+    pub is_neighbour_table: bool,
+    pub is_mobile_hotspot: bool,
+    pub is_captured: bool,
+}
+
+impl fmt::Display for SeenBy {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut is_first = true;
+        for (is_named, name) in [
+            (self.is_mobile_hotspot, MOBILE_HOTSPOT),
+            (self.is_neighbour_table, NEIGHBOUR_TABLE),
+            (self.is_captured, CAPTURED_PACKETS),
+        ] {
+            if is_named {
+                if !is_first {
+                    formatter.write_str(", ")?;
+                }
+                formatter.write_str(name)?;
+                is_first = false;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NeighbourState {
+    Usable,
+    Unreachable,
+    Incomplete,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NeighbourRow {
+    pub hardware: [u8; 6],
+    pub addresses: Vec<IpAddr>,
+    pub state: NeighbourState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hotspot {
+    NotRunning,
+    Clients(Vec<NeighbourRow>),
+    Unreadable(Message),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reading {
+    pub neighbour_table: Result<Vec<NeighbourRow>, Message>,
+    pub hotspot: Hotspot,
+    pub own_hardware: Vec<[u8; 6]>,
+}
+
+pub trait Neighbours: Send + Sync + 'static {
+    fn read(&self, adapter: &CaptureAdapter) -> Reading;
+}
+
+pub struct NoNeighbours;
+
+impl Neighbours for NoNeighbours {
+    fn read(&self, _adapter: &CaptureAdapter) -> Reading {
+        Reading {
+            neighbour_table: Ok(Vec::new()),
+            hotspot: Hotspot::NotRunning,
+            own_hardware: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NeighbourProblem {
+    Table(Message),
+    Hotspot(Message),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Neighbour {
+    pub hardware: [u8; 6],
+    pub addresses: Vec<IpAddr>,
+    pub seen_by: SeenBy,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Neighbourhood {
+    pub neighbours: Vec<Neighbour>,
+    pub problems: Vec<NeighbourProblem>,
+}
+
+pub fn merge(reading: Reading, captured: impl IntoIterator<Item = Device>) -> Neighbourhood {
+    let Reading {
+        neighbour_table,
+        hotspot,
+        own_hardware,
+    } = reading;
+    let mut merged = Merged::default();
+    let mut problems = Vec::new();
+    match neighbour_table {
+        Ok(rows) => merged.add(rows, NamedBy::NeighbourTable, &own_hardware),
+        Err(problem) => problems.push(NeighbourProblem::Table(problem)),
+    }
+    match hotspot {
+        Hotspot::NotRunning => {}
+        Hotspot::Clients(rows) => merged.add(rows, NamedBy::MobileHotspot, &own_hardware),
+        Hotspot::Unreadable(problem) => problems.push(NeighbourProblem::Hotspot(problem)),
+    }
+    for device in captured {
+        if is_device(device.hardware, &own_hardware) {
+            merged.record(device.hardware, vec![device.address], NamedBy::Captured);
+        }
+    }
+    Neighbourhood {
+        neighbours: merged.neighbours,
+        problems,
+    }
+}
+
+#[derive(Clone, Copy)]
+enum NamedBy {
+    NeighbourTable,
+    MobileHotspot,
+    Captured,
+}
+
+impl NamedBy {
+    fn mark(self, seen_by: &mut SeenBy) {
+        match self {
+            Self::NeighbourTable => seen_by.is_neighbour_table = true,
+            Self::MobileHotspot => seen_by.is_mobile_hotspot = true,
+            Self::Captured => seen_by.is_captured = true,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Merged {
+    neighbours: Vec<Neighbour>,
+}
+
+impl Merged {
+    fn add(
+        &mut self,
+        rows: impl IntoIterator<Item = NeighbourRow>,
+        source: NamedBy,
+        own_hardware: &[[u8; 6]],
+    ) {
+        for row in rows {
+            if row.state == NeighbourState::Usable && is_device(row.hardware, own_hardware) {
+                self.record(row.hardware, row.addresses, source);
+            }
+        }
+    }
+
+    fn record(&mut self, hardware: [u8; 6], addresses: Vec<IpAddr>, source: NamedBy) {
+        if let Some(neighbour) = self
+            .neighbours
+            .iter_mut()
+            .find(|neighbour| neighbour.hardware == hardware)
+        {
+            join(&mut neighbour.addresses, addresses);
+            source.mark(&mut neighbour.seen_by);
+        } else {
+            let mut seen_by = SeenBy::default();
+            source.mark(&mut seen_by);
+            let mut kept = Vec::new();
+            join(&mut kept, addresses);
+            self.neighbours.push(Neighbour {
+                hardware,
+                addresses: kept,
+                seen_by,
+            });
+        }
+    }
+}
+
+fn join(addresses: &mut Vec<IpAddr>, more: Vec<IpAddr>) {
+    for address in more {
+        if !addresses.contains(&address) {
+            addresses.push(address);
+        }
+    }
+}
+
+fn is_device(hardware: [u8; 6], own_hardware: &[[u8; 6]]) -> bool {
+    let [first, second, third, fourth, fifth, sixth] = hardware;
+    let is_group = first & 1 != 0;
+    let is_unspecified = [first, second, third, fourth, fifth, sixth]
+        .iter()
+        .all(|byte| *byte == 0);
+    !is_group && !is_unspecified && !own_hardware.contains(&hardware)
+}
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::WindowsNeighbours;
+
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{Device, Devices};
+    use super::{
+        Device, Devices, Hotspot, Neighbour, NeighbourProblem, NeighbourRow, NeighbourState,
+        Neighbours, NoNeighbours, Reading, SeenBy, merge,
+    };
+    use crate::adapter::{CaptureAdapter, Origin};
+    use crate::block::AddressBlock;
     use crate::datagram::{Datagram, Direction, Ports};
+    use crate::message::Message;
     use crate::recording::{self, Entry};
 
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
     const PHONE: [u8; 4] = [192, 168, 137, 50];
     const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
-    const RANDOM: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    const PHONE_HARDWARE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    const RANDOM: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x02];
     const ROUTER: [u8; 6] = [0xac, 0xde, 0x48, 0x00, 0x00, 0x01];
 
     fn at(seconds: u64) -> SystemTime {
@@ -91,6 +304,34 @@ mod tests {
             bytes: 48,
             time: at(1),
             ..Datagram::sample(Ipv4Addr::from(remote).into())
+        }
+    }
+
+    fn address(text: &str) -> IpAddr {
+        text.parse().expect("an address")
+    }
+
+    fn row(hardware: [u8; 6], addresses: &[&str], state: NeighbourState) -> NeighbourRow {
+        NeighbourRow {
+            hardware,
+            addresses: addresses.iter().copied().map(address).collect(),
+            state,
+        }
+    }
+
+    fn adapter() -> CaptureAdapter {
+        CaptureAdapter {
+            name: "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
+            description: "An adapter".to_owned(),
+            network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            origin: Origin::ThisComputer,
+        }
+    }
+
+    fn captured(address: &str, hardware: [u8; 6]) -> Device {
+        Device {
+            address: self::address(address),
+            hardware,
         }
     }
 
@@ -181,9 +422,220 @@ mod tests {
                 },
                 Device {
                     address: IpAddr::V4(Ipv4Addr::from(PHONE)),
-                    hardware: RANDOM,
+                    hardware: PHONE_HARDWARE,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn merges_a_device_named_by_the_table_the_hotspot_and_a_capture() {
+        let reading = Reading {
+            neighbour_table: Ok(vec![row(SONY, &["192.168.137.23"], NeighbourState::Usable)]),
+            hotspot: Hotspot::Clients(vec![row(
+                SONY,
+                &["192.168.137.23", "fd00::23"],
+                NeighbourState::Usable,
+            )]),
+            own_hardware: vec![ROUTER],
+        };
+        let neighbourhood = merge(reading, [captured("fd00::24", SONY)]);
+        assert_eq!(neighbourhood.problems, []);
+        assert_eq!(
+            neighbourhood.neighbours,
+            [Neighbour {
+                hardware: SONY,
+                addresses: vec![
+                    address("192.168.137.23"),
+                    address("fd00::23"),
+                    address("fd00::24"),
+                ],
+                seen_by: SeenBy {
+                    is_neighbour_table: true,
+                    is_mobile_hotspot: true,
+                    is_captured: true,
+                },
+            }]
+        );
+        assert_eq!(
+            neighbourhood
+                .neighbours
+                .first()
+                .map(|neighbour| neighbour.seen_by.to_string()),
+            Some("Mobile Hotspot, neighbour table, captured packets".to_owned())
+        );
+    }
+
+    #[test]
+    fn leaves_out_every_row_that_is_not_a_device() {
+        let reading = Reading {
+            neighbour_table: Ok(vec![
+                row(
+                    [0x01, 0x00, 0x5e, 0x00, 0x00, 0x01],
+                    &["224.0.0.1"],
+                    NeighbourState::Usable,
+                ),
+                row(
+                    [0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                    &["192.168.137.255"],
+                    NeighbourState::Usable,
+                ),
+                row([0; 6], &["0.0.0.0"], NeighbourState::Usable),
+                row(ROUTER, &["192.168.137.1"], NeighbourState::Usable),
+                row(SONY, &["192.168.137.23"], NeighbourState::Unreachable),
+                row(
+                    PHONE_HARDWARE,
+                    &["192.168.137.50"],
+                    NeighbourState::Incomplete,
+                ),
+                row(SONY, &["192.168.137.24"], NeighbourState::Usable),
+            ]),
+            hotspot: Hotspot::Clients(vec![row(SONY, &["192.168.137.25"], NeighbourState::Usable)]),
+            own_hardware: vec![ROUTER],
+        };
+        let neighbourhood = merge(
+            reading,
+            [
+                captured("192.168.137.99", SONY),
+                captured("192.168.137.1", ROUTER),
+                captured("224.0.0.2", [0x01, 0x00, 0x5e, 0x00, 0x00, 0x02]),
+            ],
+        );
+        assert_eq!(neighbourhood.problems, []);
+        assert_eq!(
+            neighbourhood.neighbours,
+            [Neighbour {
+                hardware: SONY,
+                addresses: vec![
+                    address("192.168.137.24"),
+                    address("192.168.137.25"),
+                    address("192.168.137.99"),
+                ],
+                seen_by: SeenBy {
+                    is_neighbour_table: true,
+                    is_mobile_hotspot: true,
+                    is_captured: true,
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn keeps_a_device_with_ipv4_and_ipv6_addresses() {
+        let reading = Reading {
+            neighbour_table: Ok(vec![row(
+                SONY,
+                &["192.168.137.23", "fd00::23"],
+                NeighbourState::Usable,
+            )]),
+            hotspot: Hotspot::NotRunning,
+            own_hardware: Vec::new(),
+        };
+        let neighbourhood = merge(reading, []);
+        assert_eq!(
+            neighbourhood.neighbours,
+            [Neighbour {
+                hardware: SONY,
+                addresses: vec![address("192.168.137.23"), address("fd00::23")],
+                seen_by: SeenBy {
+                    is_neighbour_table: true,
+                    is_mobile_hotspot: false,
+                    is_captured: false,
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn says_no_hotspot_when_none_runs() {
+        let reading = Reading {
+            neighbour_table: Ok(vec![row(SONY, &["192.168.137.23"], NeighbourState::Usable)]),
+            hotspot: Hotspot::NotRunning,
+            own_hardware: Vec::new(),
+        };
+        let neighbourhood = merge(reading, []);
+        assert_eq!(neighbourhood.problems, []);
+        assert_eq!(
+            neighbourhood
+                .neighbours
+                .first()
+                .map(|neighbour| neighbour.seen_by.to_string()),
+            Some("neighbour table".to_owned())
+        );
+    }
+
+    #[test]
+    fn keeps_the_order_of_the_first_source_that_named_a_device() {
+        let reading = Reading {
+            neighbour_table: Ok(vec![
+                row(SONY, &["192.168.137.23"], NeighbourState::Usable),
+                row(PHONE_HARDWARE, &["192.168.137.50"], NeighbourState::Usable),
+            ]),
+            hotspot: Hotspot::Clients(vec![
+                row(PHONE_HARDWARE, &["fd00::50"], NeighbourState::Usable),
+                row(ROUTER, &["192.168.137.1"], NeighbourState::Usable),
+            ]),
+            own_hardware: Vec::new(),
+        };
+        let neighbourhood = merge(reading, [captured("192.168.137.99", RANDOM)]);
+        assert_eq!(
+            neighbourhood
+                .neighbours
+                .iter()
+                .map(|neighbour| neighbour.hardware)
+                .collect::<Vec<_>>(),
+            [SONY, PHONE_HARDWARE, ROUTER, RANDOM]
+        );
+    }
+
+    #[test]
+    fn says_which_source_could_not_be_read() {
+        let reading = Reading {
+            neighbour_table: Err(Message::new("the table refused")),
+            hotspot: Hotspot::Unreadable(Message::new("the hotspot refused")),
+            own_hardware: Vec::new(),
+        };
+        let neighbourhood = merge(reading, []);
+        assert_eq!(neighbourhood.neighbours, []);
+        assert_eq!(
+            neighbourhood.problems,
+            [
+                NeighbourProblem::Table(Message::new("the table refused")),
+                NeighbourProblem::Hotspot(Message::new("the hotspot refused")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_system_that_names_nothing_names_no_device() {
+        let reading = NoNeighbours.read(&adapter());
+        assert_eq!(
+            reading,
+            Reading {
+                neighbour_table: Ok(Vec::new()),
+                hotspot: Hotspot::NotRunning,
+                own_hardware: Vec::new(),
+            }
+        );
+        assert_eq!(merge(reading, []), super::Neighbourhood::default());
+    }
+
+    #[test]
+    fn the_neighbours_trait_reads_and_never_sends() {
+        let source = include_str!("devices.rs");
+        let declaration = source
+            .split("pub trait Neighbours")
+            .nth(1)
+            .and_then(|rest| rest.split('}').next())
+            .expect("the trait is declared");
+        let methods: Vec<&str> = declaration
+            .lines()
+            .map(str::trim)
+            .filter(|line| line.starts_with("fn "))
+            .collect();
+        assert_eq!(
+            methods,
+            ["fn read(&self, adapter: &CaptureAdapter) -> Reading;"]
         );
     }
 }

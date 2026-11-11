@@ -43,7 +43,7 @@ Each service handles every command and event already queued in it, runs `end`, a
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
-`Parts::windows()` exists only on Windows, and its six fields, `capture`, `folders`, `network`, `lookups`, `lists` and `line`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its seven fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line` and `neighbours`, are public, so tests and previews can build fake ones.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -198,6 +198,49 @@ let rows: Vec<_> = sniffer.capture(|capturing| {
 A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
 `Rates::at(now)` gives the last whole second that ended before `now`, so a peer silent since then shows zero.
 `Rates::peaks(now)` gives the highest whole second for packets and for bytes, each with the second's start, and a tie keeps the earlier second.
+
+## Local devices
+
+`devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
+`sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
+It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
+It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
+It works while no capture runs, since the capture service lists the adapters and keeps an empty device list.
+
+```rust
+use sniffer_engine::capturing::Source;
+
+let adapter = sniffer.capture(|capturing| match capturing.source() {
+    Source::Found(adapter) => Some(adapter),
+    Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
+});
+if let Some(adapter) = adapter {
+    let neighbourhood = sniffer.neighbours(&adapter);
+    for neighbour in &neighbourhood.neighbours {
+        // neighbour.hardware, neighbour.addresses and neighbour.seen_by
+    }
+    for problem in &neighbourhood.problems {
+        // problem is Table(Message) or Hotspot(Message), and the app words it
+    }
+}
+```
+
+| Type                        | Fields                                                                                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `devices::Neighbour`        | `hardware: [u8; 6]`, `addresses: Vec<IpAddr>`, `seen_by: SeenBy`                                                                              |
+| `devices::SeenBy`           | `is_neighbour_table`, `is_mobile_hotspot`, `is_captured`; `Display` writes `Mobile Hotspot, neighbour table, captured packets`, in that order |
+| `devices::Neighbourhood`    | `neighbours: Vec<Neighbour>`, `problems: Vec<NeighbourProblem>`                                                                               |
+| `devices::NeighbourProblem` | `Table(Message)`, the neighbour table could not be read; `Hotspot(Message)`, the client list could not be read                                |
+| `devices::Neighbours`       | the trait a system implements, with the one method `read(&self, adapter: &CaptureAdapter) -> Reading`                                         |
+| `devices::Reading`          | `neighbour_table: Result<Vec<NeighbourRow>, Message>`, `hotspot: Hotspot`, `own_hardware: Vec<[u8; 6]>`                                       |
+| `devices::NeighbourRow`     | `hardware: [u8; 6]`, `addresses: Vec<IpAddr>`, `state: NeighbourState`                                                                        |
+| `devices::NeighbourState`   | `Usable`, `Unreachable`, `Incomplete`; the last two rows are left out                                                                         |
+| `devices::Hotspot`          | `NotRunning`, `Clients(Vec<NeighbourRow>)`, `Unreadable(Message)`                                                                             |
+| `devices::NoNeighbours`     | the `Neighbours` system that names nothing, for tests and a platform with no neighbour table                                                  |
+
+`devices::merge(reading, captured)` is the portable merge, so a fake `Neighbours` covers every source and every row left out.
+`devices::WindowsNeighbours` reads `GetIpNetTable2` for the adapter's interface, `GetAdaptersAddresses` for the interface and the PC's own hardware addresses, and the tethering manager for the hotspot clients.
+A hardware address whose multicast bit is set, the broadcast address, the all-zero address and the PC's own hardware addresses are never devices.
 
 ## Where a peer is
 
@@ -481,6 +524,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Sniffer::try_list(key, from, deadline, is_interrupted)` fetches one list once from another address, answers `Waited<TrialAnswer>`, where `TrialAnswer` is `Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
 
