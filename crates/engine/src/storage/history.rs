@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::capturing::Feed;
 use crate::database::{Database, DatabaseError};
 use crate::datagram::Datagram;
+use crate::gaps::Gaps;
 use crate::peers::Traffic;
 use crate::rates::Rates;
 use crate::service::Moment;
@@ -109,6 +110,7 @@ struct OpenJoin {
     received: Traffic,
     sent_rates: Rates,
     received_rates: Rates,
+    gaps: Gaps,
 }
 
 impl OpenJoin {
@@ -122,6 +124,7 @@ impl OpenJoin {
             received: Traffic::default(),
             sent_rates: Rates::default(),
             received_rates: Rates::default(),
+            gaps: Gaps::default(),
         }
     }
 
@@ -299,6 +302,9 @@ impl HistoryRecorder {
             .direction
             .pick(&mut open.sent_rates, &mut open.received_rates);
         rates.add(datagram.time, datagram.bytes);
+        if datagram.direction.is_received() {
+            open.gaps.add(datagram.time);
+        }
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
         open.state = open.state.changed();
@@ -367,6 +373,7 @@ pub(crate) mod tests {
     use super::{
         Health, HistoryRecorder, SAVE_INTERVAL, SeenCounts, SniffNumber, StoredJoin, everyone, peer,
     };
+    use crate::analysis::Spread;
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
     use crate::datagram::{Datagram, Direction};
@@ -876,6 +883,7 @@ pub(crate) mod tests {
                     start: wall(2),
                 }),
             },
+            gaps: None,
         }
     }
 
@@ -1751,6 +1759,93 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn moves_a_saved_layout_five_join_to_gaps_with_none_saved() {
+        let scratch = Scratch::new();
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        for layout in [
+            super::LAYOUT_1,
+            super::LAYOUT_2,
+            super::LAYOUT_3,
+            super::LAYOUT_4,
+            super::LAYOUT_5,
+        ] {
+            history.execute(layout).expect("an older layout");
+        }
+        history
+            .execute(
+                "PRAGMA user_version = 5; \
+                 INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, '203.0.113.7', 2000, 3000, 4, 400, 5, 500); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 2000, 3000, 1, 1);",
+            )
+            .expect("a layout five history");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+            .expect("a query")
+            .expect("the peer");
+        assert_eq!(
+            (found.joins[0].sent.packets, found.joins[0].received.packets),
+            (4, 5)
+        );
+        assert_eq!(found.joins[0].gaps, None);
+    }
+
+    #[test]
+    fn saves_the_gaps_between_the_packets_the_peer_sent() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        let received_at = |millis: u64| Datagram {
+            direction: Direction::Received,
+            bytes: 48,
+            time: wall(1) + Duration::from_millis(millis),
+            ..Datagram::sample(FRIEND.into())
+        };
+        for millis in [1_000, 1_010, 1_020, 1_015, 1_025] {
+            recorder.heard(received_at(millis), false, clock.at(1));
+        }
+        recorder.heard(
+            Datagram {
+                direction: Direction::Sent,
+                bytes: 48,
+                time: wall(1) + Duration::from_millis(1_030),
+                ..Datagram::sample(FRIEND.into())
+            },
+            false,
+            clock.at(1),
+        );
+        recorder.save(&history, clock.at(5)).expect("it saves");
+        let found = peer(&history, FRIEND.into(), at_now())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(
+            found.joins[0].gaps,
+            Some(Spread {
+                count: 4,
+                minimum: 0,
+                lower_quartile: 0,
+                median: 10_000,
+                upper_quartile: 10_000,
+                maximum: 10_000,
+            })
+        );
+    }
+
+    #[test]
     fn saves_the_highest_packet_and_byte_seconds_with_their_times() {
         let Opened {
             scratch: _scratch,
@@ -2150,6 +2245,49 @@ pub(crate) mod tests {
                 .map(|error| error.to_string()),
             Some("the storage holds a rate above its count".to_owned())
         );
+    }
+
+    #[test]
+    fn refuses_saved_gaps_that_are_not_a_spread() {
+        let scratch = Scratch::new();
+        let history = File::History.open(scratch.path()).expect("it opens");
+        for (gaps, values, expected) in [
+            ("gap_count", "1", "the storage holds half a gap spread"),
+            (
+                "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
+                "0, 0, 0, 0, 0, 0",
+                "the storage holds a gap count outside the ring",
+            ),
+            (
+                "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
+                "1, -1, 0, 0, 0, 0",
+                "the storage holds a gap that is not a count",
+            ),
+            (
+                "gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest",
+                "2, 20, 10, 10, 10, 10",
+                "the storage holds gap figures out of order",
+            ),
+        ] {
+            history
+                .execute("DELETE FROM joins; DELETE FROM peers; DELETE FROM sniffs;")
+                .expect("a clear history");
+            history
+                .execute(&format!(
+                    "INSERT INTO sniffs(number) VALUES (1); \
+                     INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, {gaps}) \
+                     VALUES (1, '203.0.113.7', 0, 0, 1, 48, 2, 96, {values}); \
+                     INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                     VALUES ('203.0.113.7', 0, 0, 1, 1);"
+                ))
+                .expect("a saved row");
+            assert_eq!(
+                peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+                    .err()
+                    .map(|error| error.to_string()),
+                Some(expected.to_owned())
+            );
+        }
     }
 
     #[test]

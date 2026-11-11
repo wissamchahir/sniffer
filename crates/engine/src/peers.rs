@@ -6,6 +6,7 @@ use std::time::SystemTime;
 
 use crate::datagram::Datagram;
 use crate::devices::Devices;
+use crate::gaps::Gaps;
 use crate::rates::Rates;
 use crate::sizes::{Average, Sizes};
 use crate::text;
@@ -71,13 +72,14 @@ impl fmt::Display for Traffic {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub address: IpAddr,
     pub sent: Traffic,
     pub received: Traffic,
     pub sent_rates: Rates,
     pub received_rates: Rates,
+    pub received_gaps: Gaps,
     pub last_packet: SystemTime,
 }
 
@@ -89,6 +91,7 @@ impl Peer {
             received: Traffic::default(),
             sent_rates: Rates::default(),
             received_rates: Rates::default(),
+            received_gaps: Gaps::default(),
             last_packet: datagram.time,
         };
         peer.add(datagram);
@@ -104,6 +107,9 @@ impl Peer {
             .direction
             .pick(&mut self.sent_rates, &mut self.received_rates)
             .add(datagram.time, datagram.bytes);
+        if datagram.direction.is_received() {
+            self.received_gaps.add(datagram.time);
+        }
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
@@ -235,6 +241,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{Admission, Roster, Traffic};
+    use crate::analysis::Spread;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::sizes::Sizes;
     use crate::test_support::{GOOGLE, INTERNET_PEER};
@@ -357,7 +364,7 @@ mod tests {
                 at(12),
             )]
         );
-        let peer = roster.peers().iter().next().copied().expect("a peer");
+        let peer = roster.peers().iter().next().cloned().expect("a peer");
         assert_eq!(
             peer.sent_rates.at(at(13)),
             crate::rates::Rate {
@@ -379,7 +386,7 @@ mod tests {
         let mut roster = Roster::default();
         roster.record(datagram([1, 1, 1, 1], Direction::Sent, 32, 20));
         roster.record(datagram([1, 1, 1, 1], Direction::Sent, 64, 19));
-        let peer = roster.peers().iter().next().copied().expect("a peer");
+        let peer = roster.peers().iter().next().cloned().expect("a peer");
         assert_eq!(
             peer.sent,
             Traffic {
@@ -438,6 +445,37 @@ mod tests {
         let peer = roster.peers().get(INTERNET_PEER.into()).expect("the peer");
         assert_eq!(peer.received.sizes, None);
         assert_eq!(peer.received.average_size(), None);
+    }
+
+    #[test]
+    fn measures_the_gaps_between_the_packets_the_peer_sent() {
+        let mut roster = Roster::default();
+        let received_at = |millis: u64| Datagram {
+            direction: Direction::Received,
+            time: at(0) + Duration::from_millis(millis),
+            ..datagram([1, 1, 1, 1], Direction::Received, 48, 0)
+        };
+        roster.record(datagram([1, 1, 1, 1], Direction::Sent, 48, 0));
+        for millis in [1_000, 1_010, 1_020, 1_015, 1_025] {
+            roster.record(received_at(millis));
+        }
+        roster.record(Datagram {
+            direction: Direction::Sent,
+            time: at(0) + Duration::from_millis(1_030),
+            ..datagram([1, 1, 1, 1], Direction::Sent, 48, 0)
+        });
+        let peer = roster.peers().iter().next().cloned().expect("a peer");
+        assert_eq!(
+            peer.received_gaps.spread(),
+            Some(Spread {
+                count: 4,
+                minimum: 0,
+                lower_quartile: 0,
+                median: 10_000,
+                upper_quartile: 10_000,
+                maximum: 10_000,
+            })
+        );
     }
 
     #[test]

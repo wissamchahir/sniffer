@@ -178,7 +178,7 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                              |
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                            |
-| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `last_packet: SystemTime`                                                      |
+| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                               |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                |
 | `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                      |
 | `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                   |
@@ -187,6 +187,8 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                  |
 | `sizes::Sizes`             | `smallest`, `largest`, the packet sizes in one direction in bytes                                                                                                                     |
 | `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                   |
+| `gaps::Gaps`               | the latest 64 gaps between packets received from a peer, each in microseconds; `add(time)` and `spread() -> Option<Spread>`                                                           |
+| `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                   |
 | `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
 | `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                    |
 | `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                    |
@@ -200,6 +202,7 @@ let rows: Vec<_> = sniffer.capture(|capturing| {
 A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
 `Rates::at(now)` gives the last whole second that ended before `now`, so a peer silent since then shows zero.
 `Rates::peaks(now)` gives the highest whole second for packets and for bytes, each with the second's start, and a tie keeps the earlier second.
+Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64, so `Gaps::spread()` is `None` until the peer has two received packets, and a packet whose time is before the previous one's adds a gap of 0.
 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in the same 1,000-byte units as `Traffic`'s `Display`.
@@ -365,7 +368,7 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | Type                   | Fields                                                                                                                                                                                                                                             |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`, `last_rejoin()`, `stayed()`, `latest_session()`; `seen: SeenCounts`, its sessions in each rolling period |
-| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                                                                                                                                       |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`                                                                                                               |
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                                                                               |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
@@ -406,10 +409,11 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 `last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the newest sniff's `Times`.
 `PeerTimes::of_history(&PeerHistory)` puts the newest sniff's times in `session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
+A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
 
 ## Limits on the peer table
 
-The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 12,386,320 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 18,612,752 bytes measured at that size.
 
 | Call                                       | Meaning                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |

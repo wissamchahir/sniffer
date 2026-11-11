@@ -26,9 +26,10 @@ A capture keeps at most 20,000 peers, and counts the packets to new addresses it
 An address joins only once your console sends to it, so strangers' packets never fill the table.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
-At 20,000 peers the table held 12,386,320 bytes, and 24,555,584 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-The test now also fails above 756 bytes a peer: it held 756,752 bytes at 1,000 peers, 6,193,168 bytes at 10,000 and 12,386,320 bytes at 20,000.
-That test fails above 13,005,636 bytes, 5% over the measured value.
+A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
+At 20,000 peers the table held 18,612,752 bytes, and 37,008,448 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+The test now also fails above 1,077 bytes a peer: it held 1,077,904 bytes at 1,000 peers, 9,306,384 bytes at 10,000 and 18,612,752 bytes at 20,000.
+That test fails above 19,543,389 bytes, 5% over the measured value.
 
 ## Snapshots
 

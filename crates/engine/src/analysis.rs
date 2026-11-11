@@ -43,7 +43,7 @@ pub struct Spread {
 
 impl Spread {
     #[must_use]
-    fn of(mut values: Vec<u64>) -> Option<Self> {
+    pub(crate) fn of(mut values: Vec<u64>) -> Option<Self> {
         values.sort_unstable();
         let rank = |numerator: usize| {
             let index = (values.len() * numerator).div_ceil(4).saturating_sub(1);

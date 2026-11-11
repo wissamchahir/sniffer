@@ -3,7 +3,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
@@ -32,22 +32,29 @@ static ALLOCATOR: Counting = Counting;
 fn filled(count: u32) -> Peers {
     let mut peers = Peers::default();
     for host in 0..count {
-        peers.record(
-            Datagram {
-                ports: sniffer_engine::datagram::Ports {
-                    local: 3074,
-                    remote: 3074,
+        let remote = Ipv4Addr::from(0x5100_0000 + host);
+        for (direction, millis) in [
+            (Direction::Sent, 0),
+            (Direction::Received, 16),
+            (Direction::Received, 32),
+        ] {
+            peers.record(
+                Datagram {
+                    ports: sniffer_engine::datagram::Ports {
+                        local: 3074,
+                        remote: 3074,
+                    },
+                    remote: remote.into(),
+                    reading: AddressReading::Ipv4Header,
+                    local: Ipv4Addr::new(192, 168, 137, 23).into(),
+                    hardware: None,
+                    direction,
+                    bytes: 48,
+                    time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
                 },
-                remote: Ipv4Addr::from(0x5100_0000 + host).into(),
-                reading: AddressReading::Ipv4Header,
-                local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                hardware: None,
-                direction: Direction::Sent,
-                bytes: 48,
-                time: SystemTime::UNIX_EPOCH,
-            },
-            PEER_LIMIT,
-        );
+                PEER_LIMIT,
+            );
+        }
     }
     peers
 }
@@ -55,8 +62,8 @@ fn filled(count: u32) -> Peers {
 #[test]
 #[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
 fn measures_the_memory_each_peer_holds() {
-    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 12_386_320;
-    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 756;
+    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 18_612_752;
+    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 1_077;
     const CEILING_DIVISOR: usize = 20;
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [

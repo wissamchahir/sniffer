@@ -3,7 +3,9 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
+use crate::analysis::Spread;
 use crate::database::{Database, DatabaseError, Row, Value};
+use crate::gaps::CAPACITY;
 use crate::peers::Traffic;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::sizes::Sizes;
@@ -55,6 +57,7 @@ pub struct StoredJoin {
     pub received: Traffic,
     pub sent_peaks: Peaks,
     pub received_peaks: Peaks,
+    pub gaps: Option<Spread>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -199,7 +202,7 @@ pub(crate) fn peer(
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
+            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received, gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
                 let sent_packets = counted(row.required_integer(3)?)?;
                 let received_packets = counted(row.required_integer(5)?)?;
@@ -225,6 +228,7 @@ pub(crate) fn peer(
                         packets: peak(row, 13, 14, 15)?,
                         bytes: peak(row, 16, 17, 18)?,
                     },
+                    gaps: stored_gaps(row)?,
                 });
                 Ok(())
             })?;
@@ -291,9 +295,86 @@ fn stored_sizes(
     }
 }
 
+fn stored_gaps(row: &Row<'_>) -> Result<Option<Spread>, DatabaseError> {
+    let [
+        count,
+        smallest,
+        lower_quartile,
+        median,
+        upper_quartile,
+        largest,
+    ] = [
+        row.integer(23)?,
+        row.integer(24)?,
+        row.integer(25)?,
+        row.integer(26)?,
+        row.integer(27)?,
+        row.integer(28)?,
+    ];
+    match (
+        count,
+        smallest,
+        lower_quartile,
+        median,
+        upper_quartile,
+        largest,
+    ) {
+        (None, None, None, None, None, None) => Ok(None),
+        (
+            Some(count),
+            Some(smallest),
+            Some(lower_quartile),
+            Some(median),
+            Some(upper_quartile),
+            Some(largest),
+        ) => {
+            let count = usize::try_from(counted(count)?)
+                .map_err(|_| DatabaseError::refused("the storage holds too many gaps"))?;
+            if count == 0 || count > CAPACITY {
+                return Err(DatabaseError::refused(
+                    "the storage holds a gap count outside the ring",
+                ));
+            }
+            let [minimum, lower_quartile, median, upper_quartile, maximum] = [
+                gap_microseconds(smallest)?,
+                gap_microseconds(lower_quartile)?,
+                gap_microseconds(median)?,
+                gap_microseconds(upper_quartile)?,
+                gap_microseconds(largest)?,
+            ];
+            if !(minimum <= lower_quartile
+                && lower_quartile <= median
+                && median <= upper_quartile
+                && upper_quartile <= maximum)
+            {
+                return Err(DatabaseError::refused(
+                    "the storage holds gap figures out of order",
+                ));
+            }
+            Ok(Some(Spread {
+                count,
+                minimum,
+                lower_quartile,
+                median,
+                upper_quartile,
+                maximum,
+            }))
+        }
+        _ => Err(DatabaseError::refused(
+            "the storage holds half a gap spread",
+        )),
+    }
+}
+
 fn packet_size(size: i64) -> Result<u16, DatabaseError> {
     u16::try_from(size)
         .map_err(|_| DatabaseError::refused("the storage holds a size that isn't a packet size"))
+}
+
+fn gap_microseconds(saved: i64) -> Result<u64, DatabaseError> {
+    u32::try_from(saved)
+        .map(u64::from)
+        .map_err(|_| DatabaseError::refused("the storage holds a gap that is not a count"))
 }
 
 #[cfg(test)]
@@ -314,6 +395,7 @@ mod tests {
             received: Traffic::default(),
             sent_peaks: Peaks::default(),
             received_peaks: Peaks::default(),
+            gaps: None,
         }
     }
 

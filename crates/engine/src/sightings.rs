@@ -69,7 +69,7 @@ impl Sniffer {
             .read(|stored| stored.rules.book().clone());
         let (peers, devices) = self.capture_handle().read(|capturing| {
             (
-                capturing.peers().iter().copied().collect::<Vec<_>>(),
+                capturing.peers().iter().cloned().collect::<Vec<_>>(),
                 capturing.devices().iter().copied().collect::<Vec<_>>(),
             )
         });

@@ -17,6 +17,7 @@ mod database;
 pub mod datagram;
 pub mod devices;
 pub mod folders;
+pub mod gaps;
 pub mod http;
 mod json;
 pub mod line;

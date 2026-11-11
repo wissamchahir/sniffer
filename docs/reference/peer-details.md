@@ -29,6 +29,7 @@
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Packets per second and bytes per second                 | Each packet's own time and size, for the last whole second that ended                                                           |
 | Highest packets per second and highest bytes per second | Each packet's own time and size, for the join's highest whole second, with that second's start, and the earlier second on a tie |
+| Time between received packets                           | Each received packet's own time, over the latest 64 gaps in the join                                                            |
 
 ## History
 

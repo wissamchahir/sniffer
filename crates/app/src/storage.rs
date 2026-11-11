@@ -46,7 +46,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
         name: "peer",
         usage: "sniffer peer --peer ADDRESS",
-        summary: "Prints a peer's label, note, lists, history and packet sizes",
+        summary: "Prints a peer's label, note, lists, history, packet sizes and time between packets",
         run: peer,
     },
     Subcommand {
@@ -1201,6 +1201,45 @@ mod tests {
         - Voice smallest: not measured, no party chat\n\
         - Voice largest: not measured, no party chat\n\
         - Relaying above: not measured, no peer relay\n";
+
+    #[test]
+    fn peer_prints_the_time_between_the_packets_it_received() {
+        let scratch = Scratch::new();
+        let peer = "74.125.250.129";
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+        let received = |millis| {
+            CaptureEvent::Datagram(Datagram {
+                direction: Direction::Received,
+                bytes: 60,
+                time: base + Duration::from_millis(millis),
+                ..Datagram::sample(peer.parse().expect("an address"))
+            })
+        };
+        let events = vec![
+            CaptureEvent::Datagram(Datagram {
+                direction: Direction::Sent,
+                bytes: 48,
+                time: base + Duration::from_millis(1_000),
+                ..Datagram::sample(peer.parse().expect("an address"))
+            }),
+            received(1_010),
+            received(1_020),
+            received(1_015),
+            received(1_025),
+            received(1_035),
+        ];
+        let watched = run_on(&scratch, &["watch", "--for", "1"], events);
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        let printed = run(&scratch, &["peer", "--peer", peer]);
+        assert_eq!(printed.code, 0, "{}", printed.errors);
+        assert!(
+            printed.output.contains(
+                "  Time between packets: 10 ms median, 0 to 10 ms middle half, 0 ms smallest, 10 ms largest, over the last 4\n"
+            ),
+            "{}",
+            printed.output
+        );
+    }
 
     #[test]
     fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
