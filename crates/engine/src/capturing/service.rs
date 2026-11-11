@@ -7,6 +7,7 @@ use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
+use crate::watching::DeviceChoice;
 
 use super::discovery::Listing;
 use super::state::{Capturing, Feed, Run, RunNumber, StartAnswer, Transition};
@@ -23,6 +24,7 @@ pub enum Subscription {
 
 pub enum Command {
     Choose(Choice),
+    ChooseDevice(DeviceChoice),
     Start(Reply<StartAnswer>),
     Stop,
     Settle(Sink<()>),
@@ -319,6 +321,10 @@ impl Service for CaptureService {
         match command {
             Command::Choose(choice) => self.apply(|capturing| {
                 capturing.choose(choice);
+                Vec::new()
+            }),
+            Command::ChooseDevice(choice) => self.apply(|capturing| {
+                capturing.choose_device(choice);
                 Vec::new()
             }),
             Command::Start(reply) => {

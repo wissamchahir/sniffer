@@ -9,6 +9,7 @@ use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
+use sniffer_engine::watching::DeviceChoice;
 
 use crate::table;
 use crate::wording;
@@ -40,6 +41,15 @@ pub(super) fn chosen(choice: &Choice) -> String {
     match choice {
         Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
         Choice::Chosen(id) => format!("Sniffer will capture on the adapter {id}."),
+    }
+}
+
+pub(super) fn device_chosen(choice: DeviceChoice) -> String {
+    match choice {
+        DeviceChoice::AllDevices => "Sniffer will count every device's packets.".to_owned(),
+        DeviceChoice::Device(_) => {
+            format!("Sniffer will count only the packets of {choice}.")
+        }
     }
 }
 

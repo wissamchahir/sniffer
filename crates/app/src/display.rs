@@ -84,6 +84,12 @@ impl Frame {
                 wording::counted(self.snapshot.left_out, "packet", "packets")
             )
         });
+        let other_devices = (self.snapshot.other_devices > 0).then(|| {
+            format!(
+                "{} from other devices left out",
+                wording::counted_grouped(self.snapshot.other_devices, "packet", "packets")
+            )
+        });
         let unread_ipv6 = (self.snapshot.unread_ipv6 > 0).then(|| {
             format!(
                 "{} Sniffer can't read yet",
@@ -103,6 +109,7 @@ impl Frame {
         iter::once(count)
             .chain(before_console_sent)
             .chain(left_out)
+            .chain(other_devices)
             .chain(unread_ipv6)
             .chain(unread_teredo)
             .collect::<Vec<_>>()
@@ -250,6 +257,9 @@ mod tests {
                 offer: None,
                 state: CaptureState::Stopped,
                 peer_count: 0,
+                device_choice: sniffer_engine::watching::DeviceChoice::AllDevices,
+                other_devices: 0,
+                can_tell_devices_apart: true,
                 packets_before_console_sent: 0,
                 addresses_before_console_sent: 0,
                 left_out: 0,
@@ -306,6 +316,25 @@ mod tests {
         frame.snapshot.packets_before_console_sent = 0;
         frame.snapshot.addresses_before_console_sent = 0;
         assert!(!frame.render(0).contains("before your console sent"));
+    }
+
+    #[test]
+    fn says_how_many_packets_came_from_other_devices_only_when_there_are_some() {
+        let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
+        frame.snapshot.other_devices = 1_204;
+        assert!(
+            frame
+                .render(0)
+                .contains(", 1,204 packets from other devices left out\n")
+        );
+        frame.snapshot.other_devices = 1;
+        assert!(
+            frame
+                .render(0)
+                .contains(", 1 packet from other devices left out\n")
+        );
+        frame.snapshot.other_devices = 0;
+        assert!(!frame.render(0).contains("from other devices left out"));
     }
 
     #[test]

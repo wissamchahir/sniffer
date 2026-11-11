@@ -6,6 +6,7 @@ use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId};
 use crate::storage::notebook_file::{ImportReport, NotebookFile};
+use crate::watching::DeviceChoice;
 
 mod lists;
 mod notes;
@@ -171,6 +172,7 @@ pub enum Edit {
         peer: IpAddr,
     },
     Choose(Choice),
+    ChooseDevice(DeviceChoice),
     LineTarget(IpAddr),
 }
 
@@ -215,6 +217,7 @@ pub(crate) enum Change {
     ChangedRule(Rule),
     RemovedRule(RuleId),
     Chose(Choice),
+    ChoseDevice(DeviceChoice),
     ChoseTarget(IpAddr),
 }
 
@@ -260,6 +263,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             lists::remove(database, list, *peer).map(Change::List)
         }
         Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
+        Edit::ChooseDevice(choice) => {
+            settings::choose_device(database, *choice).map(Change::ChoseDevice)
+        }
         Edit::LineTarget(target) => {
             settings::set_line_target(database, *target).map(Change::ChoseTarget)
         }
@@ -437,6 +443,7 @@ mod tests {
     use crate::storage::files::{File, read_integer};
     use crate::test_support::FRIEND;
     use crate::test_support::Scratch;
+    use crate::watching::DeviceChoice;
 
     const STRANGER: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20));
     const BAD_ROWS: &[u8] = include_bytes!("../../tests/fixtures/notebook-bad-rows.sqlite");
@@ -500,6 +507,7 @@ mod tests {
             Edit::Choose(Choice::Chosen(AdapterId::of(
                 "\\Device\\NPF_{8EAF1B11-C398}",
             ))),
+            Edit::ChooseDevice(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])),
         ];
         for (seconds, change) in (1..).zip(changes) {
             assert_eq!(edit(&database, &change, seconds), Ok(()));
@@ -536,6 +544,10 @@ mod tests {
         assert_eq!(
             loaded.settings.choice(),
             &Choice::Chosen(AdapterId::of("{8EAF1B11-C398}"))
+        );
+        assert_eq!(
+            loaded.settings.device(),
+            DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])
         );
     }
 

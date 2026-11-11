@@ -23,7 +23,7 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
-An address joins only once your console sends to it, so strangers' packets never fill the table.
+An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
@@ -31,6 +31,7 @@ At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one s
 The test now also fails above 1,208 bytes a peer: it held 1,208,976 bytes at 1,000 peers, 10,354,960 bytes at 10,000 and 20,709,904 bytes at 20,000.
 That test fails above 21,745,399 bytes, 5% over the measured value.
 Each peer keeps the first 8 ports it used between its first and last, and counts any more, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
+With a device chosen, Sniffer instead counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 
 ## Snapshots
 
@@ -108,6 +109,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - The beta is a command-line program, with no window.
 - Ctrl+C stops a command through the same shutdown as the end of a run, so it drains and saves what it holds, while a crash loses up to the last second of a recording and up to the last 5 seconds of history.
 - A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
+- A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
 - The line's delay is an ICMP echo's round trip to its target, not a game packet's round trip, and a target that blocks ICMP reads as every echo lost.
 - The City column says `Unknown` until DB-IP City Lite is downloaded, and a device shows no maker until the IEEE OUI list is downloaded.
 - `sniffer devices` lists what Windows has learned recently, not a scan, so a device that has never exchanged a packet with this PC is missing, and a neighbour entry Windows drops disappears.

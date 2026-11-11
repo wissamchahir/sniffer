@@ -548,6 +548,10 @@ fn datagram(
         },
         local: local.ip(),
         hardware,
+        local_hardware: match direction {
+            Direction::Sent => hardware,
+            Direction::Received => None,
+        },
         ports: Ports {
             local: local.port(),
             remote: remote.port(),
@@ -1139,6 +1143,9 @@ mod tests {
 
     fn with_hardware(mut datagram: Datagram, hardware: [u8; 6]) -> Datagram {
         datagram.hardware = Some(hardware);
+        if datagram.direction == Direction::Sent {
+            datagram.local_hardware = Some(hardware);
+        }
         datagram
     }
 

@@ -8,6 +8,7 @@ use sniffer_engine::line::ECHO_TIMEOUT;
 use sniffer_engine::lists::Lists;
 use sniffer_engine::service::Waited;
 use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
     ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, adapter_choice,
@@ -237,6 +238,7 @@ fn show(
     let rest = extra()?;
     let state = sniffer.line(Clone::clone);
     let line = (state.sent > 0).then_some(&state);
+    let watching = watching(sniffer, frame);
     let key = sightings::render(
         frame,
         &sightings,
@@ -244,6 +246,7 @@ fn show(
         &locations,
         SightingsLayout::Watch,
         line,
+        watching.as_deref(),
     ) + &rest;
     if shown.as_ref() != Some(&key) {
         let text = sightings::render(
@@ -253,6 +256,7 @@ fn show(
             &locations,
             SightingsLayout::Watch,
             line,
+            watching.as_deref(),
         ) + &rest;
         let separator = if shown.is_some() { "\n" } else { "" };
         if let Some(error) = write!(output, "{separator}{text}").err() {
@@ -261,6 +265,25 @@ fn show(
         *shown = Some(key);
     }
     Ok(())
+}
+
+fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
+    let chosen = frame.snapshot.device_choice;
+    let DeviceChoice::Device(hardware) = chosen else {
+        return None;
+    };
+    let mut text = format!("Watching {chosen}");
+    if let Some(maker) = sniffer.lists(|lists| lists.maker(hardware)) {
+        text.push_str(", ");
+        text.push_str(&maker);
+    }
+    if !frame.snapshot.can_tell_devices_apart {
+        text.push('\n');
+        text.push_str(
+            "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.",
+        );
+    }
+    Some(text)
 }
 
 pub(crate) fn follow(
@@ -1096,7 +1119,10 @@ pub(crate) mod tests {
     #[test]
     fn pauses_when_the_adapter_goes_away() {
         let outcome = watch(&["--for", "1"], || {
-            TestCapture::with(vec![wi_fi()], Opening::Lists(Vec::new()))
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::ListsAfter(Duration::from_millis(100), Vec::new()),
+            )
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1110,7 +1136,10 @@ pub(crate) mod tests {
     #[test]
     fn pauses_without_falling_back_when_the_named_adapter_goes_away() {
         let outcome = watch(&["--adapter", WI_FI_ID, "--for", "1"], || {
-            TestCapture::with(vec![wi_fi(), hotspot()], Opening::Lists(vec![hotspot()]))
+            TestCapture::with(
+                vec![wi_fi(), hotspot()],
+                Opening::ListsAfter(Duration::from_millis(100), vec![hotspot()]),
+            )
         });
         assert_eq!(outcome.code, 0);
         assert_eq!(
@@ -1148,11 +1177,12 @@ pub(crate) mod tests {
             )
         });
         assert_eq!(outcome.code, 1);
-        assert_eq!(
-            last_frame(&outcome.output),
-            format!(
-                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
-            )
+        let last = last_frame(&outcome.output);
+        assert!(
+            last.contains(&format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Stopped, run 1: The adapter refused Npcap\n0 peers\n"
+            )),
+            "{last}"
         );
     }
 

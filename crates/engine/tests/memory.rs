@@ -48,6 +48,7 @@ fn filled(count: u32) -> Peers {
                     reading: AddressReading::Ipv4Header,
                     local: Ipv4Addr::new(192, 168, 137, 23).into(),
                     hardware: None,
+                    local_hardware: None,
                     direction,
                     bytes: 48,
                     time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),

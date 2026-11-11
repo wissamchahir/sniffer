@@ -49,7 +49,7 @@ Each service handles every command and event already queued in it, runs `end`, a
 
 `assemble` fails with `service::StartError { thread, failure }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `StartFailure` is `Thread(Message)`, the text Windows gave when it couldn't start the thread, `StoppedBefore(Step)`, the step the service stopped before, or `FeedRefused`, when the capture feed refused a recorder's subscription.
-`Step` is `SessionFeed`, `HistoryFeed`, `SavedAdapterChoice`, `LookupPeers` or `ListFeed`, the join or command that failed.
+`Step` is `SessionFeed`, `HistoryFeed`, `SavedAdapterChoice`, `SavedDeviceChoice`, `LookupPeers`, `ListFeed` or `LineFeed`, the join or command that failed.
 `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
 
 ## Waiting for changes
@@ -87,21 +87,24 @@ sniffer.capture(|capturing| {
     let is_settled = capturing.is_settled();    // whether Npcap and the adapters are known
     let is_following = capturing.is_following_adapters();
     let peers = capturing.peers();              // &Peers, everyone seen in this session
+    let device_choice = capturing.device_choice();       // DeviceChoice, AllDevices or Device([u8; 6])
+    let other_devices = capturing.other_devices();       // packets from other devices left out
+    let can_tell = capturing.can_tell_devices_apart();   // false once a chosen capture saw no hardware address
 });
 ```
 
 `Capturing::snapshot()` gathers the frame's values from one read, so the frame never copies the capture state through the getters.
 
-| Type                      | Values                                                                                                                                                                                                                                                                 |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                  |
-| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                    |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                          |
-| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read                                            |
-| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                         |
-| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                        |
-| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(ListFailure)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read |
-| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                         |
+| Type                      | Values                                                                                                                                                                                                                                                                                  |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                   |
+| `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                     |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                                           |
+| `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read |
+| `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                          |
+| `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                         |
+| `capturing::Source`       | `Unchecked`, while Npcap is missing or broken or the adapters aren't listed yet; `Found(CaptureAdapter)`; `Absent(Absence)`, no adapter to use; `Unlisted(ListFailure)`, why Sniffer has no usable adapter list, such as a console adapter whose netmask it can't read                  |
+| `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                                          |
 
 `CaptureState::run()` gives the run of an open, paused or failed capture, and `live_run()` gives only the open one.
 `CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, and `is_over()` is true for `Stopped` and `Failed`.
@@ -132,6 +135,8 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Sniffer::start_capture(choice, deadline, is_interrupted)` | Sets the choice when one is given, starts capturing on the chosen adapter with an empty peer list, and answers `Waited<StartAnswer>`: started, refused with a reason, late, interrupted or stopped |
 | `Sniffer::choose(Choice)`                                  | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                                                     |
+| `Sniffer::choose_device(DeviceChoice)`                     | Sets which device's datagrams count, for the packets after it, without clearing the table                                                                                                          |
+| `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
 | `Sniffer::stop()`                                          | Stops every service; the peers stay until the next start                                                                                                                                           |
 | `Recording::finish()`                                      | Stops the capture and waits for the close its stop caused to reach the recording                                                                                                                   |
 | `Sniffer::wait_capture(deadline, is_interrupted, look)`    | Waits for one capture state that satisfies `look`                                                                                                                                                  |
@@ -161,6 +166,17 @@ let run = match sniffer.start_capture(Some(&choice), None, &|| false) {
 };
 ```
 
+### Watching one device
+
+`watching::DeviceChoice` is `AllDevices`, the default, or `Device([u8; 6])`.
+`DeviceChoice::parse(text)` takes `all` in any case, six pairs of hexadecimal digits separated by `:` or `-`, three groups of four separated by `.`, or twelve digits with no separator, in any case.
+`Display` writes `all` or the address in capitals with colons, such as `A4:FC:77:01:02:03`.
+
+With a device chosen, a datagram is kept only when `Datagram.local_hardware` equals it, in either direction.
+A datagram with `local_hardware` `None` is left out, and `Capturing::can_tell_devices_apart()` turns false, so the frame can say the adapter can't tell devices apart.
+`Capturing::other_devices()` counts the datagrams from every other device, and none of them reaches the feed or the table.
+A new choice applies to the packets after it and never clears the table, and a new run resets `other_devices` and `can_tell_devices_apart` with the table.
+
 ### The feed
 
 `capturing::Feed` is the ordered stream of every packet the peer table admits: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(Closing)` and `Closed(Closing)`.
@@ -174,27 +190,27 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 
 ## Peers
 
-| Type                       | Fields                                                                                                                                                                                                       |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                                                     |
-| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                   |
-| `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime` |
-| `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                       |
-| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `more: u32`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                    |
-| `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                   |
-| `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                        |
-| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                                             |
-| `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                                          |
-| `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                                          |
-| `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                                               |
-| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                                         |
-| `sizes::Sizes`             | `smallest`, `largest`, the packet sizes in one direction in bytes                                                                                                                                            |
-| `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                                          |
-| `gaps::Gaps`               | the latest 64 gaps between packets received from a peer, each in microseconds; `add(time)` and `spread() -> Option<Spread>`                                                                                  |
-| `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                                          |
-| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time`                        |
-| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                           |
-| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                                           |
+| Type                       | Fields                                                                                                                                                                                                                                                                                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                                                                                                                                                       |
+| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                                                                                                                     |
+| `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                                                                                                   |
+| `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
+| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `more: u32`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                                                                                                                      |
+| `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                                                                                                                     |
+| `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                                                                                                                          |
+| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                                                                                                                                               |
+| `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                                                                                                                                            |
+| `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                                                                                                                                            |
+| `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                                                                                                                                                 |
+| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                                                                                                                                           |
+| `sizes::Sizes`             | `smallest`, `largest`, the packet sizes in one direction in bytes                                                                                                                                                                                                                                              |
+| `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                                                                                                                                            |
+| `gaps::Gaps`               | the latest 64 gaps between packets received from a peer, each in microseconds; `add(time)` and `spread() -> Option<Spread>`                                                                                                                                                                                    |
+| `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                                                                                                                                            |
+| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
+| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                                                                                                                             |
+| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                                                                                                                                             |
 
 ```rust
 let rows: Vec<_> = sniffer.capture(|capturing| {
@@ -357,7 +373,7 @@ History records itself from the capture feed; a window only reads it.
 
 ### Reading its state
 
-`Sniffer::choice()` gives the remembered adapter, `Sniffer::rules()` gives the saved hide rules as a list of `hiding::Rule`, and `Sniffer::notes(peer)` gives one peer's label, note and lists, as `StorageOnly::notes` does.
+`Sniffer::choice()` gives the remembered adapter, `Sniffer::device_choice()` the remembered device, `Sniffer::rules()` gives the saved hide rules as a list of `hiding::Rule`, and `Sniffer::notes(peer)` gives one peer's label, note and lists, as `StorageOnly::notes` does.
 `Sniffer::history(Query)` reads history while the other services run, as `StorageOnly::history` reads it alone.
 A notebook that didn't open answers with the `Problem` that says why, never with an empty list.
 
@@ -392,7 +408,7 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)` | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`; and `LineTarget(IpAddr)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`; and `LineTarget(IpAddr)`.
 A rule is added, switched or removed only through `Sniffer::add_rule`, `turn_rule_on`, `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
@@ -414,6 +430,7 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                                                                               |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
+Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::choose_device(choice)`.
 
 ### Moving a notebook
 
@@ -615,7 +632,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `Sniffer::try_list(key, from, deadline, is_interrupted)` fetches one list once from another address, answers `Waited<TrialAnswer>`, where `TrialAnswer` is `Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
-`Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.

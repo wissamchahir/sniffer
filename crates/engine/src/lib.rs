@@ -50,6 +50,7 @@ pub mod test_support;
 pub mod text;
 pub mod time;
 pub mod times;
+pub mod watching;
 
 #[cfg(test)]
 mod tests {

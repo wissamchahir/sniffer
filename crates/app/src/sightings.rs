@@ -30,8 +30,12 @@ pub(crate) fn render(
     locations: &Locations,
     layout: SightingsLayout,
     line: Option<&LineState>,
+    watching: Option<&str>,
 ) -> String {
     let mut lines = frame.lines(sightings.rows.len());
+    if let Some(watching) = watching {
+        lines.extend(watching.lines().map(str::to_owned));
+    }
     if !frame.is_npcap_ready() {
         return format!("{}\n", lines.join("\n"));
     }
@@ -349,6 +353,7 @@ mod tests {
     use sniffer_engine::sizes::Sizes;
     use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
     use sniffer_engine::storage::{Problem, ProblemFailure};
+    use sniffer_engine::watching::DeviceChoice;
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
     use crate::frame::Frame;
@@ -426,6 +431,9 @@ mod tests {
                 offer: None,
                 state: CaptureState::Stopped,
                 peer_count: 0,
+                device_choice: DeviceChoice::AllDevices,
+                other_devices: 0,
+                can_tell_devices_apart: true,
                 packets_before_console_sent: 0,
                 addresses_before_console_sent: 0,
                 left_out: 0,
@@ -460,6 +468,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         let header = text
             .lines()
@@ -478,6 +487,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Types,
+            None,
             None,
         );
         assert!(!types.contains("Stayed"), "{types}");
@@ -510,6 +520,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         assert!(
             text.lines().any(|line| line.contains("74.125.250.129")
@@ -525,6 +536,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Types,
+            None,
             None,
         );
         assert!(!types.contains("packet/s"), "{types}");
@@ -599,6 +611,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         for expected in [
             "Country  City               Address",
@@ -639,6 +652,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         assert!(
             text.lines().any(|line| line.starts_with("Unknown")
@@ -667,6 +681,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
         assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
@@ -687,6 +702,7 @@ mod tests {
             now(),
             &Locations::built_in(),
             SightingsLayout::Watch,
+            None,
             None,
         );
         assert!(
@@ -727,6 +743,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         for expected in [
             "Helsinki, Uusimaa\\nStorage: fake",
@@ -752,6 +769,7 @@ mod tests {
             &Locations::default(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         assert!(
             text.lines()
@@ -773,6 +791,7 @@ mod tests {
             &Locations::built_in(),
             SightingsLayout::Watch,
             None,
+            None,
         );
         let row = text
             .lines()
@@ -786,6 +805,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
             None,
         );
         let row = unknown

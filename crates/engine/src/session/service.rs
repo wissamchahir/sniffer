@@ -210,6 +210,7 @@ mod tests {
                         reading: AddressReading::Ipv4Header,
                         local: THIS_COMPUTER.into(),
                         hardware: None,
+                        local_hardware: None,
                         ports: Ports {
                             local: 6672,
                             remote: 6672,

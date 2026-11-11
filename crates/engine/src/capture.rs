@@ -721,6 +721,7 @@ mod tests {
             events.first(),
             Some(&CaptureEvent::Datagram(Datagram {
                 hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 57_365,
                     remote: 3478

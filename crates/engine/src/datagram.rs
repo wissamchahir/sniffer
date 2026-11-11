@@ -143,10 +143,17 @@ pub struct Datagram {
     pub reading: AddressReading,
     pub local: IpAddr,
     pub hardware: Option<[u8; 6]>,
+    pub local_hardware: Option<[u8; 6]>,
     pub ports: Ports,
     pub direction: Direction,
     pub bytes: u16,
     pub time: SystemTime,
+}
+
+#[derive(Clone, Copy)]
+struct EthernetAddresses {
+    source: [u8; 6],
+    destination: [u8; 6],
 }
 
 struct Parsed<'frame> {
@@ -223,6 +230,7 @@ impl Datagram {
             },
             local: crate::test_support::THIS_COMPUTER.into(),
             hardware: None,
+            local_hardware: None,
             ports: Ports {
                 local: 3074,
                 remote: 3074,
@@ -247,7 +255,10 @@ impl Datagram {
         }
         .ok()?;
         let hardware = match &packet.link {
-            Some(LinkSlice::Ethernet2(ethernet)) => Some(ethernet.source()),
+            Some(LinkSlice::Ethernet2(ethernet)) => Some(EthernetAddresses {
+                source: ethernet.source(),
+                destination: ethernet.destination(),
+            }),
             _ => None,
         };
         if !packet.link_exts.is_empty() {
@@ -268,7 +279,7 @@ impl Datagram {
         network: AddressBlock,
         time: SystemTime,
         special: &Registry,
-        hardware: Option<[u8; 6]>,
+        hardware: Option<EthernetAddresses>,
     ) -> Option<Self> {
         let parsed = Parsed::of(packet, ipv4)?;
         let [source_port, destination_port] = parsed.ports;
@@ -281,7 +292,9 @@ impl Datagram {
             remote: IpAddr::V4(remote),
             reading,
             local: IpAddr::V4(local),
-            hardware,
+            hardware: hardware.map(|addresses| addresses.source),
+            local_hardware: hardware
+                .map(|addresses| direction.pick(addresses.source, addresses.destination)),
             ports: Ports {
                 local: direction.pick(source_port, destination_port),
                 remote: remote_port,
@@ -296,7 +309,7 @@ impl Datagram {
         ipv6: &Ipv6Slice<'_>,
         time: SystemTime,
         special: &Registry,
-        hardware: Option<[u8; 6]>,
+        hardware: Option<EthernetAddresses>,
     ) -> Option<Self> {
         let header = ipv6.header();
         if header.next_header() != IpNumber::UDP {
@@ -324,7 +337,9 @@ impl Datagram {
             remote: IpAddr::V6(remote),
             reading: AddressReading::Ipv6Header,
             local: IpAddr::V6(local),
-            hardware,
+            hardware: hardware.map(|addresses| addresses.source),
+            local_hardware: hardware
+                .map(|addresses| direction.pick(addresses.source, addresses.destination)),
             ports: direction.pick(
                 Ports {
                     local: source_port,
@@ -672,6 +687,7 @@ pub(crate) mod tests {
             Datagram {
                 local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 50_000,
                     remote: 6672
@@ -692,6 +708,8 @@ pub(crate) mod tests {
             )
         );
         assert_eq!(received.bytes, 68);
+        assert_eq!(received.hardware, Some([2, 0, 0, 0, 0, 1]));
+        assert_eq!(received.local_hardware, Some([2, 0, 0, 0, 0, 2]));
         let mut packet = Vec::new();
         PacketBuilder::ipv6(CONSOLE_V6, PLAYER_V6, 64)
             .udp(6672, 6672)
@@ -982,6 +1000,7 @@ pub(crate) mod tests {
             Some(Datagram {
                 local: Ipv4Addr::from(CONSOLE).into(),
                 hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 1]),
                 ports: Ports {
                     local: 6672,
                     remote: 6672
@@ -1008,6 +1027,25 @@ pub(crate) mod tests {
         assert_eq!(
             Datagram::read(&packet, LinkLayer::Ip, network(), time(), &special)
                 .map(|datagram| datagram.hardware),
+            Some(None)
+        );
+    }
+
+    #[test]
+    fn keeps_the_hardware_of_the_device_on_this_side_in_either_direction() {
+        let sent = read(&udp(CONSOLE, PLAYER, (6672, 6672), 10)).expect("a datagram");
+        assert_eq!(sent.local_hardware, Some([2, 0, 0, 0, 0, 1]));
+        let received = read(&udp(PLAYER, CONSOLE, (6672, 6672), 10)).expect("a datagram");
+        assert_eq!(received.local_hardware, Some([2, 0, 0, 0, 0, 2]));
+        let mut packet = Vec::new();
+        PacketBuilder::ipv4(CONSOLE, PLAYER, 64)
+            .udp(6672, 6672)
+            .write(&mut packet, &[0; 20])
+            .expect("the packet is built");
+        let special = Registry::built_in();
+        assert_eq!(
+            Datagram::read(&packet, LinkLayer::Ip, network(), time(), &special)
+                .map(|datagram| datagram.local_hardware),
             Some(None)
         );
     }

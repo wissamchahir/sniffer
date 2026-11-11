@@ -30,6 +30,7 @@ use crate::storage::{
     Command as StorageCommand, Edit, Event, ImportReport, NotebookFile, PeerHistory, PeerNotes,
     Problem, Query, StorageService, Stored, ask,
 };
+use crate::watching::DeviceChoice;
 
 #[derive(Default)]
 struct Wiring(OnceLock<StartError>);
@@ -176,6 +177,10 @@ fn start_storage(
             storage.read(|stored| stored.choice().clone()),
         )),
         Step::SavedAdapterChoice,
+    );
+    wiring.join(
+        capture.has_sent(Command::ChooseDevice(storage.read(Stored::device_choice))),
+        Step::SavedDeviceChoice,
     );
     wiring.check()?;
     Ok((storage, events))
@@ -346,6 +351,11 @@ impl Sniffer {
     }
 
     #[must_use]
+    pub fn choose_device(&self, choice: DeviceChoice) -> bool {
+        self.capture.has_sent(Command::ChooseDevice(choice))
+    }
+
+    #[must_use]
     pub fn start_capture(
         &self,
         choice: Option<&Choice>,
@@ -491,6 +501,11 @@ impl Sniffer {
             Some(problem) => Err(problem),
             None => Ok(notes),
         }
+    }
+
+    #[must_use]
+    pub fn device_choice(&self) -> DeviceChoice {
+        self.storage.read(Stored::device_choice)
     }
 
     #[must_use]
@@ -750,6 +765,7 @@ mod tests {
     use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
     use crate::test_support::{settle_within, until};
+    use crate::watching::DeviceChoice;
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
@@ -1063,6 +1079,29 @@ mod tests {
             sightings.problems.first(),
             Some(crate::storage::Problem::NoFolders(_))
         ));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn reads_a_saved_device_choice_and_sends_a_new_one_to_the_capture() {
+        let scratch = Scratch::new();
+        let saved = DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03]);
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        assert_eq!(storage.edit(Edit::ChooseDevice(saved)), Ok(()));
+        assert!(storage.stop().is_ok());
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .with_folders(Ok(scratch.folders()))
+            .build()
+            .expect("the services start");
+        assert_eq!(sniffer.device_choice(), saved);
+        let chosen = DeviceChoice::Device([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
+        assert!(sniffer.choose_device(chosen));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.device_choice() == chosen)
+        }));
         assert!(sniffer.stop().is_ok());
     }
 

@@ -25,7 +25,7 @@ Game relays live in those networks, and dropping them hides the players behind t
 
 An address joins the peer list only once a device on that adapter sends to it, so a flood of made-up addresses never fills the list.
 Sniffer counts the packets that arrive from an address before a device on that adapter sends to it, with the distinct addresses they came from, up to 20,000 addresses.
-Any device on the adapter counts as the console, so a phone or second PC that shares the hotspot adds its own peers to the table.
+By default any device on the adapter counts as the console, so a phone or second PC that shares the hotspot adds its own peers to the table.
 `sniffer devices` names those devices from Windows' neighbour table, the hotspot's client list and the packets a capture saw, without sending anything.
 Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leaves out.
 
@@ -59,3 +59,12 @@ You can pick the adapter yourself, from every adapter Npcap can capture on.
 `sniffer adapters` lists each adapter's ID, name and IPv4 addresses, and which one Automatic picks.
 When the chosen adapter goes away, Sniffer pauses as it does for the hotspot, and never falls back to another adapter.
 `--adapter ID` picks one for a single command, and `sniffer choose` remembers it for `status`, `watch` and `record`, while `types` always starts from Automatic.
+
+## Watching one device
+
+When several devices share the hotspot, `sniffer choose --device HARDWARE` counts only one of them.
+A hardware address is written in any common form, such as `A4:FC:77:01:02:03`, `a4-fc-77-01-02-03`, `a4fc.7701.0203` or `a4fc77010203`, and `sniffer choose --device all` counts every device again.
+With a device chosen, a datagram counts only when its hardware address on the PC's side is that device's, in both directions.
+A datagram with no hardware address never matches, and the frame says the adapter can't tell devices apart.
+Packets from every other device are counted as one number, and none of them reaches the peer table, the feed, history or a recording.
+Changing the choice during a capture applies to the packets after it and doesn't clear the table.

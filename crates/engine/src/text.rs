@@ -41,6 +41,25 @@ pub fn counted(count: impl Counted, singular: &str, plural: &str) -> String {
 }
 
 #[must_use]
+pub fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
+    let count = count.number();
+    let unit = if count == 1 { singular } else { plural };
+    format!("{} {unit}", grouped(count))
+}
+
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+#[must_use]
 pub fn size(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} B"),
@@ -135,7 +154,7 @@ pub fn utc(time: SystemTime) -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, date, duration, shown, size, utc};
+    use super::{ago, counted, counted_grouped, date, duration, shown, size, utc};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -160,6 +179,25 @@ mod tests {
         assert_eq!(counted(2_u64, "packet", "packets"), "2 packets");
         assert_eq!(counted(1_usize, "record", "records"), "1 record");
         assert_eq!(counted(4_usize, "record", "records"), "4 records");
+    }
+
+    #[test]
+    fn groups_a_large_count_into_thousands() {
+        assert_eq!(counted_grouped(0_u64, "packet", "packets"), "0 packets");
+        assert_eq!(counted_grouped(1_u64, "packet", "packets"), "1 packet");
+        assert_eq!(counted_grouped(999_u64, "packet", "packets"), "999 packets");
+        assert_eq!(
+            counted_grouped(1_000_u64, "packet", "packets"),
+            "1,000 packets"
+        );
+        assert_eq!(
+            counted_grouped(1_204_u64, "packet", "packets"),
+            "1,204 packets"
+        );
+        assert_eq!(
+            counted_grouped(1_234_567_u64, "packet", "packets"),
+            "1,234,567 packets"
+        );
     }
 
     #[test]
