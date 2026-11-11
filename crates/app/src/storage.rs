@@ -542,11 +542,13 @@ mod tests {
             )
         );
         let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
-        assert!(
-            peer.output.ends_with("  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n"),
-            "{}",
-            peer.output
-        );
+        for line in [
+            "  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n",
+            "  Highest sent: 1 packet/s at 2025-11-07 14:16:25 UTC, 48 B/s at 2025-11-07 14:16:25 UTC\n",
+            "  Highest received: 1 packet/s at 2025-11-07 14:16:25 UTC, 60 B/s at 2025-11-07 14:16:25 UTC\n",
+        ] {
+            assert!(peer.output.contains(line), "{}", peer.output);
+        }
     }
 
     #[test]

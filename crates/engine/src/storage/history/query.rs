@@ -2,8 +2,9 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
-use crate::database::{Database, DatabaseError, Value};
+use crate::database::{Database, DatabaseError, Row, Value};
 use crate::peers::Traffic;
+use crate::rates::{Peak, Peaks, Rate};
 use crate::storage::columns::{address, time};
 use crate::text;
 
@@ -46,6 +47,8 @@ pub struct StoredJoin {
     pub last: SystemTime,
     pub sent: Traffic,
     pub received: Traffic,
+    pub sent_peaks: Peaks,
+    pub received_peaks: Peaks,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -115,7 +118,7 @@ pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistor
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
+            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
                 found.joins.push(StoredJoin {
                     sniff: SniffNumber::of(row.required_integer(0)?),
@@ -123,11 +126,47 @@ pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistor
                     last: time(row.required_integer(2)?)?,
                     sent: Traffic { packets: counted(row.required_integer(3)?)?, bytes: counted(row.required_integer(4)?)? },
                     received: Traffic { packets: counted(row.required_integer(5)?)?, bytes: counted(row.required_integer(6)?)? },
+                    sent_peaks: Peaks {
+                        packets: peak(row, 7, 8, 9)?,
+                        bytes: peak(row, 10, 11, 12)?,
+                    },
+                    received_peaks: Peaks {
+                        packets: peak(row, 13, 14, 15)?,
+                        bytes: peak(row, 16, 17, 18)?,
+                    },
                 });
                 Ok(())
             })?;
     }
     Ok(found)
+}
+
+fn peak(
+    row: &Row<'_>,
+    packets: usize,
+    bytes: usize,
+    start: usize,
+) -> Result<Option<Peak>, DatabaseError> {
+    match (
+        row.integer(packets)?,
+        row.integer(bytes)?,
+        row.integer(start)?,
+    ) {
+        (None, None, None) => Ok(None),
+        (Some(packets), Some(bytes), Some(start)) => Ok(Some(Peak {
+            rate: Rate {
+                packets: rate_count(packets)?,
+                bytes: counted(bytes)?,
+            },
+            start: time(start)?,
+        })),
+        _ => Err(DatabaseError::refused("the storage holds half a peak")),
+    }
+}
+
+fn rate_count(count: i64) -> Result<u32, DatabaseError> {
+    u32::try_from(counted(count)?)
+        .map_err(|_| DatabaseError::refused("the storage holds a rate above its count"))
 }
 
 fn counted(count: i64) -> Result<u64, DatabaseError> {

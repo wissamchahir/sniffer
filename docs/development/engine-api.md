@@ -178,8 +178,12 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                              |
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                            |
-| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `last_packet: SystemTime`                                                                                                    |
+| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `last_packet: SystemTime`                                                      |
 | `peers::Traffic`           | `packets`, `bytes`                                                                                                                                                                    |
+| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                      |
+| `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                   |
+| `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                   |
+| `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                        |
 | `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                  |
 | `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
 | `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                    |
@@ -190,6 +194,10 @@ let rows: Vec<_> = sniffer.capture(|capturing| {
     capturing.peers().iter().map(|peer| (peer.address, peer.received.packets, peer.last_packet)).collect()
 });
 ```
+
+A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
+`Rates::at(now)` gives the last whole second that ended before `now`, so a peer silent since then shows zero.
+`Rates::peaks(now)` gives the highest whole second for packets and for bytes, each with the second's start, and a tie keeps the earlier second.
 
 ## Where a peer is
 
@@ -279,14 +287,14 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | Type                   | Fields                                                                                                                                   |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()` |
-| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`                                                                           |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                             |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 
 ## Limits on the peer table
 
-The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 1,998,864 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 11,862,032 bytes measured at that size.
 
 | Call                                       | Meaning                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -477,7 +485,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
 `Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.

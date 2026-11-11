@@ -24,17 +24,17 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
 An address joins only once your console sends to it, so strangers' packets never fill the table.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
-At 20,000 peers the table held 1,998,864 bytes, and 3,946,656 bytes with one snapshot, measured on the PC on 2026-11-08 at commit `b881449` with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-The test now also fails above 121 bytes a peer: it held 120,848 bytes at 1,000 peers, 999,440 bytes at 10,000 and 1,998,864 bytes at 20,000.
-That test fails above 2,098,807 bytes, 5% over the measured value.
+At 20,000 peers the table held 11,862,032 bytes, and 23,507,008 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+The test now also fails above 723 bytes a peer: it held 723,984 bytes at 1,000 peers, 5,931,024 bytes at 10,000 and 11,862,032 bytes at 20,000.
+That test fails above 12,455,133 bytes, 5% over the measured value.
 
 ## Snapshots
 
 A window reads the peer table without blocking the capture, so a packet that arrives while the window holds the table copies the table once, and the packets after it change the new table in place.
-On the PC on 2026-11-08 one copy of a full table of 20,000 peers took a median 469 µs over five runs, in 295 to 687 µs, and one read that copies that table into a list took a median 1.83 ms, in 0.99 to 3.64 ms, measured at `Add a snapshot copy benchmark` with `cargo test --workspace --locked --release snapshot_benchmark -- --ignored --nocapture`.
-The recorder takes a snapshot once per statistics tick and `sniffer watch` once per frame, so while recording the copy costs about half a millisecond a second.
-A reader in a tight loop made 7 to 12 snapshots during 10 to 22 ms of packet handling, which took 14 to 27 ms instead.
-A reader that held the table instead of copying it would make a packet wait for the read, which took 0.99 to 3.64 ms, longer than the copy.
+On the PC on 2026-11-11, in one release run, one copy of a full table of 20,000 peers took 1.93 ms, and one read that copies that table into a list took 5.58 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
+The recorder takes a snapshot once per statistics tick and `sniffer watch` once per frame, so while recording the copy costs about 2 ms a second.
+A reader in a tight loop took 3 snapshots during 19.47 ms of packet handling, which took 13.41 ms alone.
+A reader that held the table instead of copying it would make a packet wait for the read, 5.58 ms, longer than the copy.
 So the copy stays, and it is fine at the rate the shipped readers take snapshots.
 
 ## Throughput and kernel drops

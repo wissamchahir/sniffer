@@ -1,7 +1,9 @@
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{PeerHistory, PeerNotes};
+use sniffer_engine::text;
 
 use crate::wording;
 
@@ -90,17 +92,76 @@ fn history_of(found: Option<PeerHistory>) -> Vec<String> {
         None => vec!["Never seen.".to_owned()],
         Some(found) => {
             let mut lines = vec![found.summary()];
-            lines.extend(found.joins.iter().map(|join| {
-                format!(
-                    "  Sniff {}, from {} to {}, sent {}, received {}",
-                    join.sniff,
-                    wording::utc(join.first),
-                    wording::utc(join.last),
-                    wording::traffic(join.sent),
-                    wording::traffic(join.received)
-                )
+            lines.extend(found.joins.iter().flat_map(|join| {
+                [
+                    format!(
+                        "  Sniff {}, from {} to {}, sent {}, received {}",
+                        join.sniff,
+                        wording::utc(join.first),
+                        wording::utc(join.last),
+                        wording::traffic(join.sent),
+                        wording::traffic(join.received)
+                    ),
+                    peaks("sent", join.sent_peaks),
+                    peaks("received", join.received_peaks),
+                ]
             }));
             lines
         }
+    }
+}
+
+fn peaks(direction: &str, peaks: Peaks) -> String {
+    if peaks.packets.is_none() && peaks.bytes.is_none() {
+        return format!("  Highest {direction}: none");
+    }
+    format!(
+        "  Highest {direction}: {}, {}",
+        peak(peaks.packets, |peak| format!(
+            "{}/s at {}",
+            text::counted(peak.rate.packets, "packet", "packets"),
+            text::utc(peak.start)
+        )),
+        peak(peaks.bytes, |peak| format!(
+            "{}/s at {}",
+            text::size(peak.rate.bytes),
+            text::utc(peak.start)
+        ))
+    )
+}
+
+fn peak(given: Option<Peak>, written: impl FnOnce(Peak) -> String) -> String {
+    given.map_or_else(|| "none".to_owned(), written)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::SystemTime;
+
+    use sniffer_engine::rates::{Peak, Rate};
+
+    use super::{Peaks, peaks};
+
+    #[test]
+    fn words_a_join_with_no_whole_second_as_none() {
+        assert_eq!(peaks("sent", Peaks::default()), "  Highest sent: none");
+        assert_eq!(
+            peaks("received", Peaks::default()),
+            "  Highest received: none"
+        );
+        let packets = Peaks {
+            packets: Some(Peak {
+                rate: Rate {
+                    packets: 1,
+                    bytes: 48,
+                },
+                start: SystemTime::UNIX_EPOCH,
+            }),
+            bytes: None,
+        };
+        assert_eq!(
+            peaks("sent", packets),
+            "  Highest sent: 1 packet/s at 1970-01-01 00:00:00 UTC, none"
+        );
     }
 }
