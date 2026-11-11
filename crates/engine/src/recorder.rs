@@ -226,6 +226,11 @@ impl Recording {
         self.recorder.left_behind()
     }
 
+    #[must_use]
+    pub fn note_commands(&self) -> Commands<Recorder> {
+        self.recorder.commands()
+    }
+
     pub fn take_notes(&self, reader: Box<dyn BufRead + Send>) {
         let notes = self.recorder.commands();
         thread::spawn(move || {
@@ -454,12 +459,14 @@ mod tests {
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::{Output, Recording, RecordingError, RecordingFailure, attach, attach_on, start};
+    use super::{
+        Command, Output, Recording, RecordingError, RecordingFailure, attach, attach_on, start,
+    };
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
     use crate::datagram::{Datagram, Ports};
     use crate::message::Message;
-    use crate::recording::{Entry, entries, first_line};
+    use crate::recording::{Entry, Note, entries, first_line};
     use crate::service::{Cause, Changes, StartFailure};
     use crate::sniffer::Sniffer;
     use crate::test_support::until;
@@ -1203,7 +1210,8 @@ mod tests {
         let sniffer = engine(&TestCapture::opened());
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        recording.take_notes(Box::new(Cursor::new("friend left\n")));
+        let notes = recording.note_commands();
+        assert!(notes.has_sent(Command::Note(Note::new("friend left").expect("a note"))));
         assert!(until(sniffer.changes_handle(), PATIENCE, || recording
             .progress()
             .notes

@@ -8,7 +8,10 @@ use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
 use crate::watching::DeviceChoice;
 
-use super::{CaptureState, Closing, Run, RunNumber, Source, Transition};
+use super::{
+    CaptureState, Closing, PauseAnswer, PauseReason, ResumeAnswer, Run, RunNumber, Source,
+    Transition,
+};
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PLAYER, SHARED, WIFI, adapter, computer_adapters, datagram,
     from, listing, named, npcap, ready, run_of, running,
@@ -41,6 +44,7 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     assert!(capturing.state().is_over());
     assert!(capturing.state().run().is_none());
+    assert!(capturing.state().pause_reason().is_none());
 
     capturing.start();
     let statistics = Statistics {
@@ -53,13 +57,18 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
     assert_eq!(state.live_run(), state.run());
     assert_eq!(state.statistics(), Some(statistics));
     assert!(state.failure().is_none());
+    assert!(state.pause_reason().is_none());
     assert!(!state.is_over());
 
     let run = state.run().expect("a run").clone();
-    let paused = CaptureState::Paused { run: run.clone() };
+    let paused = CaptureState::Paused {
+        run: run.clone(),
+        reason: PauseReason::Adapter,
+    };
     assert_eq!(paused.run(), Some(&run));
     assert!(paused.live_run().is_none());
     assert!(paused.statistics().is_none());
+    assert_eq!(paused.pause_reason(), Some(PauseReason::Adapter));
     assert!(!paused.is_over());
 
     let failed = CaptureState::Failed {
@@ -69,6 +78,7 @@ fn answers_which_run_an_open_and_a_finished_capture_hold() {
     assert_eq!(failed.run(), Some(&run));
     assert!(failed.live_run().is_none());
     assert!(failed.statistics().is_none());
+    assert!(failed.pause_reason().is_none());
     assert_eq!(failed.failure(), Some(&CaptureFailure::Vanished));
     assert!(failed.is_over());
 }
@@ -468,7 +478,7 @@ fn pauses_when_the_hotspot_stops_and_keeps_the_peers() {
     capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
     assert!(matches!(
         capturing.state(),
-        CaptureState::Paused { run } if run.number == RunNumber(1)
+        CaptureState::Paused { run, reason: PauseReason::Adapter } if run.number == RunNumber(1)
     ));
     assert_eq!(capturing.peers().count(), 1);
     assert_eq!(capturing.offer(), None);
@@ -891,6 +901,179 @@ fn closes_a_paused_run_when_stopped_or_started_again() {
             }
         ]
     ));
+}
+
+#[test]
+fn a_pause_by_you_keeps_the_peers_and_only_your_resume_opens_a_run() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(
+        capturing
+            .captured(RunNumber(1), &datagram(Direction::Sent))
+            .is_some()
+    );
+    let (answer, transitions) = capturing.pause();
+    assert_eq!(answer, PauseAnswer::Paused(RunNumber(1)));
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Paused(Closing {
+            run: RunNumber(1),
+            statistics: None
+        })]
+    ));
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Paused {
+            reason: PauseReason::You,
+            ..
+        }
+    ));
+    assert_eq!(capturing.peers().count(), 1);
+    assert_eq!(
+        capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+        []
+    );
+    assert!(matches!(
+        capturing.state(),
+        CaptureState::Paused {
+            reason: PauseReason::You,
+            ..
+        }
+    ));
+    let (answer, transitions) = capturing.resume(Some(Ok(listing(
+        computer_adapters(HOME, SHARED, IDLE),
+        HOME,
+    ))));
+    assert!(matches!(
+        answer,
+        ResumeAnswer::Resumed(Run {
+            number: RunNumber(2),
+            ..
+        })
+    ));
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+    assert_eq!(capturing.peers().count(), 1);
+}
+
+#[test]
+fn a_pause_by_you_during_an_adapter_pause_keeps_the_capture_paused() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert_eq!(capturing.state().pause_reason(), Some(PauseReason::Adapter));
+    assert_eq!(
+        capturing.pause(),
+        (PauseAnswer::Paused(RunNumber(1)), Vec::new())
+    );
+    assert_eq!(capturing.state().pause_reason(), Some(PauseReason::You));
+    assert_eq!(
+        capturing.listed(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+        []
+    );
+    assert_eq!(capturing.state().pause_reason(), Some(PauseReason::You));
+    assert!(capturing.state().live_run().is_none());
+    assert_eq!(capturing.peers().count(), 0);
+}
+
+#[test]
+fn answers_each_pause_and_resume_that_changes_nothing() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    assert_eq!(capturing.pause(), (PauseAnswer::NotCapturing, Vec::new()));
+    assert_eq!(
+        capturing.resume(None),
+        (ResumeAnswer::NotPaused, Vec::new())
+    );
+    capturing.start();
+    assert_eq!(capturing.pause().0, PauseAnswer::Paused(RunNumber(1)));
+    assert_eq!(
+        capturing.pause().0,
+        PauseAnswer::AlreadyPaused(RunNumber(1))
+    );
+    assert!(matches!(
+        capturing.resume(None).0,
+        ResumeAnswer::Resumed(Run {
+            number: RunNumber(2),
+            ..
+        })
+    ));
+    assert_eq!(capturing.resume(None).0, ResumeAnswer::NotPaused);
+    capturing.stop();
+    assert_eq!(capturing.pause(), (PauseAnswer::NotCapturing, Vec::new()));
+    assert_eq!(capturing.resume(None).0, ResumeAnswer::NotPaused);
+    let mut failed = ready(computer_adapters(HOME, SHARED, IDLE));
+    failed.start();
+    failed.end(
+        RunNumber(1),
+        CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error"))),
+        None,
+    );
+    assert_eq!(failed.pause(), (PauseAnswer::NotCapturing, Vec::new()));
+    assert_eq!(failed.resume(None).0, ResumeAnswer::NotPaused);
+}
+
+#[test]
+fn a_resume_after_an_adapter_pause_opens_a_run() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    let (answer, transitions) = capturing.resume(Some(Ok(listing(
+        computer_adapters(HOME, SHARED, IDLE),
+        HOME,
+    ))));
+    assert!(matches!(
+        answer,
+        ResumeAnswer::Resumed(Run {
+            number: RunNumber(2),
+            ..
+        })
+    ));
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+}
+
+#[test]
+fn a_resume_with_no_listed_adapter_stays_paused() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert_eq!(
+        capturing.resume(Some(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)))),
+        (ResumeAnswer::NoAdapter, Vec::new())
+    );
+    assert_eq!(capturing.state().pause_reason(), Some(PauseReason::Adapter));
+}
+
+#[test]
+fn a_stop_while_paused_closes_the_named_run_once() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.pause();
+    assert!(matches!(
+        capturing.stop().as_slice(),
+        [Transition::Closed(Closing {
+            run: RunNumber(1),
+            statistics: None
+        })]
+    ));
+    assert_eq!(capturing.state(), &CaptureState::Stopped);
+    assert_eq!(capturing.stop(), []);
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::iter;
 
 use sniffer_engine::adapter::{Absence, Adapter, CaptureAdapter, Origin};
-use sniffer_engine::capturing::{CaptureState, Source};
+use sniffer_engine::capturing::{CaptureState, PauseReason, Source};
 use sniffer_engine::npcap::{CaptureAccess, NpcapProblem, NpcapVersion};
 use sniffer_engine::peers::PEER_LIMIT;
 
@@ -181,10 +181,13 @@ fn state(state: &CaptureState) -> String {
         );
     }
     if let Some(run) = state.run() {
-        return format!(
-            "Paused, run {}: the adapter went away, and Sniffer goes on when it comes back",
-            run.number
-        );
+        return match state.pause_reason() {
+            Some(PauseReason::You) => format!("Paused by you, run {}", run.number),
+            Some(PauseReason::Adapter) | None => format!(
+                "Paused, run {}: the adapter went away, and Sniffer goes on when it comes back",
+                run.number
+            ),
+        };
     }
     "Stopped".to_owned()
 }
@@ -234,7 +237,7 @@ mod tests {
 
     use sniffer_engine::adapter::Absence;
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::capturing::{CaptureState, Snapshot, Source};
+    use sniffer_engine::capturing::{CaptureState, PauseReason, Run, RunNumber, Snapshot, Source};
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
     use sniffer_engine::peers::PEER_LIMIT;
     use sniffer_engine::test_support::outdated_npcap;
@@ -411,5 +414,24 @@ mod tests {
         assert!(frame.render(0).ends_with(
             "Adapter: {6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}, Your choice, 10.0.0.0/8\nStopped\n0 peers\n"
         ));
+    }
+
+    #[test]
+    fn says_when_you_paused_the_capture() {
+        let address = Ipv4Addr::new(10, 0, 0, 2);
+        let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
+        frame.snapshot.state = CaptureState::Paused {
+            run: Run {
+                number: RunNumber::of(3),
+                adapter: CaptureAdapter {
+                    name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
+                    description: String::new(),
+                    network: AddressBlock::new(address, 8).expect("a /8 block"),
+                    origin: Origin::Chosen,
+                },
+            },
+            reason: PauseReason::You,
+        };
+        assert!(frame.render(0).ends_with("Paused by you, run 3\n0 peers\n"));
     }
 }

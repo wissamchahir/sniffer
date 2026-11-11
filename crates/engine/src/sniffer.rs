@@ -6,7 +6,8 @@ use std::time::{Duration, Instant};
 use crate::adapter::{CaptureAdapter, Choice};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
-    CaptureService, CaptureSystem, Capturing, Command, StartAnswer, StartRefusal, Subscription,
+    CaptureService, CaptureSystem, Capturing, Command, PauseAnswer, ResumeAnswer, StartAnswer,
+    StartRefusal, Subscription,
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
@@ -353,6 +354,20 @@ impl Sniffer {
     #[must_use]
     pub fn choose_device(&self, choice: DeviceChoice) -> bool {
         self.capture.has_sent(Command::ChooseDevice(choice))
+    }
+
+    #[must_use]
+    pub fn pause(&self) -> Waited<PauseAnswer> {
+        let (reply, answer) = Reply::channel(PauseAnswer::Stopped);
+        self.capture.has_sent(Command::Pause(reply));
+        wait_for_answer(&answer, None, &|| false)
+    }
+
+    #[must_use]
+    pub fn resume(&self) -> Waited<ResumeAnswer> {
+        let (reply, answer) = Reply::channel(ResumeAnswer::Stopped);
+        self.capture.has_sent(Command::Resume(reply));
+        wait_for_answer(&answer, None, &|| false)
     }
 
     #[must_use]
@@ -742,7 +757,9 @@ mod tests {
     use crate::adapter::{CaptureAdapter, Choice, Origin};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
-    use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
+    use crate::capturing::{
+        CaptureService, CaptureState, Capturing, Command, PauseAnswer, PauseReason, ResumeAnswer,
+    };
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
@@ -1003,6 +1020,49 @@ mod tests {
         assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
             .lists
             .read(Lists::is_idle)));
+    }
+
+    #[test]
+    fn pauses_and_resumes_the_capture_through_the_sniffer() {
+        let computer = Computer::offline();
+        let sniffer = TestEngine::new(Arc::new(computer))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
+            &sniffer.changes,
+            &sniffer.capture,
+            Duration::from_secs(1),
+            |capturing| capturing.npcap().is_some()
+        ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
+            .capture
+            .read(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing { .. }
+            ))));
+        assert!(matches!(
+            sniffer.pause(),
+            Waited::Ready(PauseAnswer::Paused(_))
+        ));
+        assert_eq!(
+            sniffer
+                .capture
+                .read(|capturing| capturing.state().pause_reason()),
+            Some(PauseReason::You)
+        );
+        assert!(matches!(
+            sniffer.resume(),
+            Waited::Ready(ResumeAnswer::Resumed(_))
+        ));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || sniffer
+            .capture
+            .read(|capturing| matches!(
+                capturing.state(),
+                CaptureState::Capturing { .. }
+            ))));
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]

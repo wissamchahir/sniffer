@@ -1,5 +1,4 @@
 use std::io::Write;
-use std::sync::PoisonError;
 
 use sniffer_engine::recording::MARKERS;
 
@@ -23,14 +22,7 @@ pub(super) fn record(
         let recording = sniffer
             .record(path, host.create)
             .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
-        if let Some(typed) = host
-            .typed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            recording.take_notes(typed);
-        }
+        let notes = recording.note_commands();
         let followed = follow(
             sniffer,
             choice.as_ref(),
@@ -42,7 +34,7 @@ pub(super) fn record(
                 progress.failure.map_or_else(
                 || {
                     Ok(format!(
-                        "Recording to {path}: {}, {}.\nType a note and press Enter, marking what you do with one of: {}.\n",
+                        "Recording to {path}: {}, {}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
                         wording::counted(progress.datagrams, "packet", "packets"),
                         wording::counted(progress.notes, "note", "notes"),
                         MARKERS.join(", ")
@@ -54,6 +46,7 @@ pub(super) fn record(
             )
             },
             None,
+            Some(&notes),
         );
         let finished = recording.finish();
         followed?;
@@ -76,6 +69,7 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
+    use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
     use sniffer_engine::test_support::INTERNET_PEER;
@@ -202,6 +196,37 @@ mod tests {
             })
             .collect();
         assert_eq!(packets, [std::net::IpAddr::V4(INTERNET_PEER)]);
+    }
+
+    #[test]
+    fn records_the_pause_and_resume_you_type() {
+        let recording = Recording::new();
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "1"],
+            || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            "pause\nresume\n",
+            crate::recording::create,
+        );
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        let saved = recording.entries();
+        assert!(
+            saved.iter().any(
+                |entry| matches!(entry, Entry::Paused { run, .. } if *run == RunNumber::of(1))
+            )
+        );
+        assert!(saved.iter().any(|entry| matches!(
+            entry,
+            Entry::Resumed { opening, .. } if opening.run == RunNumber::of(2)
+        )));
+        let paused = saved
+            .iter()
+            .position(|entry| matches!(entry, Entry::Paused { .. }))
+            .expect("a paused line");
+        let resumed = saved
+            .iter()
+            .position(|entry| matches!(entry, Entry::Resumed { .. }))
+            .expect("a resumed line");
+        assert!(paused < resumed, "{saved:?}");
     }
 
     #[test]

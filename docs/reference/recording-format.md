@@ -12,8 +12,8 @@ The number is the format's version, and Sniffer reads versions 1, 2 and 3.
 | Entry             | Line                                                  | Fields                                                                                                                                |
 | ----------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`             | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                                    |
-| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back                                                                              |
-| A run paused      | `TIME paused RUN`                                     | The run's number                                                                                                                      |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back or your resume                                                               |
+| A run paused      | `TIME paused RUN`                                     | The run's number, for an adapter that goes away, a run that fails or your pause                                                       |
 | A run closed      | `TIME closed RUN`                                     | The run's number                                                                                                                      |
 | A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE`     | Your device's address and port, the peer's address and port, the IP packet's length with its header, and the frame's hardware address |
 | A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE` | The same, for a packet from the peer                                                                                                  |
@@ -33,6 +33,7 @@ Six notes mark what you do at the console: `home`, `joining`, `playing`, `idle`,
 
 Packet lines carry Npcap's packet time, and every other line the PC's clock when Sniffer wrote it, so a statistics line can come before a packet line with an earlier time.
 Statistics lines are written only when the counts change, and a run that pauses or closes writes its last statistics before that pause or close line.
+Typing `pause` in `sniffer record` writes the paused line, and typing `resume` writes the resumed line for the new run.
 Every run line names its run: started and resumed open one, and paused, closed and statistics must name the run still open.
 A recording that names any other run is refused.
 
