@@ -17,6 +17,8 @@ If a move stops part way, the next start finishes it, so the labels, lists, note
 History keeps one entry per join, not one per peer per capture.
 Each entry also keeps its highest packet second and highest byte second, each with that second's start.
 Each entry also keeps each direction's smallest and largest packet size, so its average is the byte total divided by the packet count.
+Each entry also keeps the spread of its latest 64 gaps between received packets.
+Each entry also keeps the first, last and in-between ports each side used, and how often each side's port changed.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
 Sniffer finds its folders through Windows' known folders, not environment variables.
@@ -41,7 +43,8 @@ While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `pe
 | `<key>-<stamp>.mmdb` | A dated database, named with the day or month the ledger records      |
 
 `Cache\lookups\` holds one file per kept answer, named `registration-<first>-<last>` for a registry's range, `registration-<address>` for an address no registry lists, or `hostname-<address>`.
-Its first line is `until <seconds>`, the moment Sniffer stops using the answer.
+Its first line is `until <seconds>`, the moment Sniffer stops using the answer, and its second is `kept <seconds>`, when the answer arrived.
+An older registration file without `kept` is dated by `until` minus its 24-hour lifetime, and an older hostname file is asked again rather than dated by a guess.
 
 Sniffer writes a cache file whole: it writes a `<name>.<process>-<stage>.partial` file first, then renames it over the name, so a reader sees the old file or the new one, never half of either.
 A start removes the `.partial` files a killed run left, unless another Sniffer is still writing one.

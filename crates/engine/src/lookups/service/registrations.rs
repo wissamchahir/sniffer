@@ -213,7 +213,7 @@ impl LookupService {
         }
         let problem = self.kept_problem();
         self.lookups.update(|lookups| {
-            lookups.settle_registration(address, registration);
+            lookups.settle_registration(address, registration, now.wall);
             lookups.set_problem(problem);
         });
     }

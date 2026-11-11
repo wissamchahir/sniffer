@@ -1,4 +1,4 @@
-mod catalogue;
+pub(crate) mod catalogue;
 pub(crate) mod csv;
 pub mod details;
 mod failure;

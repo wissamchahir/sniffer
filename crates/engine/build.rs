@@ -4,9 +4,24 @@ mod hex;
 use std::error::Error;
 use std::io;
 use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
 use std::{env, fs};
 
 fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed=.build-date");
+    println!("cargo::rerun-if-env-changed=SOURCE_DATE_EPOCH");
+    let build_at = match env::var("SOURCE_DATE_EPOCH")
+        .ok()
+        .and_then(|seconds| seconds.parse().ok())
+    {
+        Some(seconds) => seconds,
+        None => SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .map_or(0, |since| since.as_secs() / 86_400 * 86_400),
+    };
+    println!("cargo::rustc-env=SNIFFER_BUILD_AT={build_at}");
     if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|environment| environment == "msvc") {
         println!("cargo::rustc-link-arg=/DELAYLOAD:wpcap.dll");
         println!("cargo::rustc-link-arg=delayimp.lib");

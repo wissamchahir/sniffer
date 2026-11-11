@@ -4,15 +4,20 @@ use std::time::{Duration, SystemTime};
 
 use crate::devices::Device;
 use crate::lists::Lists;
+use crate::lists::details::Located;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
-use crate::location::Place;
-use crate::lookups::{AnswerSet, Lookup, ResolvedHostname};
+use crate::location::{Country, NetworkName, Place};
+use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
 use crate::peers::{Peer, Traffic};
 use crate::rates::Rates;
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
+use crate::source::{Source, Sourced};
 use crate::storage::Problem;
+
+type SourcedHostnames = HashMap<IpAddr, Sourced<ResolvedHostname>>;
+type SourcedRegistrations = HashMap<IpAddr, Sourced<Registration>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionSighting {
@@ -38,10 +43,18 @@ pub struct TrafficSighting {
 pub struct Sighting {
     pub address: IpAddr,
     pub traffic: Option<TrafficSighting>,
+    pub country: Option<Country>,
+    pub country_source: Option<Source>,
     pub place: Option<Place>,
+    pub place_source: Option<Source>,
+    pub network: Option<NetworkName>,
+    pub network_source: Option<Source>,
     pub classification: Classification<'static>,
+    pub classification_source: Option<Source>,
     pub organization: Option<String>,
+    pub organization_source: Option<Source>,
     pub hostname: Option<ResolvedHostname>,
+    pub hostname_source: Option<Source>,
     pub label: Option<String>,
     pub hidden_by: Option<Rule>,
     pub session: Option<SessionSighting>,
@@ -50,7 +63,7 @@ pub struct Sighting {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DeviceSighting {
     pub device: Device,
-    pub maker: Option<String>,
+    pub maker: Option<Sourced<String>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -69,7 +82,7 @@ impl Sniffer {
             .read(|stored| stored.rules.book().clone());
         let (peers, devices) = self.capture_handle().read(|capturing| {
             (
-                capturing.peers().iter().copied().collect::<Vec<_>>(),
+                capturing.peers().iter().cloned().collect::<Vec<_>>(),
                 capturing.devices().iter().copied().collect::<Vec<_>>(),
             )
         });
@@ -90,8 +103,8 @@ impl Sniffer {
         peers: &HashMap<IpAddr, Peer>,
         devices: &[Device],
     ) -> Sightings {
-        let (answered, hostnames) = self.answers(addresses);
-        let (observed, places, devices) = self.listed(addresses, &answered, devices);
+        let (answered, hostnames, registrations) = self.answers(addresses);
+        let (observed, located, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
         let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
@@ -113,25 +126,53 @@ impl Sniffer {
         Sightings {
             rows: rows
                 .into_iter()
-                .map(|(observed, hidden_by)| Sighting {
-                    address: observed.address,
-                    traffic: peers.get(&observed.address).map(|peer| TrafficSighting {
-                        sent: peer.sent,
-                        received: peer.received,
-                        sent_rates: peer.sent_rates,
-                        received_rates: peer.received_rates,
-                        last_packet: peer.last_packet,
-                    }),
-                    place: places.get(&observed.address).cloned(),
-                    classification: observed.classification,
-                    organization: observed.organization,
-                    hostname: hostnames.get(&observed.address).cloned(),
-                    label: labels.get(&observed.address).cloned(),
-                    hidden_by: hidden_by.cloned(),
-                    session: session
-                        .as_ref()
-                        .and_then(|session| session.get(&observed.address))
-                        .copied(),
+                .map(|(observed, hidden_by)| {
+                    let address = observed.address;
+                    let placed = located.get(&address);
+                    let registration = registrations.get(&address);
+                    let hostname = hostnames.get(&address);
+                    let classification_source =
+                        classification_source(&observed, &hostnames, &registrations);
+                    let (organization, organization_source) = organization_of(registration);
+                    Sighting {
+                        address,
+                        traffic: peers.get(&address).map(|peer| TrafficSighting {
+                            sent: peer.sent,
+                            received: peer.received,
+                            sent_rates: peer.sent_rates,
+                            received_rates: peer.received_rates,
+                            last_packet: peer.last_packet,
+                        }),
+                        country: placed.and_then(|placed| {
+                            placed.country.as_ref().map(|country| country.value.clone())
+                        }),
+                        country_source: placed.and_then(|placed| {
+                            placed.country.as_ref().map(|country| country.source)
+                        }),
+                        place: placed.and_then(|placed| {
+                            placed.place.as_ref().map(|place| place.value.clone())
+                        }),
+                        place_source: placed
+                            .and_then(|placed| placed.place.as_ref().map(|place| place.source)),
+                        network: placed.and_then(|placed| {
+                            placed.network.as_ref().map(|network| network.value.clone())
+                        }),
+                        network_source: placed.and_then(|placed| {
+                            placed.network.as_ref().map(|network| network.source)
+                        }),
+                        classification: observed.classification,
+                        classification_source,
+                        organization,
+                        organization_source,
+                        hostname: hostname.map(|hostname| hostname.value.clone()),
+                        hostname_source: hostname.map(|hostname| hostname.source),
+                        label: labels.get(&address).cloned(),
+                        hidden_by: hidden_by.cloned(),
+                        session: session
+                            .as_ref()
+                            .and_then(|session| session.get(&address))
+                            .copied(),
+                    }
                 })
                 .collect(),
             devices,
@@ -140,20 +181,9 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, HashMap<IpAddr, ResolvedHostname>) {
-        self.lookups_handle().read(|lookups| {
-            let answered = lookups.answered(addresses.iter().copied());
-            let hostnames: HashMap<IpAddr, ResolvedHostname> = addresses
-                .iter()
-                .filter_map(|address| match lookups.answers(*address)?.hostname {
-                    Lookup::Found(hostname) => Some((*address, hostname)),
-                    Lookup::Pending(_) | Lookup::Offline | Lookup::Failed(_) | Lookup::Nothing => {
-                        None
-                    }
-                })
-                .collect();
-            (answered, hostnames)
-        })
+    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+        self.lookups_handle()
+            .read(|lookups| sourced_maps(addresses, lookups))
     }
 
     fn listed(
@@ -161,21 +191,21 @@ impl Sniffer {
         addresses: &[IpAddr],
         answered: &AnswerSet,
         devices: &[Device],
-    ) -> (Vec<Observed>, HashMap<IpAddr, Place>, Vec<DeviceSighting>) {
+    ) -> (Vec<Observed>, HashMap<IpAddr, Located>, Vec<DeviceSighting>) {
         self.lists_handle().read(|lists| {
             let observed: Vec<Observed> = addresses
                 .iter()
                 .map(|address| lists.observe(*address, answered))
                 .collect();
-            let places = places(lists, addresses);
+            let located = located(lists, addresses);
             let devices: Vec<DeviceSighting> = devices
                 .iter()
                 .map(|device| DeviceSighting {
                     device: *device,
-                    maker: lists.maker(device.hardware),
+                    maker: lists.sourced_maker(device.hardware),
                 })
                 .collect();
-            (observed, places, devices)
+            (observed, located, devices)
         })
     }
 
@@ -226,32 +256,95 @@ impl Sniffer {
     }
 }
 
-fn places(lists: &Lists, addresses: &[IpAddr]) -> HashMap<IpAddr, Place> {
+fn sourced_maps(
+    addresses: &[IpAddr],
+    lookups: &Lookups,
+) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+    let answered = lookups.answered(addresses.iter().copied());
+    let mut hostnames = HashMap::new();
+    let mut registrations = HashMap::new();
+    for address in addresses {
+        let Some(answers) = lookups.sourced_answers(*address) else {
+            continue;
+        };
+        if let Lookup::Found(hostname) = answers.hostname {
+            hostnames.insert(*address, hostname);
+        }
+        if let Lookup::Found(registration) = answers.registration {
+            registrations.insert(*address, registration);
+        }
+    }
+    (answered, hostnames, registrations)
+}
+
+fn organization_of(
+    registration: Option<&Sourced<Registration>>,
+) -> (Option<String>, Option<Source>) {
+    (
+        registration.and_then(|registration| registration.value.organization().map(str::to_owned)),
+        registration.map(|registration| registration.source),
+    )
+}
+
+fn located(lists: &Lists, addresses: &[IpAddr]) -> HashMap<IpAddr, Located> {
     let locations = lists.locations();
     addresses
         .iter()
-        .filter_map(|address| locations.place(*address).map(|place| (*address, place)))
+        .map(|address| (*address, lists.located_in(&locations, *address)))
         .collect()
+}
+
+fn classification_source(
+    observed: &Observed,
+    hostnames: &SourcedHostnames,
+    registrations: &SourcedRegistrations,
+) -> Option<Source> {
+    observed
+        .classification_source
+        .or_else(|| match observed.classification.typing().matched {
+            crate::lists::ip_types::Matched::Hostname => hostnames
+                .get(&observed.address)
+                .map(|hostname| hostname.source),
+            crate::lists::ip_types::Matched::Registration => registrations
+                .get(&observed.address)
+                .map(|registration| registration.source),
+            crate::lists::ip_types::Matched::List(_)
+            | crate::lists::ip_types::Matched::Company { .. }
+            | crate::lists::ip_types::Matched::Network { .. }
+            | crate::lists::ip_types::Matched::Nothing => None,
+        })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::places;
-    use crate::lists::details::holding;
+    use super::{classification_source, located, organization_of, sourced_maps};
+    use crate::connectivity::Link;
+    use crate::lists::Lists;
+    use crate::lists::details::{Located, holding_at};
+    use crate::lists::hiding::Observed;
+    use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::Place;
+    use crate::lookups::{
+        AnswerSet, KeptAnswers, Lookups, Registration, ResolvedHostname, Settled,
+    };
+    use crate::source::{Source, Sourced};
+    use crate::special::{PublicAddress, Registry};
+    use crate::test_support::GOOGLE;
+    use crate::test_support::clock;
     use crate::test_support::fixtures::CITIES;
 
     #[test]
     fn places_two_peers_from_one_location_snapshot() {
-        let lists = holding(&[("dbip-city-lite", CITIES)]);
+        let lists = holding_at(&[("dbip-city-lite", CITIES)], Some(clock()));
         let addresses = [
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
         ];
         let snapshot_count = lists.snapshot_count();
-        let places = places(&lists, &addresses);
+        let located = located(&lists, &addresses);
         assert_eq!(
             lists.snapshot_count() - snapshot_count,
             1,
@@ -261,7 +354,116 @@ mod tests {
             region: Some("Uusimaa".to_owned()),
             city: Some("Helsinki".to_owned()),
         };
-        assert_eq!(places.get(&addresses[0]), Some(&helsinki));
-        assert_eq!(places.get(&addresses[1]), Some(&helsinki));
+        assert_eq!(
+            located
+                .get(&addresses[0])
+                .and_then(|located| located.place.as_ref())
+                .map(|place| place.value.clone()),
+            Some(helsinki.clone())
+        );
+        assert_eq!(
+            located
+                .get(&addresses[1])
+                .and_then(|located| located.place.as_ref())
+                .map(|place| place.value.clone()),
+            Some(helsinki)
+        );
+    }
+
+    #[test]
+    fn names_the_lookup_that_decided_a_lookup_based_type() {
+        let address = IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8));
+        let at = clock();
+        let hostname_source = Source::reverse_dns(at);
+        let hostnames = HashMap::from([(
+            address,
+            Sourced {
+                value: ResolvedHostname::Verified("dns.google".to_owned()),
+                source: hostname_source,
+            },
+        )]);
+        let observed = Observed {
+            address,
+            network: None,
+            organization: None,
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Mobile,
+                matched: Matched::Hostname,
+                is_stale: false,
+            }),
+            classification_source: None,
+        };
+        assert_eq!(
+            classification_source(&observed, &hostnames, &HashMap::new()),
+            Some(hostname_source)
+        );
+        let registration_source = Source::rdap(at);
+        let registrations = HashMap::from([(
+            address,
+            Sourced {
+                value: Registration::default(),
+                source: registration_source,
+            },
+        )]);
+        let observed = Observed {
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Mobile,
+                matched: Matched::Registration,
+                is_stale: false,
+            }),
+            ..observed
+        };
+        assert_eq!(
+            classification_source(&observed, &HashMap::new(), &registrations),
+            Some(registration_source)
+        );
+    }
+
+    #[test]
+    fn leaves_every_source_empty_for_a_peer_no_list_or_lookup_matched() {
+        let address = "2001:4860:4860::8888"
+            .parse::<IpAddr>()
+            .expect("an IPv6 address");
+        let lists = Lists::default();
+        assert_eq!(lists.located(address), Located::default());
+        let observed = lists.observe(address, &AnswerSet::default());
+        assert_eq!(observed.classification_source, None);
+        assert_eq!(
+            classification_source(&observed, &HashMap::new(), &HashMap::new()),
+            None
+        );
+    }
+
+    #[test]
+    fn carries_a_lookup_answer_and_its_time_into_a_sighting() {
+        let address = IpAddr::V4(GOOGLE);
+        let at = clock();
+        let mut lookups = Lookups::default();
+        lookups.admit(
+            PublicAddress::parse(&Registry::built_in(), address).expect("a public address"),
+            KeptAnswers::default(),
+        );
+        lookups.set_link(Link::Up);
+        let registration = Registration {
+            organization: Some("Google LLC".to_owned()),
+            ..Registration::default()
+        };
+        lookups.settle_registration(address, Settled::Found(registration), at);
+        lookups.settle_hostname(
+            address,
+            Settled::Found(ResolvedHostname::Verified("dns.google".to_owned())),
+            at,
+        );
+        let (_, hostnames, registrations) = sourced_maps(&[address], &lookups);
+        assert_eq!(
+            hostnames.get(&address).map(|hostname| hostname.source),
+            Some(Source::reverse_dns(at))
+        );
+        let registration = registrations.get(&address).expect("a registration");
+        assert_eq!(registration.source, Source::rdap(at));
+        let (organization, source) = organization_of(Some(registration));
+        assert_eq!(organization.as_deref(), Some("Google LLC"));
+        assert_eq!(source, Some(Source::rdap(at)));
+        assert_eq!(organization_of(None), (None, None));
     }
 }

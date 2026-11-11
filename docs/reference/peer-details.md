@@ -1,10 +1,21 @@
 # Peer details
 
+Each value below carries a source: the catalogue entry of the list that gave it, with the date that list was downloaded or built into the .exe, or RDAP or reverse DNS, with the date that answer was kept.
+`sniffer peer` prints each value it knows with its source, such as `Country: US, from ip-location-db user-country, 2026-11-09`.
+A value no list or lookup matched has no source, and `sniffer peer` prints no line for it.
+
 ## Address
 
 | Detail       | Source                                                                 |
 | ------------ | ---------------------------------------------------------------------- |
 | Peer address | The IPv4 or IPv6 header, or the Teredo address a Teredo packet carries |
+
+## Ports
+
+| Detail                                                                                                | Source                                                                        |
+| ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| The peer's and the console's first, last and in-between ports, and how often each side's port changed | The UDP header, or the inner IPv6 packet's UDP header a Teredo packet carries |
+| The 8 ports a side used in between its first and last, with any more counted                          | The UDP header, bounded at 8 as [measurements.md](measurements.md) says       |
 
 ## Location
 
@@ -29,6 +40,7 @@
 | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Packets per second and bytes per second                 | Each packet's own time and size, for the last whole second that ended                                                           |
 | Highest packets per second and highest bytes per second | Each packet's own time and size, for the join's highest whole second, with that second's start, and the earlier second on a tie |
+| Time between received packets                           | Each received packet's own time, over the latest 64 gaps in the join                                                            |
 
 ## History
 

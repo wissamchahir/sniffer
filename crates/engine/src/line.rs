@@ -151,7 +151,10 @@ impl Service for LineService {
 
     fn event(&mut self, event: Feed, now: Moment) {
         match event {
-            Feed::Started(_) | Feed::Resumed(_) => self.start(now),
+            Feed::Started(_) | Feed::Resumed(_) => {
+                self.start(now);
+                self.echo(now);
+            }
             Feed::Paused(_) | Feed::Closed(_) => self.stop(),
             Feed::Datagram(_) => {}
         }
@@ -181,7 +184,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capturing::{Closing, Feed, Run, RunNumber};
     use crate::datagram::Datagram;
-    use crate::service::{Changes, Clock, Handle, Moment, Sink, start};
+    use crate::service::{Changes, Clock, Handle, Moment, Service, Sink, start};
     use crate::test_support::{GOOGLE, PATIENCE, THIS_COMPUTER, until};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
@@ -580,6 +583,25 @@ mod tests {
         started.resume();
         assert!(started.until(|state| state.sent == 2));
         assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_run_that_starts_and_stops_at_once_still_records_its_first_echo() {
+        let changes = Changes::default();
+        let pinger = FakePinger::default();
+        let publisher = crate::service::publishing(LineState::new(CLOUDFLARE.into()), &changes);
+        let mut service = LineService::new(publisher, Box::new(pinger.clone()));
+        let now = changes.clock().now();
+        service.event(Feed::Started(run(1)), now);
+        service.event(
+            Feed::Closed(Closing {
+                run: RunNumber::of(1),
+                statistics: None,
+            }),
+            now,
+        );
+        assert_eq!(service.state.read(|state| state.sent), 1);
+        assert_eq!(pinger.asked().len(), 1);
     }
 
     #[test]

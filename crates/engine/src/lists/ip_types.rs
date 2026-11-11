@@ -12,6 +12,7 @@ use super::refresh::Index;
 use super::{Lists, Shelved};
 use crate::StaticText;
 use crate::location::AsNumber;
+use crate::source::Source;
 use crate::special::PublicAddress;
 use crate::text;
 
@@ -261,17 +262,27 @@ impl Lists {
         self.locations().network_number(address)
     }
 
+    #[cfg(test)]
     pub(crate) fn classify_on(
         &self,
         address: impl Into<IpAddr>,
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
     ) -> Classification<'static> {
+        self.classify_with_source(address, network, lookups).0
+    }
+
+    pub(crate) fn classify_with_source(
+        &self,
+        address: impl Into<IpAddr>,
+        network: Option<AsNumber>,
+        lookups: &dyn LookupAnswers,
+    ) -> (Classification<'static>, Option<Source>) {
         let address = address.into();
         let public = self.locations().public(address);
         let mut heard: Option<Names> = None;
         self.settled(address, public, network, lookups, &mut heard)
-            .unwrap_or_else(|| self.decide(address, lookups, &mut heard))
+            .unwrap_or_else(|| (self.decide(address, lookups, &mut heard), None))
     }
 
     fn settled(
@@ -281,17 +292,25 @@ impl Lists {
         network: Option<AsNumber>,
         lookups: &dyn LookupAnswers,
         heard: &mut Option<Names>,
-    ) -> Option<Classification<'static>> {
+    ) -> Option<(Classification<'static>, Option<Source>)> {
         PRECEDENCE.iter().find_map(|row| match row.check {
-            Check::Local => public
-                .is_none()
-                .then(|| Classification::Known(self.local())),
+            Check::Local => public.is_none().then(|| {
+                (
+                    Classification::Known(self.local()),
+                    self.source_of(|kind| matches!(kind, ListKind::Special)),
+                )
+            }),
             Check::Listed(role) => self
                 .listed(address, role, row.ip_type)
-                .map(Classification::Known),
-            Check::Company(companies) => self
-                .company(network, companies, row.ip_type)
-                .map(Classification::Known),
+                .map(|(typing, source)| (Classification::Known(typing), source)),
+            Check::Company(companies) => {
+                self.company(network, companies, row.ip_type).map(|typing| {
+                    (
+                        Classification::Known(typing),
+                        self.source_of(|kind| matches!(kind, ListKind::Networks)),
+                    )
+                })
+            }
             Check::Mobile => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
                 (heard.mobile == Evidence::Yes && heard.fixed != Evidence::Yes).then(|| {
@@ -304,18 +323,18 @@ impl Lists {
                         },
                         is_stale: false,
                     };
-                    decided(typing, heard.is_pending())
+                    (decided(typing, heard.is_pending()), None)
                 })
             }
             Check::RegisteredHosting => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
                 self.registered_hosting(network)
-                    .map(|typing| decided(typing, heard.is_pending()))
+                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
             Check::RegisteredIsp => {
                 let heard = *heard.get_or_insert_with(|| Self::names(address, lookups));
                 self.registered_isp(network)
-                    .map(|typing| decided(typing, heard.is_pending()))
+                    .map(|(typing, source)| (decided(typing, heard.is_pending()), source))
             }
         })
     }
@@ -383,7 +402,12 @@ impl Lists {
         }
     }
 
-    fn listed(&self, address: IpAddr, wanted: Role, ip_type: IpType) -> Option<Typing<'static>> {
+    fn listed(
+        &self,
+        address: IpAddr,
+        wanted: Role,
+        ip_type: IpType,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
         self.shelved.iter().find_map(|shelved| {
             let entry = shelved.entry();
             let ListKind::Addresses { role, .. } = &entry.kind else {
@@ -393,10 +417,15 @@ impl Lists {
                 return None;
             }
             let blocks = shelved.index().and_then(Index::blocks)?;
-            blocks.has_address(address).then(|| Typing {
-                ip_type,
-                matched: Matched::List(entry.owner),
-                is_stale: shelved.is_stale(),
+            blocks.has_address(address).then(|| {
+                (
+                    Typing {
+                        ip_type,
+                        matched: Matched::List(entry.owner),
+                        is_stale: shelved.is_stale(),
+                    },
+                    super::state::list_source(shelved),
+                )
             })
         })
     }
@@ -420,7 +449,10 @@ impl Lists {
         })
     }
 
-    fn registered_hosting(&self, network: Option<AsNumber>) -> Option<Typing<'static>> {
+    fn registered_hosting(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
         let network = network?;
         let facts = self.registered_facts(network);
         let (Category::Hosting, entry, shelved) = facts.category? else {
@@ -440,10 +472,19 @@ impl Lists {
             || facts
                 .flagged
                 .is_some_and(|((), _, shelved)| shelved.is_stale());
-        Some(registered(IpType::Hosting, entry, network, is_stale))
+        Some(registered(
+            IpType::Hosting,
+            entry,
+            shelved,
+            network,
+            is_stale,
+        ))
     }
 
-    fn registered_isp(&self, network: Option<AsNumber>) -> Option<Typing<'static>> {
+    fn registered_isp(
+        &self,
+        network: Option<AsNumber>,
+    ) -> Option<(Typing<'static>, Option<Source>)> {
         let network = network?;
         let facts = self.registered_facts(network);
         let ((Some((Some(_), entry, shelved)), _) | (_, Some((Category::Isp, entry, shelved)))) =
@@ -454,6 +495,7 @@ impl Lists {
         Some(registered(
             IpType::Isp,
             entry,
+            shelved,
             network,
             self.is_network_list_stale() || shelved.is_stale(),
         ))
@@ -507,17 +549,21 @@ fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static>
 fn registered(
     ip_type: IpType,
     entry: &CatalogueEntry<'static>,
+    shelved: &Shelved,
     network: AsNumber,
     is_stale: bool,
-) -> Typing<'static> {
-    Typing {
-        ip_type,
-        matched: Matched::Network {
-            owner: entry.owner,
-            network,
+) -> (Typing<'static>, Option<Source>) {
+    (
+        Typing {
+            ip_type,
+            matched: Matched::Network {
+                owner: entry.owner,
+                network,
+            },
+            is_stale,
         },
-        is_stale,
-    }
+        super::state::list_source(shelved),
+    )
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -587,6 +633,7 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ops::Deref;
     use std::sync::Arc;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use super::{
         Answer, Classification, Evidence, Hostname, IpType, LookupAnswers, Matched, PRECEDENCE,
@@ -599,11 +646,19 @@ mod tests {
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
     use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout, Place};
+    use crate::source::Source;
     use crate::special::SpecialBlocks;
-    use crate::test_support::GOOGLE;
     use crate::test_support::fixtures::{
         CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
     };
+    use crate::test_support::{GOOGLE, NOW};
+
+    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry<'static> {
+        CATALOGUE
+            .iter()
+            .find(|entry| entry.key == key)
+            .expect("a catalogue entry")
+    }
 
     const SOME_HOSTING: AsNumber = AsNumber(3_000);
     const HOSTING_UNDER_THE_CAP: AsNumber = AsNumber(3_001);
@@ -656,7 +711,15 @@ mod tests {
         ))
     }
 
-    fn shelves(mut held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
+    fn shelves(held: Vec<(&str, Index)>, stale: &[&str]) -> Lists {
+        shelves_at(held, stale, None)
+    }
+
+    fn shelves_at(
+        mut held: Vec<(&str, Index)>,
+        stale: &[&str],
+        confirmed: Option<std::time::SystemTime>,
+    ) -> Lists {
         Lists::holding(
             CATALOGUE
                 .iter()
@@ -665,7 +728,7 @@ mod tests {
                         .iter()
                         .position(|(key, _)| *key == entry.key)
                         .map(|position| held.swap_remove(position).1);
-                    Shelved::holding(entry, index, stale.contains(&entry.key))
+                    Shelved::holding_at(entry, index, stale.contains(&entry.key), confirmed)
                 })
                 .collect(),
         )
@@ -813,6 +876,67 @@ mod tests {
                 "{address:?} on {network:?}"
             );
         }
+    }
+
+    #[test]
+    fn names_the_list_that_decided_each_type_and_when_it_arrived() {
+        let at = UNIX_EPOCH + Duration::from_secs(NOW);
+        let lists = shelves_at(
+            vec![
+                (
+                    "iana",
+                    Index::Special(
+                        SpecialBlocks::parse(
+                            "Address Block,Globally Reachable\n192.168.0.0/16,False\n",
+                        )
+                        .expect("a registry"),
+                    ),
+                ),
+                ("steam", blocks(&["8.8.8.0/24"])),
+                (
+                    "origin-asn",
+                    Index::Database(Arc::new(
+                        MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+                            .expect("the fixture is an ASN database"),
+                    )),
+                ),
+                (
+                    "ipverse",
+                    Index::Categories(Categories::keeping_the_ranked(
+                        vec![(SOME_HOSTING, Category::Hosting)],
+                        Category::precedence,
+                    )),
+                ),
+                (
+                    "apnic",
+                    Index::Shares(Shares::keeping_the_highest(vec![(
+                        SOME_HOSTING,
+                        Share::of(99),
+                    )])),
+                ),
+            ],
+            &[],
+            Some(at),
+        );
+        for (address, network, key) in [
+            (Ipv4Addr::new(192, 168, 1, 1), None, "iana"),
+            (Ipv4Addr::new(8, 8, 8, 8), None, "steam"),
+            (
+                Ipv4Addr::new(7, 7, 7, 7),
+                Some(AsNumber(46_555)),
+                "origin-asn",
+            ),
+            (Ipv4Addr::new(7, 7, 7, 7), Some(SOME_HOSTING), "ipverse"),
+        ] {
+            let (_, source) = lists.classify_with_source(address, network, &SILENT);
+            assert_eq!(
+                source,
+                Some(Source::list(entry(key), at)),
+                "{address} on {network:?}"
+            );
+        }
+        let (_, source) = lists.classify_with_source(Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
+        assert_eq!(source, None);
     }
 
     #[test]
@@ -1197,6 +1321,7 @@ mod tests {
                 network: Some(AsNumber(15_169)),
                 organization: None,
                 classification: known(IpType::Hosting, by("ipverse", AsNumber(15_169))),
+                classification_source: None,
             }
         );
         let cloudflare = Ipv6Addr::new(0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111);

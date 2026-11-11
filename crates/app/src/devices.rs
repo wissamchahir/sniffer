@@ -79,9 +79,10 @@ fn row(lists: &Lists, neighbour: &Neighbour) -> Vec<String> {
     vec![
         hardware(neighbour.hardware),
         addresses(&neighbour.addresses),
-        lists
-            .maker(neighbour.hardware)
-            .unwrap_or_else(|| UNKNOWN.to_owned()),
+        lists.sourced_maker(neighbour.hardware).map_or_else(
+            || UNKNOWN.to_owned(),
+            |maker| format!("{}, {}", wording::shown(&maker.value), maker.source),
+        ),
         neighbour.seen_by.to_string(),
     ]
 }

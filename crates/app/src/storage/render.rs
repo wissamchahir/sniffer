@@ -2,7 +2,9 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
@@ -78,18 +80,28 @@ fn and_list([first, second, third]: [String; 3]) -> String {
     format!("{first}, {second} and {third}")
 }
 
-pub(super) fn peer(peer: IpAddr, notes: &PeerNotes, found: Option<PeerHistory>) -> String {
+pub(super) fn peer(
+    peer: IpAddr,
+    notes: &PeerNotes,
+    found: Option<PeerHistory>,
+    details: &[String],
+) -> String {
     let mut lines = notes_of(peer, notes);
+    lines.extend(details.iter().cloned());
+    lines.extend(history_of(found));
+    lines.join("\n")
+}
+
+fn history_of(found: Option<PeerHistory>) -> Vec<String> {
     match found {
-        None => lines.push("Never seen.".to_owned()),
+        None => vec!["Never seen.".to_owned()],
         Some(found) => {
-            lines.push(found.summary());
-            lines.push(found.seen.summary());
+            let mut lines = vec![found.summary(), found.seen.summary()];
             lines.extend(times_of(PeerTimes::of_history(&found)));
             lines.extend(joins_of(&found));
+            lines
         }
     }
-    lines.join("\n")
 }
 
 pub(super) fn history(found: &[PeerHistory]) -> String {
@@ -204,13 +216,23 @@ fn joins_of(found: &PeerHistory) -> Vec<String> {
                     wording::traffic(join.sent),
                     wording::traffic(join.received)
                 ),
+                ports("Peer", join.remote_ports),
+                ports("Console", join.local_ports),
                 peaks("sent", join.sent_peaks),
                 peaks("received", join.received_peaks),
                 size_line("Sent", join.sent),
                 size_line("Received", join.received),
+                gaps_line(join.gaps),
             ]
         })
         .collect()
+}
+
+fn ports(side: &str, trail: Option<PortTrail>) -> String {
+    match trail {
+        Some(trail) => format!("  {side} ports: {trail}"),
+        None => format!("  {side} ports: none"),
+    }
 }
 
 fn peaks(direction: &str, peaks: Peaks) -> String {
@@ -248,15 +270,66 @@ fn size_line(direction: &str, traffic: Traffic) -> String {
     }
 }
 
+fn gaps_line(gaps: Option<Spread>) -> String {
+    let Some(spread) = gaps else {
+        return "  Time between packets: none".to_owned();
+    };
+    format!(
+        "  Time between packets: {} ms median, {} to {} ms middle half, {} ms smallest, {} ms largest, over the last {}",
+        milliseconds(spread.median),
+        milliseconds(spread.lower_quartile),
+        milliseconds(spread.upper_quartile),
+        milliseconds(spread.minimum),
+        milliseconds(spread.maximum),
+        spread.count
+    )
+}
+
+fn milliseconds(microseconds: u64) -> String {
+    let whole = microseconds / 1_000;
+    let fraction = microseconds % 1_000;
+    if fraction == 0 {
+        return whole.to_string();
+    }
+    format!("{whole}.{fraction:03}")
+        .trim_end_matches('0')
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::SystemTime;
 
+    use sniffer_engine::analysis::Spread;
     use sniffer_engine::peers::Traffic;
+    use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
     use sniffer_engine::sizes::Sizes;
 
-    use super::{Peaks, peaks, size_line};
+    use super::{Peaks, gaps_line, milliseconds, peaks, ports, size_line};
+
+    #[test]
+    fn words_the_gaps_between_the_packets_a_peer_sent() {
+        assert_eq!(gaps_line(None), "  Time between packets: none");
+        assert_eq!(
+            gaps_line(Some(Spread {
+                count: 64,
+                minimum: 2_100,
+                lower_quartile: 15_900,
+                median: 16_600,
+                upper_quartile: 17_200,
+                maximum: 240_000,
+            })),
+            "  Time between packets: 16.6 ms median, 15.9 to 17.2 ms middle half, 2.1 ms smallest, 240 ms largest, over the last 64"
+        );
+    }
+
+    #[test]
+    fn words_a_gap_below_a_millisecond() {
+        assert_eq!(milliseconds(20), "0.02");
+        assert_eq!(milliseconds(16_600), "16.6");
+        assert_eq!(milliseconds(240_000), "240");
+    }
 
     #[test]
     fn words_a_join_with_no_whole_second_as_none() {
@@ -319,5 +392,18 @@ mod tests {
             ),
             "    Sent packet sizes: not recorded"
         );
+    }
+
+    #[test]
+    fn words_a_joins_ports_or_none_from_an_older_file() {
+        let mut trail = PortTrail::of(3074);
+        for port in [50_000, 50_001, 61_234] {
+            trail.add(port);
+        }
+        assert_eq!(
+            ports("Peer", Some(trail)),
+            "  Peer ports: first 3074, last 61234, between 50000 50001, 3 changes"
+        );
+        assert_eq!(ports("Console", None), "  Console ports: none");
     }
 }

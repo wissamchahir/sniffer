@@ -100,6 +100,17 @@ fn span(duration: Duration) -> String {
 }
 
 #[must_use]
+pub fn date(time: SystemTime) -> String {
+    let seconds = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .as_secs();
+    let days = seconds / SECONDS_PER_DAY.unsigned_abs();
+    let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
+    format!("{}-{:02}-{:02}", date.year, date.month, date.day)
+}
+
+#[must_use]
 pub fn utc(time: SystemTime) -> String {
     let seconds = time
         .duration_since(SystemTime::UNIX_EPOCH)
@@ -124,7 +135,7 @@ pub fn utc(time: SystemTime) -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, duration, shown, size, utc};
+    use super::{ago, counted, date, duration, shown, size, utc};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -177,6 +188,18 @@ mod tests {
             ago(NOW, NOW + Duration::from_secs(2)),
             "0 seconds ago",
             "a packet stamped after the clock still has an age"
+        );
+    }
+
+    #[test]
+    fn writes_dates_without_a_time_for_a_values_age() {
+        let at = |seconds| date(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01");
+        assert_eq!(at(951_782_400), "2000-02-29");
+        assert_eq!(at(1_762_527_385), "2025-11-07");
+        assert_eq!(
+            date(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+            "1970-01-01"
         );
     }
 

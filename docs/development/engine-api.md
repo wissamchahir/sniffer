@@ -174,22 +174,27 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 
 ## Peers
 
-| Type                       | Fields                                                                                                                                                                                |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                              |
-| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                            |
-| `peers::Peer`              | `address: IpAddr`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `last_packet: SystemTime`                                                      |
-| `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                |
-| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                      |
-| `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                   |
-| `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                   |
-| `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                        |
-| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                  |
-| `sizes::Sizes`             | `smallest`, `largest`, the packet sizes in one direction in bytes                                                                                                                     |
-| `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                   |
-| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
-| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                    |
-| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                    |
+| Type                       | Fields                                                                                                                                                                                                       |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                                                     |
+| `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                   |
+| `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime` |
+| `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                       |
+| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `more: u32`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                    |
+| `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                   |
+| `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                        |
+| `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                                             |
+| `rates::Rates`             | `add(time, bytes)`, `at(now) -> Rate`, `finish(now) -> bool`, `peaks(now) -> Peaks`                                                                                                                          |
+| `rates::Peak`              | `rate: Rate`, `start: SystemTime`, the whole second a peak happened                                                                                                                                          |
+| `rates::Peaks`             | `packets: Option<Peak>`, `bytes: Option<Peak>`                                                                                                                                                               |
+| `peers::PEER_LIMIT`        | 20,000, the most peers one run keeps                                                                                                                                                                         |
+| `sizes::Sizes`             | `smallest`, `largest`, the packet sizes in one direction in bytes                                                                                                                                            |
+| `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                                          |
+| `gaps::Gaps`               | the latest 64 gaps between packets received from a peer, each in microseconds; `add(time)` and `spread() -> Option<Spread>`                                                                                  |
+| `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                                          |
+| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time`                        |
+| `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                           |
+| `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                                           |
 
 ```rust
 let rows: Vec<_> = sniffer.capture(|capturing| {
@@ -200,6 +205,10 @@ let rows: Vec<_> = sniffer.capture(|capturing| {
 A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
 `Rates::at(now)` gives the last whole second that ended before `now`, so a peer silent since then shows zero.
 `Rates::peaks(now)` gives the highest whole second for packets and for bytes, each with the second's start, and a tie keeps the earlier second.
+A `PortTrail` counts the packets whose port differs from the packet before it on that side, keeps the ports seen between the first and the last in first-seen order up to `ports::BETWEEN_LIMIT`, and counts the rest in `more`.
+`Peer::remote_ports` is the peer's side and `Peer::local_ports` the console's, each advanced by every datagram in both directions.
+
+Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64, so `Gaps::spread()` is `None` until the peer has two received packets, and a packet whose time is before the previous one's adds a gap of 0.
 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in the same 1,000-byte units as `Traffic`'s `Display`.
@@ -271,6 +280,39 @@ let is_public = sniffer.lists(|lists| lists.is_public(peer.address));
 `special::is_public(impl Into<IpAddr>)` says whether an address is a public one, from the built-in IANA special-purpose registries, one per family.
 It never changes with a list refresh; a `Lists` snapshot's `is_public` reads the special list that snapshot holds.
 
+## Where a value came from
+
+`source::Source` says which list or lookup gave a value: `origin` is `Origin::List(ListSource)`, `Origin::Rdap` or `Origin::ReverseDns`, and `as_of` is when that list was downloaded or built into the .exe, or when that lookup answered.
+`source::ListSource` holds the catalogue entry's `key()` and `owner()`, so a source name can't drift from the list's own entry.
+Its `Display` writes `from OWNER KEY, YYYY-MM-DD`, and `source::Sourced<T>` pairs a `value` with its `source`.
+`source::built_at()` is the date written into the .exe by `crates/engine/build.rs`, and it dates every built-in list.
+
+| Type               | Values                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `source::Origin`   | `List(ListSource)`, `Rdap`, `ReverseDns`                                                                      |
+| `source::Source`   | `origin: Origin`, `as_of: SystemTime`                                                                         |
+| `source::Sourced`  | `value: T`, `source: Source`                                                                                  |
+| `details::Located` | `country: Option<Sourced<Country>>`, `place: Option<Sourced<Place>>`, `network: Option<Sourced<NetworkName>>` |
+
+`Lists::located(address)` reads one place, country and network with their sources, and `Lists::located_in(&locations, address)` does the same from one `Locations` snapshot.
+`Lists::sourced_maker(hardware)` gives a device's maker with the IEEE list's source, and `Lookups::sourced_answers(address)` gives `registration` and `hostname` as `Lookup<Sourced<...>>`.
+A value no list or lookup matched is `None`, so it has no source.
+
+```rust
+use sniffer_engine::source::Source;
+
+let listed = sniffer.lists(|lists| lists.located(address));
+if let Some(country) = listed.country {
+    let text = format!("{} {}", country.value.code, country.source);   // US from ip-location-db user-country, 2026-11-09
+}
+let answered = sniffer.lookups(|lookups| lookups.sourced_answers(address));
+if let Some(answers) = answered
+    && let sniffer_engine::lookups::Lookup::Found(registration) = answers.registration
+{
+    let source: Source = registration.source;
+}
+```
+
 ## Connectivity
 
 `connectivity::ConnectivityWatch::start(on_change) -> Option<Self>`, on Windows only, calls `on_change` with a `connectivity::Reach` at once and each time Windows' connectivity hint changes, until the watch is dropped: `Unknown`, `Offline`, `LocalOnly`, `Internet`, `CaptivePortal`, `Hidden`.
@@ -315,7 +357,8 @@ History records itself from the capture feed; a window only reads it.
 
 ### Reading its state
 
-`Sniffer::choice()` gives the remembered adapter, `Sniffer::rules()` gives the saved hide rules as a list of `hiding::Rule`, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
+`Sniffer::choice()` gives the remembered adapter, `Sniffer::rules()` gives the saved hide rules as a list of `hiding::Rule`, and `Sniffer::notes(peer)` gives one peer's label, note and lists, as `StorageOnly::notes` does.
+`Sniffer::history(Query)` reads history while the other services run, as `StorageOnly::history` reads it alone.
 A notebook that didn't open answers with the `Problem` that says why, never with an empty list.
 
 ```rust
@@ -342,6 +385,8 @@ Every edit is saved the moment it is made.
 | `StorageOnly::edit(Edit)`                                 | `Ok(())`, or the `Problem`                         |
 | `StorageOnly::history(Query)`                             | every peer, or one, with its joins and seen counts |
 | `StorageOnly::notes(peer)`                                | one peer's label, note and lists                   |
+| `Sniffer::history(Query)`                                 | the same history while the other services run      |
+| `Sniffer::notes(peer)`                                    | the same label, note and lists                     |
 | `Sniffer::rules()`                                        | the saved rules, or the `Problem`                  |
 | `Sniffer::add_rule(Approved)`                             | the saved rule's number, or the `Problem`          |
 | `Sniffer::turn_rule_on(RuleId)` / `turn_rule_off(RuleId)` | `Ok(())`, or the `Problem`                         |
@@ -365,7 +410,7 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | Type                   | Fields                                                                                                                                                                                                                                             |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::PeerHistory` | `address`, `first_seen`, `last_seen`, `sniffs`, how many of your sessions it was in; `joins: Vec<StoredJoin>`, `join_count`; `rejoins()`, `last_rejoin()`, `stayed()`, `latest_session()`; `seen: SeenCounts`, its sessions in each rolling period |
-| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`                                                                                                                                       |
+| `storage::StoredJoin`  | `sniff`, `first`, `last`, `sent: Traffic`, `received: Traffic`, `sent_peaks: Peaks`, `received_peaks: Peaks`, `gaps: Option<Spread>`, `remote_ports: Option<PortTrail>`, `local_ports: Option<PortTrail>`                                          |
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                                                                               |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
@@ -406,10 +451,11 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 `last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the newest sniff's `Times`.
 `PeerTimes::of_history(&PeerHistory)` puts the newest sniff's times in `session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
+A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
 
 ## Limits on the peer table
 
-The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 12,386,320 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 20,709,904 bytes measured at that size.
 
 | Call                                       | Meaning                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -525,6 +571,7 @@ if let Some(answers) = answers {
 | Type                        | Values                                                                                                                                                                   |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `lookups::Answers`          | `registration: Lookup<Registration>`, `hostname: Lookup<ResolvedHostname>`                                                                                               |
+| `lookups::SourcedAnswers`   | `registration: Lookup<Sourced<Registration>>`, `hostname: Lookup<Sourced<ResolvedHostname>>`, each with the date it was kept                                             |
 | `lookups::Lookup<T>`        | `Pending(Pending)`; `Offline`, shown as "Not looked up, offline"; `Failed(LookupFailure)`, a final failure; `Nothing`, no record; `Found(T)`                             |
 | `lookups::Pending`          | `Queued { host }`; `InFlight { host }`; `Retrying { reason: LookupFailure, host }`, shown with ", trying again"                                                          |
 | `lookups::Host`             | `Open`; `Spaced { until }`, waiting to ask that host again; `Refused { count, until }`, waiting out that host's refusals                                                 |
@@ -567,7 +614,8 @@ let is_final = matches!(classification, Classification::Known(_));              
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `Sniffer::try_list(key, from, deadline, is_interrupted)` fetches one list once from another address, answers `Waited<TrialAnswer>`, where `TrialAnswer` is `Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
-`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
+`Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
+`Datagram::hardware` carries the Ethernet source, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.
 
 `lookups::AnswerSet` implements `ip_types::LookupAnswers`; a lookup that will retry reads as still waiting, so that type stays provisional, while a final failure reads as nothing and lets the type settle.
@@ -598,14 +646,15 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 | `hiding::Target`   | `Address(IpAddr)`, `Block(AddressBlock)` of either family, `Network(AsNumber)`, `Organization(String)`, `Type(IpType)` |
 | `hiding::Rule`     | `id: RuleId`, `target`, `is_on`                                                                                        |
 | `hiding::RuleBook` | `propose(target, locations)`; the storage service owns the one instance that sorts a sightings read                    |
-| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`                                                         |
+| `hiding::Observed` | `address: IpAddr`, `network`, `organization`, `classification`, `classification_source`                                |
 
 ## One read of a peer
 
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `place`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
+Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.
 `Sniffer::sightings_of(&[IpAddr])` joins the same facts for named addresses, with no capture and no hide rule, for `sniffer type`.

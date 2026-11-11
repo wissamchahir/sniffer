@@ -824,7 +824,7 @@ mod snapshot_benchmark {
         let (mut publisher, view) = publishing(capturing);
         let read_started = Instant::now();
         let read_peers = view.read(|capturing| {
-            let peers: Vec<_> = capturing.peers().iter().copied().collect();
+            let peers: Vec<_> = capturing.peers().iter().cloned().collect();
             peers.len()
         });
         let read_time = read_started.elapsed();
@@ -850,7 +850,7 @@ mod snapshot_benchmark {
                         announced = true;
                         let _ = begins.send(());
                     }
-                    let peers: Vec<_> = capturing.peers().iter().copied().collect();
+                    let peers: Vec<_> = capturing.peers().iter().cloned().collect();
                     peers.len()
                 });
                 reads += 1;

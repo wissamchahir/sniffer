@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry};
+use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
 use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
@@ -17,6 +17,7 @@ use crate::cache::{FileName, LISTS_SHELF, Shelf};
 use crate::folders::{FolderError, Folders};
 use crate::location::Locations;
 use crate::service::Moment;
+use crate::source::{Source, built_at};
 use crate::special::Registry;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -141,11 +142,24 @@ impl Shelved {
         index: Option<Index>,
         is_stale: bool,
     ) -> Self {
+        Self::holding_at(entry, index, is_stale, None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn holding_at(
+        entry: &'static CatalogueEntry<'static>,
+        index: Option<Index>,
+        is_stale: bool,
+        confirmed: Option<SystemTime>,
+    ) -> Self {
         let mut shelved = Self::new(entry);
         if let Some(index) = index {
             shelved.hold(Arc::new(index));
         }
         shelved.upkeep_mut().is_stale = is_stale;
+        if let Some(confirmed) = confirmed {
+            shelved.memory_mut().succeeded(confirmed);
+        }
         shelved
     }
 
@@ -232,6 +246,20 @@ impl Lists {
         })
     }
 
+    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind<'_>) -> bool) -> Option<Source> {
+        if let Some(shelved) = self
+            .shelved
+            .iter()
+            .find(|shelved| is_wanted(&shelved.entry().kind))
+        {
+            return list_source(shelved);
+        }
+        CATALOGUE
+            .iter()
+            .find(|entry| entry.is_built_in && is_wanted(&entry.kind))
+            .map(|entry| Source::list(entry, built_at()))
+    }
+
     pub(super) fn row(&self, key: &str) -> Option<&Shelved> {
         self.shelved
             .iter()
@@ -302,6 +330,15 @@ pub(super) fn age(shelved: &Shelved) -> Age {
         return Age::Unknown;
     }
     Age::NotDownloadedYet
+}
+
+pub(crate) fn list_source(shelved: &Shelved) -> Option<Source> {
+    let as_of = match age(shelved) {
+        Age::Updated(at) => at,
+        Age::BuiltIn => built_at(),
+        Age::NotDownloadedYet | Age::Unknown => return None,
+    };
+    Some(Source::list(shelved.entry(), as_of))
 }
 
 pub(super) struct ListCache {

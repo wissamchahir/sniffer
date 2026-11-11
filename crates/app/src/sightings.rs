@@ -8,6 +8,7 @@ use sniffer_engine::peers::Traffic;
 use sniffer_engine::rates::Rates;
 use sniffer_engine::session::{Kind, State};
 use sniffer_engine::sightings::{Sighting, Sightings};
+use sniffer_engine::source::Source;
 use sniffer_engine::storage::RuleKey;
 
 use crate::frame::Frame;
@@ -38,7 +39,12 @@ pub(crate) fn render(
         lines.push(wording::line(line));
     }
     lines.extend(sightings.devices.iter().map(|device| match &device.maker {
-        Some(maker) => format!("Device {}, {maker}", device.device.address),
+        Some(maker) => format!(
+            "Device {}, {}, {}",
+            device.device.address,
+            wording::shown(&maker.value),
+            maker.source
+        ),
         None => format!("Device {}", device.device.address),
     }));
     let shown: Vec<&Sighting> = sightings
@@ -75,6 +81,51 @@ pub(crate) fn classification_rows(sightings: &Sightings) -> String {
     }
     let rows: Vec<String> = sightings.rows.iter().map(classification_row).collect();
     format!("{}\n", rows.join("\n"))
+}
+
+pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
+    [
+        detail(
+            "Country",
+            sighting
+                .country
+                .as_ref()
+                .map(|country| wording::shown(&country.code)),
+            sighting.country_source,
+        ),
+        detail(
+            "Region and city",
+            sighting.place.as_ref().map(ToString::to_string),
+            sighting.place_source,
+        ),
+        detail(
+            "Network",
+            sighting.network.as_ref().map(ToString::to_string),
+            sighting.network_source,
+        ),
+        detail(
+            "IP type",
+            Some(sighting.classification.to_string()),
+            sighting.classification_source,
+        ),
+        detail(
+            "Organization",
+            sighting.organization.as_deref().map(wording::shown),
+            sighting.organization_source,
+        ),
+        detail(
+            "Hostname",
+            sighting.hostname.as_ref().map(ToString::to_string),
+            sighting.hostname_source,
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+fn detail(label: &str, shown: Option<String>, source: Option<Source>) -> Option<String> {
+    Some(format!("{label}: {}, {}", shown?, source?))
 }
 
 fn header(layout: SightingsLayout) -> Vec<String> {
@@ -296,6 +347,7 @@ mod tests {
         DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
     };
     use sniffer_engine::sizes::Sizes;
+    use sniffer_engine::source::{Origin, Source as ValueSource, Sourced};
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
@@ -310,7 +362,16 @@ mod tests {
         }
     }
 
+    fn value_source() -> ValueSource {
+        ValueSource {
+            origin: Origin::Rdap,
+            as_of: now(),
+        }
+    }
+
     fn sighting(address: [u8; 4], organization: Option<&str>) -> Sighting {
+        let organization = organization.map(str::to_owned);
+        let source = value_source();
         Sighting {
             address: IpAddr::V4(Ipv4Addr::from(address)),
             traffic: Some(TrafficSighting {
@@ -331,14 +392,22 @@ mod tests {
                 received_rates: Rates::default(),
                 last_packet: now() - Duration::from_secs(120),
             }),
+            country: None,
+            country_source: None,
             place: Some(place(Some("Uusimaa"), Some("Helsinki"))),
+            place_source: Some(source),
+            network: None,
+            network_source: None,
             classification: Classification::Known(Typing {
                 ip_type: IpType::Hosting,
                 matched: Matched::List("Cloudflare"),
                 is_stale: false,
             }),
-            organization: organization.map(str::to_owned),
+            classification_source: Some(source),
+            organization_source: organization.as_ref().map(|_| source),
+            organization,
             hostname: Some(ResolvedHostname::Verified("dns.google".to_owned())),
+            hostname_source: Some(source),
             label: None,
             hidden_by: None,
             session: None,
@@ -512,7 +581,10 @@ mod tests {
                     address: IpAddr::V4(Ipv4Addr::new(192, 168, 18, 17)),
                     hardware: [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03],
                 },
-                maker: Some("Intel Corporate".to_owned()),
+                maker: Some(Sourced {
+                    value: "Intel Corporate".to_owned(),
+                    source: value_source(),
+                }),
             }],
             is_measured: false,
             problems: vec![
@@ -530,7 +602,7 @@ mod tests {
         );
         for expected in [
             "Country  City               Address",
-            "Device 192.168.1.17, Intel Corporate\n",
+            "Device 192.168.1.17, Intel Corporate, from RDAP, ",
             "Helsinki, Uusimaa",
             "48 B, 1 packet",
             "Hosting, Cloudflare",

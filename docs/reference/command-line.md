@@ -18,7 +18,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                   |
 | `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                |
 | `sniffer choose --adapter (ID \| automatic)`                                    | Remembers the adapter that `status`, `watch` and `record` capture on                                                |
-| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, history and packet sizes                                                        |
+| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets     |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                    |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                 |
 | `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`               |
@@ -89,6 +89,7 @@ It reads Windows' neighbour table for the adapter's interface, the Mobile Hotspo
 It sends no ARP request, ping or scan, starts no capture, and works while no capture runs.
 The Seen by column names `Mobile Hotspot`, `neighbour table` and `captured packets`, in the order they named the device.
 `Unknown` stands in for an address no source named, and for a maker the IEEE list does not name; `sniffer lists` downloads that list.
+A known maker prints with its source, as `Nokia Shanghai Bell Co., Ltd., from IEEE ieee-oui, 2026-11-09`.
 When it has no adapter to read, it prints the frame's reason and exits with 1.
 A row from the neighbour table stays while Windows keeps it, so a device that has not exchanged a packet with this PC recently may be missing.
 
@@ -110,7 +111,7 @@ No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Ho
 Capturing, run 1, kernel drops 0
 2 peers
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
-Device 192.168.1.17, Intel Corporate
+Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
 Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session     Stayed
 US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Google LLC               Unmeasured  Unknown
 US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured  Unknown
@@ -134,7 +135,7 @@ The Your line line shows the last round-trip time and the RFC 3550 jitter over c
 Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
 It waits up to one second for the first echo before the first frame, and it appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
-A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
+A device on the PC's side gets a line above the table, as `Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09`, or the address alone when no maker is known; a peer never does, since its hardware address never crosses a router.
 The Session column says `Unmeasured`, and with `--numbers REPORT`, an analyser's report, it shows each peer's kind and state, such as `Player, active`, `Player, quiet, 1 rejoin` or `Unconfirmed, left`, and `New` for a peer the model hasn't seen yet, as [peers.md](../concepts/peers.md) says.
 With `--numbers REPORT`, the `Stayed` column adds the time the peer stayed this session, summed over its stays, so time away is left out; without a report it says `Unknown`.
 Peers a kept hide rule hides stay out of the table, and `watch` prints how many they are and names each one's rule under it, as `types` does.
@@ -164,11 +165,16 @@ Added 203.0.113.7 to Friends.
 Label: Friend from GTA
 Note: Met in a heist
 Lists: Friends
+IP type: Local, IANA, from IANA iana, 2026-11-11
 Never seen.
 ```
 
 A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
+`sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from ip-location-db user-country, 2026-11-09`; a value no list or lookup matched prints no line.
+`sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `2 more` after the kept eight when a side used more.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
+It also prints the time between packets the peer received, such as `Time between packets: 16.6 ms median, 15.9 to 17.2 ms middle half, 2.1 ms smallest, 240 ms largest, over the last 64`, and `none` for a join with fewer than two received packets.
+The figures are exact over the join's latest 64 gaps, and a packet whose time is before the previous one's adds a gap of 0.
 For a peer in your history, it also prints how many sessions it shared in the last 24 hours, the last 7 days, the last 30 days and the last 365 days, and in all time, such as `Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all`.
 A session counts in a period when the peer's last packet in it falls inside that period, counted back from now, and a session with more than one join counts once.
 Once a peer is in your history, `sniffer peer` adds two columns, `This session` for its newest session and `All time` for every session, with its rejoins, first and last seen, last rejoin and time stayed.
@@ -203,8 +209,11 @@ Note: none
 Lists: none
 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC
   Sniff 1, from 2026-11-07 14:58:00 UTC to 2026-11-07 14:58:14 UTC, sent 96 B, 2 packets, received 60 B, 1 packet
+  Peer ports: first 3074, last 3074, between none, 0 changes
+  Console ports: first 3074, last 3074, between none, 0 changes
     Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest
     Received packet sizes: 60 B smallest, 60.0 B average, 60 B largest
+  Time between packets: none
 ```
 
 A direction with no packet says `none`, and a join saved before Sniffer kept packet sizes says `not recorded`.

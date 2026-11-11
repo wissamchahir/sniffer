@@ -57,7 +57,7 @@ impl LookupService {
                 }
                 let problem = self.kept_problem();
                 self.lookups.update(|lookups| {
-                    lookups.settle_hostname(peer, hostname);
+                    lookups.settle_hostname(peer, hostname, now.wall);
                     lookups.set_problem(problem);
                 });
                 self.resolve_next(now);
