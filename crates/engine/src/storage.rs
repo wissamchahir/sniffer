@@ -12,9 +12,9 @@ use std::time::SystemTime;
 use crate::adapter::Choice;
 use crate::watching::DeviceChoice;
 
-pub use files::FileFailure;
 #[cfg(test)]
 use files::{File, Unopened};
+pub use files::{FileFailure, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
 pub use notebook::{

@@ -1,10 +1,14 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::process;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::StaticText;
 use crate::database::{Database, DatabaseError};
+use crate::replacing::replace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum File {
@@ -246,6 +250,48 @@ impl File {
     }
 }
 
+static PARTS: AtomicU64 = AtomicU64::new(0);
+
+pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = folder_of(path);
+    let name = path
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
+    let part = Part {
+        path: folder.join(format!(
+            "{}.part.{}-{}",
+            name.to_string_lossy(),
+            process::id(),
+            PARTS.fetch_add(1, Ordering::Relaxed)
+        )),
+    };
+    let mut file = fs::File::options()
+        .write(true)
+        .create_new(true)
+        .open(&part.path)?;
+    file.write_all(bytes)?;
+    file.flush()?;
+    file.sync_all()?;
+    drop(file);
+    replace(&part.path, path)
+}
+
+fn folder_of(path: &Path) -> &Path {
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+}
+
+struct Part {
+    path: PathBuf,
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub(crate) fn migrate(
     database: &Database,
     layouts: &[&str],
@@ -278,7 +324,10 @@ pub(crate) fn read_integer(database: &Database, sql: &str) -> Result<i64, Databa
 
 #[cfg(test)]
 mod tests {
-    use super::{File, FileFailure, Unopened, migrate, read_integer};
+    use std::io::ErrorKind;
+    use std::path::Path;
+
+    use super::{File, FileFailure, Unopened, folder_of, migrate, read_integer, write_atomically};
     use crate::database::Database;
     use crate::storage::{Problem, ProblemFailure};
     use crate::test_support::Scratch;
@@ -740,8 +789,81 @@ mod tests {
 
     #[test]
     fn keeps_the_kind_of_a_file_error() {
-        let failure = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
-        assert_eq!(failure.kind(), std::io::ErrorKind::PermissionDenied);
+        let failure = FileFailure::from(std::io::Error::from(ErrorKind::PermissionDenied));
+        assert_eq!(failure.kind(), ErrorKind::PermissionDenied);
         assert_eq!(failure.to_string(), "permission denied");
+    }
+
+    fn part_names(folder: &Path) -> Vec<String> {
+        std::fs::read_dir(folder)
+            .expect("the folder reads")
+            .filter_map(|entry| {
+                let name = entry.ok()?.file_name().to_string_lossy().into_owned();
+                name.contains(".part.").then_some(name)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writes_a_whole_file_over_the_old_one() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("table.csv");
+        std::fs::write(&path, "old").expect("an old file");
+        write_atomically(&path, b"new").expect("the new file");
+        assert_eq!(std::fs::read(&path).ok(), Some(b"new".to_vec()));
+        assert_eq!(part_names(scratch.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn writes_a_file_that_did_not_exist() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("table.json");
+        write_atomically(&path, b"[]").expect("the new file");
+        assert_eq!(std::fs::read(&path).ok(), Some(b"[]".to_vec()));
+        assert_eq!(part_names(scratch.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn replaces_the_same_file_each_time() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("table.csv");
+        write_atomically(&path, b"one").expect("the first write");
+        write_atomically(&path, b"two").expect("the second write");
+        assert_eq!(std::fs::read(&path).ok(), Some(b"two".to_vec()));
+        assert_eq!(part_names(scratch.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn names_the_folder_of_a_bare_name_as_the_current_one() {
+        assert_eq!(folder_of(Path::new("table.csv")), Path::new("."));
+        assert_eq!(
+            folder_of(Path::new("folder/table.csv")),
+            Path::new("folder")
+        );
+    }
+
+    #[test]
+    fn refuses_a_path_with_no_file_name() {
+        assert_eq!(
+            write_atomically(Path::new(".."), b"new").map_err(|error| error.kind()),
+            Err(ErrorKind::InvalidInput)
+        );
+    }
+
+    #[test]
+    fn keeps_the_old_file_when_the_replace_fails() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("table.csv");
+        std::fs::create_dir(&path).expect("a folder where the file goes");
+        #[cfg(windows)]
+        let expected = ErrorKind::PermissionDenied;
+        #[cfg(not(windows))]
+        let expected = ErrorKind::IsADirectory;
+        assert_eq!(
+            write_atomically(&path, b"new").map_err(|error| error.kind()),
+            Err(expected)
+        );
+        assert!(path.is_dir());
+        assert_eq!(part_names(scratch.path()), Vec::<String>::new());
     }
 }

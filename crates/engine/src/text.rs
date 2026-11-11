@@ -1,6 +1,6 @@
 use std::time::{Duration, SystemTime};
 
-use crate::time::{SECONDS_PER_DAY, date_of_days};
+use crate::time::{Date, SECONDS_PER_DAY, date_of_days};
 
 pub const UNKNOWN: &str = "Unknown";
 
@@ -131,6 +131,37 @@ pub fn date(time: SystemTime) -> String {
 
 #[must_use]
 pub fn utc(time: SystemTime) -> String {
+    let (date, hours, minutes, seconds) = date_time(time);
+    format!(
+        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
+        date.year, date.month, date.day, hours, minutes, seconds
+    )
+}
+
+#[must_use]
+pub fn rfc3339(time: SystemTime) -> String {
+    let (date, hours, minutes, seconds) = date_time(time);
+    let nanos = time
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or(Duration::ZERO)
+        .subsec_nanos();
+    let fraction = (nanos > 0).then(|| {
+        let digits = format!("{nanos:09}");
+        digits.trim_end_matches('0').to_owned()
+    });
+    match fraction {
+        Some(fraction) => format!(
+            "{}-{:02}-{:02}T{:02}:{:02}:{:02}.{fraction}Z",
+            date.year, date.month, date.day, hours, minutes, seconds
+        ),
+        None => format!(
+            "{}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+            date.year, date.month, date.day, hours, minutes, seconds
+        ),
+    }
+}
+
+fn date_time(time: SystemTime) -> (Date, u64, u64, u64) {
     let seconds = time
         .duration_since(SystemTime::UNIX_EPOCH)
         .unwrap_or(Duration::ZERO)
@@ -139,22 +170,14 @@ pub fn utc(time: SystemTime) -> String {
     let days = seconds / seconds_per_day;
     let rest = seconds % seconds_per_day;
     let date = date_of_days(i64::try_from(days).unwrap_or(i64::MAX));
-    format!(
-        "{}-{:02}-{:02} {:02}:{:02}:{:02} UTC",
-        date.year,
-        date.month,
-        date.day,
-        rest / 3_600,
-        rest % 3_600 / 60,
-        rest % 60
-    )
+    (date, rest / 3_600, rest % 3_600 / 60, rest % 60)
 }
 
 #[cfg(test)]
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, counted_grouped, date, duration, shown, size, utc};
+    use super::{ago, counted, counted_grouped, date, duration, rfc3339, shown, size, utc};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
 
@@ -255,6 +278,39 @@ mod tests {
         assert_eq!(
             utc(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
             "1970-01-01 00:00:00 UTC"
+        );
+    }
+
+    #[test]
+    fn writes_times_in_rfc_3339_utc() {
+        let at = |seconds| rfc3339(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds));
+        assert_eq!(at(0), "1970-01-01T00:00:00Z");
+        assert_eq!(at(951_782_400), "2000-02-29T00:00:00Z");
+        assert_eq!(at(1_709_251_199), "2024-02-29T23:59:59Z");
+        assert_eq!(at(1_762_527_385), "2025-11-07T14:56:25Z");
+        assert_eq!(at(4_107_542_400), "2100-03-01T00:00:00Z");
+        assert_eq!(at(13_574_606_400), "2400-02-29T12:00:00Z");
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+            "1970-01-01T00:00:00Z"
+        );
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_millis(999)),
+            "1970-01-01T00:00:00.999Z"
+        );
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_micros(123_456)),
+            "1970-01-01T00:00:00.123456Z"
+        );
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_nanos(100)),
+            "1970-01-01T00:00:00.0000001Z",
+            "the finest step a Windows time keeps"
+        );
+        assert_eq!(
+            rfc3339(SystemTime::UNIX_EPOCH + Duration::from_millis(1_500)),
+            "1970-01-01T00:00:01.5Z",
+            "trailing zeros are left out"
         );
     }
 

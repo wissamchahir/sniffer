@@ -12,7 +12,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                   |
 | `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                                                |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                  |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, prints the peer table each time it changes, keeps peers your hide rules hide out of it, or every device but the one you chose |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]`       | Captures, prints the peer table each time it changes, keeps peers your hide rules hide out of it, or every device but the one you chose |
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                                     |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                      |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                       |
@@ -37,6 +37,7 @@ With no command, Sniffer prints the help.
 - An option is its name, a space, and its value, such as `--for 60`, and `--for=60` is refused.
 - A value can't start with `--`, and an option given twice is refused.
 - `--for N` takes whole seconds, `--for 0` stops after the first frame, and a number too long for Sniffer's clock is refused.
+- `--save FILE` takes a path ending in `.csv` or `.json`, in any case, and any other ending is refused before capturing.
 - `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
@@ -155,6 +156,27 @@ Lookups
 `watch` ends at its `--for` deadline with 0, and with 1 when the capture stops or fails, or when the last history save fails.
 Ctrl+C stops it through the same shutdown, so it saves what it holds.
 While the adapter is gone, it keeps waiting, and says `Paused, run N: the adapter went away, and Sniffer goes on when it comes back`.
+
+### Saving the table
+
+`sniffer watch --save FILE` writes the same rows, in the same order, to `FILE` each time it prints a frame.
+`.csv` writes RFC 4180 with CRLF line ends and a header row, and a field with a comma, quote or line break is quoted with its quotes doubled.
+`.json` writes one array of objects with the same names as keys.
+A CSV cell that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
+A value the row does not hold is empty in CSV and `null` in JSON, and every value is raw: bytes and packets are numbers, and times, including each source's date, are RFC 3339 UTC, with a fraction only when the time has one.
+A source is the list or lookup that gave a value, such as `ip-location-db user-country`, `RDAP` or `reverse DNS`.
+Hidden peers stay out, as they do in the frame.
+The file is replaced atomically, so it is whole when `watch` ends.
+A save that fails stops `watch` with the file and the system's reason.
+The header names every column the engine holds for a row, and [engine-api.md](../development/engine-api.md) explains each.
+
+From a test capture of two peers:
+
+```text
+address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
+81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,0,0,,,0,0,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,,,,,,,,
+198.51.100.7,,,,100,1,100,100,0,0,0,0,,,0,0,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,,,,,,,,,,,
+```
 
 ## Your labels, lists and notes
 

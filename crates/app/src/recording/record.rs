@@ -53,6 +53,7 @@ pub(super) fn record(
                 },
             )
             },
+            None,
         );
         let finished = recording.finish();
         followed?;

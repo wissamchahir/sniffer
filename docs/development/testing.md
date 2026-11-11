@@ -23,7 +23,7 @@ Three ways a test once broke another test, or passed only by timing, and what to
 
 - A test that waits for a service waits through `crate::service::tests::is_done_within`, which waits before it looks, so the same lines run in every run.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.
-- A test on Windows replaces a file the way `replace` in `crates/engine/src/cache/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
+- A test on Windows replaces a file the way `replace` in `crates/engine/src/replacing/windows.rs` does, opening the old copy for delete first, since the system can hold a file written a moment before.
 
 ## The checks
 

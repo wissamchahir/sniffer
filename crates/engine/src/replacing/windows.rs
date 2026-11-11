@@ -61,7 +61,7 @@ fn length(bytes: usize) -> io::Result<u32> {
     u32::try_from(bytes).map_err(io::Error::other)
 }
 
-pub(super) fn remove_entry(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
     let entry = open_for_delete(path)?;
     let disposition = FILE_DISPOSITION_INFO_EX {
         Flags: FILE_DISPOSITION_INFO_EX_FLAGS(
@@ -82,7 +82,7 @@ pub(super) fn remove_entry(path: &Path) -> io::Result<()> {
     .map_err(os_error)
 }
 
-pub(super) fn replace(source: &Path, target: &Path) -> io::Result<()> {
+pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
     let partial = open_for_delete(source)?;
     let old_copy = open_for_delete(target);
     let name = extended_path(target.as_os_str());
