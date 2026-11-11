@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::address;
 
-use super::{EditError, has_words, read};
+use super::{EditError, LONGEST_LIST_NAME, TextKind, checked, has_words, read};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Lists {
@@ -56,6 +56,10 @@ impl Lists {
         self.members.get(&peer).cloned().unwrap_or_default()
     }
 
+    pub(crate) fn members(&self) -> &BTreeMap<IpAddr, BTreeSet<String>> {
+        &self.members
+    }
+
     #[cfg(test)]
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
         self.names.iter().map(String::as_str)
@@ -67,10 +71,16 @@ impl Lists {
     }
 }
 
-pub(crate) fn add(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
+pub(crate) fn check_name(list: &str) -> Result<(), EditError> {
     if !has_words(list) {
         return Err(EditError::EmptyListName);
     }
+    checked(Some(list), LONGEST_LIST_NAME, TextKind::ListName)?;
+    Ok(())
+}
+
+pub(crate) fn add(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
+    check_name(list)?;
     database
         .prepare("INSERT OR IGNORE INTO lists(name) VALUES (?)")?
         .run(&[Value::Text(list)])?;
@@ -84,9 +94,7 @@ pub(crate) fn add(database: &Database, list: &str, peer: IpAddr) -> Result<Chang
 }
 
 pub(crate) fn remove(database: &Database, list: &str, peer: IpAddr) -> Result<Change, EditError> {
-    if !has_words(list) {
-        return Err(EditError::EmptyListName);
-    }
+    check_name(list)?;
     let count = database
         .prepare("DELETE FROM members WHERE list = ? AND address = ?")?
         .run(&[Value::Text(list), Value::Text(&peer.to_string())])?;

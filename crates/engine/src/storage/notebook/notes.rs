@@ -4,7 +4,7 @@ use std::net::IpAddr;
 use crate::database::{Database, DatabaseError, Value};
 use crate::storage::columns::address;
 
-use super::{EditError, Stamped, read};
+use super::{EditError, LONGEST_LABEL, LONGEST_NOTE, Stamped, TextKind, checked, read};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Notes {
@@ -67,6 +67,18 @@ impl Notes {
         self.peers.get(&peer)?.note.as_ref()
     }
 
+    pub(crate) fn labels(&self) -> impl Iterator<Item = (IpAddr, &Stamped)> {
+        self.peers
+            .iter()
+            .filter_map(|(peer, entry)| entry.label.as_ref().map(|label| (*peer, label)))
+    }
+
+    pub(crate) fn notes(&self) -> impl Iterator<Item = (IpAddr, &Stamped)> {
+        self.peers
+            .iter()
+            .filter_map(|(peer, entry)| entry.note.as_ref().map(|note| (*peer, note)))
+    }
+
     #[cfg(test)]
     pub(crate) fn peers(&self) -> impl Iterator<Item = IpAddr> {
         self.peers.keys().copied()
@@ -92,7 +104,7 @@ pub(crate) fn write_label(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = written(text);
+    let text = written(checked(text, LONGEST_LABEL, TextKind::Label)?);
     save_text(database, "label", peer, text.as_ref())?;
     Ok(Change::Label { peer, text })
 }
@@ -102,7 +114,7 @@ pub(crate) fn write_note(
     peer: IpAddr,
     text: Option<&str>,
 ) -> Result<Change, EditError> {
-    let text = written(text);
+    let text = written(checked(text, LONGEST_NOTE, TextKind::Note)?);
     save_text(database, "note", peer, text.as_ref())?;
     Ok(Change::Note { peer, text })
 }

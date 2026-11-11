@@ -1,5 +1,7 @@
 mod reader;
 
+use std::fmt::Write as _;
+
 use reader::{JsonEvent, walk};
 pub(crate) use reader::{Part, Scalar, Step, texts_at, visit};
 
@@ -24,6 +26,15 @@ impl Json {
                 .find(|(key, _)| key == name)
                 .map(|(_, found)| found),
             Self::Null | Self::Bool(_) | Self::Number(_) | Self::Text(_) | Self::List(_) => None,
+        }
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn members(&self) -> &[(String, Self)] {
+        match self {
+            Self::Object(members) => members,
+            Self::Null | Self::Bool(_) | Self::Number(_) | Self::Text(_) | Self::List(_) => &[],
         }
     }
 
@@ -53,6 +64,59 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Json> {
     })
     .ok()?;
     tree.root
+}
+
+#[must_use]
+pub(crate) fn print(json: &Json) -> String {
+    let mut text = String::new();
+    write_json(json, &mut text);
+    text
+}
+
+fn write_json(json: &Json, text: &mut String) {
+    match json {
+        Json::Null => text.push_str("null"),
+        Json::Bool(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
+        Json::Number(number) => text.push_str(&number.to_string()),
+        Json::Text(content) => write_text(content, text),
+        Json::List(items) => {
+            text.push('[');
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                write_json(item, text);
+            }
+            text.push(']');
+        }
+        Json::Object(members) => {
+            text.push('{');
+            for (index, (name, member)) in members.iter().enumerate() {
+                if index > 0 {
+                    text.push(',');
+                }
+                write_text(name, text);
+                text.push(':');
+                write_json(member, text);
+            }
+            text.push('}');
+        }
+    }
+}
+
+fn write_text(content: &str, text: &mut String) {
+    text.push('"');
+    for character in content.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            character if character.is_control() => {
+                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            }
+            character => text.push(character),
+        }
+    }
+    text.push('"');
 }
 
 #[derive(Default)]
@@ -107,12 +171,10 @@ fn leaf(scalar: Scalar<'_>) -> Json {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use std::fmt::Write as _;
-
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Json, parse};
+    use super::{Json, parse, print};
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -147,55 +209,7 @@ pub(crate) mod tests {
     }
 
     fn printed(json: &Json) -> String {
-        let mut text = String::new();
-        write_json(json, &mut text);
-        text
-    }
-
-    fn write_json(json: &Json, text: &mut String) {
-        match json {
-            Json::Null => text.push_str("null"),
-            Json::Bool(is_true) => text.push_str(if *is_true { "true" } else { "false" }),
-            Json::Number(number) => text.push_str(&number.to_string()),
-            Json::Text(content) => write_text(content, text),
-            Json::List(items) => {
-                text.push('[');
-                for (index, item) in items.iter().enumerate() {
-                    if index > 0 {
-                        text.push(',');
-                    }
-                    write_json(item, text);
-                }
-                text.push(']');
-            }
-            Json::Object(members) => {
-                text.push('{');
-                for (index, (name, member)) in members.iter().enumerate() {
-                    if index > 0 {
-                        text.push(',');
-                    }
-                    write_text(name, text);
-                    text.push(':');
-                    write_json(member, text);
-                }
-                text.push('}');
-            }
-        }
-    }
-
-    fn write_text(content: &str, text: &mut String) {
-        text.push('"');
-        for character in content.chars() {
-            match character {
-                '"' => text.push_str("\\\""),
-                '\\' => text.push_str("\\\\"),
-                character if character.is_control() => {
-                    let _ = write!(text, "\\u{:04x}", u32::from(character));
-                }
-                character => text.push(character),
-            }
-        }
-        text.push('"');
+        print(json)
     }
 
     pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
@@ -227,6 +241,9 @@ pub(crate) mod tests {
         assert_eq!(text("abuse").text(), Some("abuse"));
         assert_eq!(Json::Number(24.0).text(), None);
         assert_eq!(text("abuse").items(), &[] as &[Json]);
+        let answer = object(vec![("name", text("GOGL"))]);
+        assert_eq!(answer.members(), [("name".to_owned(), text("GOGL"))]);
+        assert_eq!(text("name").members(), &[] as &[(String, Json)]);
     }
 
     #[test]
@@ -265,6 +282,20 @@ pub(crate) mod tests {
         assert_eq!(parse(b"{\"a\":\"\xff\"}"), None);
         assert_eq!(parse(br#"{"\ud800":1,"\udbff":2}"#), None);
         assert_eq!(parse(br#"["\ud800"]"#), None);
+    }
+
+    #[test]
+    fn prints_text_with_only_the_escapes_json_needs() {
+        let tree = object(vec![
+            ("quote", text("\"quoted\"")),
+            ("backslash", text("a\\b")),
+            ("controls", text("tab\tnewline\nreturn\r")),
+            ("unicode", text("café")),
+        ]);
+        assert_eq!(
+            printed(&tree),
+            r#"{"quote":"\"quoted\"","backslash":"a\\b","controls":"tab\u0009newline\u000areturn\u000d","unicode":"café"}"#
+        );
     }
 
     #[test]

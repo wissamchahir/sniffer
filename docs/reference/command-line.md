@@ -16,9 +16,12 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                 |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                  |
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                   |
+| `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                |
 | `sniffer choose --adapter (ID \| automatic)`                                    | Remembers the adapter that `status`, `watch` and `record` capture on                                                |
 | `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists and history                                                                      |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                    |
+| `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                 |
+| `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`               |
 | `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, and saves each packet to a new file, with notes you type                                  |
 | `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                      |
 | `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                         |
@@ -41,6 +44,7 @@ With no command, Sniffer prints the help.
 - Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
 - A value with spaces goes in quotes, such as `--text "Friend from GTA"`.
+- `--replace` takes no value, and `--from FILE` takes a path to a text file.
 
 ## Exit codes
 
@@ -168,6 +172,31 @@ A session counts in a period when the peer's last packet in it falls inside that
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
+
+### Moving a notebook
+
+```text
+> sniffer export notebook.json
+Exported 2 labels, 1 note and 2 list entries to notebook.json.
+> sniffer import notebook.json
+Labels: 1 added, 1 kept, 0 replaced.
+Notes: 0 added, 1 kept, 0 replaced.
+List entries: 1 added, 1 kept, 0 replaced.
+> sniffer import notebook.json --replace
+Labels: 0 added, 0 kept, 2 replaced.
+Notes: 0 added, 0 kept, 1 replaced.
+List entries: 0 added, 0 kept, 2 replaced.
+> sniffer list --add Friends --from addresses.txt
+Added to Friends: 2 added, 0 kept, 0 replaced.
+```
+
+`sniffer export` creates `FILE` and refuses a file that already exists.
+The file is JSON, with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text; hide rules and the adapter choice stay out.
+`sniffer import` merges: an address with no label, note or list entry gets the file's own, and where both have one the PC's own stays and counts as kept.
+With `--replace` the file's own wins and counts as replaced; an import never removes an entry.
+An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
+A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and a file at most 67,108,864 bytes.
+`sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
 
 ## Recording
 

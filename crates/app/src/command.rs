@@ -64,6 +64,7 @@ pub(crate) const PEER_FLAG: &str = "--peer";
 pub(crate) const TEXT_FLAG: &str = "--text";
 pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
+pub(crate) const REPLACE_FLAG: &str = "--replace";
 #[cfg(test)]
 pub(crate) const ALL_FLAGS: [&str; 11] = [
     ADAPTER_FLAG,

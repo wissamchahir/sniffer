@@ -2,7 +2,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::rates::{Peak, Peaks};
-use sniffer_engine::storage::{PeerHistory, PeerNotes};
+use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
 
 use crate::wording;
@@ -35,6 +35,43 @@ pub(super) fn chosen(choice: &Choice) -> String {
         Choice::Automatic => "Sniffer will capture on Automatic's adapter.".to_owned(),
         Choice::Chosen(id) => format!("Sniffer will capture on the adapter {id}."),
     }
+}
+
+pub(super) fn exported(path: &str, labels: usize, notes: usize, lists: usize) -> String {
+    let parts = [
+        wording::counted(labels, "label", "labels"),
+        wording::counted(notes, "note", "notes"),
+        wording::counted(lists, "list entry", "list entries"),
+    ];
+    format!("Exported {} to {path}.", and_list(parts))
+}
+
+pub(super) fn imported(report: &ImportReport) -> String {
+    [
+        format!("Labels: {}.", counts_text(&report.labels)),
+        format!("Notes: {}.", counts_text(&report.notes)),
+        format!("List entries: {}.", counts_text(&report.lists)),
+    ]
+    .join("\n")
+}
+
+pub(super) fn added_from(list: &str, counts: &Counts) -> String {
+    format!(
+        "Added to {}: {}.",
+        wording::shown(list),
+        counts_text(counts)
+    )
+}
+
+fn counts_text(counts: &Counts) -> String {
+    format!(
+        "{} added, {} kept, {} replaced",
+        counts.added, counts.kept, counts.replaced
+    )
+}
+
+fn and_list([first, second, third]: [String; 3]) -> String {
+    format!("{first}, {second} and {third}")
 }
 
 pub(super) fn peer(peer: IpAddr, notes: &PeerNotes, found: Option<PeerHistory>) -> String {

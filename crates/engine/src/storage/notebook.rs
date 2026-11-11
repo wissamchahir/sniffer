@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId};
+use crate::storage::notebook_file::{ImportReport, NotebookFile};
 
 mod lists;
 mod notes;
@@ -103,6 +104,27 @@ const LAYOUT_4: &str = "
 pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "settings"];
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
+pub const LONGEST_LABEL: usize = 256;
+pub const LONGEST_NOTE: usize = 16_384;
+pub const LONGEST_LIST_NAME: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextKind {
+    Label,
+    Note,
+    ListName,
+}
+
+impl fmt::Display for TextKind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Label => "label",
+            Self::Note => "note",
+            Self::ListName => "list name",
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NonEmptyText(String);
 
@@ -158,6 +180,7 @@ pub enum EditError {
     NotOnList,
     DuplicateRule,
     NoSuchRule,
+    TooLong { kind: TextKind, longest: usize },
     Failed(String),
 }
 
@@ -168,6 +191,9 @@ impl fmt::Display for EditError {
             Self::NotOnList => formatter.write_str("That peer isn't on that list."),
             Self::DuplicateRule => formatter.write_str("That hide rule already exists."),
             Self::NoSuchRule => formatter.write_str("There is no such hide rule."),
+            Self::TooLong { kind, longest } => {
+                write!(formatter, "A {kind} holds at most {longest} bytes.")
+            }
             Self::Failed(reason) => {
                 write!(formatter, "Sniffer couldn't use its storage: {reason}")
             }
@@ -238,6 +264,114 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             settings::set_line_target(database, *target).map(Change::ChoseTarget)
         }
     })
+}
+
+pub(crate) struct Imported {
+    pub report: ImportReport,
+    pub changes: Vec<Change>,
+}
+
+pub(crate) fn import(
+    database: &Database,
+    file: &NotebookFile,
+    is_replace: bool,
+) -> Result<Imported, EditError> {
+    database.transaction(|database| {
+        let mut imported = Imported {
+            report: ImportReport::default(),
+            changes: Vec::new(),
+        };
+        for (peer, text) in &file.labels {
+            match text_of(database, *peer, "label")? {
+                None => {
+                    let change = notes::write_label(database, *peer, Some(text))?;
+                    imported.changes.push(Change::Note(change));
+                    imported.report.labels.add();
+                }
+                Some(_) if is_replace => {
+                    let change = notes::write_label(database, *peer, Some(text))?;
+                    imported.changes.push(Change::Note(change));
+                    imported.report.labels.replace();
+                }
+                Some(_) => imported.report.labels.keep(),
+            }
+        }
+        for (peer, text) in &file.notes {
+            match text_of(database, *peer, "note")? {
+                None => {
+                    let change = notes::write_note(database, *peer, Some(text))?;
+                    imported.changes.push(Change::Note(change));
+                    imported.report.notes.add();
+                }
+                Some(_) if is_replace => {
+                    let change = notes::write_note(database, *peer, Some(text))?;
+                    imported.changes.push(Change::Note(change));
+                    imported.report.notes.replace();
+                }
+                Some(_) => imported.report.notes.keep(),
+            }
+        }
+        for (peer, lists) in &file.lists {
+            for list in lists {
+                if is_on_list(database, list, *peer)? {
+                    if is_replace {
+                        imported.report.lists.replace();
+                    } else {
+                        imported.report.lists.keep();
+                    }
+                } else {
+                    let change = lists::add(database, list, *peer)?;
+                    imported.changes.push(Change::List(change));
+                    imported.report.lists.add();
+                }
+            }
+        }
+        Ok(imported)
+    })
+}
+
+fn text_of(
+    database: &Database,
+    peer: IpAddr,
+    column: &str,
+) -> Result<Option<String>, DatabaseError> {
+    let address = peer.to_string();
+    let sql = format!("SELECT {column} FROM peers WHERE address = ?");
+    let mut found = None;
+    database
+        .prepare(&sql)?
+        .rows(&[Value::Text(&address)], |row| {
+            found = row.text(0)?;
+            Ok(())
+        })?;
+    Ok(found.filter(|text| has_words(text)))
+}
+
+fn is_on_list(database: &Database, list: &str, peer: IpAddr) -> Result<bool, DatabaseError> {
+    let address = peer.to_string();
+    let mut found = false;
+    database
+        .prepare("SELECT 1 FROM members WHERE list = ? AND address = ?")?
+        .rows(&[Value::Text(list), Value::Text(&address)], |_row| {
+            found = true;
+            Ok(())
+        })?;
+    Ok(found)
+}
+
+pub fn check_list_name(list: &str) -> Result<(), EditError> {
+    lists::check_name(list)
+}
+
+pub(crate) fn checked(
+    text: Option<&str>,
+    longest: usize,
+    kind: TextKind,
+) -> Result<Option<&str>, EditError> {
+    match text {
+        Some(text) if text.len() > longest => Err(EditError::TooLong { kind, longest }),
+        other => Ok(other),
+    }
 }
 
 pub(crate) fn add_rule(database: &Database, key: &RuleKey) -> Result<Rule, EditError> {

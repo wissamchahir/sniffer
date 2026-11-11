@@ -364,6 +364,38 @@ A request dropped unanswered reads as `Problem::Stopped`.
 | `storage::SeenCounts`  | `day`, `week`, `month`, `year`, `all_time`, the sessions whose last packet is inside each rolling period, and `summary()` words them                                                              |
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
+
+### Moving a notebook
+
+`StorageOnly::export()` gives every label, note and list as one `storage::NotebookFile`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
+A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
+The file is untrusted: `NotebookFile::read(reader)` bounds its size and every text and names the entry it refuses, and `NotebookFile::write()` prints it.
+An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one.
+`storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
+`storage::check_list_name(list)` answers the same `EditError` the notebook would, so a front end that builds a list name from its own input refuses it before a transaction.
+
+```rust
+use std::fs::File;
+use sniffer_engine::storage::{AddressList, NotebookFile};
+
+let exported = storage.export().map_err(|problem| problem.to_string())?;
+std::fs::write(path, exported.write()).map_err(|error| error.to_string())?;
+let file = NotebookFile::read(File::open(path).map_err(|error| error.to_string())?)
+    .map_err(|refusal| refusal.to_string())?;
+let report = storage.import(file, false).map_err(|problem| problem.to_string())?;
+let added = report.labels.added;
+let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to_string())?)
+    .map_err(|refusal| refusal.to_string())?;
+```
+
+| Type                     | Values                                                                                                                                                                                 |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `write`, `FORMAT` and `VERSION`                                                  |
+| `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                |
+| `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                         |
+| `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it |
+| `storage::AddressList`   | `read` and `addresses`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`                                                 |
+
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
 
