@@ -28,6 +28,15 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | A service's queue ceiling      | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [limits.md](limits.md), and above the 20,000-peer limit, so one packet from every peer fits |
 | Memory one queued letter takes | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
 
+## Your line
+
+| Number                                 | Value           | From                                                                                                  |
+| -------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
+| The target of your line's echoes       | 1.1.1.1         | Chosen, Cloudflare's public resolver, so the address is public and answers ICMP without a name lookup |
+| How often `watch` and the line refresh | 1 second        | Chosen, the interval `watch` already refreshes at                                                     |
+| How long one echo waits for its answer | 1 second        | Chosen, the refresh interval, so echoes never overlap                                                 |
+| Results the line keeps                 | 3,600, one hour | Chosen, one result for each second of an hour                                                         |
+
 ## Session numbers
 
 Every time and count behind a peer's kind and state comes from an analyser's report of a real recording, never from the code, as [recording.md](../guides/recording.md) says.

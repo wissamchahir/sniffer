@@ -8,7 +8,8 @@ What leaves the PC, to whom, and what never does.
 - What peers send: Sniffer keeps no packet's contents, and a recording holds each packet's time, direction, addresses, ports and size, the notes you type, each run's adapter and network, and Npcap's drop counts, in the file you name.
 - Usernames: Sniffer never looks them up.
 
-Sniffer sends nothing to check the internet connection, since Windows tells it whether the PC is online.
+Sniffer sends no HTTP request or DNS query to check the internet connection, since Windows tells it whether the PC is online.
+While a capture runs, it sends one ICMP echo a second to your line's target, below, so it can show your own delay, jitter and loss.
 
 ## What leaves the PC
 
@@ -19,6 +20,10 @@ Sniffer sends nothing to check the internet connection, since Windows tells it w
 | RDAP           | The registry IANA names for the address, such as ARIN's            | Yes, in the address it asks for               | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept 24 hours                     |
 | Reverse DNS    | The DNS servers Windows uses                                       | Yes, as its `in-addr.arpa` or `ip6.arpa` name | Once per peer, again after a failure, from 1 minute up to 6 hours, then kept as long as its record allows |
 | Its check      | The DNS servers Windows uses                                       | Only as far as the name it got back spells it | After each reverse DNS answer, to check that the name points back                                         |
+| Your line      | The target saved in `Sniffer.sqlite`, `1.1.1.1` by default         | No                                            | Once a second while a capture runs, and only then                                                         |
+
+Your line's echo is one ICMP echo request with 32 bytes of zeroes, and it carries your PC's public address like any other packet.
+Sniffer never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and changing it is the only way to change where the echo goes.
 
 Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.

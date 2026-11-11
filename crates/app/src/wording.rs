@@ -1,9 +1,10 @@
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{CaptureFailure, Unopened};
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::http::{AddressError, FetchError};
+use sniffer_engine::line::LineState;
 use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
 use sniffer_engine::location::{AsNumber, Place};
 use sniffer_engine::lookups::{HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending};
@@ -22,6 +23,36 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
 
 pub(crate) fn traffic(traffic: Traffic) -> String {
     traffic.to_string()
+}
+
+pub(crate) fn line(state: &LineState) -> String {
+    if state.sent == 0 {
+        return format!("Your line: no echoes sent yet, to {}", state.target);
+    }
+    let Some(delay) = state.delay else {
+        return format!(
+            "Your line: no answer yet, {} of {} lost, to {}",
+            state.lost, state.sent, state.target
+        );
+    };
+    let jitter = state
+        .jitter
+        .map_or_else(|| "no jitter yet".to_owned(), millis);
+    let lost = if state.lost == 0 {
+        "no echoes lost".to_owned()
+    } else {
+        format!("{} of {} lost", state.lost, state.sent)
+    };
+    format!(
+        "Your line: {} ms delay, {jitter}, {lost}, to {}",
+        delay.last.as_millis(),
+        state.target
+    )
+}
+
+fn millis(duration: Duration) -> String {
+    let tenths = duration.as_nanos().saturating_add(50_000) / 100_000;
+    format!("{}.{} ms jitter", tenths / 10, tenths % 10)
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {
@@ -96,6 +127,7 @@ fn step_text(step: Step) -> String {
         Step::SavedAdapterChoice => "the saved adapter choice was sent".to_owned(),
         Step::LookupPeers => "the lookup peers joined it".to_owned(),
         Step::ListFeed => "the list feed joined it".to_owned(),
+        Step::LineFeed => "the line feed joined it".to_owned(),
     }
 }
 
@@ -413,6 +445,7 @@ mod tests {
     use sniffer_engine::capture::{CaptureFailure, Unopened};
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
+    use sniffer_engine::line::{Delay, LineState};
     use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
     use sniffer_engine::location::{AsNumber, Place};
     use sniffer_engine::lookups::{
@@ -425,10 +458,55 @@ mod tests {
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{
-        address_error, as_number, capture_failure, cause, hostname_failure, list_failure,
+        address_error, as_number, capture_failure, cause, hostname_failure, line, list_failure,
         listing_failure, lists_problem, lookup, lookup_failure, lookup_problem, parse_error,
         place_text, recording_error, recording_failure, start_failure, stop_error,
     };
+
+    #[test]
+    fn words_the_line_with_the_last_delay_jitter_and_both_loss_counts() {
+        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        state.sent = 600;
+        state.lost = 3;
+        state.delay = Some(Delay {
+            last: Duration::from_millis(14),
+            smallest: Duration::from_millis(12),
+            largest: Duration::from_millis(20),
+        });
+        state.jitter = Some(Duration::from_micros(1_200));
+        assert_eq!(
+            line(&state),
+            "Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1"
+        );
+    }
+
+    #[test]
+    fn words_an_unanswered_line_without_a_delay_or_a_jitter() {
+        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        assert_eq!(line(&state), "Your line: no echoes sent yet, to 1.1.1.1");
+        state.sent = 1;
+        state.lost = 1;
+        assert_eq!(
+            line(&state),
+            "Your line: no answer yet, 1 of 1 lost, to 1.1.1.1"
+        );
+    }
+
+    #[test]
+    fn words_no_loss_without_a_count_that_changes_every_second() {
+        let mut state = LineState::new(IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)));
+        state.sent = 2;
+        state.delay = Some(Delay {
+            last: Duration::from_millis(14),
+            smallest: Duration::from_millis(14),
+            largest: Duration::from_millis(14),
+        });
+        state.jitter = Some(Duration::ZERO);
+        assert_eq!(
+            line(&state),
+            "Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1"
+        );
+    }
 
     #[test]
     fn words_why_a_recording_failed() {
@@ -483,6 +561,7 @@ mod tests {
             ),
             (Step::LookupPeers, "the lookup peers joined it"),
             (Step::ListFeed, "the list feed joined it"),
+            (Step::LineFeed, "the line feed joined it"),
         ] {
             assert_eq!(
                 start_failure(&StartFailure::StoppedBefore(step)),

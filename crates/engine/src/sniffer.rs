@@ -10,6 +10,7 @@ use crate::capturing::{
 };
 use crate::folders::{FolderError, Folders};
 use crate::http::HttpsAddress;
+use crate::line::{LineService, LineState, Pinger};
 use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::lists::{Lists, ListsService, ListsSystem, Sources, TrialAnswer};
 use crate::lookups::{self, LookUpAnswer, LookUpRefusal, LookupService, LookupSystem, Lookups};
@@ -58,6 +59,7 @@ pub struct Parts {
     pub network: Arc<dyn Network>,
     pub lookups: Box<dyn LookupSystem>,
     pub lists: Arc<dyn ListsSystem>,
+    pub line: Box<dyn Pinger>,
 }
 
 pub struct SessionParts {
@@ -75,6 +77,7 @@ impl Parts {
             network: Arc::new(WindowsNetwork::open()),
             lookups: Box::new(lookups::WindowsLookups),
             lists: Arc::new(crate::lists::WindowsLists),
+            line: Box::new(crate::line::WindowsPinger),
         }
     }
 }
@@ -85,6 +88,7 @@ pub struct Sniffer {
     storage: Handle<StorageService>,
     lookups: Handle<LookupService>,
     lists: Handle<ListsService>,
+    line: Handle<LineService>,
     session: Option<Handle<SessionService>>,
 }
 
@@ -207,6 +211,28 @@ fn start_lists(
     Ok(lists)
 }
 
+fn start_line(
+    changes: &Changes,
+    capture: &Handle<CaptureService>,
+    target: IpAddr,
+    pinger: Box<dyn Pinger>,
+    wiring: &Arc<Wiring>,
+) -> Result<Handle<LineService>, StartError> {
+    let feed = capture.commands();
+    let wire = Arc::clone(wiring);
+    start(
+        LineState::new(target),
+        changes,
+        move |publisher, mailbox| {
+            wire.join(
+                feed.has_subscribed(Subscription::Runs(mailbox.sink(|feed| feed))),
+                Step::LineFeed,
+            );
+            LineService::new(publisher, pinger)
+        },
+    )
+}
+
 impl Sniffer {
     pub fn assemble(parts: Parts, session: Option<SessionParts>) -> Result<Self, StartError> {
         let Parts {
@@ -215,12 +241,22 @@ impl Sniffer {
             network,
             lookups: lookup_system,
             lists: lists_system,
+            line: line_system,
         } = parts;
         let changes = Changes::default();
         let wiring = Arc::new(Wiring::default());
         let special = Arc::new(Registry::built_in());
         let capture = start_capturing(&changes, capture_system, Arc::clone(&special))?;
         let (storage, events) = start_storage(&changes, &capture, folders.clone(), &wiring)?;
+        let started = start_line(
+            &changes,
+            &capture,
+            storage.read(Stored::line_target),
+            line_system,
+            &wiring,
+        );
+        let line = started?;
+        wiring.check()?;
         let lookups = start_lookups(
             &changes,
             &capture,
@@ -260,6 +296,7 @@ impl Sniffer {
             storage,
             lookups,
             lists,
+            line,
             session,
         })
     }
@@ -279,6 +316,7 @@ impl Sniffer {
             self.storage.death(),
             self.lookups.death(),
             self.lists.death(),
+            self.line.death(),
             self.session.as_ref().and_then(Handle::death),
         ]
         .into_iter()
@@ -357,6 +395,26 @@ impl Sniffer {
     #[must_use]
     pub fn lookups<T>(&self, read: impl FnOnce(&Lookups) -> T) -> T {
         self.lookups.read(read)
+    }
+
+    #[must_use]
+    pub fn line<T>(&self, read: impl FnOnce(&LineState) -> T) -> T {
+        self.line.read(read)
+    }
+
+    #[must_use]
+    pub fn line_target(&self) -> IpAddr {
+        self.storage.read(Stored::line_target)
+    }
+
+    #[must_use]
+    pub fn wait_line<T>(
+        &self,
+        deadline: Option<Instant>,
+        is_interrupted: &dyn Fn() -> bool,
+        look: impl Fn(&LineState) -> Option<T>,
+    ) -> Waited<T> {
+        wait_until(&self.changes, &self.line, deadline, is_interrupted, look)
     }
 
     #[must_use]
@@ -494,6 +552,7 @@ impl Sniffer {
         }
         outcomes.push(self.lookups.finish());
         outcomes.push(self.lists.finish());
+        outcomes.push(self.line.finish());
         outcomes.push(self.storage.finish());
         let saved = storage.read(|stored| stored.final_save_problem.clone());
         let stopped = outcomes

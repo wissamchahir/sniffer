@@ -1,42 +1,89 @@
+use std::net::IpAddr;
+
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Value};
+use crate::line::DEFAULT_TARGET;
 
 use super::{EditError, read};
 
 const ADAPTER: &str = "adapter";
+const LINE_TARGET: &str = "line-target";
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
     choice: Choice,
+    line_target: IpAddr,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            choice: Choice::default(),
+            line_target: DEFAULT_TARGET,
+        }
+    }
 }
 
 impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
-        let settings = read(
+        let found = read(
             database,
-            "SELECT value FROM settings WHERE name = ?",
-            &[Value::Text(ADAPTER)],
-            |row| row.required_text(0),
+            "SELECT name, value FROM settings WHERE name = ? OR name = ?",
+            &[Value::Text(ADAPTER), Value::Text(LINE_TARGET)],
+            |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
-        let choice = settings
+        let choice = found
             .rows
-            .last()
-            .map_or_else(Choice::default, |id| Choice::parse(id));
-        Ok((Self { choice }, settings.skipped))
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_str() == ADAPTER)
+            .map_or_else(Choice::default, |(_, id)| Choice::parse(id));
+        let line_target = found
+            .rows
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_str() == LINE_TARGET)
+            .and_then(|(_, text)| text.parse().ok())
+            .unwrap_or(DEFAULT_TARGET);
+        Ok((
+            Self {
+                choice,
+                line_target,
+            },
+            found.skipped,
+        ))
     }
 
-    pub(crate) fn apply(&mut self, choice: Choice) {
+    pub(crate) fn apply_choice(&mut self, choice: Choice) {
         self.choice = choice;
+    }
+
+    pub(crate) fn apply_line_target(&mut self, target: IpAddr) {
+        self.line_target = target;
     }
 
     pub(crate) fn choice(&self) -> &Choice {
         &self.choice
     }
+
+    pub(crate) fn line_target(&self) -> IpAddr {
+        self.line_target
+    }
 }
 
 pub(crate) fn choose(database: &Database, choice: &Choice) -> Result<Choice, EditError> {
+    write(database, ADAPTER, &choice.to_string())?;
+    Ok(choice.clone())
+}
+
+pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {
+    write(database, LINE_TARGET, &target.to_string())?;
+    Ok(target)
+}
+
+fn write(database: &Database, name: &str, text: &str) -> Result<(), EditError> {
     database
         .prepare("INSERT INTO settings(name, value) VALUES (?, ?) ON CONFLICT(name) DO UPDATE SET value = excluded.value")?
-        .run(&[Value::Text(ADAPTER), Value::Text(&choice.to_string())])?;
-    Ok(choice.clone())
+        .run(&[Value::Text(name), Value::Text(text)])?;
+    Ok(())
 }

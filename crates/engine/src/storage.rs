@@ -42,6 +42,11 @@ impl Stored {
     }
 
     #[must_use]
+    pub fn line_target(&self) -> IpAddr {
+        self.settings.line_target()
+    }
+
+    #[must_use]
     pub fn notes(&self, peer: IpAddr) -> PeerNotes {
         PeerNotes {
             label: self.notes.label(peer).cloned(),
@@ -62,7 +67,8 @@ impl Stored {
             Change::AddedRule(rule) => self.rules.apply(RuleChange::Added(rule)),
             Change::ChangedRule(rule) => self.rules.apply(RuleChange::Changed(rule)),
             Change::RemovedRule(id) => self.rules.apply(RuleChange::Removed(id)),
-            Change::Chose(choice) => self.settings.apply(choice),
+            Change::Chose(choice) => self.settings.apply_choice(choice),
+            Change::ChoseTarget(target) => self.settings.apply_line_target(target),
         }
     }
 }
@@ -71,6 +77,7 @@ impl Stored {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
+    use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
     use super::{
@@ -81,17 +88,18 @@ mod tests {
     use crate::capturing::{CaptureState, Closing, Command as CaptureCommand, Feed, Subscription};
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
+    use crate::line::Pinger;
     use crate::lists::hiding::{Observed, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
     use crate::service::{Changes, Sink, start};
-    use crate::sniffer::{Sniffer, StopError};
+    use crate::sniffer::{Sniffer, StopError, StorageOnly};
     use crate::storage::history::tests::datagram_at;
     #[cfg(unix)]
     use crate::storage::service::open_file;
     use crate::test_support::Scratch;
     use crate::test_support::{FRIEND, TestCapture, TestEngine, approved};
-    use crate::test_support::{settle_within, until};
+    use crate::test_support::{PATIENCE, settle_within, until};
 
     fn folders(scratch: &Scratch) -> Folders {
         Folders::under(
@@ -101,7 +109,7 @@ mod tests {
     }
 
     fn sniffer(folders: Result<Folders, FolderError>, computer: TestCapture) -> Sniffer {
-        TestEngine::new(std::sync::Arc::new(crate::lists::tests::Computer::offline()))
+        TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer)
             .with_folders(folders)
             .build()
@@ -141,6 +149,54 @@ mod tests {
             .iter()
             .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
             .collect()
+    }
+
+    #[test]
+    fn a_saved_line_target_is_used_by_the_next_sniffer() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let storage = StorageOnly::open(Ok(folders.clone())).expect("the storage opens");
+        let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+        assert_eq!(storage.edit(Edit::LineTarget(target)), Ok(()));
+        assert!(storage.stop().is_ok());
+        let pinger = RecordingPinger::default();
+        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+            .capturing(TestCapture::opened())
+            .with_folders(Ok(folders))
+            .pinging(pinger.clone())
+            .build()
+            .expect("the services start");
+        assert_eq!(sniffer.line_target(), target);
+        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
+        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+            !pinger.asked().is_empty()
+        }));
+        assert_eq!(pinger.asked(), [target]);
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingPinger {
+        asked: Arc<Mutex<Vec<IpAddr>>>,
+    }
+
+    impl RecordingPinger {
+        fn asked(&self) -> Vec<IpAddr> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl Pinger for RecordingPinger {
+        fn ping(&self, target: IpAddr, _timeout: Duration) -> Option<Duration> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(target);
+            None
+        }
     }
 
     #[test]
@@ -301,9 +357,7 @@ mod tests {
                 .storage_handle()
                 .has_sent(Command::Edit(label("Friend"), reply))
         );
-        let at_reply = heard
-            .recv_timeout(crate::test_support::PATIENCE)
-            .expect("the reply arrives");
+        let at_reply = heard.recv_timeout(PATIENCE).expect("the reply arrives");
         assert_eq!(at_reply.map(|label| label.text), Some("Friend".to_owned()));
         let refused = ask(first.storage_handle(), |reply| {
             Command::Edit(
@@ -987,7 +1041,7 @@ mod tests {
             .collect();
         let watching = sniffer(Ok(folders(&scratch)), TestCapture::delivering(datagrams));
         let (release, gate) = mpsc::channel::<()>();
-        let gate = std::sync::Mutex::new(gate);
+        let gate = Mutex::new(gate);
         let busy = StorageReply::to(Sink::new(move |_| {
             gate.lock().is_ok_and(|gate| gate.recv().is_ok())
         }));

@@ -731,6 +731,7 @@ pub(crate) mod tests {
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
+                line: Box::new(crate::test_support::SteadyPinger),
             },
             None,
         )
@@ -754,6 +755,7 @@ pub(crate) mod tests {
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
+            line: Box::new(crate::test_support::SteadyPinger),
         };
         let host = Host {
             parts: &parts,

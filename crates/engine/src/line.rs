@@ -1,0 +1,617 @@
+use std::convert::Infallible;
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, Instant, SystemTime};
+
+use crate::capturing::Feed;
+use crate::service::{Moment, Publisher, Service};
+
+#[cfg(windows)]
+mod windows;
+
+#[cfg(windows)]
+pub use windows::WindowsPinger;
+
+pub const DEFAULT_TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
+pub const ECHO_INTERVAL: Duration = Duration::from_secs(1);
+pub const ECHO_TIMEOUT: Duration = Duration::from_secs(1);
+pub const LOG_LIMIT: usize = 3_600;
+
+pub trait Pinger: Send + 'static {
+    fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Delay {
+    pub last: Duration,
+    pub smallest: Duration,
+    pub largest: Duration,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Echo {
+    pub at: SystemTime,
+    pub delay: Option<Duration>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LineState {
+    pub target: IpAddr,
+    pub sent: u64,
+    pub lost: u64,
+    pub delay: Option<Delay>,
+    pub jitter: Option<Duration>,
+    pub log: Vec<Echo>,
+    previous: Option<Duration>,
+    scaled_jitter: u64,
+}
+
+impl Default for LineState {
+    fn default() -> Self {
+        Self::new(DEFAULT_TARGET)
+    }
+}
+
+impl LineState {
+    #[must_use]
+    pub fn new(target: IpAddr) -> Self {
+        Self {
+            target,
+            sent: 0,
+            lost: 0,
+            delay: None,
+            jitter: None,
+            log: Vec::new(),
+            previous: None,
+            scaled_jitter: 0,
+        }
+    }
+
+    pub(crate) fn record(&mut self, at: SystemTime, answer: Option<Duration>) {
+        self.sent = self.sent.saturating_add(1);
+        if let Some(delay) = answer {
+            let kept = self.delay.get_or_insert(Delay {
+                last: delay,
+                smallest: delay,
+                largest: delay,
+            });
+            kept.last = delay;
+            kept.smallest = kept.smallest.min(delay);
+            kept.largest = kept.largest.max(delay);
+            if let Some(previous) = self.previous {
+                let difference = delay
+                    .saturating_sub(previous)
+                    .max(previous.saturating_sub(delay));
+                let nanoseconds = u64::try_from(difference.as_nanos()).unwrap_or(u64::MAX);
+                let correction = self.scaled_jitter.saturating_add(8) >> 4;
+                self.scaled_jitter = self
+                    .scaled_jitter
+                    .saturating_add(nanoseconds)
+                    .saturating_sub(correction);
+            }
+            self.jitter = Some(Duration::from_nanos(self.scaled_jitter >> 4));
+            self.previous = Some(delay);
+        } else {
+            self.lost = self.lost.saturating_add(1);
+        }
+        if self.log.len() == LOG_LIMIT {
+            self.log.remove(0);
+        }
+        self.log.push(Echo { at, delay: answer });
+    }
+}
+
+pub struct LineService {
+    state: Publisher<LineState>,
+    pinger: Box<dyn Pinger>,
+    is_live: bool,
+    next: Option<Instant>,
+}
+
+impl LineService {
+    #[must_use]
+    pub fn new(state: Publisher<LineState>, pinger: Box<dyn Pinger>) -> Self {
+        Self {
+            state,
+            pinger,
+            is_live: false,
+            next: None,
+        }
+    }
+
+    fn start(&mut self, now: Moment) {
+        if !self.is_live {
+            self.next = Some(now.instant);
+        }
+        self.is_live = true;
+    }
+
+    fn stop(&mut self) {
+        self.is_live = false;
+        self.next = None;
+    }
+
+    fn echo(&mut self, now: Moment) {
+        let target = self.state.read(|state| state.target);
+        let answer = self.pinger.ping(target, ECHO_TIMEOUT);
+        self.state.update(|state| state.record(now.wall, answer));
+        self.next = now.instant.checked_add(ECHO_INTERVAL);
+    }
+}
+
+impl Service for LineService {
+    type Command = Infallible;
+    type Event = Feed;
+    type State = LineState;
+
+    const THREAD: &str = "line";
+
+    fn command(&mut self, command: Infallible, _now: Moment) {
+        match command {}
+    }
+
+    fn event(&mut self, event: Feed, now: Moment) {
+        match event {
+            Feed::Started(_) | Feed::Resumed(_) => self.start(now),
+            Feed::Paused(_) | Feed::Closed(_) => self.stop(),
+            Feed::Datagram(_) => {}
+        }
+    }
+
+    fn due(&self, _now: Moment) -> Option<Instant> {
+        self.next
+    }
+
+    fn wake(&mut self, now: Moment) {
+        self.echo(now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::VecDeque;
+    use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::time::{Duration, SystemTime};
+
+    use super::{
+        DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState,
+        Pinger,
+    };
+    use crate::adapter::{CaptureAdapter, Origin};
+    use crate::block::AddressBlock;
+    use crate::capturing::{Closing, Feed, Run, RunNumber};
+    use crate::datagram::Datagram;
+    use crate::service::{Changes, Clock, Handle, Moment, Sink, start};
+    use crate::test_support::{GOOGLE, PATIENCE, THIS_COMPUTER, until};
+
+    const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
+    const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
+
+    #[derive(Clone)]
+    struct ManualClock {
+        base: Moment,
+        elapsed: Arc<Mutex<Duration>>,
+    }
+
+    impl Default for ManualClock {
+        fn default() -> Self {
+            Self {
+                base: Clock::system().now(),
+                elapsed: Arc::new(Mutex::new(Duration::ZERO)),
+            }
+        }
+    }
+
+    impl ManualClock {
+        fn advance(&self, by: Duration) {
+            let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+            *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
+        }
+
+        fn clock(&self) -> Clock {
+            let followed = self.clone();
+            Clock::from(move || followed.now())
+        }
+
+        fn now(&self) -> Moment {
+            let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+            Moment {
+                instant: self
+                    .base
+                    .instant
+                    .checked_add(elapsed)
+                    .unwrap_or(self.base.instant),
+                wall: self
+                    .base
+                    .wall
+                    .checked_add(elapsed)
+                    .unwrap_or(self.base.wall),
+            }
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct FakePinger {
+        answers: Arc<Mutex<VecDeque<Option<Duration>>>>,
+        asked: Arc<Mutex<Vec<(IpAddr, Duration)>>>,
+    }
+
+    impl FakePinger {
+        fn answering(answers: Vec<Option<Duration>>) -> Self {
+            Self {
+                answers: Arc::new(Mutex::new(answers.into())),
+                asked: Arc::default(),
+            }
+        }
+
+        fn asked(&self) -> Vec<(IpAddr, Duration)> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        }
+    }
+
+    impl Pinger for FakePinger {
+        fn ping(&self, target: IpAddr, timeout: Duration) -> Option<Duration> {
+            self.asked
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((target, timeout));
+            self.answers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front()
+                .flatten()
+        }
+    }
+
+    struct Started {
+        changes: Changes,
+        handle: Handle<LineService>,
+        feed: Sink<Feed>,
+        pinger: FakePinger,
+        clock: ManualClock,
+    }
+
+    impl Started {
+        fn new(target: IpAddr, pinger: FakePinger) -> Self {
+            let clock = ManualClock::default();
+            let changes = Changes::with_clock(clock.clock());
+            let (sinks, sink) = mpsc::channel();
+            let given = pinger.clone();
+            let handle = start(LineState::new(target), &changes, move |state, mailbox| {
+                let _ = sinks.send(mailbox.sink(|feed| feed));
+                LineService::new(state, Box::new(given))
+            })
+            .expect("the line service starts");
+            let feed = sink.recv().expect("a feed sink");
+            Self {
+                changes,
+                handle,
+                feed,
+                pinger,
+                clock,
+            }
+        }
+
+        fn run(&self) {
+            assert!(self.feed.has_delivered(Feed::Started(run(1))));
+            assert!(self.until(|state| state.sent == 1));
+        }
+
+        fn pause(&self) {
+            assert!(self.feed.has_delivered(Feed::Paused(Closing {
+                run: RunNumber::of(1),
+                statistics: None,
+            })));
+            assert!(self.handle.has_flushed());
+        }
+
+        fn resume(&self) {
+            assert!(self.feed.has_delivered(Feed::Resumed(run(2))));
+        }
+
+        fn close(&self) {
+            assert!(self.feed.has_delivered(Feed::Closed(Closing {
+                run: RunNumber::of(2),
+                statistics: None,
+            })));
+            assert!(self.handle.has_flushed());
+        }
+
+        fn until(&self, is_done: impl Fn(&LineState) -> bool) -> bool {
+            until(&self.changes, PATIENCE, || {
+                self.handle.read(|state| is_done(state))
+            })
+        }
+
+        fn advance(&self, by: Duration) {
+            self.clock.advance(by);
+            assert!(self.handle.has_flushed());
+        }
+
+        fn state(&self) -> LineState {
+            self.handle.read(Clone::clone)
+        }
+    }
+
+    fn run(number: u64) -> Run {
+        Run {
+            number: RunNumber::of(number),
+            adapter: CaptureAdapter {
+                name: "{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+                network: AddressBlock::new(THIS_COMPUTER, 24).expect("a network"),
+                origin: Origin::ThisComputer,
+            },
+        }
+    }
+
+    fn milliseconds(milliseconds: u64) -> Duration {
+        Duration::from_millis(milliseconds)
+    }
+
+    #[test]
+    fn nothing_is_measured_before_the_capture_starts() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.advance(Duration::from_secs(10));
+        let state = started.state();
+        assert_eq!(state.target, IpAddr::V4(CLOUDFLARE));
+        assert_eq!((state.sent, state.lost), (0, 0));
+        assert_eq!(state.delay, None);
+        assert_eq!(state.jitter, None);
+        assert_eq!(state.log.len(), 0);
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn an_answer_sets_the_last_smallest_and_largest_delay() {
+        let answers = [20_u64, 40, 30].map(|value| Some(milliseconds(value)));
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers.into()));
+        started.run();
+        assert_eq!(
+            started.state().delay,
+            Some(Delay {
+                last: milliseconds(20),
+                smallest: milliseconds(20),
+                largest: milliseconds(20),
+            })
+        );
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent == 2));
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent == 3));
+        let state = started.state();
+        assert_eq!(
+            state.delay,
+            Some(Delay {
+                last: milliseconds(30),
+                smallest: milliseconds(20),
+                largest: milliseconds(40),
+            })
+        );
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn jitter_follows_the_rfc_3550_sequence() {
+        let answers = [20_u64, 20, 30, 30].map(|value| Some(milliseconds(value)));
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers.into()));
+        started.run();
+        assert_eq!(started.state().jitter, Some(Duration::ZERO));
+        for (position, expected) in [0_u64, 625_000, 585_937].into_iter().enumerate() {
+            started.advance(ECHO_INTERVAL);
+            let sent = u64::try_from(position).map_or(0, |position| position + 2);
+            assert!(started.until(|state| {
+                state.sent == sent && state.jitter == Some(Duration::from_nanos(expected))
+            }));
+        }
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_timeout_is_lost_and_keeps_the_last_answer() {
+        let answers = vec![Some(milliseconds(20)), None];
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::answering(answers));
+        started.run();
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.lost == 1));
+        let state = started.state();
+        assert_eq!(state.sent, 2);
+        assert_eq!(
+            state.delay,
+            Some(Delay {
+                last: milliseconds(20),
+                smallest: milliseconds(20),
+                largest: milliseconds(20),
+            })
+        );
+        assert_eq!(state.jitter, Some(Duration::ZERO));
+        assert_eq!(state.log.last().map(|echo| echo.delay), Some(None));
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn no_echo_runs_while_paused_or_after_the_capture_closes() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        started.pause();
+        started.advance(Duration::from_secs(3));
+        assert_eq!(started.state().sent, 1);
+        started.resume();
+        assert!(started.until(|state| state.sent == 2));
+        started.close();
+        started.advance(Duration::from_secs(3));
+        assert_eq!(started.state().sent, 2);
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn sends_one_echo_each_second_with_a_one_second_timeout() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        assert_eq!(
+            started.pinger.asked(),
+            [(IpAddr::V4(CLOUDFLARE), ECHO_TIMEOUT)]
+        );
+        started.advance(ECHO_INTERVAL.saturating_sub(Duration::from_millis(1)));
+        assert_eq!(started.state().sent, 1);
+        started.advance(Duration::from_millis(1));
+        assert!(started.until(|state| state.sent == 2));
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent == 3));
+        assert_eq!(started.pinger.asked().len(), 3);
+        assert!(
+            started
+                .pinger
+                .asked()
+                .iter()
+                .all(|(_, timeout)| *timeout == ECHO_TIMEOUT)
+        );
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn the_only_address_it_pings_is_the_configured_one() {
+        let started = Started::new(FRIEND.into(), FakePinger::default());
+        started.run();
+        assert!(
+            started
+                .feed
+                .has_delivered(Feed::Datagram(Datagram::sample(GOOGLE.into())))
+        );
+        started.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent == 2));
+        assert_eq!(
+            started
+                .pinger
+                .asked()
+                .into_iter()
+                .map(|(target, _)| target)
+                .collect::<Vec<_>>(),
+            [IpAddr::V4(FRIEND), IpAddr::V4(FRIEND)]
+        );
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn the_log_keeps_only_the_latest_3600_results() {
+        let mut state = LineState::new(DEFAULT_TARGET);
+        for second in 0..=u64::try_from(LOG_LIMIT).expect("the bound fits a u64") {
+            let at = SystemTime::UNIX_EPOCH + Duration::from_secs(second);
+            state.record(at, (second % 2 == 0).then_some(milliseconds(second)));
+        }
+        assert_eq!(state.log.len(), LOG_LIMIT);
+        assert_eq!(
+            state.log.first().map(|echo| echo.at),
+            Some(SystemTime::UNIX_EPOCH + Duration::from_secs(1))
+        );
+        assert_eq!(
+            state.log.last().map(|echo| echo.at),
+            Some(
+                SystemTime::UNIX_EPOCH
+                    + Duration::from_secs(u64::try_from(LOG_LIMIT).expect("the bound fits a u64"))
+            )
+        );
+    }
+
+    #[test]
+    fn the_state_before_the_first_echo_is_all_none() {
+        let state = LineState::default();
+        assert_eq!(state.target, DEFAULT_TARGET);
+        assert_eq!(state.delay, None);
+        assert_eq!(state.jitter, None);
+        assert_eq!((state.sent, state.lost), (0, 0));
+        assert_eq!(state.log.len(), 0);
+    }
+
+    #[test]
+    fn a_datagram_does_not_start_an_echo() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        assert!(
+            started
+                .feed
+                .has_delivered(Feed::Datagram(Datagram::sample(FRIEND.into())))
+        );
+        started.advance(Duration::from_secs(2));
+        assert_eq!(started.state().sent, 0);
+        assert_eq!(started.pinger.asked().len(), 0);
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn an_echo_is_answered_by_the_configured_target_only() {
+        let started = Started::new(
+            CLOUDFLARE.into(),
+            FakePinger::answering(vec![Some(milliseconds(14))]),
+        );
+        started.run();
+        let state = started.state();
+        assert_eq!(state.target, IpAddr::V4(CLOUDFLARE));
+        assert_eq!(state.delay.map(|delay| delay.last), Some(milliseconds(14)));
+        assert_eq!(state.log.len(), 1);
+        assert_eq!(
+            state.log.first().map(|echo| echo.delay),
+            Some(Some(milliseconds(14)))
+        );
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_lost_echo_has_no_delay() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        let state = started.state();
+        assert_eq!(state.sent, 1);
+        assert_eq!(state.lost, 1);
+        assert_eq!(state.delay, None);
+        assert_eq!(state.jitter, None);
+        assert_eq!(state.log.first().map(|echo| echo.delay), Some(None));
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_resumed_run_pings_at_once_after_a_pause() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        started.pause();
+        started.advance(Duration::from_secs(2));
+        started.resume();
+        assert!(started.until(|state| state.sent == 2));
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn the_first_echo_waits_for_the_captures_start() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        assert_eq!(started.state().sent, 0);
+        started.advance(Duration::from_secs(3));
+        assert_eq!(started.state().sent, 0);
+        assert_eq!(started.pinger.asked().len(), 0);
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_datagram_from_a_peer_never_becomes_the_target() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        for remote in [GOOGLE, FRIEND] {
+            assert!(
+                started
+                    .feed
+                    .has_delivered(Feed::Datagram(Datagram::sample(remote.into())))
+            );
+        }
+        assert_eq!(
+            started
+                .pinger
+                .asked()
+                .into_iter()
+                .map(|(target, _)| target)
+                .collect::<Vec<_>>(),
+            [IpAddr::V4(CLOUDFLARE)]
+        );
+        assert!(started.handle.stop().is_ok());
+    }
+}

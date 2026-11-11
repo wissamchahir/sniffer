@@ -106,6 +106,7 @@ pub enum Step {
     SavedAdapterChoice,
     LookupPeers,
     ListFeed,
+    LineFeed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

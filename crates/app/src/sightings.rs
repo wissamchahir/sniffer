@@ -1,6 +1,7 @@
 use std::iter;
 use std::time::SystemTime;
 
+use sniffer_engine::line::LineState;
 use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
@@ -27,10 +28,14 @@ pub(crate) fn render(
     now: SystemTime,
     locations: &Locations,
     layout: SightingsLayout,
+    line: Option<&LineState>,
 ) -> String {
     let mut lines = frame.lines(sightings.rows.len());
     if !frame.is_npcap_ready() {
         return format!("{}\n", lines.join("\n"));
+    }
+    if let Some(line) = line {
+        lines.push(wording::line(line));
     }
     lines.extend(sightings.devices.iter().map(|device| match &device.maker {
         Some(maker) => format!("Device {}, {maker}", device.device.address),
@@ -363,6 +368,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         assert!(
             text.lines().any(|line| line.contains("74.125.250.129")
@@ -378,6 +384,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Types,
+            None,
         );
         assert!(!types.contains("packet/s"), "{types}");
     }
@@ -447,6 +454,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         for expected in [
             "Country  City               Address",
@@ -486,6 +494,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         assert!(
             text.lines().any(|line| line.starts_with("Unknown")
@@ -513,6 +522,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         assert!(text.contains("GOGL\\nStorage: fake"), "{text}");
         assert!(text.contains("dns.google\\nStorage: fake"), "{text}");
@@ -533,6 +543,7 @@ mod tests {
             now(),
             &Locations::built_in(),
             SightingsLayout::Watch,
+            None,
         );
         assert!(
             text.lines()
@@ -571,6 +582,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         for expected in [
             "Helsinki, Uusimaa\\nStorage: fake",
@@ -595,6 +607,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         assert!(text.contains("New\n"), "{text}");
     }
@@ -611,6 +624,7 @@ mod tests {
             now(),
             &Locations::built_in(),
             SightingsLayout::Watch,
+            None,
         );
         let row = text
             .lines()
@@ -624,6 +638,7 @@ mod tests {
             now(),
             &Locations::default(),
             SightingsLayout::Watch,
+            None,
         );
         let row = unknown
             .lines()

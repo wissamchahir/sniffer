@@ -149,6 +149,7 @@ pub enum Edit {
         peer: IpAddr,
     },
     Choose(Choice),
+    LineTarget(IpAddr),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +189,7 @@ pub(crate) enum Change {
     ChangedRule(Rule),
     RemovedRule(RuleId),
     Chose(Choice),
+    ChoseTarget(IpAddr),
 }
 
 pub(crate) struct Loaded {
@@ -232,6 +234,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
             lists::remove(database, list, *peer).map(Change::List)
         }
         Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
+        Edit::LineTarget(target) => {
+            settings::set_line_target(database, *target).map(Change::ChoseTarget)
+        }
     })
 }
 
@@ -291,6 +296,7 @@ mod tests {
     use crate::adapter::{AdapterId, Choice};
     use crate::block::AddressBlock;
     use crate::database::{Database, Value};
+    use crate::line::DEFAULT_TARGET;
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
@@ -448,6 +454,11 @@ mod tests {
         assert_eq!(Choice::AUTOMATIC_WORD, "automatic");
         assert_eq!(edit(&database, &Edit::Choose(Choice::Automatic), 2), Ok(()));
         assert_eq!(opened(&database).settings.choice(), &Choice::Automatic);
+        let target = IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9));
+        assert_eq!(edit(&database, &Edit::LineTarget(target), 2), Ok(()));
+        assert_eq!(opened(&database).settings.line_target(), target);
+        assert_eq!(edit(&database, &Edit::LineTarget(FRIEND.into()), 3), Ok(()));
+        assert_eq!(opened(&database).settings.line_target(), IpAddr::V4(FRIEND));
         assert_eq!(
             edit(
                 &database,
@@ -758,6 +769,22 @@ mod tests {
             [(RuleId(1), Target::Address(FRIEND.into()), true)]
         );
         assert_eq!(loaded.settings.choice(), &Choice::Automatic);
+    }
+
+    #[test]
+    fn reads_the_line_target_or_the_default() {
+        let scratch = Scratch::new();
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        assert_eq!(opened(&database).settings.line_target(), DEFAULT_TARGET);
+        database
+            .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+            .expect("an insert")
+            .run(&[Value::Text("line-target"), Value::Text("not an address")])
+            .expect("SQLite stores the row");
+        assert_eq!(opened(&database).settings.line_target(), DEFAULT_TARGET);
+        let ipv6 = "2606:4700:4700::1111".parse().expect("an address");
+        assert_eq!(edit(&database, &Edit::LineTarget(ipv6), 1), Ok(()));
+        assert_eq!(opened(&database).settings.line_target(), ipv6);
     }
 
     #[test]
