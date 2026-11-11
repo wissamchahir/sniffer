@@ -5,30 +5,30 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 
 ## Commands
 
-| Command                                                                         | Does                                                                                                                |
-| ------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `sniffer help`                                                                  | Lists every command with its usage                                                                                  |
-| `sniffer about`                                                                 | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                           |
-| `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                               |
-| `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                            |
-| `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                              |
-| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, prints the peer table each time it changes, and keeps peers your hide rules hide out of it                |
-| `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                 |
-| `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                  |
-| `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                   |
-| `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                |
-| `sniffer choose --adapter (ID \| automatic)`                                    | Remembers the adapter that `status`, `watch` and `record` capture on                                                |
-| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets     |
-| `sniffer history`                                                               | Lists every peer in your history                                                                                    |
-| `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                 |
-| `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`               |
-| `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, and saves each packet to a new file, with notes you type                                  |
-| `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                      |
-| `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                         |
-| `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                 |
-| `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it |
-| `sniffer type ADDRESS...`                                                       | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                  |
-| `sniffer types --for N [--adapter ID] [--hide-KIND RULE] [--confirm KIND:RULE]` | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                 |
+| Command                                                                         | Does                                                                                                                                    |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `sniffer help`                                                                  | Lists every command with its usage                                                                                                      |
+| `sniffer about`                                                                 | Prints Sniffer's version, its copyright holder and license, and credits the data it reads                                               |
+| `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                   |
+| `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                                                |
+| `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                  |
+| `sniffer watch [--adapter ID] [--for N] [--numbers REPORT]`                     | Captures, prints the peer table each time it changes, keeps peers your hide rules hide out of it, or every device but the one you chose |
+| `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                                     |
+| `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                      |
+| `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                       |
+| `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                                    |
+| `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all))`    | Remembers the adapter that `status`, `watch` and `record` capture on and the device whose packets count                                 |
+| `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                         |
+| `sniffer history`                                                               | Lists every peer in your history                                                                                                        |
+| `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                                     |
+| `sniffer import FILE [--replace]`                                               | Merges a notebook file into yours, or lets the file win where both marked an address with `--replace`                                   |
+| `sniffer record FILE [--adapter ID] [--for N]`                                  | Captures as `watch` does, and saves each packet to a new file, with notes you type                                                      |
+| `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                                          |
+| `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                                             |
+| `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                                     |
+| `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it                     |
+| `sniffer type ADDRESS...`                                                       | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                                      |
+| `sniffer types --for N [--adapter ID] [--hide-KIND RULE] [--confirm KIND:RULE]` | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                     |
 
 With no command, Sniffer prints the help.
 
@@ -40,6 +40,7 @@ With no command, Sniffer prints the help.
 - `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
+- `--device HARDWARE` takes a hardware address in any common form, such as `A4:FC:77:01:02:03`, `a4-fc-77-01-02-03`, `a4fc.7701.0203` or `a4fc77010203`, in any case, or `all` for every device.
 - An argument that isn't text is refused, so Sniffer never opens a file under a name other than the one you gave.
 - Without `--adapter`, `devices`, `status`, `watch` and `record` use the adapter `sniffer choose` remembered, or Automatic, while `types` always uses Automatic.
 - `--peer ADDRESS` takes an IPv4 or IPv6 address.
@@ -110,6 +111,7 @@ Adapter: Intel(R) Wi-Fi 6 AX201 160MHz, This PC, 192.168.1.0/24
 No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.
 Capturing, run 1, kernel drops 0
 2 peers
+Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
 Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Organization      Label  Session     Stayed
@@ -117,18 +119,21 @@ US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        
 US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Cloudflare, Inc.         Unmeasured  Unknown
 ```
 
-| Line      | Shows                                                                                                                           |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| Npcap     | Its version, and whether a capture asks for administrator approval                                                              |
-| Adapter   | Its name, why Sniffer picked it, and its network                                                                                |
-| Notice    | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                   |
-| State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                   |
-| Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run           |
-| Peers     | How many, with the packets and distinct addresses from before your console sent to them, and those left out past 20000 peers    |
-| Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                           |
-| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label |
-| Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`         |
+| Line      | Shows                                                                                                                                                                         |
+| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Npcap     | Its version, and whether a capture asks for administrator approval                                                                                                            |
+| Adapter   | Its name, why Sniffer picked it, and its network                                                                                                                              |
+| Notice    | Why Sniffer captures this PC, that a console adapter appeared, or that Windows doesn't report address changes                                                                 |
+| State     | `Stopped`, `Capturing, run N`, with kernel drops once Npcap reports them, `Paused, run N` or `Stopped, run N`                                                                 |
+| Your line | Your own last delay and jitter, this session's lost echoes out of the ones sent, and the target, once an echo has run                                                         |
+| Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
+| Watching  | The chosen device and its maker, once `sniffer choose --device` names one                                                                                                     |
+| Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
+| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its RDAP organization or block name, and your label                                               |
+| Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                       |
 
+With a device chosen, the Watching line names it and its maker, and the Peers line counts the packets from every other device only when there are some.
+A chosen device counts in both directions, and a datagram with no hardware address never matches, so the frame adds the sentence `This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.`.
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
 The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
@@ -218,6 +223,19 @@ Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-
 
 A direction with no packet says `none`, and a join saved before Sniffer kept packet sizes says `not recorded`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
+
+```text
+> sniffer choose --device A4:FC:77:01:02:03
+Sniffer will count only the packets of A4:FC:77:01:02:03.
+> sniffer choose --device all
+Sniffer will count every device's packets.
+```
+
+`sniffer choose --device` saves the device beside the adapter for `watch`, `record` and `types`, and Sniffer accepts any hardware address whether it has been seen or not.
+The chosen device's packets count in both directions, while the packets from every other device never reach the table, the feed, history or a recording.
+`sniffer choose --device all` goes back to counting every device.
+Changing the choice during a capture applies to the packets after it and doesn't clear the table.
+A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
 
 ### Moving a notebook

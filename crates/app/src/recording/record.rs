@@ -80,8 +80,9 @@ mod tests {
     use sniffer_engine::test_support::INTERNET_PEER;
 
     use super::super::Recording;
-    use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::capture::tests::{IntoParts, Opening, Scratch, TestCapture, wi_fi};
     use crate::command::tests::{run_creating, run_without_engine};
+    use sniffer_engine::sniffer::Parts;
 
     fn datagram() -> Datagram {
         Datagram {
@@ -135,6 +136,71 @@ mod tests {
             saved.get(saved.len().saturating_sub(2)..),
             Some([Entry::Closed { .. }, Entry::Ended { .. }])
         ));
+    }
+
+    fn from_device(remote: &str, hardware: [u8; 6]) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            hardware: Some(hardware),
+            local_hardware: Some(hardware),
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_534),
+            ..Datagram::sample(remote.parse().expect("an address"))
+        })
+    }
+
+    fn parts_with(
+        scratch: Scratch,
+        events: Vec<CaptureEvent>,
+    ) -> impl Fn() -> Parts + Send + 'static {
+        move || {
+            let mut parts =
+                TestCapture::with(vec![wi_fi()], Opening::Delivers(events.clone())).parts();
+            parts.folders = Ok(scratch.folders());
+            parts
+        }
+    }
+
+    #[test]
+    fn records_only_the_chosen_devices_packets() {
+        let scratch = Scratch::new();
+        let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+        let phone = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+        let chosen = run_creating(
+            &["choose", "--device", "28:6F:B9:01:02:03"],
+            parts_with(scratch.clone(), Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(chosen.code, 0, "{}", chosen.errors);
+        let recording = Recording::new();
+        let outcome = run_creating(
+            &["record", recording.path(), "--for", "1"],
+            parts_with(
+                scratch,
+                vec![
+                    from_device("74.125.250.129", sony),
+                    from_device("203.0.113.9", phone),
+                ],
+            ),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert!(
+            outcome
+                .output
+                .contains("1 packet from other devices left out"),
+            "{}",
+            outcome.output
+        );
+        let saved = recording.entries();
+        let packets: Vec<_> = saved
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Datagram(datagram) => Some(datagram.remote),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(packets, [std::net::IpAddr::V4(INTERNET_PEER)]);
     }
 
     #[test]

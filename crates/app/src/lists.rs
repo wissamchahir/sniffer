@@ -171,6 +171,7 @@ fn report(
         locations,
         SightingsLayout::Types,
         None,
+        None,
     );
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }

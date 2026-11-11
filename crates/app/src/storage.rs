@@ -11,11 +11,12 @@ use sniffer_engine::sniffer::{Sniffer, StorageOnly};
 use sniffer_engine::storage::{
     AddressList, Edit, NonEmptyText, NotebookFile, PeerHistory, Query, check_list_name, has_words,
 };
+use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CommandFailure, FLAG_PREFIX, FROM_FLAG, Host, Options, PEER_FLAG,
-    REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable, with_engine,
-    with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CommandFailure, DEVICE_FLAG, FLAG_PREFIX, FROM_FLAG, Host, Options,
+    PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable,
+    with_engine, with_storage,
 };
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
@@ -39,8 +40,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "choose",
-        usage: "sniffer choose --adapter (ID | automatic)",
-        summary: "Remembers the adapter that watch and status capture on without --adapter",
+        usage: "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))",
+        summary: "Remembers the adapter and the device that watch and status count without flags",
         run: choose,
     },
     Subcommand {
@@ -320,14 +321,47 @@ fn choose(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG])?;
-    let given = options
+    let options = options(arguments, &[ADAPTER_FLAG, DEVICE_FLAG])?;
+    let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
-        .ok_or_else(|| CommandFailure::Usage(format!("{ADAPTER_FLAG} is needed.")))?;
-    let choice = Choice::parse(given);
-    let done = render::chosen(&choice);
-    save(host, Edit::Choose(choice), output, &done)
+        .map(Choice::parse);
+    let device = match options.get(DEVICE_FLAG).filter(|given| has_words(given)) {
+        Some(given) => Some(DeviceChoice::parse(given).ok_or_else(|| {
+            CommandFailure::Usage(format!(
+                "{DEVICE_FLAG} takes a hardware address, not {given}."
+            ))
+        })?),
+        None => None,
+    };
+    if adapter.is_none() && device.is_none() {
+        return Err(CommandFailure::Usage(format!(
+            "{ADAPTER_FLAG} or {DEVICE_FLAG} is needed."
+        )));
+    }
+    let mut done = Vec::new();
+    if let Some(choice) = &adapter {
+        done.push(render::chosen(choice));
+    }
+    if let Some(choice) = device {
+        done.push(render::device_chosen(choice));
+    }
+    with_storage(host, |storage| {
+        if let Some(choice) = adapter {
+            storage
+                .edit(Edit::Choose(choice))
+                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+        }
+        if let Some(choice) = device {
+            storage
+                .edit(Edit::ChooseDevice(choice))
+                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+        }
+        for line in done {
+            writeln!(output, "{line}").map_err(|error| unwritable(&error))?;
+        }
+        Ok(())
+    })
 }
 
 fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, CommandFailure> {
@@ -475,6 +509,39 @@ mod tests {
 
     fn is_never_interrupted() -> bool {
         false
+    }
+
+    const SONY: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    const PHONE: [u8; 6] = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+
+    fn from_device(remote: &str, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+        CaptureEvent::Datagram(Datagram {
+            hardware: Some(hardware),
+            local_hardware: Some(hardware),
+            direction,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            ..Datagram::sample(remote.parse().expect("an address"))
+        })
+    }
+
+    fn watch_parts(
+        scratch: &Scratch,
+        events: Vec<CaptureEvent>,
+    ) -> impl Fn() -> Parts + Send + 'static {
+        let folders = scratch.folders();
+        move || Parts {
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
+            lists: Arc::new(crate::lists::tests::Served),
+            network: Arc::new(crate::lists::tests::Served),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(events.clone()),
+            )),
+            folders: Ok(folders.clone()),
+            line: Box::new(crate::test_support::SteadyPinger),
+        }
     }
 
     #[test]
@@ -961,7 +1028,15 @@ mod tests {
             (
                 2,
                 "",
-                "--adapter is needed.\nUsage: sniffer choose --adapter (ID | automatic)\n"
+                "--adapter or --device is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["choose", "--device", "not-a-device"])),
+            (
+                2,
+                "",
+                "--device takes a hardware address, not not-a-device.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
             )
         );
     }
@@ -1008,6 +1083,162 @@ mod tests {
             "{}",
             watched.output
         );
+    }
+
+    #[test]
+    fn remembers_the_device_to_watch_and_names_it_after_a_restart() {
+        let scratch = Scratch::new();
+        let prepared = run_creating(
+            &["lists"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(prepared.code, 0, "{}", prepared.errors);
+        let chosen = run_creating(
+            &["choose", "--device", "28-6f-b9-01-02-03"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(
+            said(&chosen),
+            (
+                0,
+                "Sniffer will count only the packets of 28:6F:B9:01:02:03.\n",
+                ""
+            )
+        );
+        let watched = run_creating(
+            &["watch", "--for", "1"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched
+                .output
+                .contains("Watching 28:6F:B9:01:02:03, Nokia Shanghai Bell Co., Ltd.\n"),
+            "{}",
+            watched.output
+        );
+        let all = run_creating(
+            &["choose", "--device", "ALL"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(
+            said(&all),
+            (0, "Sniffer will count every device's packets.\n", "")
+        );
+        let watched = run_creating(
+            &["watch", "--for", "1"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(!watched.output.contains("Watching"), "{}", watched.output);
+    }
+
+    #[test]
+    fn listens_to_every_form_of_a_hardware_address() {
+        let scratch = Scratch::new();
+        for given in [
+            "28:6F:B9:01:02:03",
+            "28-fc-b9-01-02-03",
+            "28fc.b901.0203",
+            "28fcb9010203",
+        ] {
+            let expected = if given.contains("fc") {
+                "28:FC:B9:01:02:03"
+            } else {
+                "28:6F:B9:01:02:03"
+            };
+            assert_eq!(
+                said(&run(&scratch, &["choose", "--device", given])),
+                (
+                    0,
+                    format!("Sniffer will count only the packets of {expected}.\n").as_str(),
+                    ""
+                ),
+                "{given}"
+            );
+        }
+    }
+
+    #[test]
+    fn leaves_another_devices_peers_out_of_the_watch_and_history() {
+        let scratch = Scratch::new();
+        assert_eq!(
+            run(&scratch, &["choose", "--device", "28:6F:B9:01:02:03"]).code,
+            0
+        );
+        let watched = run_on(
+            &scratch,
+            &["watch", "--for", "1"],
+            vec![
+                from_device("74.125.250.129", SONY, Direction::Sent),
+                from_device("203.0.113.9", PHONE, Direction::Sent),
+            ],
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched.output.contains("74.125.250.129"),
+            "{}",
+            watched.output
+        );
+        assert!(
+            !watched.output.contains("203.0.113.9"),
+            "{}",
+            watched.output
+        );
+        assert!(
+            watched
+                .output
+                .contains("1 packet from other devices left out"),
+            "{}",
+            watched.output
+        );
+        let history = run(&scratch, &["history"]);
+        assert_eq!(history.code, 0, "{}", history.errors);
+        assert!(
+            history.output.contains("74.125.250.129"),
+            "{}",
+            history.output
+        );
+        assert!(
+            !history.output.contains("203.0.113.9"),
+            "{}",
+            history.output
+        );
+    }
+
+    #[test]
+    fn says_when_the_adapter_cannot_tell_devices_apart() {
+        let scratch = Scratch::new();
+        assert_eq!(
+            run(&scratch, &["choose", "--device", "28:6F:B9:01:02:03"]).code,
+            0
+        );
+        let event = CaptureEvent::Datagram(Datagram {
+            hardware: None,
+            local_hardware: None,
+            time: SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985),
+            ..Datagram::sample("74.125.250.129".parse().expect("an address"))
+        });
+        let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event]);
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched.output.contains(
+                "This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.\n"
+            ),
+            "{}",
+            watched.output
+        );
+        assert!(watched.output.contains("0 peers"), "{}", watched.output);
     }
 
     #[test]
@@ -1593,7 +1824,7 @@ mod tests {
             (
                 2,
                 "",
-                "--adapter is needed.\nUsage: sniffer choose --adapter (ID | automatic)\n"
+                "--adapter or --device is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
             )
         );
         assert_eq!(

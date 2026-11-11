@@ -14,6 +14,7 @@ use crate::npcap::{Npcap, NpcapProblem};
 use crate::service::{Changes, Doorbell, Sink, View, start};
 use crate::special::Registry;
 use crate::test_support::{settle, until};
+use crate::watching::DeviceChoice;
 
 use super::{CaptureService, CaptureSystem, Command, Subscription};
 use crate::capturing::fixture::{
@@ -287,6 +288,72 @@ fn feeds_no_datagram_from_an_address_the_console_never_answered() {
             .handle
             .read(|capturing| capturing.packets_before_console_sent().packets()),
         1
+    );
+}
+
+fn from_device(remote: Ipv4Addr, local_hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+    CaptureEvent::Datagram(Datagram {
+        hardware: Some([2, 0, 0, 0, 0, 1]),
+        local_hardware: Some(local_hardware),
+        direction,
+        bytes: 48,
+        ..Datagram::sample(remote.into())
+    })
+}
+
+#[test]
+fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let heard = subscribed(&bench);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    let other = Ipv4Addr::new(203, 0, 113, 9);
+    assert!(
+        bench
+            .handle
+            .has_sent(Command::ChooseDevice(DeviceChoice::Device(sony)))
+    );
+    assert!(bench.has_settled(|capturing| capturing.device_choice() == DeviceChoice::Device(sony)));
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.has_captured(
+        0,
+        from_device(Ipv4Addr::from(PLAYER), sony, Direction::Sent)
+    ));
+    assert!(bench.has_captured(0, from_device(other, random, Direction::Sent)));
+    assert!(bench.has_settled(|capturing| {
+        capturing.peers().count() == 1 && capturing.other_devices() == 1
+    }));
+    assert!(bench.has_captured(
+        0,
+        from_device(Ipv4Addr::from(PLAYER), sony, Direction::Received)
+    ));
+    assert!(bench.has_settled(|capturing| {
+        capturing
+            .peers()
+            .get(IpAddr::V4(Ipv4Addr::from(PLAYER)))
+            .is_some_and(|peer| peer.received.packets == 1)
+    }));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram {
+            direction: Direction::Sent,
+            ..
+        }))
+    ));
+    assert!(matches!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Datagram(Datagram {
+            direction: Direction::Received,
+            ..
+        }))
+    ));
+    assert!(heard.try_recv().is_err());
+    assert!(
+        bench
+            .handle
+            .read(|capturing| capturing.peers().get(other.into()).is_none())
     );
 }
 

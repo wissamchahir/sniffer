@@ -6,6 +6,7 @@ use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unope
 use crate::datagram::{Datagram, Direction, Unread};
 use crate::message::Message;
 use crate::peers::{Admission, PEER_LIMIT};
+use crate::watching::DeviceChoice;
 
 use super::{CaptureState, Closing, Run, RunNumber, Source, Transition};
 use crate::capturing::fixture::{
@@ -123,6 +124,9 @@ fn answers_one_snapshot_of_everything_a_frame_shows() {
         CaptureState::Capturing { run: live, .. } if live.number == run
     ));
     assert_eq!(snapshot.peer_count, 1);
+    assert_eq!(snapshot.device_choice, DeviceChoice::AllDevices);
+    assert_eq!(snapshot.other_devices, 0);
+    assert!(snapshot.can_tell_devices_apart);
     assert_eq!(snapshot.packets_before_console_sent, 1);
     assert_eq!(snapshot.addresses_before_console_sent, 1);
     assert_eq!(snapshot.left_out, 1);
@@ -301,13 +305,155 @@ fn keeps_each_device_on_this_side_that_sends() {
 }
 
 fn from_device(local: Ipv4Addr, hardware: [u8; 6], direction: Direction) -> CaptureEvent {
+    from_device_to(Ipv4Addr::from(PLAYER), local, hardware, direction)
+}
+
+fn from_device_to(
+    remote: Ipv4Addr,
+    local: Ipv4Addr,
+    hardware: [u8; 6],
+    direction: Direction,
+) -> CaptureEvent {
     CaptureEvent::Datagram(Datagram {
         local: IpAddr::V4(local),
         hardware: Some(hardware),
+        local_hardware: Some(hardware),
         direction,
         bytes: 48,
-        ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
+        ..Datagram::sample(remote.into())
     })
+}
+
+#[test]
+fn counts_only_the_chosen_devices_packets_in_both_directions() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    let console = Ipv4Addr::new(192, 168, 137, 23);
+    let phone = Ipv4Addr::new(192, 168, 137, 50);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    capturing.choose_device(DeviceChoice::Device(sony));
+    capturing.start();
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(Ipv4Addr::from(PLAYER), console, sony, Direction::Sent)
+        ),
+        Some(Admission::Kept { is_new: true })
+    );
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(Ipv4Addr::from(PLAYER), console, sony, Direction::Received)
+        ),
+        Some(Admission::Kept { is_new: false })
+    );
+    let other = Ipv4Addr::new(74, 125, 250, 130);
+    for direction in [Direction::Sent, Direction::Received] {
+        assert_eq!(
+            capturing.captured(
+                RunNumber(1),
+                &from_device_to(other, phone, random, direction)
+            ),
+            None,
+            "{direction:?}"
+        );
+    }
+    assert_eq!(capturing.other_devices(), 2);
+    assert_eq!(capturing.peers().count(), 1);
+    assert!(capturing.peers().get(other.into()).is_none());
+    assert_eq!(
+        capturing
+            .devices()
+            .iter()
+            .map(|device| device.hardware)
+            .collect::<Vec<_>>(),
+        [sony]
+    );
+    let without_hardware = CaptureEvent::Datagram(Datagram {
+        local: IpAddr::V4(phone),
+        hardware: None,
+        local_hardware: None,
+        ..Datagram::sample(other.into())
+    });
+    assert_eq!(capturing.captured(RunNumber(1), &without_hardware), None);
+    assert!(!capturing.can_tell_devices_apart());
+    assert_eq!(capturing.other_devices(), 2);
+    assert_eq!(capturing.peers().count(), 1);
+}
+
+#[test]
+fn changes_the_device_without_clearing_the_table() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    let console = Ipv4Addr::new(192, 168, 137, 23);
+    let phone = Ipv4Addr::new(192, 168, 137, 50);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    capturing.start();
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(Ipv4Addr::from(PLAYER), console, sony, Direction::Sent)
+        ),
+        Some(Admission::Kept { is_new: true })
+    );
+    let other = Ipv4Addr::new(74, 125, 250, 130);
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(other, phone, random, Direction::Sent)
+        ),
+        Some(Admission::Kept { is_new: true })
+    );
+    assert_eq!(capturing.peers().count(), 2);
+    capturing.choose_device(DeviceChoice::Device(sony));
+    assert_eq!(capturing.peers().count(), 2);
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(other, phone, random, Direction::Sent)
+        ),
+        None
+    );
+    assert_eq!(capturing.peers().count(), 2);
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(Ipv4Addr::from(PLAYER), console, sony, Direction::Received)
+        ),
+        Some(Admission::Kept { is_new: false })
+    );
+    assert_eq!(capturing.peers().count(), 2);
+    assert_eq!(capturing.other_devices(), 1);
+}
+
+#[test]
+fn starts_the_other_device_count_again_with_a_new_run() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    let console = Ipv4Addr::new(192, 168, 137, 23);
+    let phone = Ipv4Addr::new(192, 168, 137, 50);
+    let sony = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+    let random = [0x02, 0x00, 0x00, 0x00, 0x00, 0x01];
+    capturing.choose_device(DeviceChoice::Device(sony));
+    capturing.start();
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
+            &from_device_to(Ipv4Addr::from(PLAYER), phone, random, Direction::Sent)
+        ),
+        None
+    );
+    assert_eq!(capturing.other_devices(), 1);
+    capturing.start();
+    assert_eq!(capturing.other_devices(), 0);
+    assert!(capturing.can_tell_devices_apart());
+    assert_eq!(capturing.device_choice(), DeviceChoice::Device(sony));
+    assert_eq!(
+        capturing.captured(
+            RunNumber(2),
+            &from_device_to(Ipv4Addr::from(PLAYER), console, sony, Direction::Sent)
+        ),
+        Some(Admission::Kept { is_new: true })
+    );
 }
 
 #[test]

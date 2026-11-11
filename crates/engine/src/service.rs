@@ -104,6 +104,7 @@ pub enum Step {
     SessionFeed,
     HistoryFeed,
     SavedAdapterChoice,
+    SavedDeviceChoice,
     LookupPeers,
     ListFeed,
     LineFeed,

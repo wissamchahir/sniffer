@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::Choice;
+use crate::watching::DeviceChoice;
 
 pub use files::FileFailure;
 #[cfg(test)]
@@ -45,6 +46,11 @@ impl Stored {
     #[must_use]
     pub fn choice(&self) -> &Choice {
         self.settings.choice()
+    }
+
+    #[must_use]
+    pub fn device_choice(&self) -> DeviceChoice {
+        self.settings.device()
     }
 
     #[must_use]
@@ -96,6 +102,7 @@ impl Stored {
             Change::ChangedRule(rule) => self.rules.apply(RuleChange::Changed(rule)),
             Change::RemovedRule(id) => self.rules.apply(RuleChange::Removed(id)),
             Change::Chose(choice) => self.settings.apply_choice(choice),
+            Change::ChoseDevice(device) => self.settings.apply_device(device),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
         }
     }

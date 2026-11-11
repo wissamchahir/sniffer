@@ -22,6 +22,10 @@ pub(crate) fn counted(count: impl Counted, singular: &str, plural: &str) -> Stri
     text::counted(count, singular, plural)
 }
 
+pub(crate) fn counted_grouped(count: impl Counted, singular: &str, plural: &str) -> String {
+    text::counted_grouped(count, singular, plural)
+}
+
 pub(crate) fn traffic(traffic: Traffic) -> String {
     traffic.to_string()
 }
@@ -145,6 +149,7 @@ fn step_text(step: Step) -> String {
         Step::SessionFeed => "the session feed joined it".to_owned(),
         Step::HistoryFeed => "the history feed joined it".to_owned(),
         Step::SavedAdapterChoice => "the saved adapter choice was sent".to_owned(),
+        Step::SavedDeviceChoice => "the saved device choice was sent".to_owned(),
         Step::LookupPeers => "the lookup peers joined it".to_owned(),
         Step::ListFeed => "the list feed joined it".to_owned(),
         Step::LineFeed => "the line feed joined it".to_owned(),
@@ -579,6 +584,7 @@ mod tests {
                 Step::SavedAdapterChoice,
                 "the saved adapter choice was sent",
             ),
+            (Step::SavedDeviceChoice, "the saved device choice was sent"),
             (Step::LookupPeers, "the lookup peers joined it"),
             (Step::ListFeed, "the list feed joined it"),
             (Step::LineFeed, "the line feed joined it"),

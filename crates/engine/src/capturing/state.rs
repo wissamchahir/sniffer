@@ -9,6 +9,7 @@ use crate::devices::Devices;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::recording::{Opening, RunLifecycle, RunStatistics};
+use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
 
@@ -196,6 +197,9 @@ pub struct Capturing {
     discovery: Discovery,
     state: CaptureState,
     roster: Roster,
+    device_choice: DeviceChoice,
+    other_devices: u64,
+    can_tell_devices_apart: bool,
     unread_ipv6: u64,
     unread_teredo: u64,
     last_run: Generation,
@@ -208,6 +212,9 @@ impl Default for Capturing {
             discovery: Discovery::default(),
             state: CaptureState::Stopped,
             roster: Roster::default(),
+            device_choice: DeviceChoice::default(),
+            other_devices: 0,
+            can_tell_devices_apart: true,
             unread_ipv6: 0,
             unread_teredo: 0,
             last_run: Generation::default(),
@@ -224,6 +231,9 @@ pub struct Snapshot {
     pub offer: Option<CaptureAdapter>,
     pub state: CaptureState,
     pub peer_count: usize,
+    pub device_choice: DeviceChoice,
+    pub other_devices: u64,
+    pub can_tell_devices_apart: bool,
     pub packets_before_console_sent: u64,
     pub addresses_before_console_sent: usize,
     pub left_out: u64,
@@ -241,6 +251,9 @@ impl Capturing {
             offer: self.offer(),
             state: self.state().clone(),
             peer_count: self.peers().count(),
+            device_choice: self.device_choice,
+            other_devices: self.other_devices,
+            can_tell_devices_apart: self.can_tell_devices_apart,
             packets_before_console_sent: self.packets_before_console_sent().packets(),
             addresses_before_console_sent: self.packets_before_console_sent().addresses(),
             left_out: self.left_out(),
@@ -262,6 +275,21 @@ impl Capturing {
     #[must_use]
     pub fn peers(&self) -> &Peers {
         self.roster.peers()
+    }
+
+    #[must_use]
+    pub fn device_choice(&self) -> DeviceChoice {
+        self.device_choice
+    }
+
+    #[must_use]
+    pub fn other_devices(&self) -> u64 {
+        self.other_devices
+    }
+
+    #[must_use]
+    pub fn can_tell_devices_apart(&self) -> bool {
+        self.can_tell_devices_apart
     }
 
     #[must_use]
@@ -358,6 +386,10 @@ impl Capturing {
         self.discovery.choose(choice);
     }
 
+    pub(crate) fn choose_device(&mut self, choice: DeviceChoice) {
+        self.device_choice = choice;
+    }
+
     pub(crate) fn follow_adapters(&mut self, is_following: bool) {
         self.discovery.follow_adapters(is_following);
     }
@@ -407,6 +439,8 @@ impl Capturing {
         };
         let mut transitions = self.close();
         self.roster = Roster::default();
+        self.other_devices = 0;
+        self.can_tell_devices_apart = true;
         self.unread_ipv6 = 0;
         self.unread_teredo = 0;
         let run = self.next_run(adapter);
@@ -505,7 +539,17 @@ impl Capturing {
             return None;
         }
         match event {
-            CaptureEvent::Datagram(datagram) => Some(self.roster.record(*datagram)),
+            CaptureEvent::Datagram(datagram) => match self.device_choice.admit(datagram) {
+                DeviceMatch::Counted => Some(self.roster.record(*datagram)),
+                DeviceMatch::OtherDevice => {
+                    self.other_devices = self.other_devices.saturating_add(1);
+                    None
+                }
+                DeviceMatch::NoHardware => {
+                    self.can_tell_devices_apart = false;
+                    None
+                }
+            },
             CaptureEvent::Unread(unread) => {
                 match unread {
                     Unread::Ipv6 => self.unread_ipv6 = self.unread_ipv6.saturating_add(1),

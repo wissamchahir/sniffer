@@ -3,15 +3,18 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Value};
 use crate::line::DEFAULT_TARGET;
+use crate::watching::DeviceChoice;
 
 use super::{EditError, read};
 
 const ADAPTER: &str = "adapter";
+const DEVICE: &str = "device";
 const LINE_TARGET: &str = "line-target";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
     choice: Choice,
+    device: DeviceChoice,
     line_target: IpAddr,
 }
 
@@ -19,6 +22,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             choice: Choice::default(),
+            device: DeviceChoice::default(),
             line_target: DEFAULT_TARGET,
         }
     }
@@ -28,8 +32,12 @@ impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name = ? OR name = ?",
-            &[Value::Text(ADAPTER), Value::Text(LINE_TARGET)],
+            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ?",
+            &[
+                Value::Text(ADAPTER),
+                Value::Text(LINE_TARGET),
+                Value::Text(DEVICE),
+            ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
         let choice = found
@@ -38,6 +46,13 @@ impl Settings {
             .rev()
             .find(|(name, _)| name.as_str() == ADAPTER)
             .map_or_else(Choice::default, |(_, id)| Choice::parse(id));
+        let device = found
+            .rows
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_str() == DEVICE)
+            .and_then(|(_, text)| DeviceChoice::parse(text))
+            .unwrap_or_default();
         let line_target = found
             .rows
             .iter()
@@ -48,6 +63,7 @@ impl Settings {
         Ok((
             Self {
                 choice,
+                device,
                 line_target,
             },
             found.skipped,
@@ -58,12 +74,20 @@ impl Settings {
         self.choice = choice;
     }
 
+    pub(crate) fn apply_device(&mut self, device: DeviceChoice) {
+        self.device = device;
+    }
+
     pub(crate) fn apply_line_target(&mut self, target: IpAddr) {
         self.line_target = target;
     }
 
     pub(crate) fn choice(&self) -> &Choice {
         &self.choice
+    }
+
+    pub(crate) fn device(&self) -> DeviceChoice {
+        self.device
     }
 
     pub(crate) fn line_target(&self) -> IpAddr {
@@ -74,6 +98,14 @@ impl Settings {
 pub(crate) fn choose(database: &Database, choice: &Choice) -> Result<Choice, EditError> {
     write(database, ADAPTER, &choice.to_string())?;
     Ok(choice.clone())
+}
+
+pub(crate) fn choose_device(
+    database: &Database,
+    choice: DeviceChoice,
+) -> Result<DeviceChoice, EditError> {
+    write(database, DEVICE, &choice.to_string())?;
+    Ok(choice)
 }
 
 pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {
