@@ -2,6 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
 use sniffer_engine::capture::{CaptureFailure, Unopened};
+use sniffer_engine::devices::NeighbourProblem;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::http::{AddressError, FetchError};
 use sniffer_engine::line::LineState;
@@ -53,6 +54,21 @@ pub(crate) fn line(state: &LineState) -> String {
 fn millis(duration: Duration) -> String {
     let tenths = duration.as_nanos().saturating_add(50_000) / 100_000;
     format!("{}.{} ms jitter", tenths / 10, tenths % 10)
+}
+
+pub(crate) fn neighbour_problem(problem: &NeighbourProblem) -> String {
+    match problem {
+        NeighbourProblem::Table(message) => {
+            format!(
+                "Sniffer couldn't read Windows' neighbour table: {}",
+                message.text()
+            )
+        }
+        NeighbourProblem::Hotspot(message) => format!(
+            "Sniffer couldn't read the Mobile Hotspot clients: {}",
+            message.text()
+        ),
+    }
 }
 
 pub(crate) fn ago(now: SystemTime, then: SystemTime) -> String {

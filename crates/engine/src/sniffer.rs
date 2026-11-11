@@ -3,11 +3,12 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::adapter::Choice;
+use crate::adapter::{CaptureAdapter, Choice};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
     CaptureService, CaptureSystem, Capturing, Command, StartAnswer, StartRefusal, Subscription,
 };
+use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
 use crate::http::HttpsAddress;
 use crate::line::{LineService, LineState, Pinger};
@@ -60,6 +61,7 @@ pub struct Parts {
     pub lookups: Box<dyn LookupSystem>,
     pub lists: Arc<dyn ListsSystem>,
     pub line: Box<dyn Pinger>,
+    pub neighbours: Box<dyn Neighbours>,
 }
 
 pub struct SessionParts {
@@ -78,6 +80,7 @@ impl Parts {
             lookups: Box::new(lookups::WindowsLookups),
             lists: Arc::new(crate::lists::WindowsLists),
             line: Box::new(crate::line::WindowsPinger),
+            neighbours: Box::new(devices::WindowsNeighbours),
         }
     }
 }
@@ -90,6 +93,7 @@ pub struct Sniffer {
     lists: Handle<ListsService>,
     line: Handle<LineService>,
     session: Option<Handle<SessionService>>,
+    neighbours: Box<dyn Neighbours>,
 }
 
 fn start_session(
@@ -242,6 +246,7 @@ impl Sniffer {
             lookups: lookup_system,
             lists: lists_system,
             line: line_system,
+            neighbours,
         } = parts;
         let changes = Changes::default();
         let wiring = Arc::new(Wiring::default());
@@ -298,6 +303,7 @@ impl Sniffer {
             lists,
             line,
             session,
+            neighbours,
         })
     }
 
@@ -357,6 +363,15 @@ impl Sniffer {
     #[must_use]
     pub fn capture<T>(&self, read: impl FnOnce(&Capturing) -> T) -> T {
         self.capture.read(read)
+    }
+
+    #[must_use]
+    pub fn neighbours(&self, adapter: &CaptureAdapter) -> Neighbourhood {
+        let reading = self.neighbours.read(adapter);
+        let captured: Vec<Device> = self
+            .capture
+            .read(|capturing| capturing.devices().iter().copied().collect());
+        devices::merge(reading, captured)
     }
 
     #[must_use]
@@ -677,11 +692,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{Sniffer, StopError, StorageOnly, Wiring, wait_for_answer};
-    use crate::adapter::Choice;
+    use crate::adapter::{CaptureAdapter, Choice, Origin};
+    use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{CaptureService, CaptureState, Capturing, Command};
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
+    use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
     use crate::folders::Folders;
     use crate::http::Exchange;
     use crate::lists::Lists;
@@ -752,6 +769,14 @@ mod tests {
         TestCapture {
             opening: Opening::Panics,
             ..TestCapture::opened()
+        }
+    }
+
+    struct Naming(Reading);
+
+    impl Neighbours for Naming {
+        fn read(&self, _adapter: &CaptureAdapter) -> Reading {
+            self.0.clone()
         }
     }
 
@@ -1002,6 +1027,63 @@ mod tests {
             sightings.problems.first(),
             Some(crate::storage::Problem::NoFolders(_))
         ));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn neighbours_joins_a_system_row_with_the_device_the_capture_saw() {
+        let console = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+        let captured_address = Ipv4Addr::new(192, 168, 18, 17);
+        let table_address = Ipv4Addr::new(192, 168, 18, 18);
+        let datagram = Datagram {
+            hardware: Some(console),
+            local: captured_address.into(),
+            ..Datagram::sample(GOOGLE.into())
+        };
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(TestCapture::with(
+                vec![crate::test_support::wi_fi()],
+                Opening::Delivers(vec![CaptureEvent::Datagram(datagram)]),
+            ))
+            .naming(Naming(Reading {
+                neighbour_table: Ok(vec![NeighbourRow {
+                    hardware: console,
+                    addresses: vec![table_address.into()],
+                    state: NeighbourState::Usable,
+                }]),
+                hotspot: Hotspot::NotRunning,
+                own_hardware: Vec::new(),
+            }))
+            .build()
+            .expect("the services start");
+        assert!(settle_within(
+            &sniffer.changes,
+            &sniffer.capture,
+            Duration::from_secs(1),
+            |capturing| capturing.npcap().is_some()
+        ));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.devices().count() == 1)
+        }));
+        let adapter = CaptureAdapter {
+            name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+            description: "Intel(R) Wi-Fi 6 AX201 160MHz".to_owned(),
+            network: AddressBlock::try_from("192.168.1.0/24").expect("a block"),
+            origin: Origin::ThisComputer,
+        };
+        let neighbourhood = sniffer.neighbours(&adapter);
+        let neighbour = neighbourhood.neighbours.first().expect("one device");
+        assert_eq!(neighbour.hardware, console);
+        assert_eq!(
+            neighbour.addresses,
+            [IpAddr::from(table_address), IpAddr::from(captured_address)]
+        );
+        assert!(neighbour.seen_by.is_neighbour_table);
+        assert!(neighbour.seen_by.is_captured);
+        assert!(!neighbour.seen_by.is_mobile_hotspot);
         assert!(sniffer.stop().is_ok());
     }
 

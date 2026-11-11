@@ -9,7 +9,7 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
-use crate::{capture, lists, lookups, recording, storage, wording};
+use crate::{capture, devices, lists, lookups, recording, storage, wording};
 
 type StaticText<'text> = &'text str;
 
@@ -82,6 +82,7 @@ pub(crate) const ALL_FLAGS: [&str; 11] = [
 const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
     capture::COMMANDS,
+    devices::COMMANDS,
     storage::COMMANDS,
     recording::COMMANDS,
     lookups::COMMANDS,
@@ -729,6 +730,7 @@ pub(crate) mod tests {
                 )),
                 folders: Ok(folders.clone()),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 line: Box::new(crate::test_support::SteadyPinger),
@@ -753,6 +755,7 @@ pub(crate) mod tests {
             }),
             folders: Ok(folders.clone()),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
             line: Box::new(crate::test_support::SteadyPinger),

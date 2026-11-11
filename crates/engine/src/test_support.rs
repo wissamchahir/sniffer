@@ -15,6 +15,7 @@ use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
+use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 use crate::http::{
     EntityTag, Exchange, Header, Headers, Incoming, LastModified, Outgoing, RetryAfter,
@@ -125,6 +126,7 @@ pub struct TestEngine {
     lookups: Box<dyn LookupSystem>,
     lists: Arc<dyn ListsSystem>,
     line: Box<dyn Pinger>,
+    neighbours: Box<dyn Neighbours>,
     session: Option<SessionParts>,
 }
 
@@ -140,6 +142,7 @@ impl TestEngine {
             lookups: Box::new(UnpluggedLookups),
             lists,
             line: Box::new(SteadyPinger),
+            neighbours: Box::new(NoNeighbours),
             session: None,
         }
     }
@@ -181,6 +184,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn naming(mut self, neighbours: impl Neighbours + 'static) -> Self {
+        self.neighbours = Box::new(neighbours);
+        self
+    }
+
+    #[must_use]
     pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
         self.session = Some(SessionParts {
             numbers,
@@ -198,6 +207,7 @@ impl TestEngine {
                 lookups: self.lookups,
                 lists: self.lists,
                 line: self.line,
+                neighbours: self.neighbours,
             },
             self.session,
         )

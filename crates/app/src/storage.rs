@@ -251,6 +251,7 @@ mod tests {
         run_creating(
             arguments,
             move || Parts {
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
@@ -683,6 +684,7 @@ mod tests {
         let scratch = Scratch::new();
         let folder = scratch.path().to_path_buf();
         let parts = || Parts {
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
@@ -739,6 +741,7 @@ mod tests {
         let folder = scratch.path().to_path_buf();
         let sniffer = Sniffer::assemble(
             Parts {
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
@@ -780,6 +783,7 @@ mod tests {
         let folder = scratch.path().to_path_buf();
         let holder = Sniffer::assemble(
             Parts {
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(crate::lists::tests::Served),
                 network: Arc::new(crate::lists::tests::Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),

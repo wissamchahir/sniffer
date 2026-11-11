@@ -581,6 +581,7 @@ pub(crate) mod tests {
                 adapters.clone(),
                 Opening::Delivers(events.clone()),
             )),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: Arc::new(Served),
             line: Box::new(crate::test_support::SteadyPinger),
         }
@@ -652,6 +653,7 @@ pub(crate) mod tests {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
             }),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
@@ -726,6 +728,7 @@ pub(crate) mod tests {
                 opening_reporter: Some(Arc::new(Mutex::new(opened_sender.clone()))),
                 ..TestCapture::with(vec![wi_fi()], Opening::Delivers(vec![peer_datagram()]))
             }),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
@@ -793,6 +796,7 @@ pub(crate) mod tests {
             network: lists.clone(),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             capture: Box::new(TestCapture::with(vec![], Opening::Panics)),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
@@ -1742,6 +1746,7 @@ pub(crate) mod tests {
                 network: Arc::new(LoadedThenDied),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(vec![wi_fi()], Opening::Panics)),
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(LoadedThenDied),
                 line: Box::new(crate::test_support::SteadyPinger),
             },
@@ -1865,6 +1870,7 @@ pub(crate) mod tests {
                 network: Arc::new(Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),
                 capture: Box::new(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new()))),
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(Served),
                 line: Box::new(crate::test_support::SteadyPinger),
             },

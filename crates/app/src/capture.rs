@@ -45,7 +45,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
 ];
 
-fn settle(
+pub(crate) fn settle(
     sniffer: &Sniffer,
     host: &Host<'_>,
     is_done: impl Fn(&Capturing) -> bool,
@@ -360,6 +360,7 @@ pub(crate) mod tests {
                 folders: Ok(Scratch::new().folders()),
                 network: Arc::new(sniffer_engine::network::UnpluggedNetwork),
                 lookups: Box::new(UnpluggedLookups),
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
                 lists: Arc::new(crate::lists::tests::Served),
                 line: Box::new(crate::test_support::SteadyPinger),
             }
