@@ -1,4 +1,6 @@
-use std::io::Write;
+use std::io::{BufRead, Write};
+use std::sync::PoisonError;
+use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
@@ -6,7 +8,9 @@ use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::{Capturing, StartAnswer, StartRefusal};
 use sniffer_engine::line::ECHO_TIMEOUT;
 use sniffer_engine::lists::Lists;
-use sniffer_engine::service::Waited;
+use sniffer_engine::recorder::{self, Recorder};
+use sniffer_engine::recording::Note;
+use sniffer_engine::service::{Commands, Waited};
 use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::watching::DeviceChoice;
 
@@ -25,6 +29,27 @@ use crate::waiting;
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
 const STARTUP_PATIENCE: Duration = Duration::from_secs(30);
+
+pub(crate) enum Typed {
+    Pause,
+    Resume,
+    Note(String),
+}
+
+fn typed_lines(typed: Box<dyn BufRead + Send>) -> Receiver<Typed> {
+    let (sender, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in typed.lines().map_while(Result::ok) {
+            let command = match line.trim() {
+                "pause" => Typed::Pause,
+                "resume" => Typed::Resume,
+                _ => Typed::Note(line),
+            };
+            let _ = sender.send(command);
+        }
+    });
+    lines
+}
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -208,6 +233,7 @@ fn watch(
             host,
             &mut || Ok(String::new()),
             save.as_mut(),
+            None,
         )
     })
 }
@@ -305,9 +331,16 @@ pub(crate) fn follow(
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
     mut save: Option<&mut Save>,
+    notes: Option<&Commands<Recorder>>,
 ) -> Result<(), CommandFailure> {
     start(sniffer, choice, host)?;
     let mut frame = sniffer.capture(Frame::of);
+    let typed = host
+        .typed
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .map(typed_lines);
     let deadline = duration
         .map(|duration| deadline_at(host.pacer.now(), duration))
         .transpose()?;
@@ -325,6 +358,25 @@ pub(crate) fn follow(
         stopped(sniffer)?;
         if frame.is_over() {
             break Err(CommandFailure::Reported);
+        }
+        if let Some(typed) = &typed {
+            for command in typed.try_iter() {
+                match command {
+                    Typed::Pause => {
+                        let _ = sniffer.pause();
+                    }
+                    Typed::Resume => {
+                        let _ = sniffer.resume();
+                    }
+                    Typed::Note(text) => {
+                        if let Some(notes) = notes
+                            && let Some(note) = Note::new(&text)
+                        {
+                            notes.has_sent(recorder::Command::Note(note));
+                        }
+                    }
+                }
+            }
         }
         let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
             deadline
@@ -596,13 +648,66 @@ pub(crate) mod tests {
     }
 
     fn watch(arguments: &[&str], computer: impl Fn() -> TestCapture + Send + 'static) -> Outcome {
+        watch_typed(arguments, computer, "")
+    }
+
+    fn watch_typed(
+        arguments: &[&str],
+        computer: impl Fn() -> TestCapture + Send + 'static,
+        typed: &str,
+    ) -> Outcome {
         let arguments: Vec<&str> = ["watch"].iter().chain(arguments).copied().collect();
         run_creating(
             &arguments,
             move || computer().parts(),
-            "",
+            typed,
             crate::recording::create,
         )
+    }
+
+    #[test]
+    fn reads_pause_resume_and_notes_from_the_lines_you_type() {
+        let lines = super::typed_lines(Box::new(std::io::Cursor::new(
+            "pause\n resume \nfriend left\n",
+        )));
+        assert!(matches!(
+            lines.recv_timeout(PATIENCE),
+            Ok(super::Typed::Pause)
+        ));
+        assert!(matches!(
+            lines.recv_timeout(PATIENCE),
+            Ok(super::Typed::Resume)
+        ));
+        assert!(matches!(
+            lines.recv_timeout(PATIENCE),
+            Ok(super::Typed::Note(text)) if text == "friend left"
+        ));
+        let lines = super::typed_lines(Box::new(std::io::BufReader::new(Unreadable)));
+        assert!(lines.recv_timeout(PATIENCE).is_err());
+    }
+
+    struct Unreadable;
+
+    impl std::io::Read for Unreadable {
+        fn read(&mut self, _buffer: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("the console is gone"))
+        }
+    }
+
+    #[test]
+    fn pauses_by_you_when_you_type_pause() {
+        let outcome = watch_typed(
+            &["--for", "1"],
+            || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())),
+            "pause\n",
+        );
+        assert_eq!(outcome.code, 0);
+        assert_eq!(
+            last_frame(&outcome.output),
+            format!(
+                "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Paused by you, run 1\n0 peers\nYour line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n"
+            )
+        );
     }
 
     fn last_frame(output: &str) -> &str {
@@ -1083,6 +1188,7 @@ pub(crate) mod tests {
             &host,
             &mut || Ok(String::new()),
             Some(&mut save),
+            None,
         );
         assert!(followed.is_ok(), "{followed:?}");
         assert!(sniffer.stop().is_ok());
@@ -1139,6 +1245,7 @@ pub(crate) mod tests {
             &host,
             &mut || Ok(String::new()),
             None,
+            None,
         );
         assert_eq!(outcome, Ok(()));
         let output = String::from_utf8(output).expect("the output is text");
@@ -1175,6 +1282,7 @@ pub(crate) mod tests {
             &mut output,
             &host,
             &mut || Ok(String::new()),
+            None,
             None,
         );
         assert_eq!(outcome, Ok(()));

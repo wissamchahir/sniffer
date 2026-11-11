@@ -68,6 +68,12 @@ impl Run {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PauseReason {
+    Adapter,
+    You,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CaptureState {
     Stopped,
@@ -77,6 +83,7 @@ pub enum CaptureState {
     },
     Paused {
         run: Run,
+        reason: PauseReason,
     },
     Failed {
         run: Run,
@@ -89,9 +96,17 @@ impl CaptureState {
     pub fn run(&self) -> Option<&Run> {
         match self {
             Self::Stopped => None,
-            Self::Capturing { run, .. } | Self::Paused { run } | Self::Failed { run, .. } => {
+            Self::Capturing { run, .. } | Self::Paused { run, .. } | Self::Failed { run, .. } => {
                 Some(run)
             }
+        }
+    }
+
+    #[must_use]
+    pub fn pause_reason(&self) -> Option<PauseReason> {
+        match self {
+            Self::Paused { reason, .. } => Some(*reason),
+            Self::Stopped | Self::Capturing { .. } | Self::Failed { .. } => None,
         }
     }
 
@@ -190,6 +205,22 @@ impl Transition {
 pub enum StartAnswer {
     Started(Run),
     Refused(StartRefusal),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PauseAnswer {
+    Paused(RunNumber),
+    AlreadyPaused(RunNumber),
+    NotCapturing,
+    Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ResumeAnswer {
+    Resumed(Run),
+    NotPaused,
+    NoAdapter,
+    Stopped,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -372,7 +403,7 @@ impl Capturing {
 
     #[must_use]
     pub fn offer(&self) -> Option<CaptureAdapter> {
-        let (CaptureState::Capturing { run, .. } | CaptureState::Paused { run }) = &self.state
+        let (CaptureState::Capturing { run, .. } | CaptureState::Paused { run, .. }) = &self.state
         else {
             return None;
         };
@@ -414,7 +445,7 @@ impl Capturing {
                 run: run.number,
                 statistics: *statistics,
             }),
-            CaptureState::Paused { run } | CaptureState::Failed { run, .. } => Some(Closing {
+            CaptureState::Paused { run, .. } | CaptureState::Failed { run, .. } => Some(Closing {
                 run: run.number,
                 statistics: None,
             }),
@@ -459,6 +490,70 @@ impl Capturing {
         self.close()
     }
 
+    pub(crate) fn pause(&mut self) -> (PauseAnswer, Vec<Transition>) {
+        match &self.state {
+            CaptureState::Capturing { run, statistics } => {
+                let closing = Closing {
+                    run: run.number,
+                    statistics: *statistics,
+                };
+                let number = run.number;
+                self.state = CaptureState::Paused {
+                    run: run.clone(),
+                    reason: PauseReason::You,
+                };
+                (
+                    PauseAnswer::Paused(number),
+                    vec![Transition::Paused(closing)],
+                )
+            }
+            CaptureState::Paused { run, reason } => {
+                let number = run.number;
+                if *reason == PauseReason::Adapter {
+                    self.state = CaptureState::Paused {
+                        run: run.clone(),
+                        reason: PauseReason::You,
+                    };
+                    (PauseAnswer::Paused(number), Vec::new())
+                } else {
+                    (PauseAnswer::AlreadyPaused(number), Vec::new())
+                }
+            }
+            CaptureState::Stopped | CaptureState::Failed { .. } => {
+                (PauseAnswer::NotCapturing, Vec::new())
+            }
+        }
+    }
+
+    pub(crate) fn resume(
+        &mut self,
+        listing: Option<Result<Listing, ListFailure>>,
+    ) -> (ResumeAnswer, Vec<Transition>) {
+        let CaptureState::Paused { run, .. } = &self.state else {
+            return (ResumeAnswer::NotPaused, Vec::new());
+        };
+        let held = run.clone();
+        let adapter = match listing {
+            Some(Ok(listing)) => match listing.find(&held.adapter) {
+                Some(adapter) => adapter,
+                None => return (ResumeAnswer::NoAdapter, Vec::new()),
+            },
+            Some(Err(_)) | None => held.adapter.clone(),
+        };
+        let next = self.next_run(adapter);
+        self.state = CaptureState::Capturing {
+            run: next.clone(),
+            statistics: None,
+        };
+        (
+            ResumeAnswer::Resumed(next.clone()),
+            vec![Transition::Opened {
+                run: next,
+                is_new_list: false,
+            }],
+        )
+    }
+
     pub(crate) fn listed(&mut self, listing: Result<Listing, ListFailure>) -> Vec<Transition> {
         let Some(listing) = self.discovery.listed(listing) else {
             return Vec::new();
@@ -483,7 +578,10 @@ impl Capturing {
                         is_new_list: false,
                     });
                 } else {
-                    self.state = CaptureState::Paused { run: held };
+                    self.state = CaptureState::Paused {
+                        run: held,
+                        reason: PauseReason::Adapter,
+                    };
                     transitions.push(Transition::Paused(closing));
                 }
             }
@@ -503,12 +601,19 @@ impl Capturing {
                         });
                     }
                     None if is_new_list => {}
-                    None => self.state = CaptureState::Paused { run: held },
+                    None => {
+                        self.state = CaptureState::Paused {
+                            run: held,
+                            reason: PauseReason::Adapter,
+                        }
+                    }
                 }
             }
-            CaptureState::Paused { run } => {
+            CaptureState::Paused { run, reason } => {
                 let held = run.clone();
-                if let Some(adapter) = listing.find(&held.adapter) {
+                if *reason == PauseReason::Adapter
+                    && let Some(adapter) = listing.find(&held.adapter)
+                {
                     let next = self.next_run(adapter);
                     self.state = CaptureState::Capturing {
                         run: next.clone(),

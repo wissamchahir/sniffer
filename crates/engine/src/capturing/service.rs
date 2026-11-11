@@ -10,7 +10,9 @@ use crate::special::Registry;
 use crate::watching::DeviceChoice;
 
 use super::discovery::Listing;
-use super::state::{Capturing, Feed, Run, RunNumber, StartAnswer, Transition};
+use super::state::{
+    Capturing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber, StartAnswer, Transition,
+};
 
 #[cfg(test)]
 use super::discovery::StartRefusal;
@@ -26,6 +28,8 @@ pub enum Command {
     Choose(Choice),
     ChooseDevice(DeviceChoice),
     Start(Reply<StartAnswer>),
+    Pause(Reply<PauseAnswer>),
+    Resume(Reply<ResumeAnswer>),
     Stop,
     Settle(Sink<()>),
     CheckNpcap,
@@ -37,6 +41,16 @@ impl Command {
     pub(crate) fn start() -> Self {
         let (reply, _) = Reply::channel(StartAnswer::Refused(StartRefusal::Stopped));
         Self::Start(reply)
+    }
+
+    pub(crate) fn pause() -> Self {
+        let (reply, _) = Reply::channel(PauseAnswer::Stopped);
+        Self::Pause(reply)
+    }
+
+    pub(crate) fn resume() -> Self {
+        let (reply, _) = Reply::channel(ResumeAnswer::Stopped);
+        Self::Resume(reply)
     }
 }
 
@@ -329,6 +343,15 @@ impl Service for CaptureService {
             }),
             Command::Start(reply) => {
                 let answer = self.apply_with(Capturing::start_run);
+                reply.send(answer);
+            }
+            Command::Pause(reply) => {
+                let answer = self.apply_with(Capturing::pause);
+                reply.send(answer);
+            }
+            Command::Resume(reply) => {
+                let listing = self.listing();
+                let answer = self.apply_with(|capturing| capturing.resume(listing));
                 reply.send(answer);
             }
             Command::Stop => self.apply(Capturing::stop),

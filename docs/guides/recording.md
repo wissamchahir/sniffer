@@ -17,6 +17,7 @@ It saves every packet the capture keeps, one line each, and never a byte of its 
 | The end                  | That the recording stopped cleanly                                                                                                  |
 
 Six notes mark what you are doing at the console: `home`, `joining`, `playing`, `idle`, `party on` and `party off`.
+Typing `pause` or `resume` while recording saves a paused or resumed line instead of a note, so the file shows where the capture stopped and carried on.
 Sniffer never overwrites a file, and a recording holds your peers' public addresses and the hardware addresses of the devices on your side, so keep it on the PC.
 
 ## Recording a console session

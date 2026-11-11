@@ -21,7 +21,9 @@ use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
     datagram, from, ipv6_datagram, named, npcap, running,
 };
-use crate::capturing::{CaptureState, Capturing, Closing, Feed, Run, RunNumber, Source};
+use crate::capturing::{
+    CaptureState, Capturing, Closing, Feed, PauseReason, Run, RunNumber, Source,
+};
 
 #[derive(Default)]
 struct Machine {
@@ -387,6 +389,53 @@ fn announces_each_new_peer_once_however_many_packets_it_sends() {
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V4(other)));
     assert_eq!(announced.recv_timeout(PATIENCE), Ok(IpAddr::V6(player)));
     assert!(announced.try_recv().is_err());
+}
+
+#[test]
+fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let heard = subscribed(&bench);
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(bench.handle.has_sent(Command::pause()));
+    assert!(bench.has_settled(|capturing| matches!(
+        capturing.state(),
+        CaptureState::Paused {
+            reason: PauseReason::You,
+            ..
+        }
+    )));
+    assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Started(_))));
+    assert_eq!(
+        heard.recv_timeout(PATIENCE),
+        Ok(Feed::Paused(Closing {
+            run: RunNumber(1),
+            statistics: None
+        }))
+    );
+    bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
+    assert!(bench.has_settled(|capturing| matches!(
+        capturing.state(),
+        CaptureState::Paused {
+            reason: PauseReason::You,
+            ..
+        }
+    )));
+    assert!(!bench.has_opened(2));
+    assert!(bench.handle.has_sent(Command::resume()));
+    assert!(bench.has_opened(2));
+    assert!(bench.has_settled(|capturing| running(capturing).is_some()));
+    let delivered: Vec<Feed> = heard.try_iter().collect();
+    assert!(
+        delivered.iter().any(|item| matches!(
+            item,
+            Feed::Resumed(Run {
+                number: RunNumber(2),
+                ..
+            })
+        )),
+        "{delivered:?}"
+    );
 }
 
 #[test]

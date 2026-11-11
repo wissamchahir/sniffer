@@ -624,6 +624,51 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
+        let scratch = Scratch::new();
+        let computer = OnDemand::default();
+        let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
+            .capturing(computer.clone())
+            .keeping(&scratch)
+            .with_session(slow(), EveryAddressUnlisted)
+            .build()
+            .expect("the services start");
+        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(until(sniffer.changes_handle(), PATIENCE, || computer.is_open()));
+        for direction in [Direction::Sent, Direction::Received] {
+            assert!(computer.has_delivered(packet(PLAYER, direction, 60)));
+        }
+        assert!(has_seen(&sniffer, |session| peer(session)
+            == Some((Kind::Player, State::Active))));
+        assert!(sniffer.capture_handle().has_sent(Command::pause()));
+        assert!(has_seen(&sniffer, |session| session.phase()
+            == Phase::Paused
+            && state_of(session, PLAYER) == Some(State::Paused)));
+        assert!(sniffer.capture_handle().has_sent(Command::resume()));
+        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
+            && state_of(session, PLAYER) == Some(State::Active)));
+        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(has_seen(&sniffer, |session| session
+            .peer(PLAYER.into())
+            .is_some_and(
+                |peer| peer.rejoins == 0 && peer.earlier.is_empty()
+            )));
+        let found = Mutex::new(None);
+        assert!(until(sniffer.changes_handle(), PATIENCE, || {
+            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            *found = ask(sniffer.storage_handle(), |reply| {
+                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
+            })
+            .expect("history answers")
+            .pop();
+            found
+                .as_ref()
+                .is_some_and(|found| found.join_count == 1 && found.joins.len() == 1)
+        }));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
     fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         let scratch = Scratch::new();
         let computer = OnDemand::default();

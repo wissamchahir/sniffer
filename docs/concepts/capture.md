@@ -47,6 +47,11 @@ Sniffer then pauses every timer, and a peer that already left stays left while t
 It reopens the adapter when it comes back.
 On resume, the timers start again from the moment the adapter comes back, so a peer that hears nothing still goes quiet and then left.
 
+Typing `pause` in `sniffer watch` or `sniffer record` closes the capture run the same way, and only typing `resume` opens it again.
+An adapter that comes back while you paused never resumes the capture.
+Packets that cross the adapter during your pause are not read or counted, so they never reach the table, the session or the recording.
+On your resume, the timers start again from that moment, and the same peers, counts and history carry on.
+
 ## Choosing the adapter yourself
 
 You can pick the adapter yourself, from every adapter Npcap can capture on.

@@ -99,7 +99,8 @@ sniffer.capture(|capturing| {
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npcap::Npcap`            | `version: NpcapVersion`, `access: CaptureAccess` (`StandardUser` or `Administrators`)                                                                                                                                                                                                   |
 | `npcap::NpcapProblem`     | `Missing`, `Broken`, `Outdated(NpcapVersion)`; a window links to npcap.com for each                                                                                                                                                                                                     |
-| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run }`; `Failed { run, reason }`                                                                                                                                           |
+| `capturing::CaptureState` | `Stopped`; `Capturing { run, statistics: Option<Statistics> }`, `None` until Npcap's first report; `Paused { run, reason: PauseReason }`; `Failed { run, reason }`                                                                                                                      |
+| `capturing::PauseReason`  | `Adapter`, the adapter went away, or `You`, you typed pause                                                                                                                                                                                                                             |
 | `capturing::Snapshot`     | `npcap`, `source`, `is_following_adapters`, `offer`, `state`, `peer_count`, `device_choice`, `other_devices`, `can_tell_devices_apart`, `packets_before_console_sent`, `addresses_before_console_sent`, `left_out`, `unread_ipv6` and `unread_teredo`, the frame's values from one read |
 | `capturing::Run`          | `number: RunNumber`, `adapter: CaptureAdapter`                                                                                                                                                                                                                                          |
 | `capture::Statistics`     | `received` and `dropped`, the packets Npcap processed, filtered or not, and dropped in this run, every `capture::STATISTICS_INTERVAL`, 1 second                                                                                                                                         |
@@ -107,12 +108,16 @@ sniffer.capture(|capturing| {
 | `adapter::Absence`        | why `Source` is `Absent`: `NoAdapter`, `UnknownAdapter(AdapterId)`, a named one that isn't listed, or `NoAddress(AdapterId)`, a named one with no IPv4 address                                                                                                                          |
 
 `CaptureState::run()` gives the run of an open, paused or failed capture, and `live_run()` gives only the open one.
-`CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, and `is_over()` is true for `Stopped` and `Failed`.
+`CaptureState::statistics()` gives the live run's last kernel counters, `failure()` gives a failed run's reason, `pause_reason()` gives why a paused capture stopped, and `is_over()` is true for `Stopped` and `Failed`.
 
-`Paused` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
+A pause whose reason is `Adapter` means the adapter went away, as when Mobile Hotspot turns off, and the capture resumes on its own.
+A pause whose reason is `You` ends only when you resume, and an adapter that comes back never resumes it.
+A pause during an adapter pause changes its reason to `You`, so only your resume ends it.
 A capture that fails mid-run pauses the same way and keeps its peers, so a resume after it carries the list on.
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
+While paused, the capture run is closed, so no packet is read or counted, and a packet during the pause is never seen later.
+The session model stops its clock on `Paused` and starts it again on `Resumed`, so a pause never makes a peer quiet or left and a resume never counts a rejoin.
 `Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
 
 ### Adapters
@@ -137,6 +142,8 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 | `Sniffer::choose(Choice)`                                  | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                                                     |
 | `Sniffer::choose_device(DeviceChoice)`                     | Sets which device's datagrams count, for the packets after it, without clearing the table                                                                                                          |
 | `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
+| `Sniffer::pause()`                                         | Closes the capture run and answers `Waited<PauseAnswer>`: paused with the run, already paused with the run, not capturing, or stopped                                                              |
+| `Sniffer::resume()`                                        | Opens a new run on the paused adapter and answers `Waited<ResumeAnswer>`: resumed with the new run, not paused, no adapter, or stopped                                                             |
 | `Sniffer::stop()`                                          | Stops every service; the peers stay until the next start                                                                                                                                           |
 | `Recording::finish()`                                      | Stops the capture and waits for the close its stop caused to reach the recording                                                                                                                   |
 | `Sniffer::wait_capture(deadline, is_interrupted, look)`    | Waits for one capture state that satisfies `look`                                                                                                                                                  |
@@ -144,6 +151,10 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 
 `StartAnswer` is `Started(Run)` or `Refused(StartRefusal)`.
 `StartRefusal` is `Stopped`, the service ended; `Unchecked`, Npcap is still being checked; `Npcap(NpcapProblem)`; `NoAutomaticAdapter`; `UnknownAdapter(AdapterId)`; `AdapterWithoutAddress(AdapterId)`; or `Unlisted(ListFailure)`.
+`PauseAnswer` is `Paused(RunNumber)`, `AlreadyPaused(RunNumber)`, `NotCapturing` or `Stopped`.
+`ResumeAnswer` is `Resumed(Run)`, `NotPaused`, `NoAdapter` or `Stopped`.
+A resume while the paused adapter is still missing answers `NoAdapter` and keeps the capture paused.
+A stop while paused closes the paused run, so the feed sends `Closed`.
 `ListFailure` is `NotLoaded`, Npcap isn't loaded yet; `Npcap(Message)`, libpcap's own words; or `ConsoleNetmask { adapter, host, problem }`, a console adapter whose netmask Sniffer can't read.
 `message::Message` is text from outside the engine, such as libpcap's error or a panic payload; the engine never writes it, and the app prints it.
 `capture::CaptureFailure` says why a run failed: `Npcap(Message)`, libpcap's error; `UnreadableLink(i32)`, a link type it can't read; `Unopened(Unopened)`, a capture that couldn't start; `Panicked(Message)`, a capture thread that panicked with text; `PanickedUnsaid`, a capture thread that panicked without a reason; `Vanished`, a thread that ended without saying why; or `EndedOnItsOwn`, a capture that ended by itself.
@@ -164,6 +175,11 @@ let run = match sniffer.start_capture(Some(&choice), None, &|| false) {
     | Waited::Late
     | Waited::Interrupted => None,
 };
+
+use sniffer_engine::capturing::{PauseAnswer, ResumeAnswer};
+
+let paused = matches!(sniffer.pause(), Waited::Ready(PauseAnswer::Paused(_)));
+let resumed = matches!(sniffer.resume(), Waited::Ready(ResumeAnswer::Resumed(_)));
 ```
 
 ### Watching one device
@@ -546,6 +562,7 @@ Its published state is `recorder::Progress { datagrams, notes, closed, failure }
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Progress::failure` is a `recorder::RecordingFailure`: `Write(Message)`, the file could not be written, or `Read(Message)`, a note could not be read.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
+`Recording::note_commands()` gives the recorder's command handle, so a front end that reads typed lines sends `recorder::Command::Note` for each note itself.
 A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)` or `Failed(RecordingFailure)`.
