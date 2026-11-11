@@ -62,8 +62,8 @@ fn filled(count: u32) -> Peers {
 #[test]
 #[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
 fn measures_the_memory_each_peer_holds() {
-    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 18_612_752;
-    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 1_077;
+    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 20_709_904;
+    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 1_208;
     const CEILING_DIVISOR: usize = 20;
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [

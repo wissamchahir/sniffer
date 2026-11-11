@@ -316,7 +316,7 @@ mod tests {
             Some("wal".to_owned())
         );
         assert_eq!(read_integer(&history, "PRAGMA synchronous"), Ok(1));
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         assert_eq!(read_integer(&history, "PRAGMA auto_vacuum"), Ok(0));
     }
 
@@ -605,7 +605,7 @@ mod tests {
         let before = std::fs::read(scratch.path().join("History.sqlite")).expect("its bytes");
         assert_eq!(
             File::History.open(scratch.path()).err(),
-            Some(Unopened::Newer { found: 9, known: 6 })
+            Some(Unopened::Newer { found: 9, known: 7 })
         );
         assert_eq!(
             std::fs::read(scratch.path().join("History.sqlite")).ok(),

@@ -10,7 +10,7 @@ A number comes from a real capture, a measurement or a published source, and the
 | The oldest Npcap Sniffer runs on                          | 1.86                                                     | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                |
 | Peers a capture keeps                                     | 20,000                                                   | Chosen, from Session-Sniffer's limit of 20,000 disconnected players in its wiki                                                                                                                       |
 | Gaps a peer keeps                                         | 64                                                       | Chosen, so 20,000 peers stay within a few megabytes                                                                                                                                                   |
-| Memory of 20,000 peers                                    | 18,612,752 bytes, and 37,008,448 bytes with one snapshot | Measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, whose counting allocator fails above 19,543,389 bytes |
+| Memory of 20,000 peers                                    | 20,709,904 bytes, and 41,202,752 bytes with one snapshot | Measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, whose counting allocator fails above 21,745,399 bytes |
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
 | A first fragment                                          | Fragment offset 0                                        | RFC 791                                                                                                                                                                                               |
 | How often `watch` and the statistics refresh              | 1 second                                                 | Chosen                                                                                                                                                                                                |
@@ -21,6 +21,12 @@ A number comes from a real capture, a measurement or a published source, and the
 | The flood test's ceiling deadline                         | 60 seconds                                               | Chosen, above the 10-second blast and the measured handling rate                                                                                                                                      |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
+
+## Ports
+
+| Number                                     | Value | From                                                                                        |
+| ------------------------------------------ | ----- | ------------------------------------------------------------------------------------------- |
+| Ports kept between a side's first and last | 8     | Chosen, since a stranger can send from 65,536 ports; a real PS5 recording replaces it later |
 
 ## Services
 

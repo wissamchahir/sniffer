@@ -7,6 +7,7 @@ use crate::analysis::Spread;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::gaps::CAPACITY;
 use crate::peers::Traffic;
+use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::sizes::Sizes;
 use crate::storage::columns::{address, time};
@@ -58,6 +59,8 @@ pub struct StoredJoin {
     pub sent_peaks: Peaks,
     pub received_peaks: Peaks,
     pub gaps: Option<Spread>,
+    pub remote_ports: Option<PortTrail>,
+    pub local_ports: Option<PortTrail>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -202,7 +205,7 @@ pub(crate) fn peer(
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received, gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest FROM joins WHERE address = ? ORDER BY first, number")?
+            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received, gap_count, gap_smallest, gap_lower_quartile, gap_median, gap_upper_quartile, gap_largest, remote_first, remote_last, remote_between, remote_more, remote_changes, local_first, local_last, local_between, local_more, local_changes FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
                 let sent_packets = counted(row.required_integer(3)?)?;
                 let received_packets = counted(row.required_integer(5)?)?;
@@ -229,6 +232,8 @@ pub(crate) fn peer(
                         bytes: peak(row, 16, 17, 18)?,
                     },
                     gaps: stored_gaps(row)?,
+                    remote_ports: ports(row, 29, 30, 31, 32, 33)?,
+                    local_ports: ports(row, 34, 35, 36, 37, 38)?,
                 });
                 Ok(())
             })?;
@@ -291,6 +296,48 @@ fn stored_sizes(
         }
         _ => Err(DatabaseError::refused(
             "the storage holds only one end of a packet size",
+        )),
+    }
+}
+
+fn ports(
+    row: &Row<'_>,
+    first: usize,
+    last: usize,
+    between: usize,
+    more: usize,
+    changes: usize,
+) -> Result<Option<PortTrail>, DatabaseError> {
+    let first = row.integer(first)?;
+    let last = row.integer(last)?;
+    let between = row.text(between)?;
+    let more = row.integer(more)?;
+    let changes = row.integer(changes)?;
+    match (first, last, between, more, changes) {
+        (None, None, None, None, None) => Ok(None),
+        (Some(first), Some(last), Some(between), Some(more), Some(changes)) => {
+            let ports = between
+                .split_whitespace()
+                .map(|port| {
+                    port.parse::<u16>().map_err(|_| {
+                        DatabaseError::refused("the storage holds a value that isn't a port")
+                    })
+                })
+                .collect::<Result<Vec<u16>, DatabaseError>>()?;
+            let trail = PortTrail::restored(
+                port(first)?,
+                port(last)?,
+                &ports,
+                bounded_count(more)?,
+                bounded_count(changes)?,
+            )
+            .ok_or_else(|| {
+                DatabaseError::refused("the storage holds ports that do not fit a trail")
+            })?;
+            Ok(Some(trail))
+        }
+        _ => Err(DatabaseError::refused(
+            "the storage holds half a port trail",
         )),
     }
 }
@@ -377,6 +424,16 @@ fn gap_microseconds(saved: i64) -> Result<u64, DatabaseError> {
         .map_err(|_| DatabaseError::refused("the storage holds a gap that is not a count"))
 }
 
+fn port(saved: i64) -> Result<u16, DatabaseError> {
+    u16::try_from(saved)
+        .map_err(|_| DatabaseError::refused("the storage holds a port above its range"))
+}
+
+fn bounded_count(saved: i64) -> Result<u32, DatabaseError> {
+    u32::try_from(saved)
+        .map_err(|_| DatabaseError::refused("the storage holds a count above its range"))
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
@@ -396,6 +453,8 @@ mod tests {
             sent_peaks: Peaks::default(),
             received_peaks: Peaks::default(),
             gaps: None,
+            remote_ports: None,
+            local_ports: None,
         }
     }
 

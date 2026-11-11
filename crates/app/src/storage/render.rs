@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
+use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
@@ -215,6 +216,8 @@ fn joins_of(found: &PeerHistory) -> Vec<String> {
                     wording::traffic(join.sent),
                     wording::traffic(join.received)
                 ),
+                ports("Peer", join.remote_ports),
+                ports("Console", join.local_ports),
                 peaks("sent", join.sent_peaks),
                 peaks("received", join.received_peaks),
                 size_line("Sent", join.sent),
@@ -223,6 +226,13 @@ fn joins_of(found: &PeerHistory) -> Vec<String> {
             ]
         })
         .collect()
+}
+
+fn ports(side: &str, trail: Option<PortTrail>) -> String {
+    match trail {
+        Some(trail) => format!("  {side} ports: {trail}"),
+        None => format!("  {side} ports: none"),
+    }
 }
 
 fn peaks(direction: &str, peaks: Peaks) -> String {
@@ -292,10 +302,11 @@ mod tests {
 
     use sniffer_engine::analysis::Spread;
     use sniffer_engine::peers::Traffic;
+    use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::{Peak, Rate};
     use sniffer_engine::sizes::Sizes;
 
-    use super::{Peaks, gaps_line, milliseconds, peaks, size_line};
+    use super::{Peaks, gaps_line, milliseconds, peaks, ports, size_line};
 
     #[test]
     fn words_the_gaps_between_the_packets_a_peer_sent() {
@@ -381,5 +392,18 @@ mod tests {
             ),
             "    Sent packet sizes: not recorded"
         );
+    }
+
+    #[test]
+    fn words_a_joins_ports_or_none_from_an_older_file() {
+        let mut trail = PortTrail::of(3074);
+        for port in [50_000, 50_001, 61_234] {
+            trail.add(port);
+        }
+        assert_eq!(
+            ports("Peer", Some(trail)),
+            "  Peer ports: first 3074, last 61234, between 50000 50001, 3 changes"
+        );
+        assert_eq!(ports("Console", None), "  Console ports: none");
     }
 }

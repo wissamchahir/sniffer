@@ -1056,6 +1056,8 @@ mod tests {
         let peer = run(&scratch, &["peer", "--peer", "74.125.250.129"]);
         for line in [
             "  Sniff 1, from 2025-11-07 14:16:25 UTC to 2025-11-07 14:16:25 UTC, sent 48 B, 1 packet, received 60 B, 1 packet\n",
+            "  Peer ports: first 3074, last 3074, between none, 0 changes\n",
+            "  Console ports: first 3074, last 3074, between none, 0 changes\n",
             "  Highest sent: 1 packet/s at 2025-11-07 14:16:25 UTC, 48 B/s at 2025-11-07 14:16:25 UTC\n",
             "  Highest received: 1 packet/s at 2025-11-07 14:16:25 UTC, 60 B/s at 2025-11-07 14:16:25 UTC\n",
             "    Sent packet sizes: 48 B smallest, 48.0 B average, 48 B largest\n",

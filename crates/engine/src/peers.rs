@@ -7,6 +7,7 @@ use std::time::SystemTime;
 use crate::datagram::Datagram;
 use crate::devices::Devices;
 use crate::gaps::Gaps;
+use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::sizes::{Average, Sizes};
 use crate::text;
@@ -75,6 +76,8 @@ impl fmt::Display for Traffic {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Peer {
     pub address: IpAddr,
+    pub remote_ports: PortTrail,
+    pub local_ports: PortTrail,
     pub sent: Traffic,
     pub received: Traffic,
     pub sent_rates: Rates,
@@ -87,6 +90,8 @@ impl Peer {
     fn starting(datagram: Datagram) -> Self {
         let mut peer = Self {
             address: datagram.remote,
+            remote_ports: PortTrail::of(datagram.ports.remote),
+            local_ports: PortTrail::of(datagram.ports.local),
             sent: Traffic::default(),
             received: Traffic::default(),
             sent_rates: Rates::default(),
@@ -110,6 +115,8 @@ impl Peer {
         if datagram.direction.is_received() {
             self.received_gaps.add(datagram.time);
         }
+        self.remote_ports.add(datagram.ports.remote);
+        self.local_ports.add(datagram.ports.local);
         self.last_packet = self.last_packet.max(datagram.time);
     }
 }
@@ -276,6 +283,13 @@ mod tests {
         }
     }
 
+    fn with_ports(remote: [u8; 4], direction: Direction, ports: Ports, seconds: u64) -> Datagram {
+        Datagram {
+            ports,
+            ..datagram(remote, direction, 48, seconds)
+        }
+    }
+
     fn ipv6_datagram(address: &str, direction: Direction, seconds: u64) -> Datagram {
         Datagram {
             remote: address
@@ -378,6 +392,45 @@ mod tests {
                 packets: 1,
                 bytes: 60
             }
+        );
+    }
+
+    #[test]
+    fn keeps_each_sides_ports_apart_in_either_direction() {
+        let mut roster = Roster::default();
+        for (direction, ports) in [
+            (
+                Direction::Sent,
+                Ports {
+                    local: 50_000,
+                    remote: 30_740,
+                },
+            ),
+            (
+                Direction::Sent,
+                Ports {
+                    local: 50_001,
+                    remote: 30_741,
+                },
+            ),
+            (
+                Direction::Received,
+                Ports {
+                    local: 50_002,
+                    remote: 30_742,
+                },
+            ),
+        ] {
+            roster.record(with_ports([74, 125, 250, 129], direction, ports, 1));
+        }
+        let peer = roster.peers().iter().next().cloned().expect("a peer");
+        assert_eq!(
+            peer.remote_ports.to_string(),
+            "first 30740, last 30742, between 30741, 2 changes"
+        );
+        assert_eq!(
+            peer.local_ports.to_string(),
+            "first 50000, last 50002, between 50001, 2 changes"
         );
     }
 

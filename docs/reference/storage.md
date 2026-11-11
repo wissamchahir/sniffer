@@ -18,6 +18,7 @@ History keeps one entry per join, not one per peer per capture.
 Each entry also keeps its highest packet second and highest byte second, each with that second's start.
 Each entry also keeps each direction's smallest and largest packet size, so its average is the byte total divided by the packet count.
 Each entry also keeps the spread of its latest 64 gaps between received packets.
+Each entry also keeps the first, last and in-between ports each side used, and how often each side's port changed.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
 Sniffer finds its folders through Windows' known folders, not environment variables.

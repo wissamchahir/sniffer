@@ -9,6 +9,7 @@ use crate::database::{Database, DatabaseError};
 use crate::datagram::Datagram;
 use crate::gaps::Gaps;
 use crate::peers::Traffic;
+use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::service::Moment;
 
@@ -22,7 +23,7 @@ pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
 pub use seen::SeenCounts;
 #[cfg(test)]
-use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5};
+use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
 pub(crate) use table::{LAYOUTS, TABLES};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -111,6 +112,8 @@ struct OpenJoin {
     sent_rates: Rates,
     received_rates: Rates,
     gaps: Gaps,
+    remote_ports: PortTrail,
+    local_ports: PortTrail,
 }
 
 impl OpenJoin {
@@ -125,6 +128,8 @@ impl OpenJoin {
             sent_rates: Rates::default(),
             received_rates: Rates::default(),
             gaps: Gaps::default(),
+            remote_ports: PortTrail::of(datagram.ports.remote),
+            local_ports: PortTrail::of(datagram.ports.local),
         }
     }
 
@@ -305,6 +310,8 @@ impl HistoryRecorder {
         if datagram.direction.is_received() {
             open.gaps.add(datagram.time);
         }
+        open.remote_ports.add(datagram.ports.remote);
+        open.local_ports.add(datagram.ports.local);
         open.first = open.first.min(datagram.time);
         open.last = open.last.max(datagram.time);
         open.state = open.state.changed();
@@ -376,8 +383,9 @@ pub(crate) mod tests {
     use crate::analysis::Spread;
     use crate::capturing::{CaptureService, CaptureState, Capturing, Closing, Command, Feed, Run};
     use crate::database::Database;
-    use crate::datagram::{Datagram, Direction};
+    use crate::datagram::{Datagram, Direction, Ports};
     use crate::peers::Traffic;
+    use crate::ports::PortTrail;
     use crate::rates::{Peak, Peaks, Rate};
     use crate::service::{Changes, Moment, start};
     use crate::sizes::Sizes;
@@ -884,6 +892,8 @@ pub(crate) mod tests {
                 }),
             },
             gaps: None,
+            remote_ports: Some(PortTrail::of(3074)),
+            local_ports: Some(PortTrail::of(3074)),
         }
     }
 
@@ -1690,7 +1700,7 @@ pub(crate) mod tests {
             .expect("a layout three history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -1739,7 +1749,7 @@ pub(crate) mod tests {
             .expect("a layout four history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -1756,6 +1766,120 @@ pub(crate) mod tests {
         );
         assert_eq!(found.joins[0].sent_peaks, Peaks::default());
         assert_eq!(found.joins[0].received_peaks, Peaks::default());
+        assert_eq!(found.joins[0].remote_ports, None);
+        assert_eq!(found.joins[0].local_ports, None);
+    }
+
+    #[test]
+    fn moves_a_saved_layout_six_join_to_ports_with_none_saved() {
+        let scratch = Scratch::new();
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        for layout in [
+            super::LAYOUT_1,
+            super::LAYOUT_2,
+            super::LAYOUT_3,
+            super::LAYOUT_4,
+            super::LAYOUT_5,
+            super::LAYOUT_6,
+        ] {
+            history.execute(layout).expect("an older layout");
+        }
+        history
+            .execute(
+                "PRAGMA user_version = 6; \
+                 INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, '203.0.113.7', 2000, 3000, 4, 400, 5, 500); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 2000, 3000, 1, 1);",
+            )
+            .expect("a layout six history");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+            .expect("a query")
+            .expect("the peer");
+        assert_eq!(
+            (found.first_seen, found.last_seen),
+            (
+                SystemTime::UNIX_EPOCH + Duration::from_millis(2000),
+                SystemTime::UNIX_EPOCH + Duration::from_millis(3000)
+            )
+        );
+        assert_eq!(
+            (found.joins[0].sent.packets, found.joins[0].sent.bytes),
+            (4, 400)
+        );
+        assert_eq!(found.joins[0].remote_ports, None);
+        assert_eq!(found.joins[0].local_ports, None);
+    }
+
+    #[test]
+    fn saves_the_ports_each_side_used_and_how_often_they_changed() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        for (seconds, direction, ports) in [
+            (
+                1,
+                Direction::Sent,
+                Ports {
+                    local: 50_000,
+                    remote: 30_740,
+                },
+            ),
+            (
+                2,
+                Direction::Sent,
+                Ports {
+                    local: 50_001,
+                    remote: 30_741,
+                },
+            ),
+            (
+                3,
+                Direction::Received,
+                Ports {
+                    local: 50_002,
+                    remote: 30_740,
+                },
+            ),
+        ] {
+            recorder.heard(
+                Datagram {
+                    ports,
+                    direction,
+                    bytes: 10,
+                    time: wall(seconds),
+                    ..Datagram::sample(FRIEND.into())
+                },
+                false,
+                clock.at(seconds),
+            );
+        }
+        recorder.save(&history, clock.at(4)).expect("it saves");
+        let found = peer(&history, FRIEND.into(), at_now())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!(
+            found.joins[0].remote_ports.map(|ports| ports.to_string()),
+            Some("first 30740, last 30740, between 30741, 2 changes".to_owned())
+        );
+        assert_eq!(
+            found.joins[0].local_ports.map(|ports| ports.to_string()),
+            Some("first 50000, last 50002, between 50001, 2 changes".to_owned())
+        );
     }
 
     #[test]
@@ -1783,7 +1907,7 @@ pub(crate) mod tests {
             .expect("a layout five history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -1980,7 +2104,7 @@ pub(crate) mod tests {
             .expect("a layout five history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -2081,7 +2205,7 @@ pub(crate) mod tests {
             .expect("an old join");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         assert_eq!(
             read_integer(&history, "PRAGMA application_id"),
             Ok(File::History.application())
@@ -2139,7 +2263,7 @@ pub(crate) mod tests {
             .expect("a layout two sniff");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(7));
         assert_eq!(
             read_integer(
                 &history,
@@ -2286,6 +2410,61 @@ pub(crate) mod tests {
                     .err()
                     .map(|error| error.to_string()),
                 Some(expected.to_owned())
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_saved_join_whose_ports_do_not_fit_a_trail() {
+        let scratch = Scratch::new();
+        let history = File::History.open(scratch.path()).expect("it opens");
+        let address = Ipv4Addr::new(203, 0, 113, 7);
+        for (ports, message) in [
+            (
+                "3074, NULL, NULL, NULL, NULL",
+                "the storage holds half a port trail",
+            ),
+            (
+                "70000, 61234, '', 0, 0",
+                "the storage holds a port above its range",
+            ),
+            (
+                "3074, 61234, 'one', 0, 3",
+                "the storage holds a value that isn't a port",
+            ),
+            (
+                "3074, 61234, '2 3 4 5 6 7 8 9 10', 2, 11",
+                "the storage holds ports that do not fit a trail",
+            ),
+            (
+                "3074, 61234, '2 2', 0, 2",
+                "the storage holds ports that do not fit a trail",
+            ),
+            (
+                "3074, 4, '3074 2', 0, 2",
+                "the storage holds ports that do not fit a trail",
+            ),
+            (
+                "3074, 61234, '50000', 4294967296, 3",
+                "the storage holds a count above its range",
+            ),
+        ] {
+            history
+                .execute(&format!(
+                    "DELETE FROM joins; DELETE FROM peers; DELETE FROM sniffs; \
+                     INSERT INTO sniffs(number) VALUES (1); \
+                     INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, remote_first, remote_last, remote_between, remote_more, remote_changes) \
+                     VALUES (1, '203.0.113.7', 0, 0, 1, 48, 0, 0, {ports}); \
+                     INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                     VALUES ('203.0.113.7', 0, 0, 1, 1);"
+                ))
+                .expect("a saved join");
+            assert_eq!(
+                peer(&history, address.into(), at_now())
+                    .err()
+                    .map(|error| error.to_string()),
+                Some(message.to_owned()),
+                "{ports}"
             );
         }
     }

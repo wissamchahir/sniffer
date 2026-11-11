@@ -27,9 +27,10 @@ An address joins only once your console sends to it, so strangers' packets never
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
-At 20,000 peers the table held 18,612,752 bytes, and 37,008,448 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-The test now also fails above 1,077 bytes a peer: it held 1,077,904 bytes at 1,000 peers, 9,306,384 bytes at 10,000 and 18,612,752 bytes at 20,000.
-That test fails above 19,543,389 bytes, 5% over the measured value.
+At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+The test now also fails above 1,208 bytes a peer: it held 1,208,976 bytes at 1,000 peers, 10,354,960 bytes at 10,000 and 20,709,904 bytes at 20,000.
+That test fails above 21,745,399 bytes, 5% over the measured value.
+Each peer keeps the first 8 ports it used between its first and last, and counts any more, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 
 ## Snapshots
 
@@ -95,6 +96,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 - Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose` and `unhide` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
+- History keeps each join's ports from layout 7 on, and a join saved by an earlier Sniffer shows no ports.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
 - The beta has no retention, size cap or backup.
