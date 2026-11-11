@@ -96,6 +96,9 @@ fn header(layout: SightingsLayout) -> Vec<String> {
         header.extend(["Type", "Organization", "Label"].map(str::to_owned));
     }
     header.push("Session".to_owned());
+    if is_watch {
+        header.push("Stayed".to_owned());
+    }
     header
 }
 
@@ -155,6 +158,9 @@ fn row(
         );
     }
     cells.push(session_column(sighting, is_measured));
+    if layout == SightingsLayout::Watch {
+        cells.push(stayed(sighting, is_measured));
+    }
     cells
 }
 
@@ -233,6 +239,16 @@ fn session_column(sighting: &Sighting, is_measured: bool) -> String {
     }
 }
 
+fn stayed(sighting: &Sighting, is_measured: bool) -> String {
+    if !is_measured {
+        return UNKNOWN.to_owned();
+    }
+    sighting.session.map_or_else(
+        || UNKNOWN.to_owned(),
+        |session| wording::duration(session.stayed),
+    )
+}
+
 fn session_text(kind: Kind, state: State, rejoins: u32) -> String {
     let rejoins = match rejoins {
         0 => String::new(),
@@ -276,7 +292,9 @@ mod tests {
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::rates::Rates;
     use sniffer_engine::session::{Kind, State};
-    use sniffer_engine::sightings::{DeviceSighting, Sighting, Sightings, TrafficSighting};
+    use sniffer_engine::sightings::{
+        DeviceSighting, SessionSighting, Sighting, Sightings, TrafficSighting,
+    };
     use sniffer_engine::storage::{Problem, ProblemFailure};
 
     use super::{SightingsLayout, classification_rows, rate, render, session_text, since, traffic};
@@ -340,6 +358,54 @@ mod tests {
                 unread_teredo: 0,
             },
         }
+    }
+
+    #[test]
+    fn shows_the_time_a_peer_stayed_in_its_session() {
+        let mut row = sighting([8, 8, 8, 8], None);
+        row.hostname = None;
+        row.session = Some(SessionSighting {
+            kind: Kind::Player,
+            state: State::Active,
+            rejoins: 2,
+            first_seen: now() - Duration::from_secs(300),
+            last_seen: now() - Duration::from_secs(60),
+            last_rejoin: Some(now() - Duration::from_secs(120)),
+            stayed: Duration::from_secs(90),
+        });
+        let sightings = Sightings {
+            rows: vec![row],
+            is_measured: true,
+            ..Sightings::default()
+        };
+        let text = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Watch,
+            None,
+        );
+        let header = text
+            .lines()
+            .find(|line| line.contains("Stayed"))
+            .expect("a Stayed header");
+        assert!(header.contains("Session"), "{header}");
+        assert!(
+            text.lines()
+                .any(|line| line.contains("Player, active, 2 rejoins")
+                    && line.ends_with("1 minute 30 seconds")),
+            "{text}"
+        );
+        let types = render(
+            &frame(),
+            &sightings,
+            now(),
+            &Locations::default(),
+            SightingsLayout::Types,
+            None,
+        );
+        assert!(!types.contains("Stayed"), "{types}");
     }
 
     #[test]
@@ -500,7 +566,7 @@ mod tests {
             text.lines().any(|line| line.starts_with("Unknown")
                 && line.contains("8.8.8.8")
                 && line.contains("GOGL")
-                && line.ends_with("Unmeasured")),
+                && line.ends_with("Unmeasured  Unknown")),
             "{text}"
         );
         assert!(text.contains("Lookups\n  8.8.8.8  GOGL\n"), "{text}");
@@ -609,7 +675,11 @@ mod tests {
             SightingsLayout::Watch,
             None,
         );
-        assert!(text.contains("New\n"), "{text}");
+        assert!(
+            text.lines()
+                .any(|line| line.contains("8.8.8.8") && line.ends_with("New      Unknown")),
+            "{text}"
+        );
     }
 
     #[test]

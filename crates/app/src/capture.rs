@@ -589,8 +589,8 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1, kernel drops 3\n1 peer\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n"
+                 Country  City     Address         Network               Sent             Sent rate           Received        Received rate       Last packet    Type                   Organization  Label  Session     Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  384 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown\n"
             )
         );
         assert_eq!(outcome.errors, "");
@@ -632,9 +632,9 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers, 3 packets from 2 addresses before your console sent to them\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unmeasured\n"
+                 Country  City     Address         Network               Sent             Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session     Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  480 B, 1 packet  0 packets/s, 0 B/s  1.2 kB, 1 packet  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Unmeasured  Unknown\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet  0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unmeasured  Unknown\n"
             )
         );
     }
@@ -708,9 +708,9 @@ pub(crate) mod tests {
             format!(
                 "{STANDARD_LINE}{WI_FI_LINE}{THIS_COMPUTER}Capturing, run 1\n2 peers\n\
                  Your line: 14 ms delay, 0.0 ms jitter, no echoes lost, to 1.1.1.1\n\
-                 Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session\n\
-                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Player, active\n\
-                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unconfirmed, active\n"
+                 Country  City     Address         Network               Sent              Sent rate           Received          Received rate       Last packet    Type                   Organization  Label  Session              Stayed\n\
+                 US       Unknown  74.125.250.129  Google LLC (AS15169)  200 B, 2 packets  0 packets/s, 0 B/s  200 B, 2 packets  0 packets/s, 0 B/s  2 minutes ago  Unknown (provisional)  Unknown              Player, active       0 seconds\n\
+                 Unknown  Unknown  198.51.100.7    Unknown               100 B, 1 packet   0 packets/s, 0 B/s  0 B, 0 packets    0 packets/s, 0 B/s  2 minutes ago  Local, IANA            Unknown              Unconfirmed, active  0 seconds\n"
             )
         );
     }

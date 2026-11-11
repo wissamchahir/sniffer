@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::net::IpAddr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::devices::Device;
 use crate::lists::Lists;
@@ -19,6 +19,10 @@ pub struct SessionSighting {
     pub kind: Kind,
     pub state: State,
     pub rejoins: u32,
+    pub first_seen: SystemTime,
+    pub last_seen: SystemTime,
+    pub last_rejoin: Option<SystemTime>,
+    pub stayed: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,12 +206,17 @@ impl Sniffer {
                     .iter()
                     .filter_map(|address| {
                         let peer = model.peer(*address)?;
+                        let times = peer.times;
                         Some((
                             *address,
                             SessionSighting {
                                 kind: peer.kind,
                                 state: peer.state,
                                 rejoins: peer.rejoins,
+                                first_seen: times.first_seen,
+                                last_seen: times.last_seen,
+                                last_rejoin: times.last_rejoin,
+                                stayed: times.stayed,
                             },
                         ))
                     })

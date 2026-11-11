@@ -1,10 +1,13 @@
 use std::net::IpAddr;
+use std::time::{Duration, SystemTime};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::rates::{Peak, Peaks};
 use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
+use sniffer_engine::times::PeerTimes;
 
+use crate::table;
 use crate::wording;
 
 pub(super) fn label(peer: IpAddr, text: Option<&str>) -> String {
@@ -76,7 +79,15 @@ fn and_list([first, second, third]: [String; 3]) -> String {
 
 pub(super) fn peer(peer: IpAddr, notes: &PeerNotes, found: Option<PeerHistory>) -> String {
     let mut lines = notes_of(peer, notes);
-    lines.extend(history_of(found));
+    match found {
+        None => lines.push("Never seen.".to_owned()),
+        Some(found) => {
+            lines.push(found.summary());
+            lines.push(found.seen.summary());
+            lines.extend(times_of(PeerTimes::of_history(&found)));
+            lines.extend(joins_of(&found));
+        }
+    }
     lines.join("\n")
 }
 
@@ -124,28 +135,79 @@ fn notes_of(peer: IpAddr, notes: &PeerNotes) -> Vec<String> {
     lines
 }
 
-fn history_of(found: Option<PeerHistory>) -> Vec<String> {
-    match found {
-        None => vec!["Never seen.".to_owned()],
-        Some(found) => {
-            let mut lines = vec![found.summary(), found.seen.summary()];
-            lines.extend(found.joins.iter().flat_map(|join| {
-                [
-                    format!(
-                        "  Sniff {}, from {} to {}, sent {}, received {}",
-                        join.sniff,
-                        wording::utc(join.first),
-                        wording::utc(join.last),
-                        wording::traffic(join.sent),
-                        wording::traffic(join.received)
-                    ),
-                    peaks("sent", join.sent_peaks),
-                    peaks("received", join.received_peaks),
-                ]
-            }));
-            lines
-        }
-    }
+fn times_of(times: PeerTimes) -> Vec<String> {
+    table::lines(
+        [
+            vec![
+                String::new(),
+                "This session".to_owned(),
+                "All time".to_owned(),
+            ],
+            vec![
+                "Rejoins".to_owned(),
+                count_text(times.session.map(|times| times.rejoins)),
+                count_text(times.all_time.map(|times| times.rejoins)),
+            ],
+            vec![
+                "First seen".to_owned(),
+                time_text(times.session.map(|times| times.first_seen)),
+                time_text(times.all_time.map(|times| times.first_seen)),
+            ],
+            vec![
+                "Last seen".to_owned(),
+                time_text(times.session.map(|times| times.last_seen)),
+                time_text(times.all_time.map(|times| times.last_seen)),
+            ],
+            vec![
+                "Last rejoin".to_owned(),
+                rejoin_text(times.session.and_then(|times| times.last_rejoin)),
+                rejoin_text(times.all_time.and_then(|times| times.last_rejoin)),
+            ],
+            vec![
+                "Time stayed".to_owned(),
+                stay_text(times.session.map(|times| times.stayed)),
+                stay_text(times.all_time.map(|times| times.stayed)),
+            ],
+        ]
+        .into_iter(),
+    )
+}
+
+fn count_text(count: Option<u64>) -> String {
+    count.map_or_else(|| wording::UNKNOWN.to_owned(), |count| count.to_string())
+}
+
+fn time_text(time: Option<SystemTime>) -> String {
+    time.map_or_else(|| wording::UNKNOWN.to_owned(), wording::utc)
+}
+
+fn rejoin_text(time: Option<SystemTime>) -> String {
+    time.map_or_else(|| "Never".to_owned(), wording::utc)
+}
+
+fn stay_text(stayed: Option<Duration>) -> String {
+    stayed.map_or_else(|| wording::UNKNOWN.to_owned(), wording::duration)
+}
+
+fn joins_of(found: &PeerHistory) -> Vec<String> {
+    found
+        .joins
+        .iter()
+        .flat_map(|join| {
+            [
+                format!(
+                    "  Sniff {}, from {} to {}, sent {}, received {}",
+                    join.sniff,
+                    wording::utc(join.first),
+                    wording::utc(join.last),
+                    wording::traffic(join.sent),
+                    wording::traffic(join.received)
+                ),
+                peaks("sent", join.sent_peaks),
+                peaks("received", join.received_peaks),
+            ]
+        })
+        .collect()
 }
 
 fn peaks(direction: &str, peaks: Peaks) -> String {

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::datagram::{Datagram, Direction};
 use crate::peers::Traffic;
 use crate::recording::RunLifecycle;
+use crate::times::Times;
 use clock::{Clock, TICK};
 
 pub use numbers::{Contradiction, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
@@ -297,6 +298,7 @@ pub struct PeerSession<'session> {
     pub kind: Kind,
     pub state: State,
     pub rejoins: u32,
+    pub times: Times,
     pub latest: Join,
     pub earlier: &'session [Join],
 }
@@ -486,11 +488,32 @@ impl Session {
             (_, Phase::Paused) => State::Paused,
             (state, _) => state,
         };
+        let rejoins = u32::try_from(track.earlier.len()).unwrap_or(u32::MAX);
+        let mut times = Times {
+            rejoins: u64::from(rejoins),
+            first_seen: track.latest.first_packet,
+            last_seen: track.latest.last_packet,
+            last_rejoin: None,
+            stayed: Duration::ZERO,
+        };
+        for join in track.earlier.iter().chain(std::iter::once(&track.latest)) {
+            times.first_seen = times.first_seen.min(join.first_packet);
+            times.last_seen = times.last_seen.max(join.last_packet);
+            times.stayed = times.stayed.saturating_add(
+                join.last_packet
+                    .duration_since(join.first_packet)
+                    .unwrap_or_default(),
+            );
+        }
+        if !track.earlier.is_empty() {
+            times.last_rejoin = Some(track.latest.first_packet);
+        }
         Some(PeerSession {
             address,
             kind: track.kind(&self.numbers),
             state,
-            rejoins: u32::try_from(track.earlier.len()).unwrap_or(u32::MAX),
+            rejoins,
+            times,
             latest: track.latest,
             earlier: &track.earlier,
         })
@@ -1362,6 +1385,43 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Active)
         );
+    }
+
+    #[test]
+    fn a_peer_that_leaves_and_returns_twice_shows_its_stays_without_the_time_away() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+        session.advance(at(900) + Duration::from_millis(31_500) + Duration::from_micros(1));
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        play(&mut session, PLAYERS[0], 40_000..41_000, Owner::Unlisted);
+        session.advance(at(40_900) + Duration::from_millis(31_500) + Duration::from_micros(1));
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+        play(&mut session, PLAYERS[0], 80_000..80_500, Owner::Unlisted);
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
+        assert_eq!(peer.rejoins, 2);
+        assert_eq!(peer.times.first_seen, at(0));
+        assert_eq!(peer.times.last_seen, at(80_400));
+        assert_eq!(peer.times.last_rejoin, Some(at(80_000)));
+        assert_eq!(peer.times.stayed, Duration::from_millis(2_200));
+    }
+
+    #[test]
+    fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
+        assert_eq!((peer.rejoins, peer.times.last_rejoin), (0, None));
+        assert_eq!(peer.times.stayed, Duration::from_millis(900));
     }
 
     #[test]

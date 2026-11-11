@@ -390,6 +390,7 @@ mod tests {
     use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, PEER_FLAG, options, with_engine};
     use crate::storage::address;
+    use crate::wording;
 
     fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
         run_on(scratch, arguments, Vec::new())
@@ -398,6 +399,7 @@ mod tests {
     fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
         let folders = scratch.folders();
         move || Parts {
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
             lists: Arc::new(crate::lists::tests::Served),
             network: Arc::new(crate::lists::tests::Unplugged),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
@@ -1012,7 +1014,7 @@ mod tests {
         );
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(
-            watched.output.contains("Google  Unmeasured\n"),
+            watched.output.contains("Google  Unmeasured  Unknown\n"),
             "{}",
             watched.output
         );
@@ -1058,6 +1060,121 @@ mod tests {
     }
 
     #[test]
+    fn peer_prints_this_session_beside_all_time() {
+        let scratch = Scratch::new();
+        let report = scratch.path().join("report.md");
+        std::fs::write(&report, REPORT).expect("the report is written");
+        let address = "74.125.250.129";
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+        let event = |seconds: u64, direction| {
+            CaptureEvent::Datagram(Datagram {
+                direction,
+                bytes: 48,
+                time: base + Duration::from_secs(seconds),
+                ..Datagram::sample(address.parse().expect("an address"))
+            })
+        };
+        let watched = run_on(
+            &scratch,
+            &[
+                "watch",
+                "--for",
+                "1",
+                "--numbers",
+                &report.to_string_lossy(),
+            ],
+            vec![
+                event(0, Direction::Sent),
+                event(10, Direction::Received),
+                event(70, Direction::Sent),
+                event(80, Direction::Received),
+            ],
+        );
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        let watched = run_on(
+            &scratch,
+            &[
+                "watch",
+                "--for",
+                "1",
+                "--numbers",
+                &report.to_string_lossy(),
+            ],
+            vec![event(100, Direction::Sent), event(110, Direction::Received)],
+        );
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        let peer = run(&scratch, &["peer", "--peer", address]);
+        assert_eq!(peer.code, 0, "{}", peer.errors);
+        let header = peer
+            .output
+            .lines()
+            .find(|line| line.contains("This session"))
+            .expect("a header");
+        assert!(header.contains("All time"), "{header}");
+        let rejoins = peer
+            .output
+            .lines()
+            .find(|line| line.starts_with("Rejoins"))
+            .expect("a Rejoins line");
+        assert_eq!(
+            rejoins.split_whitespace().collect::<Vec<_>>(),
+            ["Rejoins", "0", "1"]
+        );
+        let first = format!(
+            "{}  {}",
+            wording::utc(base + Duration::from_secs(100)),
+            wording::utc(base)
+        );
+        let first_seen = peer
+            .output
+            .lines()
+            .find(|line| line.starts_with("First seen"))
+            .expect("a First seen line");
+        assert!(first_seen.contains(&first), "{first_seen}");
+        let last = format!(
+            "{}  {}",
+            wording::utc(base + Duration::from_secs(110)),
+            wording::utc(base + Duration::from_secs(110))
+        );
+        let last_seen = peer
+            .output
+            .lines()
+            .find(|line| line.starts_with("Last seen"))
+            .expect("a Last seen line");
+        assert!(last_seen.contains(&last), "{last_seen}");
+        let rejoin = peer
+            .output
+            .lines()
+            .find(|line| line.starts_with("Last rejoin"))
+            .expect("a Last rejoin line");
+        assert!(rejoin.contains("Never"), "{rejoin}");
+        assert!(
+            rejoin.contains(&wording::utc(base + Duration::from_secs(70))),
+            "{rejoin}"
+        );
+        let stayed = peer
+            .output
+            .lines()
+            .find(|line| line.starts_with("Time stayed"))
+            .expect("a Time stayed line");
+        assert!(stayed.contains("10 seconds"), "{stayed}");
+        assert!(stayed.contains("30 seconds"), "{stayed}");
+    }
+
+    const REPORT: &str = "## Session numbers\n\n\
+        - Recording: synthetic.recording, 60 s, 900 packets\n\
+        - Quiet after: 30 s, from 9 gaps, of a test, chosen to stay active\n\
+        - Left after: 50 s, from 3 silences, of a test, longer than quiet\n\
+        - Packets to show: 2 packets, from 4 addresses, of a test, both ways\n\
+        - Stream gap: 1 s, from 9 gaps, of a test, relay\n\
+        - Stream lasts: 5 s, from 9 bursts, of a test, relay\n\
+        - Together within: 2 s, from 3 players, of a test, relay\n\
+        - Together count: 3 peers, from 1 switch, of a test, relay\n\
+        - Voice smallest: not measured, no party chat\n\
+        - Voice largest: not measured, no party chat\n\
+        - Relaying above: not measured, no peer relay\n";
+
+    #[test]
     fn watch_leaves_a_hidden_peer_out_and_names_its_rule() {
         let scratch = Scratch::new();
         let google = "74.125.250.129";
@@ -1093,8 +1210,8 @@ mod tests {
         assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
         assert!(watched.output.contains("\n2 peers\n"), "{}", watched.output);
         for line in [
-            "  Type                   Organization  Label   Session\n",
-            "  Unknown (provisional)  Unknown       Google  Unmeasured\n",
+            "  Type                   Organization  Label   Session     Stayed\n",
+            "  Unknown (provisional)  Unknown       Google  Unmeasured  Unknown\n",
             "1 hidden\n",
             "198.51.100.7     Local, IANA, hidden by rule 1: address 198.51.100.7\n",
         ] {

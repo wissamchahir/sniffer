@@ -1,17 +1,19 @@
+use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::peers::Traffic;
 use crate::rates::{Peak, Peaks, Rate};
 use crate::storage::columns::{address, time};
 use crate::text;
+use crate::times::Times;
 
 use super::counted;
 use super::seen::{self, SeenCounts};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SniffNumber(i64);
 
 impl SniffNumber {
@@ -69,6 +71,51 @@ impl PeerHistory {
     #[must_use]
     pub fn rejoins(&self) -> u64 {
         self.join_count.saturating_sub(self.sniffs)
+    }
+
+    #[must_use]
+    pub fn last_rejoin(&self) -> Option<SystemTime> {
+        let mut seen = BTreeSet::new();
+        let mut last = None;
+        for join in &self.joins {
+            if seen.insert(join.sniff) {
+                continue;
+            }
+            last = Some(last.map_or(join.first, |at: SystemTime| at.max(join.first)));
+        }
+        last
+    }
+
+    #[must_use]
+    pub fn stayed(&self) -> Duration {
+        self.joins.iter().fold(Duration::ZERO, |total, join| {
+            total.saturating_add(join.last.duration_since(join.first).unwrap_or_default())
+        })
+    }
+
+    #[must_use]
+    pub fn latest_session(&self) -> Option<Times> {
+        let newest = self.joins.iter().map(|join| join.sniff).max()?;
+        let mut first_seen = None;
+        let mut last_seen = None;
+        let mut stayed = Duration::ZERO;
+        let mut join_count = 0_u64;
+        let mut last_first = None;
+        for join in self.joins.iter().filter(|join| join.sniff == newest) {
+            join_count = join_count.saturating_add(1);
+            first_seen = Some(first_seen.map_or(join.first, |at: SystemTime| at.min(join.first)));
+            last_seen = Some(last_seen.map_or(join.last, |at: SystemTime| at.max(join.last)));
+            stayed =
+                stayed.saturating_add(join.last.duration_since(join.first).unwrap_or_default());
+            last_first = Some(last_first.map_or(join.first, |at: SystemTime| at.max(join.first)));
+        }
+        Some(Times {
+            rejoins: join_count.saturating_sub(1),
+            first_seen: first_seen?,
+            last_seen: last_seen?,
+            last_rejoin: (join_count > 1).then_some(last_first?),
+            stayed,
+        })
     }
 
     #[must_use]
@@ -207,7 +254,50 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::{PeerHistory, SeenCounts};
+    use super::{PeerHistory, SeenCounts, SniffNumber, StoredJoin};
+    use crate::peers::Traffic;
+    use crate::rates::Peaks;
+
+    fn stored_join(sniff: i64, first: u64, last: u64) -> StoredJoin {
+        StoredJoin {
+            sniff: SniffNumber::of(sniff),
+            first: SystemTime::UNIX_EPOCH + Duration::from_secs(first),
+            last: SystemTime::UNIX_EPOCH + Duration::from_secs(last),
+            sent: Traffic::default(),
+            received: Traffic::default(),
+            sent_peaks: Peaks::default(),
+            received_peaks: Peaks::default(),
+        }
+    }
+
+    #[test]
+    fn a_peer_that_never_rejoined_has_no_last_rejoin_time() {
+        let found = PeerHistory {
+            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+            first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
+            last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+            sniffs: 1,
+            joins: vec![stored_join(1, 10, 20)],
+            join_count: 1,
+            seen: SeenCounts::default(),
+        };
+        assert_eq!(found.last_rejoin(), None);
+        assert_eq!(found.stayed(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_stay_whose_last_packet_is_earlier_adds_no_time() {
+        let found = PeerHistory {
+            address: IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+            first_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(10),
+            last_seen: SystemTime::UNIX_EPOCH + Duration::from_secs(20),
+            sniffs: 1,
+            joins: vec![stored_join(1, 20, 10)],
+            join_count: 1,
+            seen: SeenCounts::default(),
+        };
+        assert_eq!(found.stayed(), Duration::ZERO);
+    }
 
     #[test]
     fn words_a_peer_history_with_its_counts_and_dates() {

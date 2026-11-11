@@ -72,6 +72,23 @@ pub fn ago(now: SystemTime, then: SystemTime) -> String {
     format!("{} ago", span(now.duration_since(then).unwrap_or_default()))
 }
 
+#[must_use]
+pub fn duration(duration: Duration) -> String {
+    let mut seconds = duration.as_secs();
+    let mut parts = Vec::new();
+    for (size, unit) in UNITS {
+        if parts.len() == 2 {
+            break;
+        }
+        let count = seconds / size;
+        if count > 0 || (size == 1 && parts.is_empty()) {
+            parts.push(counted(count, unit, &format!("{unit}s")));
+            seconds %= size;
+        }
+    }
+    parts.join(" ")
+}
+
 fn span(duration: Duration) -> String {
     let seconds = duration.as_secs();
     let (size, unit) = UNITS
@@ -107,9 +124,23 @@ pub fn utc(time: SystemTime) -> String {
 mod tests {
     use std::time::{Duration, SystemTime};
 
-    use super::{ago, counted, shown, size, utc};
+    use super::{ago, counted, duration, shown, size, utc};
 
     const NOW: SystemTime = SystemTime::UNIX_EPOCH;
+
+    #[test]
+    fn writes_a_duration_in_its_two_largest_units() {
+        let at = |seconds| duration(Duration::from_secs(seconds));
+        assert_eq!(at(0), "0 seconds");
+        assert_eq!(at(1), "1 second");
+        assert_eq!(at(59), "59 seconds");
+        assert_eq!(at(60), "1 minute");
+        assert_eq!(at(61), "1 minute 1 second");
+        assert_eq!(at(90), "1 minute 30 seconds");
+        assert_eq!(at(3_600), "1 hour");
+        assert_eq!(at(3_661), "1 hour 1 minute");
+        assert_eq!(at(90_061), "1 day 1 hour");
+    }
 
     #[test]
     fn words_a_count_in_its_singular_or_plural() {

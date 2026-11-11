@@ -378,6 +378,7 @@ pub(crate) mod tests {
     use crate::test_support::Scratch;
     use crate::test_support::until;
     use crate::test_support::{FRIEND, TestCapture};
+    use crate::times::{PeerTimes, Times};
 
     const SERVER: Ipv4Addr = Ipv4Addr::new(198, 51, 100, 20);
 
@@ -1047,6 +1048,87 @@ pub(crate) mod tests {
                 (SniffNumber::of(2), wall(1), wall(4)),
                 (SniffNumber::of(1), wall(2), wall(2))
             ]
+        );
+    }
+
+    #[test]
+    fn adds_up_each_stay_across_two_sessions_without_the_time_away() {
+        let Opened {
+            scratch: _scratch,
+            history,
+            clock,
+            run,
+            mut recorder,
+        } = opened();
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(0),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Sent, 10, 10),
+            false,
+            clock.at(10),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Received, 20, 20),
+            false,
+            clock.at(20),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Sent, 10, 60),
+            true,
+            clock.at(60),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Received, 20, 70),
+            false,
+            clock.at(70),
+        );
+        feed(
+            &mut recorder,
+            &history,
+            &Feed::Started(run.clone()),
+            clock.at(40),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Sent, 10, 100),
+            false,
+            clock.at(100),
+        );
+        recorder.heard(
+            datagram_of(FRIEND, Direction::Received, 20, 110),
+            false,
+            clock.at(110),
+        );
+        recorder.save(&history, clock.at(120)).expect("it saves");
+        let found = peer(&history, FRIEND.into(), at_now())
+            .expect("a query")
+            .expect("the friend");
+        assert_eq!((found.sniffs, found.join_count, found.rejoins()), (2, 3, 1));
+        assert_eq!(
+            (found.last_rejoin(), found.stayed()),
+            (Some(wall(60)), Duration::from_secs(30))
+        );
+        assert_eq!(
+            PeerTimes::of_history(&found),
+            PeerTimes {
+                session: Some(Times {
+                    rejoins: 0,
+                    first_seen: wall(100),
+                    last_seen: wall(110),
+                    last_rejoin: None,
+                    stayed: Duration::from_secs(10),
+                }),
+                all_time: Some(Times {
+                    rejoins: 1,
+                    first_seen: wall(10),
+                    last_seen: wall(110),
+                    last_rejoin: Some(wall(60)),
+                    stayed: Duration::from_secs(30),
+                }),
+            }
         );
     }
 
