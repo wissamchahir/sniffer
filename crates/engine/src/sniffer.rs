@@ -27,8 +27,8 @@ use crate::service::{
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
 use crate::storage::{
-    Command as StorageCommand, Edit, Event, PeerHistory, PeerNotes, Problem, Query, StorageService,
-    Stored, ask,
+    Command as StorageCommand, Edit, Event, ImportReport, NotebookFile, PeerHistory, PeerNotes,
+    Problem, Query, StorageService, Stored, ask,
 };
 
 #[derive(Default)]
@@ -672,6 +672,24 @@ impl StorageOnly {
             Some(problem) => Err(problem),
             None => Ok(notes),
         }
+    }
+
+    pub fn export(&self) -> Result<NotebookFile, Problem> {
+        let (file, unavailable) = self
+            .storage
+            .read(|stored| (stored.export(), stored.notebook_problem.clone()));
+        match unavailable {
+            Some(problem) => Err(problem),
+            None => Ok(file),
+        }
+    }
+
+    pub fn import(&self, file: NotebookFile, is_replace: bool) -> Result<ImportReport, Problem> {
+        ask(&self.storage, |reply| StorageCommand::Import {
+            file,
+            is_replace,
+            reply,
+        })
     }
 
     pub fn stop(self) -> Result<(), StopError> {

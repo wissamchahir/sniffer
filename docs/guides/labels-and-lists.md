@@ -52,6 +52,34 @@ Never seen.
 `Never seen.` means the peer isn't in your history yet; once it is, the line says how many sessions it was in, how many of them were in the last 24 hours, the last 7 days, the last 30 days and the last 365 days and in all time, and lists each session.
 `sniffer history` lists every peer in your history, the one seen last first.
 
+## Move them to another PC
+
+```text
+> sniffer export C:\Users\you\notebook.json
+Exported 2 labels, 1 note and 2 list entries to C:\Users\you\notebook.json.
+> sniffer import C:\Users\you\notebook.json
+Labels: 1 added, 1 kept, 0 replaced.
+Notes: 0 added, 1 kept, 0 replaced.
+List entries: 1 added, 1 kept, 0 replaced.
+```
+
+`sniffer export` writes one new JSON file, and refuses a file that already exists.
+The file holds every label, note and list, keyed by address as text; hide rules and the adapter choice stay on the PC, since they belong to it.
+`sniffer import` merges the file into the PC you run it on: an address with no label, note or list entry gets the file's own, and where both have one your PC's own stays and counts as kept.
+`sniffer import FILE --replace` lets the file win where both have one, and counts those as replaced.
+An import never removes an entry, and a file with one invalid entry changes nothing and names the entry.
+A label and a list name hold at most 256 bytes, and a note at most 16,384 bytes.
+
+To add a list of addresses at once, put one IPv4 or IPv6 address on each line:
+
+```text
+> sniffer list --add Friends --from addresses.txt
+Added to Friends: 2 added, 0 kept, 0 replaced.
+```
+
+Blank lines are skipped, and anything else is refused with its line number.
+The same import limits apply, and one bad line adds nothing.
+
 ## One Sniffer at a time
 
 Only one Sniffer can use your storage at a time.

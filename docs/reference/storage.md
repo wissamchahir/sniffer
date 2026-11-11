@@ -26,7 +26,7 @@ A recording goes only where you name it.
 
 Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
 Another Sniffer, or any other tool, can't read or write them until it closes.
-While `watch` or `record` runs, `label`, `note`, `list`, `peer`, `history`, `choose` and `unhide` say another Sniffer is using the storage.
+While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose` and `unhide` say another Sniffer is using the storage.
 
 ## Cache
 
@@ -47,6 +47,16 @@ A start removes the `.partial` files a killed run left, unless another Sniffer i
 The ledger and the list files it names are synced to the disk, so a power cut doesn't leave a list file the ledger dates but can't be read.
 An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.
 A start also removes the kept answers whose `until` has passed.
+
+## Moving a notebook
+
+`sniffer export FILE` writes your labels, notes and lists to one new JSON file, and `sniffer import FILE [--replace]` merges one back.
+Its `format` is `sniffer-notebook` and its `version` is 1, then `labels`, `notes` and `lists` keyed by each address as text.
+Hide rules and the adapter choice stay out, since they belong to one PC.
+An import merges and never removes: an address with no label, note or list entry gets the file's own, and where both exist the PC's own stays, while `--replace` lets the file win.
+An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
+An export or import file is at most 67,108,864 bytes, a label and a list name are at most 256 bytes, and a note is at most 16,384 bytes; the notebook refuses a longer one when you type it or import it.
+`sniffer list --add LIST --from FILE` reads a plain text list, one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number; it holds at most 20,000 addresses.
 
 ## Format
 

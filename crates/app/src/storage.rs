@@ -1,16 +1,21 @@
 mod render;
 
+use std::collections::BTreeSet;
+use std::fs::File;
 use std::io::Write;
 use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
-use sniffer_engine::storage::{Edit, NonEmptyText, PeerHistory, Query, has_words};
+use sniffer_engine::storage::{
+    AddressList, Edit, NonEmptyText, NotebookFile, PeerHistory, Query, check_list_name, has_words,
+};
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CommandFailure, Host, Options, PEER_FLAG, REMOVE_FLAG, Subcommand,
-    TEXT_FLAG, options, unwritable, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CommandFailure, FLAG_PREFIX, FROM_FLAG, Host, Options, PEER_FLAG,
+    REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable,
+    with_storage,
 };
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
@@ -28,8 +33,8 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "list",
-        usage: "sniffer list --peer ADDRESS (--add LIST | --remove LIST)",
-        summary: "Adds a peer to one of your lists, or takes it off",
+        usage: "sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)",
+        summary: "Adds a peer to one of your lists, takes it off, or adds every address in a file",
         run: list,
     },
     Subcommand {
@@ -49,6 +54,18 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         usage: "sniffer history",
         summary: "Lists every peer in your history, with its sniffs and joins",
         run: history,
+    },
+    Subcommand {
+        name: "export",
+        usage: "sniffer export FILE",
+        summary: "Writes your labels, notes and lists to one new file",
+        run: export,
+    },
+    Subcommand {
+        name: "import",
+        usage: "sniffer import FILE [--replace]",
+        summary: "Merges a notebook file into yours, or lets the file win with --replace",
+        run: import,
     },
 ];
 
@@ -141,30 +158,161 @@ fn list(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG])?;
+    let options = options(arguments, &[PEER_FLAG, ADD_FLAG, REMOVE_FLAG, FROM_FLAG])?;
+    if options.get(ADD_FLAG).is_some() && options.get(REMOVE_FLAG).is_some() {
+        return Err(CommandFailure::Usage(format!(
+            "Give {ADD_FLAG} or {REMOVE_FLAG}, not both."
+        )));
+    }
+    if let Some(path) = options.get(FROM_FLAG) {
+        let Some(list) = options.get(ADD_FLAG) else {
+            return Err(CommandFailure::Usage(format!(
+                "{FROM_FLAG} needs {ADD_FLAG} LIST."
+            )));
+        };
+        if options.get(PEER_FLAG).is_some() {
+            return Err(CommandFailure::Usage(format!(
+                "Give {FROM_FLAG} with {ADD_FLAG}, not {PEER_FLAG}."
+            )));
+        }
+        return add_from(path, list, output, host);
+    }
     let peer = address(&options)?;
-    let (edit, done) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
-        (Some(list), None) => (
-            Edit::AddToList {
-                list: (*list).to_owned(),
-                peer,
-            },
-            render::added(peer, list),
-        ),
-        (None, Some(list)) => (
-            Edit::RemoveFromList {
-                list: (*list).to_owned(),
-                peer,
-            },
-            render::removed(peer, list),
-        ),
+    let (list, is_add) = match (options.get(ADD_FLAG), options.get(REMOVE_FLAG)) {
+        (Some(list), None) => (list, true),
+        (None, Some(list)) => (list, false),
         _ => {
             return Err(CommandFailure::Usage(format!(
-                "Give {ADD_FLAG} or {REMOVE_FLAG}, not both."
+                "Give {ADD_FLAG} or {REMOVE_FLAG}."
             )));
         }
     };
+    let (edit, done) = if is_add {
+        (
+            Edit::AddToList {
+                list: list.to_owned(),
+                peer,
+            },
+            render::added(peer, list),
+        )
+    } else {
+        (
+            Edit::RemoveFromList {
+                list: list.to_owned(),
+                peer,
+            },
+            render::removed(peer, list),
+        )
+    };
     save(host, edit, output, &done)
+}
+
+fn check_name(list: &str) -> Result<(), CommandFailure> {
+    check_list_name(list).map_err(|error| CommandFailure::Unable(error.to_string()))
+}
+
+fn add_from(
+    path: &str,
+    list: &str,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    check_name(list)?;
+    let file = File::open(path).map_err(|error| {
+        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
+    })?;
+    let addresses = AddressList::read(file).map_err(|refusal| {
+        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {refusal}"))
+    })?;
+    let notebook = NotebookFile {
+        lists: addresses
+            .addresses()
+            .iter()
+            .map(|peer| (*peer, BTreeSet::from([list.to_owned()])))
+            .collect(),
+        ..NotebookFile::default()
+    };
+    let report = with_storage(host, |storage| {
+        storage
+            .import(notebook, false)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+    })?;
+    writeln!(output, "{}", render::added_from(list, &report.lists))
+        .map_err(|error| unwritable(&error))
+}
+
+fn export(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let (path, rest) = positional(arguments)
+        .ok_or_else(|| CommandFailure::Usage("Give the file to export to.".to_owned()))?;
+    options(rest, &[])?;
+    let notebook = with_storage(host, |storage| {
+        storage
+            .export()
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+    })?;
+    let labels = notebook.labels.len();
+    let notes = notebook.notes.len();
+    let lists = notebook
+        .lists
+        .values()
+        .fold(0_usize, |total, names| total.saturating_add(names.len()));
+    let mut file = (host.create)(path).map_err(|error| {
+        CommandFailure::Unable(format!("Sniffer couldn't create {path}: {error}"))
+    })?;
+    file.write_all(notebook.write().as_bytes())
+        .map_err(|error| {
+            CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
+        })?;
+    file.flush().map_err(|error| {
+        CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
+    })?;
+    writeln!(output, "{}", render::exported(path, labels, notes, lists))
+        .map_err(|error| unwritable(&error))
+}
+
+fn import(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let mut path = None;
+    let mut is_replace = false;
+    for argument in arguments {
+        match argument.as_str() {
+            REPLACE_FLAG if !is_replace => is_replace = true,
+            REPLACE_FLAG => {
+                return Err(CommandFailure::Usage(format!(
+                    "{REPLACE_FLAG} is given twice."
+                )));
+            }
+            given if given.starts_with(FLAG_PREFIX) => {
+                return Err(CommandFailure::Usage(format!("Unknown option {given}.")));
+            }
+            given => match path {
+                None => path = Some(given),
+                Some(_) => {
+                    return Err(CommandFailure::Usage("Give one file to import.".to_owned()));
+                }
+            },
+        }
+    }
+    let path = path.ok_or_else(|| CommandFailure::Usage("Give the file to import.".to_owned()))?;
+    let file = File::open(path).map_err(|error| {
+        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
+    })?;
+    let notebook = NotebookFile::read(file).map_err(|refusal| {
+        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {refusal}"))
+    })?;
+    let report = with_storage(host, |storage| {
+        storage
+            .import(notebook, is_replace)
+            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+    })?;
+    writeln!(output, "{}", render::imported(&report)).map_err(|error| unwritable(&error))
 }
 
 fn choose(
@@ -220,6 +368,7 @@ fn history(
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, ErrorKind, Write};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -244,6 +393,21 @@ mod tests {
 
     fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
         run_on(scratch, arguments, Vec::new())
+    }
+
+    fn parts_of(scratch: &Scratch) -> impl Fn() -> Parts + Send + 'static {
+        let folders = scratch.folders();
+        move || Parts {
+            lists: Arc::new(crate::lists::tests::Served),
+            network: Arc::new(crate::lists::tests::Unplugged),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            )),
+            folders: Ok(folders.clone()),
+            line: Box::new(crate::test_support::SteadyPinger),
+        }
     }
 
     fn run_on(scratch: &Scratch, arguments: &[&str], events: Vec<CaptureEvent>) -> Outcome {
@@ -281,6 +445,16 @@ mod tests {
 
     #[test]
     fn a_notebook_command_starts_only_the_storage_service() {
+        let scratch = Scratch::new();
+        let notebook = scratch.path().join("notebook.json");
+        std::fs::write(
+            &notebook,
+            r#"{"format":"sniffer-notebook","version":1,"labels":{},"notes":{},"lists":{}}"#,
+        )
+        .expect("a notebook file");
+        let notebook = notebook.to_str().expect("a text path").to_owned();
+        let exported = scratch.path().join("exported.json");
+        let exported = exported.to_str().expect("a text path").to_owned();
         let touched = Arc::new(AtomicBool::new(false));
         let is_touched = Arc::clone(&touched);
         let parts = move || {
@@ -292,6 +466,8 @@ mod tests {
             &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
             &["peer", "--peer", "203.0.113.7"],
             &["history"],
+            &["export", &exported],
+            &["import", &notebook],
         ] {
             let outcome = run_creating(arguments, parts.clone(), "", crate::recording::create);
             assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
@@ -374,6 +550,312 @@ mod tests {
     }
 
     #[test]
+    fn exports_a_notebook_refuses_an_existing_file_and_reports_what_it_holds() {
+        let scratch = Scratch::new();
+        for arguments in [
+            &["label", "--peer", "203.0.113.7", "--text", "Friend"][..],
+            &["note", "--peer", "203.0.113.7", "--text", "Met"],
+            &["list", "--peer", "203.0.113.7", "--add", "Friends"],
+            &["list", "--peer", "2001:4860:4860::8888", "--add", "Watch"],
+        ] {
+            let outcome = run(&scratch, arguments);
+            assert_eq!(outcome.code, 0, "{}{}", outcome.output, outcome.errors);
+        }
+        let path = scratch.path().join("notebook.json");
+        let path = path.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["export", path])),
+            (
+                0,
+                format!("Exported 1 label, 1 note and 2 list entries to {path}.\n").as_str(),
+                ""
+            )
+        );
+        assert!(std::path::Path::new(path).is_file());
+        let existing = run(&scratch, &["export", path]);
+        assert_eq!(existing.code, 1);
+        assert_eq!(existing.output, "");
+        assert!(
+            existing
+                .errors
+                .starts_with(&format!("Sniffer couldn't create {path}: ")),
+            "{}",
+            existing.errors
+        );
+    }
+
+    #[test]
+    fn import_prints_added_kept_and_replaced_and_replace_wins() {
+        let scratch = Scratch::new();
+        for arguments in [
+            &["label", "--peer", "203.0.113.7", "--text", "Own"][..],
+            &["note", "--peer", "203.0.113.7", "--text", "Own note"],
+            &["list", "--peer", "203.0.113.7", "--add", "Friends"],
+        ] {
+            assert_eq!(run(&scratch, arguments).code, 0);
+        }
+        let path = scratch.path().join("notebook.json");
+        std::fs::write(
+            &path,
+            r#"{"format":"sniffer-notebook","version":1,"labels":{"203.0.113.7":"File","198.51.100.20":"New"},"notes":{"203.0.113.7":"File note"},"lists":{"203.0.113.7":["Friends","Watch"]}}"#,
+        )
+        .expect("a notebook file");
+        let path = path.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["import", path])),
+            (
+                0,
+                "Labels: 1 added, 1 kept, 0 replaced.\nNotes: 0 added, 1 kept, 0 replaced.\nList entries: 1 added, 1 kept, 0 replaced.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
+            (
+                0,
+                "203.0.113.7\nLabel: Own\nNote: Own note\nLists: Friends, Watch\nNever seen.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "198.51.100.20"])),
+            (
+                0,
+                "198.51.100.20\nLabel: New\nNote: none\nLists: none\nNever seen.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["import", path, "--replace"])),
+            (
+                0,
+                "Labels: 0 added, 0 kept, 2 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 0 added, 0 kept, 2 replaced.\n",
+                ""
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
+            (
+                0,
+                "203.0.113.7\nLabel: File\nNote: File note\nLists: Friends, Watch\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    #[test]
+    fn a_file_with_one_bad_entry_is_refused_and_changes_nothing() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("notebook.json");
+        std::fs::write(
+            &path,
+            r#"{"format":"sniffer-notebook","version":1,"labels":{"198.51.100.20":"Good","203.0.113.7.8":"Bad"},"notes":{},"lists":{}}"#,
+        )
+        .expect("a notebook file");
+        let path = path.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["import", path])),
+            (
+                1,
+                "",
+                format!(
+                    "Sniffer couldn't read {path}: entry 203.0.113.7.8 isn't an IPv4 or IPv6 address\n"
+                )
+                .as_str()
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "198.51.100.20"])),
+            (
+                0,
+                "198.51.100.20\nLabel: none\nNote: none\nLists: none\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    #[test]
+    fn list_from_adds_every_address_and_names_a_bad_line() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("addresses.txt");
+        std::fs::write(&path, "203.0.113.7\n\n2001:4860:4860::8888\r\n").expect("an address list");
+        let path = path.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(
+                &scratch,
+                &["list", "--add", "Friends", "--from", path]
+            )),
+            (0, "Added to Friends: 2 added, 0 kept, 0 replaced.\n", "")
+        );
+        for (peer, lists) in [
+            ("203.0.113.7", "Friends"),
+            ("2001:4860:4860::8888", "Friends"),
+        ] {
+            assert_eq!(
+                said(&run(&scratch, &["peer", "--peer", peer])),
+                (
+                    0,
+                    format!("{peer}\nLabel: none\nNote: none\nLists: {lists}\nNever seen.\n")
+                        .as_str(),
+                    ""
+                )
+            );
+        }
+        std::fs::write(path, "198.51.100.20\nnot-an-address\n").expect("a bad list");
+        assert_eq!(
+            said(&run(&scratch, &["list", "--add", "Watch", "--from", path])),
+            (
+                1,
+                "",
+                format!("Sniffer couldn't read {path}: line 2 isn't an IPv4 or IPv6 address\n")
+                    .as_str()
+            )
+        );
+        assert_eq!(
+            said(&run(&scratch, &["peer", "--peer", "203.0.113.7"])),
+            (
+                0,
+                "203.0.113.7\nLabel: none\nNote: none\nLists: Friends\nNever seen.\n",
+                ""
+            )
+        );
+    }
+
+    struct Unwritable;
+
+    impl Write for Unwritable {
+        fn write(&mut self, _bytes: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(ErrorKind::PermissionDenied))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    struct Unflushed;
+
+    impl Write for Unflushed {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Err(io::Error::from(ErrorKind::PermissionDenied))
+        }
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a command creates its file through a fallible function"
+    )]
+    fn unwritable(_path: &str) -> io::Result<Box<dyn Write + Send>> {
+        Ok(Box::new(Unwritable))
+    }
+
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "a command creates its file through a fallible function"
+    )]
+    fn unflushed(_path: &str) -> io::Result<Box<dyn Write + Send>> {
+        Ok(Box::new(Unflushed))
+    }
+
+    type Creator = fn(&str) -> io::Result<Box<dyn Write + Send>>;
+
+    #[test]
+    fn says_why_an_export_file_cannot_be_written() {
+        let scratch = Scratch::new();
+        assert!(Unwritable.flush().is_ok());
+        let creators: [(Creator, &str); 2] = [(unwritable, "writes"), (unflushed, "flushes")];
+        for (create, word) in creators {
+            let outcome =
+                run_creating(&["export", "notebook.json"], parts_of(&scratch), "", create);
+            assert_eq!(outcome.code, 1, "{word}");
+            assert_eq!(outcome.output, "");
+            assert!(
+                outcome
+                    .errors
+                    .starts_with("Sniffer couldn't write notebook.json: "),
+                "{}",
+                outcome.errors
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_missing_file_and_each_bad_command_line() {
+        let scratch = Scratch::new();
+        let missing = scratch.path().join("nowhere.json");
+        let missing = missing.to_str().expect("a text path");
+        let imported = run(&scratch, &["import", missing]);
+        assert_eq!(imported.code, 1);
+        assert!(
+            imported
+                .errors
+                .starts_with(&format!("Sniffer couldn't read {missing}: ")),
+            "{}",
+            imported.errors
+        );
+        let missing = scratch.path().join("nowhere.txt");
+        let missing = missing.to_str().expect("a text path");
+        let listed = run(&scratch, &["list", "--add", "Friends", "--from", missing]);
+        assert_eq!(listed.code, 1);
+        assert!(
+            listed
+                .errors
+                .starts_with(&format!("Sniffer couldn't read {missing}: ")),
+            "{}",
+            listed.errors
+        );
+        let addresses = scratch.path().join("addresses.txt");
+        std::fs::write(&addresses, "203.0.113.7\n").expect("an address list");
+        let addresses = addresses.to_str().expect("a text path");
+        for (arguments, sentence) in [
+            (&["import"][..], "Give the file to import."),
+            (&["import", "a.json", "b.json"], "Give one file to import."),
+            (
+                &["import", "a.json", "--replace", "--replace"],
+                "--replace is given twice.",
+            ),
+            (&["import", "a.json", "--nope"], "Unknown option --nope."),
+            (&["export"], "Give the file to export to."),
+            (&["list", "--from", addresses], "--from needs --add LIST."),
+            (
+                &[
+                    "list",
+                    "--peer",
+                    "203.0.113.7",
+                    "--add",
+                    "Friends",
+                    "--from",
+                    addresses,
+                ],
+                "Give --from with --add, not --peer.",
+            ),
+            (
+                &["list", "--peer", "203.0.113.7"],
+                "Give --add or --remove.",
+            ),
+        ] {
+            let outcome = run(&scratch, arguments);
+            assert_eq!(outcome.code, 2, "{}{}", outcome.output, outcome.errors);
+            assert!(
+                outcome.errors.starts_with(&format!("{sentence}\nUsage: ")),
+                "{}",
+                outcome.errors
+            );
+        }
+        let empty = scratch.path().join("empty.txt");
+        std::fs::write(&empty, "203.0.113.7\n").expect("an address list");
+        let empty = empty.to_str().expect("a text path");
+        assert_eq!(
+            said(&run(&scratch, &["list", "--add", " ", "--from", empty])),
+            (1, "", "A list needs a name.\n")
+        );
+    }
+
+    #[test]
     fn saves_an_ipv6_peers_label_and_lists() {
         let scratch = Scratch::new();
         let peer = "2001:4860:4860::8888";
@@ -436,7 +918,7 @@ mod tests {
             (
                 2,
                 "",
-                "Give --add or --remove, not both.\nUsage: sniffer list --peer ADDRESS (--add LIST | --remove LIST)\n"
+                "Give --add or --remove, not both.\nUsage: sniffer list (--peer ADDRESS --add LIST | --peer ADDRESS --remove LIST | --add LIST --from FILE)\n"
             )
         );
         assert_eq!(

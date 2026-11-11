@@ -10,6 +10,7 @@ use crate::lists::hiding::{Approved, Rule, RuleId};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
 use crate::storage::notebook::{Change, Edit, Lists, Loaded, Notes, RuleKey, Rules, Settings};
+use crate::storage::notebook_file::{ImportReport, NotebookFile};
 
 use super::{history, notebook};
 
@@ -24,6 +25,11 @@ pub enum Query {
 
 pub enum Command {
     Edit(Edit, StorageReply<()>),
+    Import {
+        file: NotebookFile,
+        is_replace: bool,
+        reply: StorageReply<ImportReport>,
+    },
     AddRule(Approved, StorageReply<RuleId>),
     TurnRuleOn(RuleId, StorageReply<()>),
     TurnRuleOff(RuleId, StorageReply<()>),
@@ -107,6 +113,11 @@ impl Storage {
     fn edit(&self, edit: &Edit) -> Result<Change, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
         Ok(notebook::apply(database, edit)?)
+    }
+
+    fn import(&self, file: &NotebookFile, is_replace: bool) -> Result<notebook::Imported, Problem> {
+        let database = self.notebook.as_ref().map_err(Clone::clone)?;
+        Ok(notebook::import(database, file, is_replace)?)
     }
 
     fn add_rule(&self, approved: &Approved) -> Result<Rule, Problem> {
@@ -263,6 +274,19 @@ impl Service for StorageService {
                 Ok(change) => {
                     self.apply(change);
                     reply.send(Ok(()));
+                }
+                Err(problem) => reply.send(Err(problem)),
+            },
+            Command::Import {
+                file,
+                is_replace,
+                reply,
+            } => match self.storage.import(&file, is_replace) {
+                Ok(imported) => {
+                    for change in imported.changes {
+                        self.apply(change);
+                    }
+                    reply.send(Ok(imported.report));
                 }
                 Err(problem) => reply.send(Err(problem)),
             },
