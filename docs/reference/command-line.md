@@ -145,6 +145,8 @@ Never seen.
 
 A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
+For a peer in your history, it also prints how many sessions it shared in the last 24 hours, the last 7 days, the last 30 days and the last 365 days, and in all time, such as `Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all`.
+A session counts in a period when the peer's last packet in it falls inside that period, counted back from now, and a session with more than one join counts once.
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.
 `sniffer choose --adapter automatic` goes back to Automatic, and Sniffer doesn't check that a chosen adapter exists until `status`, `watch` or `record` uses it.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`

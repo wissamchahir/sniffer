@@ -8,6 +8,9 @@ use crate::rates::{Peak, Peaks, Rate};
 use crate::storage::columns::{address, time};
 use crate::text;
 
+use super::counted;
+use super::seen::{self, SeenCounts};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SniffNumber(i64);
 
@@ -59,6 +62,7 @@ pub struct PeerHistory {
     pub sniffs: u64,
     pub joins: Vec<StoredJoin>,
     pub join_count: u64,
+    pub seen: SeenCounts,
 }
 
 impl PeerHistory {
@@ -80,40 +84,69 @@ impl PeerHistory {
     }
 }
 
-pub(crate) fn everyone(history: &Database) -> Result<Vec<PeerHistory>, DatabaseError> {
+pub(crate) fn everyone(
+    history: &Database,
+    now: SystemTime,
+) -> Result<Vec<PeerHistory>, DatabaseError> {
     summaries(
         history,
         "SELECT address, first_seen, last_seen, sniffs, joins FROM peers ORDER BY last_seen DESC, address",
         &[],
+        now,
     )
+}
+
+struct Summary {
+    address: IpAddr,
+    first_seen: SystemTime,
+    last_seen: SystemTime,
+    sniffs: u64,
+    join_count: u64,
 }
 
 fn summaries(
     history: &Database,
     sql: &str,
     values: &[Value<'_>],
+    now: SystemTime,
 ) -> Result<Vec<PeerHistory>, DatabaseError> {
-    let mut found = Vec::new();
+    let mut summaries = Vec::new();
     history.prepare(sql)?.rows(values, |row| {
-        found.push(PeerHistory {
+        summaries.push(Summary {
             address: address(&row.required_text(0)?)?,
             first_seen: time(row.required_integer(1)?)?,
             last_seen: time(row.required_integer(2)?)?,
             sniffs: counted(row.required_integer(3)?)?,
             join_count: counted(row.required_integer(4)?)?,
-            joins: Vec::new(),
         });
         Ok(())
     })?;
+    let mut found = Vec::with_capacity(summaries.len());
+    for summary in summaries {
+        found.push(PeerHistory {
+            address: summary.address,
+            first_seen: summary.first_seen,
+            last_seen: summary.last_seen,
+            sniffs: summary.sniffs,
+            joins: Vec::new(),
+            join_count: summary.join_count,
+            seen: seen::counts(history, summary.address, now)?,
+        });
+    }
     Ok(found)
 }
 
-pub(crate) fn peer(history: &Database, peer: IpAddr) -> Result<Option<PeerHistory>, DatabaseError> {
+pub(crate) fn peer(
+    history: &Database,
+    peer: IpAddr,
+    now: SystemTime,
+) -> Result<Option<PeerHistory>, DatabaseError> {
     let text = peer.to_string();
     let mut found = summaries(
         history,
         "SELECT address, first_seen, last_seen, sniffs, joins FROM peers WHERE address = ?",
         &[Value::Text(&text)],
+        now,
     )?
     .pop();
     if let Some(found) = &mut found {
@@ -169,16 +202,12 @@ fn rate_count(count: i64) -> Result<u32, DatabaseError> {
         .map_err(|_| DatabaseError::refused("the storage holds a rate above its count"))
 }
 
-fn counted(count: i64) -> Result<u64, DatabaseError> {
-    u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
-}
-
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::time::{Duration, SystemTime};
 
-    use super::PeerHistory;
+    use super::{PeerHistory, SeenCounts};
 
     #[test]
     fn words_a_peer_history_with_its_counts_and_dates() {
@@ -191,6 +220,7 @@ mod tests {
             sniffs: 1,
             joins: Vec::new(),
             join_count: 3,
+            seen: SeenCounts::default(),
         };
         assert_eq!(
             found.summary(),

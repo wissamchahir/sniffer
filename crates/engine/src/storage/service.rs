@@ -129,8 +129,10 @@ impl Storage {
         let database = self.history.as_ref().map_err(Clone::clone)?;
         self.recorder.save(database, now)?;
         Ok(match query {
-            Query::Everyone => history::everyone(database)?,
-            Query::Peer(address) => history::peer(database, *address)?.into_iter().collect(),
+            Query::Everyone => history::everyone(database, now.wall)?,
+            Query::Peer(address) => history::peer(database, *address, now.wall)?
+                .into_iter()
+                .collect(),
         })
     }
 

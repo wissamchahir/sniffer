@@ -49,7 +49,7 @@ Lists: Friends
 Never seen.
 ```
 
-`Never seen.` means the peer isn't in your history yet; once it is, the line says how many sessions it was in, and lists each one.
+`Never seen.` means the peer isn't in your history yet; once it is, the line says how many sessions it was in, how many of them were in the last 24 hours, the last 7 days, the last 30 days and the last 365 days and in all time, and lists each session.
 `sniffer history` lists every peer in your history, the one seen last first.
 
 ## One Sniffer at a time

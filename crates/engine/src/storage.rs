@@ -13,7 +13,7 @@ use crate::adapter::Choice;
 pub use files::FileFailure;
 #[cfg(test)]
 use files::{File, Unopened};
-pub use history::{PeerHistory, StoredJoin};
+pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
 pub use notebook::{
     Edit, EditError, NonEmptyText, PeerNotes, RuleKey, RuleKind, Stamped, has_words,
