@@ -11,10 +11,11 @@ use sniffer_engine::sniffer::Sniffer;
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, Subcommand, adapter_choice,
-    deadline_at, options, seconds, unwritable, with_engine, with_session,
+    ADAPTER_FLAG, CommandFailure, FOR_FLAG, Host, NUMBERS_FLAG, SAVE_FLAG, Subcommand,
+    adapter_choice, deadline_at, options, seconds, unwritable, with_engine, with_session,
 };
 use crate::display;
+use crate::export::Save;
 use crate::frame::Frame;
 use crate::lists;
 use crate::session;
@@ -40,7 +41,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
     },
     Subcommand {
         name: "watch",
-        usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT]",
+        usage: "sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]",
         summary: "Captures on Automatic's adapter or the one you name, and prints what changes, for N seconds or until you stop it; with an analyser's REPORT, each peer's session kind and state",
         run: watch,
     },
@@ -187,13 +188,17 @@ fn watch(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG, FOR_FLAG, NUMBERS_FLAG])?;
+    let options = options(
+        arguments,
+        &[ADAPTER_FLAG, FOR_FLAG, NUMBERS_FLAG, SAVE_FLAG],
+    )?;
     let duration = seconds(&options)?;
     let choice = adapter_choice(&options);
     let session = options
         .get(NUMBERS_FLAG)
         .map(session::measured)
         .transpose()?;
+    let mut save = options.get(SAVE_FLAG).map(Save::new).transpose()?;
     with_session(host, session, |sniffer| {
         follow(
             sniffer,
@@ -202,6 +207,7 @@ fn watch(
             output,
             host,
             &mut || Ok(String::new()),
+            save.as_mut(),
         )
     })
 }
@@ -224,6 +230,7 @@ fn show(
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
     shown: &mut Option<String>,
+    save: Option<&mut Save>,
 ) -> Result<(), CommandFailure> {
     settle_within(sniffer, host.is_interrupted, STARTUP_PATIENCE, |_| true)?;
     if frame.snapshot.state.run().is_some() && sniffer.line(|line| line.sent == 0) {
@@ -239,6 +246,7 @@ fn show(
     let state = sniffer.line(Clone::clone);
     let line = (state.sent > 0).then_some(&state);
     let watching = watching(sniffer, frame);
+    let now = (host.clock)();
     let key = sightings::render(
         frame,
         &sightings,
@@ -252,12 +260,15 @@ fn show(
         let text = sightings::render(
             frame,
             &sightings,
-            (host.clock)(),
+            now,
             &locations,
             SightingsLayout::Watch,
             line,
             watching.as_deref(),
         ) + &rest;
+        if let Some(save) = save {
+            save.save(&sightings, now)?;
+        }
         let separator = if shown.is_some() { "\n" } else { "" };
         if let Some(error) = write!(output, "{separator}{text}").err() {
             return Err(unwritable(&error));
@@ -293,6 +304,7 @@ pub(crate) fn follow(
     output: &mut dyn Write,
     host: &Host<'_>,
     extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
+    mut save: Option<&mut Save>,
 ) -> Result<(), CommandFailure> {
     start(sniffer, choice, host)?;
     let mut frame = sniffer.capture(Frame::of);
@@ -301,7 +313,15 @@ pub(crate) fn follow(
         .transpose()?;
     let mut shown: Option<String> = None;
     loop {
-        show(sniffer, &frame, output, host, extra, &mut shown)?;
+        show(
+            sniffer,
+            &frame,
+            output,
+            host,
+            extra,
+            &mut shown,
+            save.as_deref_mut(),
+        )?;
         stopped(sniffer)?;
         if frame.is_over() {
             break Err(CommandFailure::Reported);
@@ -893,6 +913,112 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn refuses_a_save_file_that_is_not_csv_or_json_before_capturing() {
+        let outcome = run_without_engine(&["watch", "--save", "table.txt"]);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(outcome.output, "");
+        assert_eq!(
+            outcome.errors,
+            "--save takes a .csv or .json file, not table.txt.\n\
+             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+        );
+    }
+
+    #[test]
+    fn refuses_an_option_watch_does_not_take() {
+        let outcome = run_without_engine(&["watch", "--hide-address", "1.2.3.4"]);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(
+            outcome.errors,
+            "Unknown option --hide-address.\n\
+             Usage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
+        );
+    }
+
+    #[test]
+    fn saves_the_shown_rows_as_csv_in_the_frames_order() {
+        let path = env::temp_dir().join(format!("sniffer-{}-table.csv", process::id()));
+        let _ = fs::remove_file(&path);
+        let first = Ipv4Addr::new(81, 2, 69, 160);
+        let second = Ipv4Addr::new(198, 51, 100, 7);
+        let outcome = watch(
+            &["--for", "0", "--save", &path.to_string_lossy()],
+            move || {
+                TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(vec![
+                        datagram(first, Direction::Sent, 100),
+                        datagram(second, Direction::Sent, 100),
+                    ]),
+                )
+            },
+        );
+        let saved = fs::read_to_string(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let saved = saved.expect("the table is saved");
+        assert!(saved.starts_with("address,"), "{saved}");
+        assert!(saved.ends_with("\r\n"), "{saved}");
+        let addresses: Vec<&str> = saved
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split(',').next())
+            .collect();
+        assert_eq!(addresses, ["81.2.69.160", "198.51.100.7"]);
+        let frame = last_frame(&outcome.output);
+        let positions: Vec<usize> = addresses
+            .iter()
+            .map(|address| frame.find(address).expect("the frame shows the peer"))
+            .collect();
+        assert!(
+            positions.windows(2).all(|pair| pair[0] < pair[1]),
+            "{frame}"
+        );
+    }
+
+    #[test]
+    fn saves_the_shown_rows_as_json_when_the_name_ends_in_json() {
+        let path = env::temp_dir().join(format!("sniffer-{}-table.json", process::id()));
+        let _ = fs::remove_file(&path);
+        let outcome = watch(
+            &["--for", "0", "--save", &path.to_string_lossy()],
+            move || {
+                TestCapture::with(
+                    vec![wi_fi()],
+                    Opening::Delivers(vec![datagram(INTERNET_PEER, Direction::Sent, 384)]),
+                )
+            },
+        );
+        let saved = fs::read_to_string(&path);
+        let _ = fs::remove_file(&path);
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        let saved = saved.expect("the table is saved");
+        assert!(saved.starts_with("[{"), "{saved}");
+        assert!(saved.contains("\"address\":\"74.125.250.129\""), "{saved}");
+        assert!(saved.ends_with("}]"), "{saved}");
+    }
+
+    #[test]
+    fn says_when_it_cannot_save_the_table() {
+        let path = env::temp_dir().join(format!("sniffer-{}-blocked.csv", process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir(&path).expect("a folder where the file goes");
+        let outcome = watch(&["--for", "0", "--save", &path.to_string_lossy()], || {
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+        });
+        let _ = fs::remove_dir_all(&path);
+        assert_eq!(outcome.code, 1);
+        assert!(
+            outcome.errors.starts_with(&format!(
+                "Sniffer couldn't save the table to {}: ",
+                path.display()
+            )),
+            "{}",
+            outcome.errors
+        );
+    }
+
     fn moving_clock() -> std::time::SystemTime {
         static TICKS: AtomicU64 = AtomicU64::new(0);
         let tick = TICKS.fetch_add(1, Ordering::Relaxed);
@@ -946,6 +1072,9 @@ pub(crate) mod tests {
             written: Vec::new(),
             release: Some(release),
         };
+        let path = env::temp_dir().join(format!("sniffer-{}-changes.csv", process::id()));
+        let _ = fs::remove_file(&path);
+        let mut save = crate::export::Save::new(&path.to_string_lossy()).expect("a CSV save");
         let followed = follow(
             &sniffer,
             Some(&Choice::Automatic),
@@ -953,6 +1082,7 @@ pub(crate) mod tests {
             &mut output,
             &host,
             &mut || Ok(String::new()),
+            Some(&mut save),
         );
         assert!(followed.is_ok(), "{followed:?}");
         assert!(sniffer.stop().is_ok());
@@ -968,6 +1098,13 @@ pub(crate) mod tests {
             frames[1].contains("\n1 peer\nYour line: 14 ms delay"),
             "{text}"
         );
+        let saved = fs::read_to_string(&path).expect("the table is saved");
+        let _ = fs::remove_file(&path);
+        assert!(
+            saved.contains("74.125.250.129"),
+            "the second frame replaced the empty table: {saved}"
+        );
+        assert_eq!(saved.lines().count(), 2, "{saved}");
     }
 
     #[test]
@@ -1001,6 +1138,7 @@ pub(crate) mod tests {
             &mut output,
             &host,
             &mut || Ok(String::new()),
+            None,
         );
         assert_eq!(outcome, Ok(()));
         let output = String::from_utf8(output).expect("the output is text");
@@ -1037,6 +1175,7 @@ pub(crate) mod tests {
             &mut output,
             &host,
             &mut || Ok(String::new()),
+            None,
         );
         assert_eq!(outcome, Ok(()));
         assert!(started.elapsed() < Duration::from_secs(1));
@@ -1408,7 +1547,16 @@ pub(crate) mod tests {
         let mut output = Vec::new();
         let mut shown = None;
         assert_eq!(
-            show(&sniffer, &frame, &mut output, &host, &mut extra, &mut shown,).err(),
+            show(
+                &sniffer,
+                &frame,
+                &mut output,
+                &host,
+                &mut extra,
+                &mut shown,
+                None,
+            )
+            .err(),
             Some(CommandFailure::Reported)
         );
         owner_release.send(()).expect("the session records");
@@ -1587,7 +1735,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.code, 2);
         assert_eq!(
             outcome.errors,
-            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
+            "--for takes a whole number of seconds, not 1.5.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
         );
     }
 
@@ -1599,7 +1747,7 @@ pub(crate) mod tests {
         assert_eq!(outcome.output, "");
         assert_eq!(
             outcome.errors,
-            "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT]\n"
+            "--for takes a number of seconds Sniffer can wait, not 18446744073709551615.\nUsage: sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE]\n"
         );
     }
 

@@ -5,24 +5,13 @@ use std::process;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::file_name::{FileName, PARTIAL, partial_file_name};
-#[cfg(windows)]
-use super::windows::{remove_entry, replace};
 use crate::folders::Folders;
+use crate::replacing::{remove_entry, replace};
 
 const CACHE: &str = "Cache";
 pub(crate) const LISTS_SHELF: &str = "lists";
 pub(crate) const LOOKUPS_SHELF: &str = "lookups";
 static STAGES: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(not(windows))]
-fn remove_entry(path: &Path) -> io::Result<()> {
-    fs::remove_dir(path).or_else(|_| fs::remove_file(path))
-}
-
-#[cfg(not(windows))]
-fn replace(source: &Path, target: &Path) -> io::Result<()> {
-    fs::rename(source, target)
-}
 
 #[derive(Clone)]
 pub(crate) struct Shelf {

@@ -229,6 +229,54 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 `Traffic::sizes` holds the smallest and largest `Datagram.bytes` of that direction, and `Traffic::average_size()` answers `sizes::Average { whole, tenths }`, the stored bytes divided by the stored packets with no floating point, or `None` for no packets.
 `text::size(bytes)` writes a size in the same 1,000-byte units as `Traffic`'s `Display`.
 
+## Saving the peer table
+
+`export::csv(&sightings, now)` and `export::json(&sightings, now)` write the rows `sniffer watch` shows, in its order, with hidden peers left out.
+`now` is the read time a rate is counted against, so a rate is the last whole second that ended before it.
+Both writers use one column list, so a new column is one line in the engine and appears in both files.
+
+```text
+address, country, country_source, country_source_date, sent_bytes, sent_packets,
+sent_smallest_packet, sent_largest_packet, sent_rate_packets, sent_rate_bytes,
+received_bytes, received_packets, received_smallest_packet, received_largest_packet,
+received_rate_packets, received_rate_bytes, last_packet, region, city, place_source,
+place_source_date, network_number, network_name, network_source, network_source_date,
+type, matched_kind, matched_name, matched_network, is_type_stale, is_provisional,
+classification_source, classification_source_date, organization, organization_source,
+organization_source_date, hostname, is_hostname_verified, hostname_source,
+hostname_source_date, label, session_kind, session_state, session_relay,
+session_rejoins, session_first_seen, session_last_seen, session_last_rejoin,
+session_stayed_seconds
+```
+
+| Column                                                                                                                                                                                          | Holds                                                |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| `address`                                                                                                                                                                                       | `Sighting.address`, IPv4 or IPv6                     |
+| `country`, `country_source`, `country_source_date`                                                                                                                                              | `Sighting.country` and its source                    |
+| `sent_bytes`, `sent_packets`, `sent_smallest_packet`, `sent_largest_packet`, `sent_rate_packets`, `sent_rate_bytes`                                                                             | the sent `TrafficSighting` and its rate at `now`     |
+| `received_bytes`, `received_packets`, `received_smallest_packet`, `received_largest_packet`, `received_rate_packets`, `received_rate_bytes`                                                     | the received `TrafficSighting` and its rate at `now` |
+| `last_packet`                                                                                                                                                                                   | `TrafficSighting.last_packet`                        |
+| `region`, `city`, `place_source`, `place_source_date`                                                                                                                                           | `Sighting.place` and its source                      |
+| `network_number`, `network_name`, `network_source`, `network_source_date`                                                                                                                       | `Sighting.network` and its source                    |
+| `type`, `matched_kind`, `matched_name`, `matched_network`, `is_type_stale`, `is_provisional`, `classification_source`, `classification_source_date`                                             | `Sighting.classification` and its source             |
+| `organization`, `organization_source`, `organization_source_date`                                                                                                                               | the RDAP organization and its source                 |
+| `hostname`, `is_hostname_verified`, `hostname_source`, `hostname_source_date`                                                                                                                   | the reverse DNS answer and its source                |
+| `label`                                                                                                                                                                                         | your label                                           |
+| `session_kind`, `session_state`, `session_relay`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
+
+A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
+`last_packet`, the session times and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
+`text::rfc3339(time)` writes that form, with a fraction only when the time has one.
+`session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `active`, `quiet`, `behind-relay`, `left` or `paused`.
+`matched_kind` is `list`, `company`, `network`, `hostname`, `registration` or `nothing`.
+`country_source`, `place_source`, `network_source`, `classification_source`, `organization_source` and `hostname_source` hold the origin that gave the value, as `OWNER KEY`, `RDAP` or `reverse DNS`, and the `*_source_date` column beside each holds that source's `as_of`.
+`network_number` is the AS number, and `network_name` is the name that goes with it, empty when the source named no name.
+CSV follows RFC 4180 with CRLF line ends and a header row, and a field with a comma, quote or line break is quoted with its quotes doubled.
+A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
+JSON is one array of objects with the same names as keys, and every number is written with all its digits, never rounded.
+`storage::write_atomically(path, bytes)` writes a sibling `<name>.part.<process>-<stage>` file, flushes and syncs it, then replaces the path through the shared replace the cache uses, so a reader sees the old file or the new one, never half of either.
+A device's line is not a peer row.
+
 ## Local devices
 
 `devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.

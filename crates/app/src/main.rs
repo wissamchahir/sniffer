@@ -7,6 +7,8 @@ mod command;
 mod devices;
 #[cfg(any(windows, test))]
 mod display;
+#[cfg(any(windows, test))]
+mod export;
 
 #[cfg(any(windows, test))]
 mod frame;
@@ -48,11 +50,12 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 22] = [
+    const SOURCES: [(&str, &str); 23] = [
         ("capture.rs", include_str!("capture.rs")),
         ("command.rs", include_str!("command.rs")),
         ("devices.rs", include_str!("devices.rs")),
         ("display.rs", include_str!("display.rs")),
+        ("export.rs", include_str!("export.rs")),
         ("frame.rs", include_str!("frame.rs")),
         ("interrupt.rs", include_str!("interrupt.rs")),
         ("lists.rs", include_str!("lists.rs")),
