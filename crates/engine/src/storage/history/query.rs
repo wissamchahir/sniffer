@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::peers::Traffic;
 use crate::rates::{Peak, Peaks, Rate};
+use crate::sizes::Sizes;
 use crate::storage::columns::{address, time};
 use crate::text;
 use crate::times::Times;
@@ -198,14 +199,24 @@ pub(crate) fn peer(
     .pop();
     if let Some(found) = &mut found {
         history
-            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at FROM joins WHERE address = ? ORDER BY first, number")?
+            .prepare("SELECT sniff, first, last, packets_sent, bytes_sent, packets_received, bytes_received, most_packets_sent, most_packets_sent_bytes, most_packets_sent_at, most_bytes_sent_packets, most_bytes_sent, most_bytes_sent_at, most_packets_received, most_packets_received_bytes, most_packets_received_at, most_bytes_received_packets, most_bytes_received, most_bytes_received_at, smallest_bytes_sent, largest_bytes_sent, smallest_bytes_received, largest_bytes_received FROM joins WHERE address = ? ORDER BY first, number")?
             .rows(&[Value::Text(&text)], |row| {
+                let sent_packets = counted(row.required_integer(3)?)?;
+                let received_packets = counted(row.required_integer(5)?)?;
                 found.joins.push(StoredJoin {
                     sniff: SniffNumber::of(row.required_integer(0)?),
                     first: time(row.required_integer(1)?)?,
                     last: time(row.required_integer(2)?)?,
-                    sent: Traffic { packets: counted(row.required_integer(3)?)?, bytes: counted(row.required_integer(4)?)? },
-                    received: Traffic { packets: counted(row.required_integer(5)?)?, bytes: counted(row.required_integer(6)?)? },
+                    sent: Traffic {
+                        packets: sent_packets,
+                        bytes: counted(row.required_integer(4)?)?,
+                        sizes: stored_sizes(sent_packets, row.integer(19)?, row.integer(20)?)?,
+                    },
+                    received: Traffic {
+                        packets: received_packets,
+                        bytes: counted(row.required_integer(6)?)?,
+                        sizes: stored_sizes(received_packets, row.integer(21)?, row.integer(22)?)?,
+                    },
                     sent_peaks: Peaks {
                         packets: peak(row, 7, 8, 9)?,
                         bytes: peak(row, 10, 11, 12)?,
@@ -247,6 +258,42 @@ fn peak(
 fn rate_count(count: i64) -> Result<u32, DatabaseError> {
     u32::try_from(counted(count)?)
         .map_err(|_| DatabaseError::refused("the storage holds a rate above its count"))
+}
+
+fn stored_sizes(
+    packets: u64,
+    smallest: Option<i64>,
+    largest: Option<i64>,
+) -> Result<Option<Sizes>, DatabaseError> {
+    if packets == 0 {
+        return match (smallest, largest) {
+            (None, None) => Ok(None),
+            _ => Err(DatabaseError::refused(
+                "the storage holds packet sizes without a packet",
+            )),
+        };
+    }
+    match (smallest, largest) {
+        (None, None) => Ok(None),
+        (Some(smallest), Some(largest)) => {
+            let smallest = packet_size(smallest)?;
+            let largest = packet_size(largest)?;
+            if smallest > largest {
+                return Err(DatabaseError::refused(
+                    "the storage holds a smallest packet larger than its largest",
+                ));
+            }
+            Ok(Some(Sizes { smallest, largest }))
+        }
+        _ => Err(DatabaseError::refused(
+            "the storage holds only one end of a packet size",
+        )),
+    }
+}
+
+fn packet_size(size: i64) -> Result<u16, DatabaseError> {
+    u16::try_from(size)
+        .map_err(|_| DatabaseError::refused("the storage holds a size that isn't a packet size"))
 }
 
 #[cfg(test)]

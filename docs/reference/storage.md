@@ -16,6 +16,7 @@ If a move stops part way, the next start finishes it, so the labels, lists, note
 
 History keeps one entry per join, not one per peer per capture.
 Each entry also keeps its highest packet second and highest byte second, each with that second's start.
+Each entry also keeps each direction's smallest and largest packet size, so its average is the byte total divided by the packet count.
 With `--numbers REPORT`, a packet that starts a new join begins the next entry, and the packets after it stay in that entry.
 
 Sniffer finds its folders through Windows' known folders, not environment variables.

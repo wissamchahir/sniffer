@@ -159,6 +159,8 @@ mod tests {
         assert_eq!(size(11_437), "11.4 kB");
         assert_eq!(size(999_999), "999.9 kB");
         assert_eq!(size(1_000_000), "1.0 MB");
+        assert_eq!(size(26_583_120), "26.5 MB");
+        assert_eq!(size(1_000_000_000), "1.0 GB");
         assert_eq!(size(4_512_000_000), "4.5 GB");
     }
 

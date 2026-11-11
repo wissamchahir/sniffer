@@ -717,6 +717,22 @@ pub struct Publisher<T> {
     doorbell: Doorbell,
 }
 
+#[cfg(test)]
+pub(crate) fn publishing<T>(initial: T, changes: &Changes) -> Publisher<T> {
+    let lifecycle = Arc::new(Lifecycle {
+        phase: AtomicU8::new(ServicePhase::Running as u8),
+        deaths: Arc::new(AtomicU64::new(0)),
+        death: RwLock::new(None),
+    });
+    Publisher::new(
+        View {
+            shared: Arc::new(RwLock::new(Arc::new(initial))),
+            lifecycle,
+        },
+        changes.doorbell(),
+    )
+}
+
 impl<T> Publisher<T> {
     fn new(view: View<T>, doorbell: Doorbell) -> Self {
         Self { view, doorbell }

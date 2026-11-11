@@ -21,7 +21,7 @@ pub use query::{PeerHistory, StoredJoin};
 pub(crate) use query::{everyone, peer};
 pub use seen::SeenCounts;
 #[cfg(test)]
-use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4};
+use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5};
 pub(crate) use table::{LAYOUTS, TABLES};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
@@ -373,6 +373,7 @@ pub(crate) mod tests {
     use crate::peers::Traffic;
     use crate::rates::{Peak, Peaks, Rate};
     use crate::service::{Changes, Moment, start};
+    use crate::sizes::Sizes;
     use crate::special::Registry;
     use crate::storage::files::{File, read_integer};
     use crate::test_support::Scratch;
@@ -830,10 +831,18 @@ pub(crate) mod tests {
             sent: Traffic {
                 packets: 2,
                 bytes: 140,
+                sizes: Some(Sizes {
+                    smallest: 40,
+                    largest: 100,
+                }),
             },
             received: Traffic {
                 packets: 1,
                 bytes: 60,
+                sizes: Some(Sizes {
+                    smallest: 60,
+                    largest: 60,
+                }),
             },
             sent_peaks: Peaks {
                 packets: Some(Peak {
@@ -946,20 +955,7 @@ pub(crate) mod tests {
             .expect("the friend is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 1, 0));
         assert_eq!((found.first_seen, found.last_seen), (wall(1), wall(9)));
-        assert_eq!(
-            found.joins,
-            [StoredJoin {
-                sent: Traffic {
-                    packets: 2,
-                    bytes: 140
-                },
-                received: Traffic {
-                    packets: 1,
-                    bytes: 60
-                },
-                ..counted_join()
-            }]
-        );
+        assert_eq!(found.joins, [counted_join()]);
         let addresses: Vec<IpAddr> = everyone(&history, at_now())
             .expect("a query")
             .iter()
@@ -1686,7 +1682,7 @@ pub(crate) mod tests {
             .expect("a layout three history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -1735,7 +1731,7 @@ pub(crate) mod tests {
             .expect("a layout four history");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
         let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
             .expect("a query")
             .expect("the peer");
@@ -1865,6 +1861,115 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn keeps_a_saved_layout_five_join_without_packet_sizes() {
+        let scratch = Scratch::new();
+        let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
+        for layout in [
+            super::LAYOUT_1,
+            super::LAYOUT_2,
+            super::LAYOUT_3,
+            super::LAYOUT_4,
+            super::LAYOUT_5,
+        ] {
+            history.execute(layout).expect("an older layout");
+        }
+        history
+            .execute(
+                "PRAGMA user_version = 5; \
+                 INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received) \
+                 VALUES (1, '203.0.113.7', 2000, 3000, 4, 400, 5, 500); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 2000, 3000, 1, 1);",
+            )
+            .expect("a layout five history");
+        drop(history);
+        let history = File::History.open(scratch.path()).expect("it upgrades");
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
+        let found = peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+            .expect("a query")
+            .expect("the peer");
+        let join = &found.joins[0];
+        assert_eq!(
+            (
+                join.sent.packets,
+                join.sent.bytes,
+                join.sent.sizes,
+                join.received.packets,
+                join.received.bytes,
+                join.received.sizes,
+            ),
+            (4, 400, None, 5, 500, None)
+        );
+        assert_eq!(
+            join.sent.average_size().map(|average| average.to_string()),
+            Some("100.0 B".to_owned())
+        );
+    }
+
+    fn refused_size(packets: u64, smallest: &str, largest: &str) -> Option<String> {
+        let scratch = Scratch::new();
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute(&format!(
+                "INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, smallest_bytes_sent, largest_bytes_sent) \
+                 VALUES (1, '203.0.113.7', 0, 0, {packets}, 60, 0, 0, {smallest}, {largest}); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 0, 0, 1, 1);"
+            ))
+            .expect("a saved join");
+        peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+            .err()
+            .map(|error| error.to_string())
+    }
+
+    #[test]
+    fn refuses_a_saved_packet_size_it_cannot_read() {
+        assert_eq!(
+            refused_size(1, "70000", "70000"),
+            Some("the storage holds a size that isn't a packet size".to_owned())
+        );
+        assert_eq!(
+            refused_size(1, "60", "48"),
+            Some("the storage holds a smallest packet larger than its largest".to_owned())
+        );
+        assert_eq!(
+            refused_size(1, "60", "NULL"),
+            Some("the storage holds only one end of a packet size".to_owned())
+        );
+        assert_eq!(
+            refused_size(1, "NULL", "60"),
+            Some("the storage holds only one end of a packet size".to_owned())
+        );
+        assert_eq!(
+            refused_size(0, "60", "60"),
+            Some("the storage holds packet sizes without a packet".to_owned())
+        );
+    }
+
+    #[test]
+    fn refuses_a_saved_received_packet_size_it_cannot_read() {
+        let scratch = Scratch::new();
+        let history = File::History.open(scratch.path()).expect("it opens");
+        history
+            .execute(
+                "INSERT INTO sniffs(number) VALUES (1); \
+                 INSERT INTO joins(sniff, address, first, last, packets_sent, bytes_sent, packets_received, bytes_received, smallest_bytes_received, largest_bytes_received) \
+                 VALUES (1, '203.0.113.7', 0, 0, 1, 60, 1, 60, 60, 48); \
+                 INSERT INTO peers(address, first_seen, last_seen, sniffs, joins) \
+                 VALUES ('203.0.113.7', 0, 0, 1, 1);",
+            )
+            .expect("a saved join");
+        assert_eq!(
+            peer(&history, Ipv4Addr::new(203, 0, 113, 7).into(), at_now())
+                .err()
+                .map(|error| error.to_string()),
+            Some("the storage holds a smallest packet larger than its largest".to_owned())
+        );
+    }
+
+    #[test]
     fn gives_each_saved_join_a_number_and_keeps_the_old_rows() {
         let scratch = Scratch::new();
         let history = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
@@ -1881,7 +1986,7 @@ pub(crate) mod tests {
             .expect("an old join");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
         assert_eq!(
             read_integer(&history, "PRAGMA application_id"),
             Ok(File::History.application())
@@ -1939,7 +2044,7 @@ pub(crate) mod tests {
             .expect("a layout two sniff");
         drop(history);
         let history = File::History.open(scratch.path()).expect("it upgrades");
-        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(5));
+        assert_eq!(read_integer(&history, "PRAGMA user_version"), Ok(6));
         assert_eq!(
             read_integer(
                 &history,

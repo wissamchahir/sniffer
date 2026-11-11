@@ -37,6 +37,7 @@ mod retry;
 pub mod service;
 pub mod session;
 pub mod sightings;
+pub mod sizes;
 pub mod sniffer;
 pub mod special;
 pub mod storage;
