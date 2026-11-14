@@ -61,7 +61,7 @@ mod tests {
     use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS};
     use crate::test_support::{INTERNET_PEER, NOW};
 
-    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry<'static> {
+    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)

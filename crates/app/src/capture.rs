@@ -435,7 +435,7 @@ pub(crate) mod tests {
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, Instant};
     use std::{env, fs, process};
 
     use proptest::prelude::*;
@@ -459,7 +459,7 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host, Pacer};
 
-    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE};
+    use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
 
     pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
@@ -1351,22 +1351,11 @@ pub(crate) mod tests {
         assert_eq!(saved.lines().count(), 2, "{saved}");
     }
 
-    struct SteppingClock {
-        start: SystemTime,
-        steps: AtomicU64,
-    }
-
-    impl SteppingClock {
-        fn read(&self) -> SystemTime {
-            let step = self.steps.fetch_add(1, Ordering::Relaxed);
-            self.start + Duration::from_secs(step)
-        }
-    }
-
     #[test]
     fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
         let (release, released) = std::sync::mpsc::channel();
-        let base = now();
+        let clock = ManualClock::default();
+        let base = clock.start();
         let packet = Datagram {
             ports: Ports {
                 local: 6672,
@@ -1390,11 +1379,7 @@ pub(crate) mod tests {
         )
         .expect("the Sniffer starts");
         let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
-        let clock = SteppingClock {
-            start: base,
-            steps: AtomicU64::new(0),
-        };
-        let read_clock = || clock.read();
+        let read_clock = || clock.stepping(Duration::from_secs(1));
         let host = Host {
             parts: &parts,
             clock: &read_clock,

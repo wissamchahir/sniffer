@@ -99,11 +99,11 @@ mod tests {
             .map(move |(end, _)| text.get(..end).expect("a character boundary"))
     }
 
-    const PIA: AddressFormat<'_> = AddressFormat::Json {
+    const PIA: AddressFormat = AddressFormat::Json {
         paths: &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]],
         after: After::Signature,
     };
-    const AZURE: AddressFormat<'_> = AddressFormat::Json {
+    const AZURE: AddressFormat = AddressFormat::Json {
         paths: &[&[
             Key("values"),
             Each,
@@ -114,24 +114,14 @@ mod tests {
         after: After::Nothing,
     };
 
-    fn holds(
-        format: &AddressFormat<'_>,
-        download: &str,
-        inside: [u8; 4],
-        outside: [u8; 4],
-    ) -> usize {
+    fn holds(format: &AddressFormat, download: &str, inside: [u8; 4], outside: [u8; 4]) -> usize {
         let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
         assert!(blocks.has_address(Ipv4Addr::from(inside)), "{inside:?}");
         assert!(!blocks.has_address(Ipv4Addr::from(outside)), "{outside:?}");
         blocks.records()
     }
 
-    fn holds_ipv6(
-        format: &AddressFormat<'_>,
-        download: &str,
-        inside: &str,
-        outside: &str,
-    ) -> usize {
+    fn holds_ipv6(format: &AddressFormat, download: &str, inside: &str, outside: &str) -> usize {
         let blocks = addresses(format, download.as_bytes()).expect("the sample is a list");
         let inside: Ipv6Addr = inside.parse().expect("an IPv6 address");
         let outside: Ipv6Addr = outside.parse().expect("an IPv6 address");

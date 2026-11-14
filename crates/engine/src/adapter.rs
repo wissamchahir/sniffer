@@ -26,6 +26,8 @@ mod tests {
         NetmaskProblem, Origin, Sharing, choose, chosen, find,
     };
     use crate::block::AddressBlock;
+    #[cfg(not(windows))]
+    use crate::libpcap;
 
     fn adapter(name: &str, description: &str, address: [u8; 4], prefix_length: u8) -> Adapter {
         let address = Ipv4Addr::from(address);
@@ -113,7 +115,7 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn reads_what_pcap_reports_as_an_adapter() {
-        let adapters: Vec<Adapter> = pcap::Device::list()
+        let adapters: Vec<Adapter> = libpcap::Device::list()
             .expect("the system lists its adapters")
             .into_iter()
             .map(Adapter::try_from)

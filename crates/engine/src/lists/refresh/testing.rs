@@ -23,7 +23,7 @@ pub(super) fn ready() -> (Scratch, Shelf, AtomicBool, Validators) {
     )
 }
 
-pub(super) fn entry(key: &str) -> &'static CatalogueEntry<'static> {
+pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
     CATALOGUE
         .iter()
         .find(|entry| entry.key == key)
@@ -64,7 +64,7 @@ pub(super) fn asked_headers(pages: &ServedPages) -> Vec<Vec<Header>> {
 }
 
 pub(super) fn order<'order>(
-    entry: &'order CatalogueEntry<'order>,
+    entry: &'order CatalogueEntry,
     held_records: usize,
     stop: &'order AtomicBool,
     validators: &'order Validators,

@@ -23,6 +23,7 @@ pub mod fuzzing;
 pub mod gaps;
 pub mod http;
 mod json;
+mod libpcap;
 pub mod line;
 pub mod lists;
 pub mod location;

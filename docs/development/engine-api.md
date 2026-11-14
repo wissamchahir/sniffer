@@ -216,6 +216,7 @@ A new choice applies to the packets after it and never clears the table, and a n
 `capturing::Feed` is the ordered stream of every packet the peer table admits: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(Closing)` and `Closed(Closing)`.
 A `Closing` holds the run's number and the last kernel statistics it reported, so a pause or a close keeps the last second's counts.
 A run that is created and fails to open is announced as started and then closed, so a recording of a failed start still names its run.
+Each change to the capture names the transitions it made, and the feed sends exactly those, so a run that fails while its adapter moves is announced as paused and then resumed, whether the listing that finds the adapter comes with the failure or after it.
 `Sniffer::record` is the front end's way onto the feed; the recorder subscribes once, before `start_capture`, so it always hears the run's `Started`.
 
 Packets from addresses before the console sent to them, with their distinct addresses, and packets left out of a full table never reach the feed.

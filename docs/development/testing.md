@@ -7,7 +7,7 @@ How to build it is in [building.md](building.md).
 
 `cargo test` runs every test of both crates.
 On a Mac, that is all the shared logic: adapter choice, the Npcap check, the capture filter, packet reading, peers, the session model, lists, lookups through fakes, storage, recordings, and every command's output.
-The Windows-only tests sit in `cfg(windows)` modules, and need a PC with Npcap, its DLLs on the search path, where Npcap's WinPcap API-compatible mode puts them, and an internet connection for the HTTP tests.
+The Windows-only tests sit in `cfg(windows)` modules, and need a PC with Npcap installed and an internet connection for the HTTP tests.
 A Windows test's name says what it needs, with `over_the_internet` or `with_npcap`, so a PC without the network fails only tests that name it.
 
 | Rule                                                                | Why                                                                        |

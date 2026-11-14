@@ -1,24 +1,24 @@
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
 
 #[cfg(windows)]
 use crate::capturing::fixture::ready;
 #[cfg(windows)]
 use crate::peers::PEER_LIMIT;
 
-use crate::adapter::{Absence, Adapter, CaptureAdapter, ListFailure};
+use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction};
 use crate::message::Message;
-use crate::npcap::{Npcap, NpcapProblem};
-use crate::service::{
-    Changes, Doorbell, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, View, start,
-};
+use crate::npcap::NpcapProblem;
+use crate::service::{Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start};
 use crate::special::Registry;
-use crate::test_support::{settle, until};
+use crate::test_support::{Opening, TestCapture, settle, until};
 use crate::watching::DeviceChoice;
 
-use super::{CaptureService, CaptureSystem, Command, PauseAnswer, Subscription};
+use super::{CaptureService, Command, PauseAnswer, Subscription};
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
     datagram, from, ipv6_datagram, named, npcap, running,
@@ -27,89 +27,22 @@ use crate::capturing::{
     CaptureState, Capturing, Closing, Feed, PauseReason, Run, RunNumber, Source,
 };
 
-#[derive(Default)]
-struct Machine {
-    detection: Option<Result<Npcap, NpcapProblem>>,
-    adapters: Option<Result<Vec<Adapter>, ListFailure>>,
-    listings: u32,
-    is_watchable: bool,
-    watches: Vec<Sink<()>>,
-    watch_failures: Vec<Sink<Message>>,
-    captures: Vec<(CaptureAdapter, Sink<CaptureEvent>)>,
-    refusal: Option<Unopened>,
-    reader: Option<View<Capturing>>,
-    read_while_listing: Vec<CaptureState>,
-}
-
-struct Fake {
-    machine: Arc<Mutex<Machine>>,
-    doorbell: Doorbell,
-}
-
-impl Fake {
-    fn machine(&self) -> std::sync::MutexGuard<'_, Machine> {
-        self.machine.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl CaptureSystem for Fake {
-    fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-        self.machine()
-            .detection
-            .unwrap_or(Err(NpcapProblem::Missing))
-    }
-
-    fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-        let mut machine = self.machine();
-        machine.listings += 1;
-        if let Some(state) = machine
-            .reader
-            .as_ref()
-            .map(|reader| reader.read(|capturing| capturing.state().clone()))
-        {
-            machine.read_while_listing.push(state);
-        }
-        machine.adapters.clone().unwrap_or_else(|| Ok(Vec::new()))
-    }
-
-    fn internet_address(&self) -> Option<IpAddr> {
-        Some(IpAddr::V4(Ipv4Addr::from(HOME)))
-    }
-
-    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>> {
-        let mut machine = self.machine();
-        machine.watches.push(changes);
-        machine.watch_failures.push(failures);
-        machine.is_watchable.then(|| Box::new(()) as Box<dyn Send>)
-    }
-
-    fn open(
-        &self,
-        adapter: &CaptureAdapter,
-        events: Sink<CaptureEvent>,
-        _special: Arc<Registry>,
-    ) -> Result<(), Unopened> {
-        let mut machine = self.machine();
-        machine.captures.push((adapter.clone(), events));
-        self.doorbell.ring();
-        machine.refusal.clone().map_or(Ok(()), Err)
-    }
-}
+const LISTINGS_AT_STARTUP: u32 = 2;
 
 struct Bench {
-    machine: Arc<Mutex<Machine>>,
+    capture: TestCapture,
     changes: Changes,
     handle: crate::service::Handle<CaptureService>,
 }
 
 impl Bench {
-    fn start(machine: Machine) -> Self {
-        let machine = Arc::new(Mutex::new(machine));
+    fn start(capture: TestCapture) -> Self {
         let changes = Changes::default();
-        let system = Fake {
-            machine: Arc::clone(&machine),
-            doorbell: changes.doorbell(),
+        let capture = TestCapture {
+            doorbell: Some(changes.doorbell()),
+            ..capture
         };
+        let system = capture.clone();
         let handle = start(Capturing::default(), &changes, move |publisher, mailbox| {
             CaptureService::new(
                 publisher,
@@ -119,58 +52,51 @@ impl Bench {
             )
         })
         .expect("the capture service starts");
-        Self {
-            machine,
+        let bench = Self {
+            capture,
             changes,
             handle,
+        };
+        if bench.capture.is_watching && bench.capture.npcap.is_some_and(|npcap| npcap.is_ok()) {
+            let deadline = Instant::now() + PATIENCE;
+            while bench.capture.listing_count() < LISTINGS_AT_STARTUP && Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(1));
+            }
         }
-    }
-
-    fn with<R>(&self, change: impl FnOnce(&mut Machine) -> R) -> R {
-        change(&mut self.machine.lock().unwrap_or_else(PoisonError::into_inner))
+        bench
     }
 
     fn has_settled(&self, is_done: impl Fn(&Capturing) -> bool) -> bool {
         settle(&self.changes, &self.handle, is_done)
     }
 
-    fn until(&self, is_done: impl Fn(&Machine) -> bool) -> bool {
-        until(&self.changes, PATIENCE, || {
-            self.with(|machine| is_done(machine))
-        })
+    fn until(&self, is_done: impl Fn(&TestCapture) -> bool) -> bool {
+        until(&self.changes, PATIENCE, || is_done(&self.capture))
     }
 
     fn has_opened(&self, count: usize) -> bool {
-        self.until(|machine| machine.captures.len() >= count)
+        self.until(|capture| capture.open_count() >= count)
     }
 
     fn has_captured(&self, index: usize, event: CaptureEvent) -> bool {
-        self.with(|machine| {
-            machine
-                .captures
-                .get(index)
-                .is_some_and(|(_, events)| events.has_delivered(event))
-        })
+        self.capture.has_delivered(index, event)
     }
 
     fn change_addresses(&self, adapters: Vec<Adapter>) {
-        self.with(|machine| {
-            machine.adapters = Some(Ok(adapters));
-            machine
-                .watches
-                .first()
-                .is_some_and(|changes| changes.has_delivered(()))
-        });
+        self.capture.change_adapters(adapters);
     }
 }
 
-fn working(adapters: Vec<Adapter>) -> Machine {
-    Machine {
-        detection: Some(Ok(npcap())),
-        adapters: Some(Ok(adapters)),
-        is_watchable: true,
-        ..Machine::default()
+fn working(adapters: Vec<Adapter>) -> TestCapture {
+    TestCapture {
+        npcap: Some(Ok(npcap())),
+        internet_address: Some(IpAddr::V4(Ipv4Addr::from(HOME))),
+        ..TestCapture::with(adapters, Opening::Holds)
     }
+}
+
+fn without_npcap() -> TestCapture {
+    TestCapture::with(Vec::new(), Opening::Holds).refusing(NpcapProblem::Missing)
 }
 
 #[test]
@@ -180,10 +106,10 @@ fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
     assert!(bench.handle.read(Capturing::is_following_adapters));
     assert_eq!(bench.handle.read(Capturing::npcap), Some(Ok(npcap())));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
-    assert!(bench.until(|machine| machine.listings >= 2));
+    assert!(bench.until(|capture| capture.listing_count() >= 2));
     assert_eq!(
-        bench.with(|machine| (machine.listings, machine.watches.len())),
-        (2, 1)
+        (bench.capture.listing_count(), bench.capture.watch_count()),
+        (LISTINGS_AT_STARTUP + 1, 1)
     );
 }
 
@@ -196,11 +122,11 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
             .handle
             .read(|capturing| capturing.address_watch_failure().is_none())
     );
-    assert!(bench.with(|machine| {
-        machine.watch_failures.first().is_some_and(|failures| {
-            failures.has_delivered(Message::new("an address change panicked"))
-        })
-    }));
+    assert!(
+        bench
+            .capture
+            .has_failed_watch(Message::new("an address change panicked"))
+    );
     assert!(bench.has_settled(|capturing| {
         capturing.address_watch_failure() == Some(&Message::new("an address change panicked"))
     }));
@@ -208,25 +134,22 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
     assert!(bench.handle.died().is_none());
     bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
     assert!(bench.handle.has_flushed());
-    assert!(bench.with(|machine| machine.listings >= 2));
+    assert!(bench.capture.listing_count() >= 2);
 }
 
 #[test]
 fn lists_no_adapter_while_npcap_is_missing() {
-    let bench = Bench::start(Machine {
-        detection: Some(Err(NpcapProblem::Missing)),
-        ..Machine::default()
-    });
+    let bench = Bench::start(without_npcap());
     assert!(bench.has_settled(|capturing| capturing.npcap().is_some()));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(bench.handle.has_flushed());
     assert_eq!(
-        bench.with(|machine| (machine.listings, machine.watches.len())),
+        (bench.capture.listing_count(), bench.capture.watch_count()),
         (0, 0)
     );
     assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
-    bench.with(|machine| machine.detection = Some(Ok(npcap())));
+    bench.capture.change_detection(Ok(npcap()));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(
         bench.has_settled(|capturing| { capturing.source() == Source::Absent(Absence::NoAdapter) })
@@ -235,15 +158,12 @@ fn lists_no_adapter_while_npcap_is_missing() {
 
 #[test]
 fn says_whether_the_adapters_were_listed_and_one_was_found() {
-    let missing = Bench::start(Machine {
-        detection: Some(Err(NpcapProblem::Missing)),
-        ..Machine::default()
-    });
+    let missing = Bench::start(without_npcap());
     assert!(missing.has_settled(|capturing| capturing.npcap().is_some()));
     let unchecked = missing.handle.read(Capturing::source);
     assert!(!unchecked.is_listed());
     assert!(!unchecked.is_found());
-    missing.with(|machine| machine.detection = Some(Ok(npcap())));
+    missing.capture.change_detection(Ok(npcap()));
     assert!(missing.handle.has_sent(Command::CheckNpcap));
     assert!(
         missing
@@ -262,8 +182,8 @@ fn says_whether_the_adapters_were_listed_and_one_was_found() {
 
 #[test]
 fn says_when_windows_refuses_to_report_address_changes() {
-    let bench = Bench::start(Machine {
-        is_watchable: false,
+    let bench = Bench::start(TestCapture {
+        is_watching: false,
         ..working(computer_adapters(HOME, SHARED, IDLE))
     });
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
@@ -290,7 +210,7 @@ fn opens_a_capture_once_however_much_it_delivers() {
             ..
         }
     ) && capturing.peers().count() == 1));
-    assert_eq!(bench.with(|machine| machine.captures.len()), 1);
+    assert_eq!(bench.capture.open_count(), 1);
 }
 
 #[test]
@@ -315,10 +235,11 @@ fn records_what_the_open_capture_sends_and_feeds_its_subscribers() {
         Ok(Feed::Datagram(Datagram { bytes: 48, .. }))
     ));
     assert_eq!(
-        bench.with(|machine| machine
-            .captures
+        bench
+            .capture
+            .opened_adapters()
             .first()
-            .map(|(adapter, _)| adapter.name.clone())),
+            .map(|adapter| adapter.name.clone()),
         Some(HOTSPOT.to_owned())
     );
 }
@@ -481,7 +402,20 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
     assert!(bench.handle.has_sent(Command::resume()));
     assert!(bench.has_opened(2));
     assert!(bench.has_settled(|capturing| running(capturing).is_some()));
-    let delivered: Vec<Feed> = heard.try_iter().collect();
+    let mut delivered = Vec::new();
+    while let Ok(item) = heard.recv_timeout(PATIENCE) {
+        let is_resumed = matches!(
+            item,
+            Feed::Resumed(Run {
+                number: RunNumber(2),
+                ..
+            })
+        );
+        delivered.push(item);
+        if is_resumed {
+            break;
+        }
+    }
     assert!(
         delivered.iter().any(|item| matches!(
             item,
@@ -526,9 +460,10 @@ fn a_pause_cancels_the_old_capture_and_a_resume_opens_a_new_one() {
 
 #[test]
 fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
-    let bench = Bench::start(Machine {
-        refusal: Some(Unopened::Thread(Message::new("no thread"))),
-        ..working(computer_adapters(HOME, SHARED, IDLE))
+    let bench = Bench::start({
+        let capture = working(computer_adapters(HOME, SHARED, IDLE));
+        capture.refuse_opens(Some(Unopened::Thread(Message::new("no thread"))));
+        capture
     });
     let heard = subscribed(&bench);
     assert!(bench.handle.has_sent(Command::start()));
@@ -536,7 +471,7 @@ fn a_capture_that_can_not_open_fails_with_the_reason_and_stop_closes_it() {
         capturing.state(),
         CaptureState::Failed { reason, .. } if *reason == CaptureFailure::Unopened(Unopened::Thread(Message::new("no thread")))
     )));
-    bench.with(|machine| machine.refusal = None);
+    bench.capture.refuse_opens(None);
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_settled(|capturing| running(capturing).is_some()));
     assert!(bench.handle.has_sent(Command::Stop));
@@ -575,10 +510,10 @@ fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    let listings = bench.with(|machine| {
-        machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, IDLE)));
-        machine.listings
-    });
+    bench
+        .capture
+        .set_adapters(computer_adapters(HOME, IDLE, IDLE));
+    let listings = bench.capture.listing_count();
     assert!(bench.has_captured(
         0,
         CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
@@ -588,7 +523,7 @@ fn a_failed_capture_lists_again_and_pauses_if_its_adapter_is_gone() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
     );
-    assert_eq!(bench.with(|machine| machine.listings), listings + 1);
+    assert_eq!(bench.capture.listing_count(), listings + 1);
 }
 
 #[test]
@@ -597,9 +532,16 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     let reader = bench.handle.view();
-    bench.with(|machine| {
-        machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, IDLE)));
-        machine.reader = Some(reader);
+    let read = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&read);
+    bench
+        .capture
+        .set_adapters(computer_adapters(HOME, IDLE, IDLE));
+    bench.capture.probe_listings(move || {
+        let state = reader.read(|capturing| capturing.state().clone());
+        seen.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(state);
     });
     assert!(bench.has_captured(
         0,
@@ -610,7 +552,7 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
     );
-    let read = bench.with(|machine| machine.read_while_listing.clone());
+    let read = read.lock().unwrap_or_else(PoisonError::into_inner).clone();
     assert!(
         matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
         "{read:?}"
@@ -714,9 +656,9 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
             );
             bench.change_addresses(computer_adapters(HOME, IDLE, SHARED));
         } else {
-            bench.with(|machine| {
-                machine.adapters = Some(Ok(computer_adapters(HOME, IDLE, SHARED)));
-            });
+            bench
+                .capture
+                .set_adapters(computer_adapters(HOME, IDLE, SHARED));
             assert!(bench.has_captured(
                 0,
                 CaptureEvent::Ended(CaptureEnd::Failed(CaptureFailure::Npcap(Message::new(
@@ -759,7 +701,7 @@ fn a_failure_that_moves_to_another_adapter_announces_paused_then_resumed_in_eith
 fn a_broken_npcap_hides_the_adapters_found_before() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
-    bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
+    bench.capture.change_detection(Err(NpcapProblem::Broken));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
     assert_eq!(bench.handle.read(Capturing::source), Source::Unchecked);
@@ -790,10 +732,10 @@ fn stops_listing_adapters_once_npcap_breaks() {
     let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
-    bench.with(|machine| machine.detection = Some(Err(NpcapProblem::Broken)));
+    bench.capture.change_detection(Err(NpcapProblem::Broken));
     assert!(bench.handle.has_sent(Command::CheckNpcap));
     assert!(bench.has_settled(|capturing| capturing.npcap() == Some(Err(NpcapProblem::Broken))));
-    let listings = bench.with(|machine| machine.listings);
+    let listings = bench.capture.listing_count();
     bench.change_addresses(computer_adapters(HOME, IDLE, IDLE));
     assert!(bench.has_captured(
         0,
@@ -804,7 +746,7 @@ fn stops_listing_adapters_once_npcap_breaks() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Failed { .. }))
     );
-    assert_eq!(bench.with(|machine| machine.listings), listings);
+    assert_eq!(bench.capture.listing_count(), listings);
 }
 
 #[test]
@@ -814,10 +756,11 @@ fn opens_the_adapter_you_choose() {
     assert!(bench.handle.has_sent(Command::start()));
     assert!(bench.has_opened(1));
     assert_eq!(
-        bench.with(|machine| machine
-            .captures
+        bench
+            .capture
+            .opened_adapters()
             .first()
-            .map(|(adapter, _)| adapter.name.clone())),
+            .map(|adapter| adapter.name.clone()),
         Some(WIFI.to_owned())
     );
 }

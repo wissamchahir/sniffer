@@ -38,8 +38,27 @@ pub struct Stored {
     pub notebook_problem: Option<Problem>,
     pub history_problem: Option<Problem>,
     pub final_save_problem: Option<Problem>,
-    pub saved: Option<SystemTime>,
+    pub saved: LastSave,
     pub warnings: Vec<Problem>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LastSave {
+    #[default]
+    Never,
+    At(SystemTime),
+}
+
+impl LastSave {
+    #[must_use]
+    pub fn is_saved(self) -> bool {
+        matches!(self, Self::At(_))
+    }
+
+    #[must_use]
+    pub(crate) fn after(self, is_saved: bool, wall: SystemTime) -> Self {
+        if is_saved { Self::At(wall) } else { self }
+    }
 }
 
 impl Stored {
@@ -119,8 +138,9 @@ mod tests {
 
     use super::{
         Command, Counts, Edit, EditError, Event, File, FileFailure, ImportFailure, LONGEST_LABEL,
-        LONGEST_LIST_NAME, LONGEST_NOTE, NonEmptyText, NotebookFile, Problem, ProblemFailure,
-        Query, StorageReply, StorageService, Stored, TextKind, ask, check_list_name,
+        LONGEST_LIST_NAME, LONGEST_NOTE, LastSave, NonEmptyText, NotebookFile, Problem,
+        ProblemFailure, Query, StorageReply, StorageService, Stored, TextKind, ask,
+        check_list_name,
     };
     use crate::adapter::Choice;
     use crate::block::AddressBlock;
@@ -188,6 +208,18 @@ mod tests {
             .iter()
             .map(|rule| (rule.id, rule.target.clone(), rule.is_on))
             .collect()
+    }
+
+    #[test]
+    fn a_failed_save_keeps_the_time_of_the_last_good_one() {
+        let first = std::time::UNIX_EPOCH + Duration::from_secs(10);
+        let later = std::time::UNIX_EPOCH + Duration::from_secs(20);
+        let saved = LastSave::Never.after(true, first);
+        assert_eq!(saved, LastSave::At(first));
+        assert_eq!(saved.after(false, later), LastSave::At(first));
+        assert_eq!(saved.after(true, later), LastSave::At(later));
+        assert_eq!(LastSave::Never.after(false, later), LastSave::Never);
+        assert!(!LastSave::Never.is_saved());
     }
 
     #[test]
@@ -1354,7 +1386,7 @@ mod tests {
             watching.changes_handle(),
             watching.storage_handle(),
             Duration::from_secs(7),
-            |stored| { stored.saved.is_some() }
+            |stored| { stored.saved.is_saved() }
         ));
         let found = ask(watching.storage_handle(), |reply| {
             Command::History(Query::Peer(FRIEND.into()), reply)

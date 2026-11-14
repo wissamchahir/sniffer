@@ -20,13 +20,22 @@ const NPCAP_PARAMETERS: PCWSTR = w!("SYSTEM\\CurrentControlSet\\Services\\npcap\
 
 #[derive(Clone, Copy, Debug)]
 pub struct NpcapLibrary {
+    module: HMODULE,
     npcap: Npcap,
 }
+
+unsafe impl Send for NpcapLibrary {}
+
+unsafe impl Sync for NpcapLibrary {}
 
 impl NpcapLibrary {
     #[must_use]
     pub fn npcap(&self) -> Npcap {
         self.npcap
+    }
+
+    pub(crate) fn module(&self) -> HMODULE {
+        self.module
     }
 }
 
@@ -39,8 +48,9 @@ pub fn detect() -> Result<NpcapLibrary, NpcapProblem> {
     };
     let npcap = install.check()?;
     let library = library.ok_or(NpcapProblem::Broken)?;
+    let module = library.0;
     library.keep_loaded();
-    Ok(NpcapLibrary { npcap })
+    Ok(NpcapLibrary { module, npcap })
 }
 
 fn has_registry_key(key: PCWSTR) -> bool {

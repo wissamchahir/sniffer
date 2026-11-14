@@ -105,180 +105,64 @@ impl Service for SessionService {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::time::{Duration, Instant, SystemTime};
 
     use super::super::clock::TICK;
     use super::{EveryAddressUnlisted, SessionService};
-    use crate::adapter::{Adapter, CaptureAdapter, ListFailure, Origin};
+    use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
-    use crate::capture::{CaptureEvent, Unopened};
-    use crate::capturing::{CaptureSystem, Closing, Command, Feed, Run, RunNumber};
+    use crate::capture::CaptureEvent;
+    use crate::capturing::{Closing, Command, Feed, Run, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
-    use crate::lookups::service::tests::ManualClock;
-    use crate::message::Message;
-    use crate::npcap::{Npcap, NpcapProblem};
     use crate::service::Sink;
     use crate::service::{Changes, Handle, MAILBOX_CEILING, start};
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::Sniffer;
-    use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
     use crate::test_support::until;
+    use crate::test_support::{ManualClock, Opening, TestCapture, wi_fi};
     use crate::test_support::{Scratch, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID};
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
-    #[derive(Clone, Default)]
-    struct Computer {
-        is_present: Arc<AtomicBool>,
-        changes: Arc<Mutex<Option<Sink<()>>>>,
-        opened: Arc<AtomicUsize>,
-    }
-
-    impl Computer {
-        fn plug(&self) {
-            self.set_presence(true);
-        }
-
-        fn unplug(&self) {
-            self.set_presence(false);
-        }
-
-        fn set_presence(&self, is_present: bool) {
-            self.is_present.store(is_present, Ordering::Release);
-            if let Some(changes) = self
-                .changes
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-            {
-                changes.has_delivered(());
-            }
-        }
-    }
-
-    impl CaptureSystem for Computer {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(crate::test_support::standard())
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-            let adapter = crate::test_support::wi_fi();
-            Ok(self
-                .is_present
-                .load(Ordering::Acquire)
-                .then_some(adapter)
-                .into_iter()
-                .collect())
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_COMPUTER))
-        }
-
-        fn watch_addresses(
-            &self,
-            changes: Sink<()>,
-            _failures: Sink<Message>,
-        ) -> Option<Box<dyn Send>> {
-            *self.changes.lock().unwrap_or_else(PoisonError::into_inner) = Some(changes);
-            Some(Box::new(()))
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), Unopened> {
-            let is_first = self.opened.fetch_add(1, Ordering::AcqRel) == 0;
-            let time = SystemTime::now();
-            let packets = move |remote: Ipv4Addr, time: SystemTime| {
-                [Direction::Sent, Direction::Received].map(|direction| {
-                    CaptureEvent::Datagram(Datagram {
-                        remote: IpAddr::V4(remote),
-                        reading: AddressReading::Ipv4Header,
-                        local: THIS_COMPUTER.into(),
-                        hardware: None,
-                        local_hardware: None,
-                        ports: Ports {
-                            local: 6672,
-                            remote: 6672,
-                        },
-                        direction,
-                        bytes: 60,
-                        time,
-                    })
+    fn computer() -> TestCapture {
+        let time = SystemTime::now();
+        let packets = move |remote: Ipv4Addr| {
+            [Direction::Sent, Direction::Received].map(|direction| {
+                CaptureEvent::Datagram(Datagram {
+                    remote: IpAddr::V4(remote),
+                    reading: AddressReading::Ipv4Header,
+                    local: THIS_COMPUTER.into(),
+                    hardware: None,
+                    local_hardware: None,
+                    ports: Ports {
+                        local: 6672,
+                        remote: 6672,
+                    },
+                    direction,
+                    bytes: 60,
+                    time,
                 })
-            };
-            for packet in packets(PLAYER, time) {
-                events.has_delivered(packet);
-            }
-            if is_first {
-                for packet in packets(OTHER, time) {
-                    events.has_delivered(packet);
-                }
-            }
-            Ok(())
-        }
+            })
+        };
+        TestCapture::with(
+            vec![wi_fi()],
+            Opening::Replays {
+                first: packets(PLAYER).into_iter().chain(packets(OTHER)).collect(),
+                later: packets(PLAYER).into(),
+            },
+        )
     }
 
-    #[derive(Clone, Default)]
-    struct OnDemand {
-        events: Arc<Mutex<Option<Sink<CaptureEvent>>>>,
-    }
-
-    impl OnDemand {
-        fn is_open(&self) -> bool {
-            self.events
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .is_some()
-        }
-
-        fn has_delivered(&self, event: CaptureEvent) -> bool {
-            self.events
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_ref()
-                .is_some_and(|events| events.has_delivered(event))
-        }
-    }
-
-    impl CaptureSystem for OnDemand {
-        fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
-            Ok(crate::test_support::standard())
-        }
-
-        fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
-            Ok(vec![crate::test_support::wi_fi()])
-        }
-
-        fn internet_address(&self) -> Option<IpAddr> {
-            Some(IpAddr::V4(THIS_COMPUTER))
-        }
-
-        fn watch_addresses(
-            &self,
-            _changes: Sink<()>,
-            _failures: Sink<Message>,
-        ) -> Option<Box<dyn Send>> {
-            None
-        }
-
-        fn open(
-            &self,
-            _adapter: &CaptureAdapter,
-            events: Sink<CaptureEvent>,
-            _special: Arc<Registry>,
-        ) -> Result<(), Unopened> {
-            *self.events.lock().unwrap_or_else(PoisonError::into_inner) = Some(events);
-            Ok(())
+    fn on_demand() -> TestCapture {
+        TestCapture {
+            is_watching: false,
+            ..TestCapture::opened()
         }
     }
 
@@ -386,8 +270,7 @@ mod tests {
             .map(|peer| (peer.kind, peer.state))
     }
 
-    fn assembled(computer: &Computer, numbers: Numbers) -> Sniffer {
-        computer.is_present.store(true, Ordering::Release);
+    fn assembled(computer: &TestCapture, numbers: Numbers) -> Sniffer {
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer.clone())
             .with_session(numbers, EveryAddressUnlisted)
@@ -399,8 +282,7 @@ mod tests {
 
     #[test]
     fn starts_with_the_capture_and_sees_its_first_run() {
-        let computer = Computer::default();
-        computer.is_present.store(true, Ordering::Release);
+        let computer = computer();
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer)
             .with_session(quick(), EveryAddressUnlisted)
@@ -423,7 +305,7 @@ mod tests {
 
     #[test]
     fn follows_the_capture_feed_and_wakes_for_each_timer() {
-        let computer = Computer::default();
+        let computer = computer();
         let sniffer = assembled(&computer, quick());
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
@@ -721,8 +603,7 @@ mod tests {
 
     #[test]
     fn takes_each_address_owner_from_the_lists() {
-        let computer = Computer::default();
-        computer.is_present.store(true, Ordering::Release);
+        let computer = computer();
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer)
             .with_session(quick(), Companies)
@@ -736,7 +617,7 @@ mod tests {
     #[test]
     fn a_pause_by_you_keeps_a_peer_in_one_join_and_history() {
         let scratch = Scratch::new();
-        let computer = OnDemand::default();
+        let computer = on_demand();
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer.clone())
             .keeping(&scratch)
@@ -744,9 +625,11 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer.is_open()));
+        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
+            .open_count()
+            > 0));
         for direction in [Direction::Sent, Direction::Received] {
-            assert!(computer.has_delivered(packet(PLAYER, direction, 60)));
+            assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
         }
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
@@ -757,7 +640,7 @@ mod tests {
         assert!(sniffer.capture_handle().has_sent(Command::resume()));
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
             && state_of(session, PLAYER) == Some(State::Active)));
-        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(
@@ -781,7 +664,7 @@ mod tests {
     #[test]
     fn a_peer_that_leaves_and_comes_back_is_one_rejoin_in_history() {
         let scratch = Scratch::new();
-        let computer = OnDemand::default();
+        let computer = on_demand();
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer.clone())
             .keeping(&scratch)
@@ -789,14 +672,16 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer.is_open()));
-        assert!(computer.has_delivered(packet(PLAYER, Direction::Sent, 60)));
-        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
+            .open_count()
+            > 0));
+        assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Sent, 60)));
+        assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
-        assert!(computer.has_delivered(packet(PLAYER, Direction::Received, 60)));
+        assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
@@ -857,7 +742,7 @@ mod tests {
     #[test]
     fn a_rejoin_reaches_history_before_the_packets_after_it() {
         let scratch = Scratch::new();
-        let computer = OnDemand::default();
+        let computer = on_demand();
         let (owners, release) = Gate::new(3);
         let sniffer = TestEngine::new(Arc::new(crate::lists::tests::Computer::offline()))
             .capturing(computer.clone())
@@ -866,21 +751,23 @@ mod tests {
             .build()
             .expect("the services start");
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || computer.is_open()));
+        assert!(until(sniffer.changes_handle(), PATIENCE, || computer
+            .open_count()
+            > 0));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),
             heard(PLAYER, Direction::Received, 60),
         ];
         for datagram in opening {
-            assert!(computer.has_delivered(CaptureEvent::Datagram(datagram)));
+            assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(datagram)));
         }
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Left))));
         let returning = heard(PLAYER, Direction::Received, 60);
         let later = heard(PLAYER, Direction::Received, 60);
-        assert!(computer.has_delivered(CaptureEvent::Datagram(returning)));
-        assert!(computer.has_delivered(CaptureEvent::Datagram(later)));
-        assert!(computer.has_delivered(CaptureEvent::Unread(Unread::Ipv6)));
+        assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(returning)));
+        assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(later)));
+        assert!(computer.has_delivered_to_latest(CaptureEvent::Unread(Unread::Ipv6)));
         assert!(until(sniffer.changes_handle(), PATIENCE, || sniffer
             .capture_handle()
             .read(|capturing| capturing.unread_ipv6() == 1)));

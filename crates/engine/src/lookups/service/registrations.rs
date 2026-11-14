@@ -294,8 +294,8 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::tests::{
-        ARIN, Fake, GOOGLE, IANA, IANA_V6, ManualClock, addresses, bootstrap, ipv4, ipv6, names,
-        organization, run,
+        ARIN, Fake, GOOGLE, IANA, IANA_V6, addresses, bootstrap, ipv4, ipv6, names, organization,
+        run,
     };
     use crate::connectivity::Reach;
     use crate::http::AddressError;
@@ -304,6 +304,7 @@ mod tests {
         Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
     };
     use crate::message::Message;
+    use crate::test_support::ManualClock;
     use crate::test_support::{PATIENCE, Scratch, until};
 
     fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {

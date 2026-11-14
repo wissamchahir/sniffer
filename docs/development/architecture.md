@@ -22,14 +22,14 @@ The design keeps these, and a change that breaks one is refused.
 
 On any system but Windows, `sniffer.exe` only says that it runs on Windows 11, and every test still runs.
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
-Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so no pcap call can run before Sniffer has loaded the Npcap it found.
+Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so no `wpcap.dll` call can run before Sniffer has loaded the Npcap it found.
 
 ## Stack
 
 | Layer             | Built with                                                           |
 | ----------------- | -------------------------------------------------------------------- |
 | Language          | Rust                                                                 |
-| Capture           | Npcap, through the `pcap` crate                                      |
+| Capture           | Npcap, through direct `wpcap.dll` bindings                           |
 | Packet reading    | `etherparse`                                                         |
 | IP lookups        | `maxminddb`                                                          |
 | Unpacking lists   | Gzip, through <https://crates.io/crates/flate2> and its Rust backend |

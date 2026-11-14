@@ -201,7 +201,7 @@ impl Index {
     }
 }
 
-impl ListKind<'_> {
+impl ListKind {
     pub(crate) fn parse(&self, download: Vec<u8>) -> Result<Index, ParseError> {
         match self {
             Self::Addresses { format, .. } => {
@@ -230,7 +230,7 @@ fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseErro
 }
 
 pub(crate) fn load(
-    entry: &CatalogueEntry<'_>,
+    entry: &CatalogueEntry,
     shelf: &Shelf,
     stamp: Option<&Stamp>,
 ) -> Result<Option<Index>, Failure> {

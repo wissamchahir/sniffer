@@ -21,10 +21,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             .map_or(0, |since| since.as_secs() / 86_400 * 86_400),
     };
     println!("cargo::rustc-env=SNIFFER_BUILD_AT={build_at}");
-    if env::var("CARGO_CFG_TARGET_ENV").is_ok_and(|environment| environment == "msvc") {
-        println!("cargo::rustc-link-arg=/DELAYLOAD:wpcap.dll");
-        println!("cargo::rustc-link-arg=delayimp.lib");
-    }
     let output = PathBuf::from(env::var("OUT_DIR")?);
     for name in ["user-country-ipv4", "origin-asn-ipv4"] {
         let source = format!("src/location/{name}.mmdb.hex");

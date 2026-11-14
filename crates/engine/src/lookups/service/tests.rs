@@ -15,7 +15,7 @@ use crate::lookups::{
 };
 use crate::message::Message;
 use crate::network::Network;
-use crate::service::{Changes, Clock, Handle, Moment, Reply as ServiceReply, Sink, start};
+use crate::service::{Changes, Clock, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
 use crate::test_support::{settle_within, until};
@@ -51,49 +51,6 @@ pub(crate) struct Fake {
     pub(crate) shelf_root: Option<PathBuf>,
     pub(crate) shelf_problem: Option<String>,
     pub(crate) clock: Clock,
-}
-
-#[derive(Clone)]
-pub(crate) struct ManualClock {
-    base: Moment,
-    elapsed: Arc<Mutex<Duration>>,
-}
-
-impl Default for ManualClock {
-    fn default() -> Self {
-        Self {
-            base: Clock::system().now(),
-            elapsed: Arc::new(Mutex::new(Duration::ZERO)),
-        }
-    }
-}
-
-impl ManualClock {
-    pub(crate) fn advance(&self, by: Duration) {
-        let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
-        *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
-    }
-
-    pub(crate) fn clock(&self) -> Clock {
-        let followed = self.clone();
-        Clock::from(move || followed.now())
-    }
-
-    fn now(&self) -> Moment {
-        let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
-        Moment {
-            instant: self
-                .base
-                .instant
-                .checked_add(elapsed)
-                .unwrap_or(self.base.instant),
-            wall: self
-                .base
-                .wall
-                .checked_add(elapsed)
-                .unwrap_or(self.base.wall),
-        }
-    }
 }
 
 impl Default for Fake {

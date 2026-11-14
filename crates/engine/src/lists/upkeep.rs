@@ -87,7 +87,7 @@ fn is_day(text: &str) -> bool {
     text.len() == 8 && text.bytes().all(|byte| byte.is_ascii_digit())
 }
 
-pub(crate) fn file_name(entry: &CatalogueEntry<'_>, stamp: Option<&Stamp>) -> Option<FileName> {
+pub(crate) fn file_name(entry: &CatalogueEntry, stamp: Option<&Stamp>) -> Option<FileName> {
     let name = match (&entry.source, stamp) {
         (ListSource::Checksummed { .. }, Some(Stamp::Day(day))) => {
             format!("{}-{day}{DATABASE}", entry.key)
@@ -260,7 +260,7 @@ pub(crate) enum DownloadState {
 }
 
 impl DownloadState {
-    pub(crate) fn can_start(self, entry: &CatalogueEntry<'_>) -> bool {
+    pub(crate) fn can_start(self, entry: &CatalogueEntry) -> bool {
         match self {
             Self::Unavailable => false,
             Self::Ready => true,
@@ -270,10 +270,10 @@ impl DownloadState {
 }
 
 pub(crate) fn next_to_start<'list, 'memory>(
-    mut lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
+    mut lists: impl Iterator<Item = (&'list CatalogueEntry, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
-) -> Option<(&'list CatalogueEntry<'list>, Downloadable<'list>)> {
+) -> Option<(&'list CatalogueEntry, Downloadable)> {
     lists.find_map(|(entry, memory)| {
         let download = entry.downloadable()?;
         (state.can_start(entry) && entry.every.is_due(memory, now)).then_some((entry, download))
@@ -281,7 +281,7 @@ pub(crate) fn next_to_start<'list, 'memory>(
 }
 
 pub(crate) fn next_wake<'list, 'memory>(
-    lists: impl Iterator<Item = (&'list CatalogueEntry<'list>, &'memory Memory)>,
+    lists: impl Iterator<Item = (&'list CatalogueEntry, &'memory Memory)>,
     state: DownloadState,
     now: SystemTime,
 ) -> Option<SystemTime> {
@@ -367,7 +367,7 @@ mod tests {
         ]
     }
 
-    fn entry(key: &str) -> &'static CatalogueEntry<'static> {
+    fn entry(key: &str) -> &'static CatalogueEntry {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)
@@ -641,7 +641,7 @@ mod tests {
     fn starts_only_a_list_that_is_due_and_fits_outside_a_capture() {
         let now = at(NOW);
         let due = Memory::default();
-        let start = |entry: &'static CatalogueEntry<'static>, memory: &Memory, state| {
+        let start = |entry: &'static CatalogueEntry, memory: &Memory, state| {
             next_to_start([(entry, memory)].into_iter(), state, now).map(|(entry, _)| entry.key)
         };
         assert_eq!(
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn wakes_for_the_soonest_retry_it_could_start() {
         let now = at(NOW);
-        let mut lists: Vec<(&CatalogueEntry<'static>, Memory)> = CATALOGUE
+        let mut lists: Vec<(&CatalogueEntry, Memory)> = CATALOGUE
             .iter()
             .map(|entry| (entry, Memory::default()))
             .collect();

@@ -28,6 +28,7 @@ use crate::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
+use crate::service::Doorbell;
 use crate::service::{Changes, Clock, Moment, Sink, StartError, View};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
@@ -41,6 +42,72 @@ const NOT_MODIFIED: u16 = 304;
 const NOT_FOUND: u16 = 404;
 
 static NEXT_SCRATCH: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone)]
+pub struct ManualClock {
+    base: Moment,
+    elapsed: Arc<Mutex<Duration>>,
+    reads: Arc<AtomicU64>,
+}
+
+impl Default for ManualClock {
+    fn default() -> Self {
+        Self {
+            base: Clock::system().now(),
+            elapsed: Arc::new(Mutex::new(Duration::ZERO)),
+            reads: Arc::default(),
+        }
+    }
+}
+
+impl ManualClock {
+    pub fn advance(&self, by: Duration) {
+        let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
+    }
+
+    #[must_use]
+    pub fn reads(&self) -> u64 {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    #[must_use]
+    pub fn start(&self) -> SystemTime {
+        self.base.wall
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn clock(&self) -> Clock {
+        let followed = self.clone();
+        Clock::from(move || followed.now())
+    }
+
+    #[must_use]
+    pub fn stepping(&self, by: Duration) -> SystemTime {
+        let wall = self.now().wall;
+        self.advance(by);
+        wall
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Moment {
+        self.reads.fetch_add(1, Ordering::SeqCst);
+        let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        Moment {
+            instant: self
+                .base
+                .instant
+                .checked_add(elapsed)
+                .unwrap_or(self.base.instant),
+            wall: self
+                .base
+                .wall
+                .checked_add(elapsed)
+                .unwrap_or(self.base.wall),
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct Scratch(Arc<ScratchFolder>);
@@ -760,6 +827,10 @@ pub enum Opening {
     #[default]
     Holds,
     Delivers(Vec<CaptureEvent>),
+    Replays {
+        first: Vec<CaptureEvent>,
+        later: Vec<CaptureEvent>,
+    },
     DeliversWhen(Arc<Mutex<Receiver<()>>>, Vec<CaptureEvent>),
     Fails(CaptureFailure),
     Lists(Vec<Adapter>),
@@ -773,6 +844,11 @@ pub struct Shared {
     pub captures: Mutex<Vec<Sink<CaptureEvent>>>,
     pub endings: Mutex<Vec<Option<Sender<CaptureEnd>>>>,
     pub refusal: Mutex<Option<Unopened>>,
+    pub detection: Mutex<Option<Result<Npcap, NpcapProblem>>>,
+    pub failures: Mutex<Vec<Sink<Message>>>,
+    pub opened: Mutex<Vec<CaptureAdapter>>,
+    pub probe: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    pub registrations: AtomicU32,
 }
 
 impl Default for Shared {
@@ -783,6 +859,11 @@ impl Default for Shared {
             captures: Mutex::new(Vec::new()),
             endings: Mutex::new(Vec::new()),
             refusal: Mutex::new(None),
+            detection: Mutex::new(None),
+            failures: Mutex::new(Vec::new()),
+            opened: Mutex::new(Vec::new()),
+            probe: Mutex::new(None),
+            registrations: AtomicU32::new(0),
         }
     }
 }
@@ -810,6 +891,7 @@ pub struct TestCapture {
     pub should_panic_on_detection: bool,
     pub touched: Arc<AtomicBool>,
     pub lists: Arc<AtomicU32>,
+    pub doorbell: Option<Doorbell>,
     pub shared: Arc<Shared>,
 }
 
@@ -827,6 +909,7 @@ impl Default for TestCapture {
             should_panic_on_detection: false,
             touched: Arc::default(),
             lists: Arc::default(),
+            doorbell: None,
             shared: Arc::default(),
         }
     }
@@ -906,8 +989,76 @@ impl TestCapture {
         }
     }
 
+    pub fn set_adapters(&self, adapters: Vec<Adapter>) {
+        *self
+            .shared
+            .adapters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Ok(adapters);
+    }
+
+    pub fn change_detection(&self, detection: Result<Npcap, NpcapProblem>) {
+        *self
+            .shared
+            .detection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(detection);
+    }
+
+    pub fn refuse_opens(&self, refusal: Option<Unopened>) {
+        *self
+            .shared
+            .refusal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = refusal;
+    }
+
+    pub fn probe_listings(&self, probe: impl Fn() + Send + Sync + 'static) {
+        *self
+            .shared
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(probe));
+    }
+
+    pub fn has_failed_watch(&self, message: Message) -> bool {
+        self.shared
+            .failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .first()
+            .is_some_and(|failures| failures.has_delivered(message))
+    }
+
+    #[must_use]
+    pub fn watch_count(&self) -> u32 {
+        self.shared.registrations.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn opened_adapters(&self) -> Vec<CaptureAdapter> {
+        self.shared
+            .opened
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn plug(&self) {
+        self.change_adapters(vec![wi_fi()]);
+    }
+
     pub fn unplug(&self) {
         self.change_adapters(Vec::new());
+    }
+
+    pub fn has_delivered_to_latest(&self, event: CaptureEvent) -> bool {
+        self.shared
+            .captures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last()
+            .is_some_and(|events| events.has_delivered(event))
     }
 
     pub fn has_delivered(&self, index: usize, event: CaptureEvent) -> bool {
@@ -969,13 +1120,27 @@ impl CaptureSystem for TestCapture {
             !self.should_panic_on_detection,
             "this PC's Npcap check fails"
         );
-        self.npcap.unwrap_or(Err(NpcapProblem::Missing))
+        let changed = *self
+            .shared
+            .detection
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        changed.or(self.npcap).unwrap_or(Err(NpcapProblem::Missing))
     }
 
     fn list_adapters(&self) -> Result<Vec<Adapter>, ListFailure> {
         let call = self.lists.fetch_add(1, Ordering::AcqRel);
         let is_panicking = self.panics_on_list == Some(call);
         assert!(!is_panicking, "the adapter list can't be read");
+        let probe = self
+            .shared
+            .probe
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(probe) = probe {
+            probe();
+        }
         self.shared
             .adapters
             .lock()
@@ -987,11 +1152,13 @@ impl CaptureSystem for TestCapture {
         self.internet_address
     }
 
-    fn watch_addresses(
-        &self,
-        changes: Sink<()>,
-        _failures: Sink<Message>,
-    ) -> Option<Box<dyn Send>> {
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>> {
+        self.shared.registrations.fetch_add(1, Ordering::AcqRel);
+        self.shared
+            .failures
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(failures);
         if !self.is_watching {
             return None;
         }
@@ -1006,7 +1173,7 @@ impl CaptureSystem for TestCapture {
 
     fn open(
         &self,
-        _adapter: &CaptureAdapter,
+        adapter: &CaptureAdapter,
         events: Sink<CaptureEvent>,
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
@@ -1031,11 +1198,23 @@ impl CaptureSystem for TestCapture {
         let is_asked_to_panic = matches!(self.opening, Opening::Panics);
         assert!(!is_asked_to_panic, "the capture can't open");
         let (ending, endings) = mpsc::channel();
+        let is_first = {
+            let mut captures = self
+                .shared
+                .captures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            captures.push(events.clone());
+            captures.len() == 1
+        };
         self.shared
-            .captures
+            .opened
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(events.clone());
+            .push(adapter.clone());
+        if let Some(doorbell) = &self.doorbell {
+            doorbell.ring();
+        }
         self.shared
             .endings
             .lock()
@@ -1050,6 +1229,12 @@ impl CaptureSystem for TestCapture {
                     Opening::Holds | Opening::Panics => None,
                     Opening::Delivers(delivered) => {
                         for event in delivered {
+                            events.has_delivered(event);
+                        }
+                        None
+                    }
+                    Opening::Replays { first, later } => {
+                        for event in if is_first { first } else { later } {
                             events.has_delivered(event);
                         }
                         None

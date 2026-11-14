@@ -242,7 +242,7 @@ impl StorageService {
     pub(super) fn save(&mut self, now: Moment) -> Result<(), Problem> {
         let saved = self.storage.save(now);
         self.stored.update(|stored| {
-            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
+            stored.saved = stored.saved.after(saved.is_ok(), now.wall);
         });
         self.report(&self.storage.health());
         saved
@@ -254,7 +254,7 @@ impl StorageService {
         }
         let saved = self.storage.save(now);
         self.stored.update(|stored| {
-            stored.saved = saved.is_ok().then_some(now.wall).or(stored.saved);
+            stored.saved = stored.saved.after(saved.is_ok(), now.wall);
             stored.final_save_problem = saved.err();
         });
         self.report(&self.storage.health());

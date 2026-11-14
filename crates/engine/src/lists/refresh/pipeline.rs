@@ -26,8 +26,8 @@ use crate::replacement::is_at_least_half;
 const BUDGET: Duration = Duration::from_hours(1);
 
 pub(crate) struct Order<'order> {
-    pub(crate) entry: &'order CatalogueEntry<'order>,
-    pub(crate) download: Downloadable<'order>,
+    pub(crate) entry: &'order CatalogueEntry,
+    pub(crate) download: Downloadable,
     pub(crate) held: Existing<'order>,
     pub(crate) stop: &'order AtomicBool,
     pub(crate) now: SystemTime,
@@ -103,7 +103,7 @@ fn request<'request>(
 }
 
 pub(crate) fn trial(
-    entry: &CatalogueEntry<'_>,
+    entry: &CatalogueEntry,
     address: &HttpsAddress,
     held: &Existing<'_>,
     stop: &AtomicBool,
@@ -170,8 +170,8 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 
     fn through_page(
         &mut self,
-        page: Remote<'_>,
-        link: CatalogueLink<'_>,
+        page: Remote,
+        link: CatalogueLink,
         file: Expected,
     ) -> Result<Refreshed, Failure> {
         let mut bytes = Vec::new();
@@ -190,7 +190,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
 
     fn published(
         &mut self,
-        checksum: Remote<'_>,
+        checksum: Remote,
     ) -> Result<Option<(Validators, [u8; SHA_256_BYTES])>, Failure> {
         let held = self.order.held;
         let mut bytes = Vec::new();
@@ -220,11 +220,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
         })
     }
 
-    fn checksummed(
-        &mut self,
-        file: Remote<'_>,
-        checksum: Remote<'_>,
-    ) -> Result<Refreshed, Failure> {
+    fn checksummed(&mut self, file: Remote, checksum: Remote) -> Result<Refreshed, Failure> {
         let Some((validators, published)) = self.published(checksum)? else {
             return Ok(Refreshed::Unchanged);
         };

@@ -21,7 +21,7 @@ use crate::test_support::{Page, Scratch, ServedPages, settle};
 
 pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
-pub(super) fn entry(key: &str) -> &'static CatalogueEntry<'static> {
+pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
     CATALOGUE
         .iter()
         .find(|entry| entry.key == key)
@@ -251,7 +251,7 @@ impl Refresher {
         Self { changes, handle }
     }
 
-    pub(super) fn status(&self, key: &str) -> ListStatus<'static> {
+    pub(super) fn status(&self, key: &str) -> ListStatus {
         self.handle.read(|lists| {
             lists
                 .statuses()

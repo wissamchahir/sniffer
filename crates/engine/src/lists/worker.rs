@@ -19,8 +19,8 @@ pub(super) struct ListRun {
 }
 
 struct Task {
-    entry: &'static CatalogueEntry<'static>,
-    download: Downloadable<'static>,
+    entry: &'static CatalogueEntry,
+    download: Downloadable,
     cache: Shelf,
     now: Moment,
     held: Shelved,
@@ -30,8 +30,8 @@ struct Task {
 impl ListsService {
     fn task(
         &mut self,
-        entry: &'static CatalogueEntry<'static>,
-        download: Downloadable<'static>,
+        entry: &'static CatalogueEntry,
+        download: Downloadable,
         cache: Shelf,
         now: Moment,
     ) -> Result<Task, Failure> {
@@ -64,8 +64,8 @@ impl ListsService {
 
     pub(super) fn start(
         &mut self,
-        entry: &'static CatalogueEntry<'static>,
-        download: Downloadable<'static>,
+        entry: &'static CatalogueEntry,
+        download: Downloadable,
         cache: Shelf,
         now: Moment,
     ) {

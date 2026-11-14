@@ -52,10 +52,9 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | ----------------------------------------------- | ------- | ------------------------- | ------------ | ------------------------------------------------------------ |
 | <https://crates.io/crates/adler2>               | 2.0.1   | 0BSD OR MIT OR Apache-2.0 | 0BSD         | None needed                                                  |
 | <https://crates.io/crates/arrayvec>             | 0.7.8   | MIT OR Apache-2.0         | MIT          | Copyright (c) Ulrik Sverdrup "bluss" 2015-2023               |
-| <https://crates.io/crates/bitflags>             | 1.3.2   | MIT/Apache-2.0            | MIT          | Copyright (c) 2014 The Rust Project Developers               |
+| <https://crates.io/crates/bitflags>             | 2.13.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014 The Rust Project Developers               |
 | <https://crates.io/crates/cfg-if>               | 1.0.5   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014 Alex Crichton                             |
 | <https://crates.io/crates/crc32fast>            | 1.5.4   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2018 Sam Rijs, Alex Crichton and contributors  |
-| <https://crates.io/crates/errno>                | 0.2.8   | MIT/Apache-2.0            | MIT          | Copyright (c) 2014 Chris Wong                                |
 | <https://crates.io/crates/etherparse>           | 0.21.0  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/flate2>               | 1.1.11  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2014-2026 Alex Crichton                        |
 | <https://crates.io/crates/ipnetwork>            | 0.21.1  | MIT OR Apache-2.0         | MIT          | Copyright 2020 Developers of the ipnetwork project           |
@@ -64,12 +63,10 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/memchr>               | 2.8.3   | Unlicense OR MIT          | Unlicense    | None needed                                                  |
 | <https://crates.io/crates/memmap2>              | 0.9.12  | MIT OR Apache-2.0         | MIT          | Copyright (c) 2020 Yevhenii Reizner, (c) 2015 Dan Burkert    |
 | <https://crates.io/crates/miniz_oxide>          | 0.9.1   | MIT OR Zlib OR Apache-2.0 | Zlib         | None needed                                                  |
-| <https://crates.io/crates/pcap>                 | 2.5.0   | MIT OR Apache-2.0         | MIT          | Copyright (c) 2015 The pcap Developers                       |
 | <https://crates.io/crates/serde>                | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/serde_core>           | 1.0.229 | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/simd-adler32>         | 0.3.10  | MIT                       | MIT          | Copyright (c) [2021] [Marvin Countryman]                     |
 | <https://crates.io/crates/thiserror>            | 2.0.21  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
-| <https://crates.io/crates/winapi>               | 0.3.9   | MIT/Apache-2.0            | MIT          | Copyright (c) 2015-2018 The winapi-rs Developers             |
 | <https://crates.io/crates/windows>              | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-collections>  | 0.3.2   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-core>         | 0.62.2  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
@@ -78,10 +75,7 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/windows-numerics>     | 0.3.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-result>       | 0.4.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-strings>      | 0.5.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows-sys>          | 0.36.1  | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
 | <https://crates.io/crates/windows-threading>    | 0.2.1   | MIT OR Apache-2.0         | MIT          | Copyright (c) Microsoft Corporation.                         |
-| <https://crates.io/crates/windows_aarch64_msvc> | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
-| <https://crates.io/crates/windows_x86_64_msvc>  | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 
 Rust's standard library, `std`, `core` and `alloc`, is linked into `sniffer.exe` too, under MIT OR Apache-2.0, and Sniffer uses it under the MIT License, Copyright (c) The Rust Project Developers (see <https://thanks.rust-lang.org>).
 

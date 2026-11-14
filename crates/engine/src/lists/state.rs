@@ -38,15 +38,15 @@ pub enum ListsProblem {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ListStatus<'list> {
-    pub key: &'list str,
-    pub owner: &'list str,
+pub struct ListStatus {
+    pub key: &'static str,
+    pub owner: &'static str,
     pub records: Option<usize>,
     pub age: Age,
     pub is_stale: bool,
     pub is_fetching: bool,
     pub error: Option<Failure>,
-    pub credit: Option<&'list str>,
+    pub credit: Option<&'static str>,
 }
 
 #[derive(Clone, Default)]
@@ -58,7 +58,7 @@ pub(super) struct Upkeep {
 
 #[derive(Clone)]
 pub(crate) struct Shelved {
-    entry: &'static CatalogueEntry<'static>,
+    entry: &'static CatalogueEntry,
     state: ShelvedState,
 }
 
@@ -79,14 +79,14 @@ impl Default for ShelvedState {
 }
 
 impl Shelved {
-    pub(super) fn new(entry: &'static CatalogueEntry<'static>) -> Self {
+    pub(super) fn new(entry: &'static CatalogueEntry) -> Self {
         Self {
             entry,
             state: ShelvedState::default(),
         }
     }
 
-    pub(super) fn entry(&self) -> &'static CatalogueEntry<'static> {
+    pub(super) fn entry(&self) -> &'static CatalogueEntry {
         self.entry
     }
 
@@ -137,7 +137,7 @@ impl Shelved {
 
     #[cfg(test)]
     pub(super) fn holding(
-        entry: &'static CatalogueEntry<'static>,
+        entry: &'static CatalogueEntry,
         index: Option<Index>,
         is_stale: bool,
     ) -> Self {
@@ -146,7 +146,7 @@ impl Shelved {
 
     #[cfg(test)]
     pub(super) fn holding_at(
-        entry: &'static CatalogueEntry<'static>,
+        entry: &'static CatalogueEntry,
         index: Option<Index>,
         is_stale: bool,
         confirmed: Option<SystemTime>,
@@ -234,7 +234,7 @@ impl Lists {
     pub(super) fn found<'lists, T>(
         &'lists self,
         pick: impl Fn(&'lists Index) -> Option<T>,
-    ) -> Option<(T, &'lists CatalogueEntry<'static>, &'lists Shelved)> {
+    ) -> Option<(T, &'lists CatalogueEntry, &'lists Shelved)> {
         self.shelved.iter().find_map(|shelved| {
             shelved.index().and_then(&pick).map(|found| {
                 let entry = shelved.entry();
@@ -243,7 +243,7 @@ impl Lists {
         })
     }
 
-    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind<'_>) -> bool) -> Option<Source> {
+    pub(crate) fn source_of(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<Source> {
         if let Some(shelved) = self
             .shelved
             .iter()
@@ -285,7 +285,7 @@ impl Lists {
     }
 
     #[must_use]
-    pub fn statuses(&self) -> Vec<ListStatus<'static>> {
+    pub fn statuses(&self) -> Vec<ListStatus> {
         self.shelved
             .iter()
             .map(|shelved| {
@@ -397,7 +397,7 @@ impl ListsService {
 }
 
 pub(super) fn retiring(
-    entry: &CatalogueEntry<'_>,
+    entry: &CatalogueEntry,
     held: Option<&Stamp>,
     result: &Result<Refreshed, Failure>,
 ) -> Option<FileName> {

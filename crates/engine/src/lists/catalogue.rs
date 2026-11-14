@@ -5,21 +5,18 @@ const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;
 const BRIANHAMA_LICENSE: &str = include_str!("brianhama-license.txt");
 
-pub(crate) struct CatalogueEntry<'list> {
-    pub(crate) key: &'list str,
-    pub(crate) owner: &'list str,
-    pub(crate) kind: ListKind<'list>,
-    pub(crate) source: ListSource<'list>,
+pub(crate) struct CatalogueEntry {
+    pub(crate) key: &'static str,
+    pub(crate) owner: &'static str,
+    pub(crate) kind: ListKind,
+    pub(crate) source: ListSource,
     pub(crate) is_built_in: bool,
     pub(crate) every: Every,
-    pub(crate) credit: Option<&'list str>,
+    pub(crate) credit: Option<&'static str>,
 }
 
-pub(crate) enum ListKind<'list> {
-    Addresses {
-        role: Role,
-        format: AddressFormat<'list>,
-    },
+pub(crate) enum ListKind {
+    Addresses { role: Role, format: AddressFormat },
     Categories,
     HostingNetworks,
     Shares,
@@ -39,8 +36,8 @@ pub(crate) enum Role {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Remote<'list> {
-    pub(crate) address: &'list str,
+pub(crate) struct Remote {
+    pub(crate) address: &'static str,
     pub(crate) expected: Expected,
 }
 
@@ -69,48 +66,48 @@ pub(crate) enum Freshness {
     IfChanged,
 }
 
-pub(crate) enum ListSource<'list> {
+pub(crate) enum ListSource {
     BuiltIn,
-    Feed(Remote<'list>),
+    Feed(Remote),
     Page {
-        page: Remote<'list>,
-        link: CatalogueLink<'list>,
+        page: Remote,
+        link: CatalogueLink,
         file: Expected,
     },
     Checksummed {
-        file: Remote<'list>,
-        checksum: Remote<'list>,
+        file: Remote,
+        checksum: Remote,
     },
     Monthly {
-        prefix: &'list str,
-        suffix: &'list str,
+        prefix: &'static str,
+        suffix: &'static str,
         packed: Expected,
         unpacked: Bytes,
     },
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum Downloadable<'list> {
-    Feed(Remote<'list>),
+pub(crate) enum Downloadable {
+    Feed(Remote),
     Page {
-        page: Remote<'list>,
-        link: CatalogueLink<'list>,
+        page: Remote,
+        link: CatalogueLink,
         file: Expected,
     },
     Checksummed {
-        file: Remote<'list>,
-        checksum: Remote<'list>,
+        file: Remote,
+        checksum: Remote,
     },
     Monthly {
-        prefix: &'list str,
-        suffix: &'list str,
+        prefix: &'static str,
+        suffix: &'static str,
         packed: Expected,
         unpacked: Bytes,
     },
 }
 
-impl<'list> ListSource<'list> {
-    pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
+impl ListSource {
+    pub(crate) fn downloadable(&self) -> Option<Downloadable> {
         Some(match self {
             Self::BuiltIn => return None,
             Self::Feed(download) => Downloadable::Feed(*download),
@@ -139,9 +136,9 @@ impl<'list> ListSource<'list> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct CatalogueLink<'list> {
-    pub(crate) starts: &'list str,
-    pub(crate) ends: &'list str,
+pub(crate) struct CatalogueLink {
+    pub(crate) starts: &'static str,
+    pub(crate) ends: &'static str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -157,7 +154,7 @@ impl Expected {
     }
 }
 
-impl<'list> CatalogueEntry<'list> {
+impl CatalogueEntry {
     fn largest_measured(&self) -> Bytes {
         match self.source {
             ListSource::BuiltIn => Bytes::of(0),
@@ -182,7 +179,7 @@ impl<'list> CatalogueEntry<'list> {
         }
     }
 
-    pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
+    pub(crate) fn downloadable(&self) -> Option<Downloadable> {
         self.source.downloadable()
     }
 }
@@ -193,7 +190,7 @@ const MONTHLY: Every = Every::Days(30);
 use Freshness::{IfChanged, Unconditional};
 use Role::{GameServer, Hosting, Satellite, Vpn};
 
-pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
+pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         key: "iana",
         owner: "IANA",

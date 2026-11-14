@@ -1250,3 +1250,45 @@ fn a_resume_after_a_pause_carries_the_list_on() {
         }]
     ));
 }
+
+#[test]
+fn a_failure_announces_the_same_whether_its_listing_comes_with_it_or_after() {
+    let failure = || CaptureEnd::Failed(CaptureFailure::Npcap(Message::new("read error")));
+    let moved = || Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME));
+    let statistics = Statistics {
+        received: 40,
+        dropped: 2,
+    };
+    let started = || {
+        let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+        capturing.start();
+        capturing.captured(RunNumber(1), &CaptureEvent::Statistics(statistics));
+        capturing
+    };
+    let mut together = started();
+    let at_once = together.end(RunNumber(1), failure(), Some(moved()));
+    let mut apart = started();
+    let mut in_turn = apart.end(RunNumber(1), failure(), None);
+    in_turn.extend(apart.listed(moved()));
+    assert_eq!(at_once, in_turn);
+    assert!(
+        matches!(
+            at_once.as_slice(),
+            [
+                Transition::Paused(Closing {
+                    run: RunNumber(1),
+                    statistics: Some(closing),
+                }),
+                Transition::Opened {
+                    run: Run {
+                        number: RunNumber(2),
+                        adapter,
+                    },
+                    is_new_list: false,
+                },
+            ] if *closing == statistics && adapter.name == OTHER_HOTSPOT
+        ),
+        "{at_once:?}"
+    );
+    assert_eq!(together.state(), apart.state());
+}

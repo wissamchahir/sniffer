@@ -72,7 +72,7 @@ struct ListRow {
 }
 
 impl ListRow {
-    fn of(status: &ListStatus<'_>, now: SystemTime) -> Self {
+    fn of(status: &ListStatus, now: SystemTime) -> Self {
         let age = match status.age {
             Age::NotDownloadedYet => "Not downloaded yet".to_owned(),
             Age::BuiltIn => "Built in".to_owned(),

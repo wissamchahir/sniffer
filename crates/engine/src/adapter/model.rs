@@ -3,6 +3,8 @@ use std::net::{IpAddr, Ipv4Addr};
 
 use super::origin::Origin;
 use crate::block::AddressBlock;
+#[cfg(any(windows, test))]
+use crate::libpcap;
 use crate::message::Message;
 
 pub(super) const SHARING_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
@@ -101,6 +103,7 @@ impl Adapter {
     }
 }
 
+#[cfg(any(windows, test))]
 fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
     match address {
         IpAddr::V4(address) => Some(address),
@@ -108,12 +111,14 @@ fn ipv4(address: IpAddr) -> Option<Ipv4Addr> {
     }
 }
 
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReportedAddress {
     pub(super) address: Ipv4Addr,
     pub(super) netmask: Option<IpAddr>,
 }
 
+#[cfg(any(windows, test))]
 fn network(reported: ReportedAddress) -> Option<AddressBlock> {
     let netmask = ipv4(reported.netmask?)?;
     if netmask.is_unspecified() {
@@ -139,6 +144,7 @@ pub enum ListFailure {
     },
 }
 
+#[cfg(any(windows, test))]
 fn console_netmask_problem(
     description: &str,
     addresses: &[ReportedAddress],
@@ -164,6 +170,7 @@ fn console_netmask_problem(
 }
 
 impl Adapter {
+    #[cfg(any(windows, test))]
     pub(super) fn from_reported(
         name: String,
         description: String,
@@ -193,21 +200,26 @@ impl Adapter {
     }
 }
 
-impl TryFrom<pcap::Device> for Adapter {
+#[cfg(any(windows, test))]
+impl TryFrom<libpcap::Device> for Adapter {
     type Error = ListFailure;
 
-    fn try_from(device: pcap::Device) -> Result<Self, Self::Error> {
+    fn try_from(device: libpcap::Device) -> Result<Self, Self::Error> {
         let reported: Vec<ReportedAddress> = device
             .addresses
             .iter()
             .filter_map(|address| {
                 Some(ReportedAddress {
-                    address: ipv4(address.addr)?,
+                    address: ipv4(address.address)?,
                     netmask: address.netmask,
                 })
             })
             .collect();
-        Self::from_reported(device.name, device.desc.unwrap_or_default(), &reported)
+        Self::from_reported(
+            device.name,
+            device.description.unwrap_or_default(),
+            &reported,
+        )
     }
 }
 
@@ -247,8 +259,8 @@ impl CaptureAdapter {
 }
 
 #[cfg(windows)]
-pub fn list(_loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
-    let devices = pcap::Device::list()
+pub fn list(loaded: &crate::npcap::NpcapLibrary) -> Result<Vec<Adapter>, ListFailure> {
+    let devices = libpcap::Device::list(loaded)
         .map_err(|error| ListFailure::Npcap(Message::new(error.to_string())))?;
     devices.into_iter().map(Adapter::try_from).collect()
 }
