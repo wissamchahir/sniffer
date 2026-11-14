@@ -134,7 +134,7 @@ A capture that fails mid-run pauses the same way and keeps its peers, so a resum
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 While paused, the capture run is closed, so no packet is read or counted, and a packet during the pause is never seen later.
-The session model stops its clock on `Paused` and starts it again on `Resumed`, so the time a capture is paused never makes a peer quiet or left, and a rejoin still needs a packet stamped after the peer's last one.
+The session model stops its clock on `Paused` and starts it again on `Resumed`, so the time a capture is paused never makes a peer quiet or left, and a rejoin still needs a packet heard after the peer's last one.
 `Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
 
 ### Adapters

@@ -401,7 +401,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
             });
             let letter = wait.and_then(|wait| inbox.receive(wait));
             if letter.is_none() {
-                service.wake(now);
+                service.wake(clock.now());
             }
             let mut letter = letter.or_else(|| inbox.try_receive());
             let batch_started = Instant::now();

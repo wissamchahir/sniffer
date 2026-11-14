@@ -174,8 +174,10 @@ impl Service for LineService {
 mod tests {
     use std::collections::VecDeque;
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
-    use std::time::{Duration, SystemTime};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime};
 
     use super::{
         DEFAULT_TARGET, Delay, ECHO_INTERVAL, ECHO_TIMEOUT, LOG_LIMIT, LineService, LineState,
@@ -190,11 +192,13 @@ mod tests {
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
+    const CLOCK_READS_BEFORE_THE_FIRST_WAIT: u64 = 4;
 
     #[derive(Clone)]
     struct ManualClock {
         base: Moment,
         elapsed: Arc<Mutex<Duration>>,
+        reads: Arc<AtomicU64>,
     }
 
     impl Default for ManualClock {
@@ -202,6 +206,7 @@ mod tests {
             Self {
                 base: Clock::system().now(),
                 elapsed: Arc::new(Mutex::new(Duration::ZERO)),
+                reads: Arc::default(),
             }
         }
     }
@@ -212,12 +217,17 @@ mod tests {
             *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
         }
 
+        fn reads(&self) -> u64 {
+            self.reads.load(Ordering::SeqCst)
+        }
+
         fn clock(&self) -> Clock {
             let followed = self.clone();
             Clock::from(move || followed.now())
         }
 
         fn now(&self) -> Moment {
+            self.reads.fetch_add(1, Ordering::SeqCst);
             let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
             Moment {
                 instant: self
@@ -490,6 +500,33 @@ mod tests {
                 .iter()
                 .all(|(_, timeout)| *timeout == ECHO_TIMEOUT)
         );
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
+    fn a_wake_after_a_full_interval_records_one_echo() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        let deadline = Instant::now() + PATIENCE;
+        while started.clock.reads() < CLOCK_READS_BEFORE_THE_FIRST_WAIT && Instant::now() < deadline
+        {
+            thread::yield_now();
+        }
+        assert_eq!(started.clock.reads(), CLOCK_READS_BEFORE_THE_FIRST_WAIT);
+        started.clock.advance(ECHO_INTERVAL);
+        assert!(started.until(|state| state.sent >= 2));
+        started.close();
+        let state = started.state();
+        assert_eq!(
+            state
+                .log
+                .windows(2)
+                .map(|pair| pair[1].at.duration_since(pair[0].at).ok())
+                .collect::<Vec<_>>(),
+            [Some(ECHO_INTERVAL)]
+        );
+        assert_eq!(state.sent, 2);
+        assert_eq!(started.pinger.asked().len(), 2);
         assert!(started.handle.stop().is_ok());
     }
 

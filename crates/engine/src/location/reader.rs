@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+#[cfg(test)]
+use std::cell::Cell;
 use std::fmt;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -14,6 +16,11 @@ const BUILT_IN_COUNTRIES: &[u8] =
 pub(super) const BUILT_IN_NETWORKS: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/origin-asn-ipv4.mmdb"));
 const CITIES: &str = "DBIP-City-Lite";
+
+#[cfg(test)]
+thread_local! {
+    static WALKS: Cell<usize> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MaxMindLayout {
@@ -61,11 +68,9 @@ fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> 
 
 impl MaxMindDatabase {
     pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
-        let reader = built_in_reader(layout)?;
-        let records = count(&reader).ok()?;
         Some(Self {
-            reader,
-            records,
+            reader: built_in_reader(layout)?,
+            records: 0,
             layout,
         })
     }
@@ -162,6 +167,8 @@ impl MaxMindDatabase {
 }
 
 pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+    #[cfg(test)]
+    WALKS.with(|walks| walks.set(walks.get() + 1));
     let nodes = usize::try_from(reader.metadata().node_count)
         .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
     let limit = nodes.saturating_add(1);
@@ -250,7 +257,22 @@ fn autonomous_system<'reader>(
 
 #[cfg(test)]
 mod tests {
-    use super::GeoIpError;
+    use std::cell::Cell;
+
+    use super::{GeoIpError, MaxMindDatabase, MaxMindLayout, WALKS};
+
+    #[test]
+    fn opens_the_built_in_databases_without_walking_their_networks() {
+        WALKS.with(|walks| walks.set(0));
+        for layout in [MaxMindLayout::Countries, MaxMindLayout::Networks] {
+            assert!(MaxMindDatabase::built_in(layout).is_some());
+        }
+        assert_eq!(
+            WALKS.with(Cell::get),
+            0,
+            "the built-in databases are not walked"
+        );
+    }
 
     #[test]
     fn says_why_a_geoip_file_will_not_open() {

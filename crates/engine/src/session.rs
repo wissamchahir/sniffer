@@ -255,7 +255,7 @@ impl Track {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
         }
-        let is_after_last = datagram.time > self.latest.last_packet;
+        let is_after_last = now > self.since;
         let is_join_start = self.presence.is_left() && is_after_last;
         if is_join_start {
             let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
@@ -1522,6 +1522,64 @@ mod tests {
         assert_eq!(
             (peer.latest.sent.packets, peer.latest.received.packets),
             (1_900, 1_900)
+        );
+    }
+
+    #[test]
+    fn a_packet_stamped_before_the_resume_revives_a_peer_left_before_the_clock_set_back() {
+        let mut session = session();
+        play(
+            &mut session,
+            PLAYERS[0],
+            3_600_000..3_610_000,
+            Owner::Unlisted,
+        );
+        session.advance(at(3_609_900) + Duration::from_millis(31_500) + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Left, 0, 1))
+        );
+        session.pause(at(3_609_900) + Duration::from_millis(31_500) + TICK);
+        session.resume(at(70_000), Instant::now());
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            70_100,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Active, 1, 2))
+        );
+    }
+
+    #[test]
+    fn a_packet_stamped_before_the_resume_revives_a_peer_quiet_before_the_clock_set_back() {
+        let mut session = session();
+        play(
+            &mut session,
+            PLAYERS[0],
+            3_600_000..3_610_000,
+            Owner::Unlisted,
+        );
+        session.advance(at(3_609_900) + Duration::from_millis(4_218) + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Quiet, 0, 1))
+        );
+        session.pause(at(3_609_900) + Duration::from_millis(4_218) + TICK);
+        session.resume(at(70_000), Instant::now());
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            70_100,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Active, 0, 1))
         );
     }
 
