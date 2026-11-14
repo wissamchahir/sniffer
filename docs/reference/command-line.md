@@ -201,13 +201,13 @@ Never seen.
 
 A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
 `sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from ip-location-db user-country, 2026-11-09`; a value no list or lookup matched prints no line.
-`sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `2 more` after the kept eight when a side used more.
+`sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `and more` after the kept eight when a side used more.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
 It also prints the time between packets the peer received, such as `Time between packets: 16.6 ms median, 15.9 to 17.2 ms middle half, 2.1 ms smallest, 240 ms largest, over the last 64`, and `none` for a join with fewer than two received packets.
 The figures are exact over the join's latest 64 gaps, and a packet whose time is before the previous one's adds a gap of 0.
 For a peer in your history, it also prints how many sessions it shared in the last 24 hours, the last 7 days, the last 30 days and the last 365 days, and in all time, such as `Seen in 1 session in the last 24 hours, 1 in 7 days, 1 in 30 days, 1 in 365 days, 1 in all`.
 A session counts in a period when the peer's last packet in it falls inside that period, counted back from now, and a session with more than one join counts once.
-Once a peer is in your history, `sniffer peer` adds two columns, `This session` for its newest session and `All time` for every session, with its rejoins, first and last seen, last rejoin and time stayed.
+Once a peer is in your history, `sniffer peer` adds two columns, `Last session` for its newest session and `All time` for every session, with its rejoins, first and last seen, last rejoin and time stayed.
 
 ```text
 > sniffer peer --peer 74.125.250.129
@@ -217,7 +217,7 @@ Note: none
 Lists: none
 Seen in 2 sniffs, 3 joins, 1 rejoin, first 2025-11-07 14:16:25 UTC, last 2025-11-07 14:18:15 UTC
 Seen in 2 sessions in the last 24 hours, 2 in 7 days, 2 in 30 days, 2 in 365 days, 2 in all
-             This session             All time
+             Last session             All time
 Rejoins      0                        1
 First seen   2025-11-07 14:18:05 UTC  2025-11-07 14:16:25 UTC
 Last seen    2025-11-07 14:18:15 UTC  2025-11-07 14:18:15 UTC
@@ -225,7 +225,7 @@ Last rejoin  Never                    2025-11-07 14:17:35 UTC
 Time stayed  10 seconds               30 seconds
 ```
 
-`This session` is the newest session in `History.sqlite`, and `All time` adds every stay, so time away is left out.
+`Last session` is the peer's newest session in `History.sqlite`, and `All time` adds every stay, so time away is left out.
 A peer that never rejoined says `Never` in `Last rejoin`.
 Its per-join lines are left out here.
 `sniffer history` prints one line per peer, the one seen last first, such as `74.125.250.129 Seen in 1 sniff, 1 join, 0 rejoins, first 2026-11-07 14:58:00 UTC, last 2026-11-07 14:58:14 UTC`.

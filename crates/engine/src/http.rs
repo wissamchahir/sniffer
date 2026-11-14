@@ -61,7 +61,15 @@ pub enum AddressError {
 
 impl HttpsAddress {
     pub fn parse(text: &str) -> Result<Self, AddressError> {
-        if !(has_https_scheme(text) && is_plain_text(text)) {
+        Self::parse_with(text, is_plain_text)
+    }
+
+    fn parse_final_address(text: &str) -> Result<Self, AddressError> {
+        Self::parse_with(text, is_plain_final_address)
+    }
+
+    fn parse_with(text: &str, is_allowed: fn(&str) -> bool) -> Result<Self, AddressError> {
+        if !(has_https_scheme(text) && is_allowed(text)) {
             return Err(AddressError::NotHttps);
         }
         let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
@@ -145,6 +153,18 @@ fn has_https_scheme(text: &str) -> bool {
 fn is_plain_text(text: &str) -> bool {
     text.bytes()
         .all(|byte| byte.is_ascii_graphic() && byte != b'#' && byte != b'%')
+}
+
+fn is_plain_final_address(text: &str) -> bool {
+    let after_scheme = text.get(SCHEME.len()..).unwrap_or_default();
+    let start = after_scheme.find(['/', '?']).unwrap_or(after_scheme.len());
+    let is_authority_plain = after_scheme.get(..start).is_some_and(is_plain_text);
+    let is_object_plain = after_scheme.get(start..).is_some_and(|object| {
+        object
+            .bytes()
+            .all(|byte| byte.is_ascii_graphic() && byte != b'#')
+    });
+    is_authority_plain && is_object_plain
 }
 
 fn has_a_public_address(text: &str) -> bool {
@@ -495,7 +515,7 @@ impl Http {
             Ok(incoming) => incoming,
             Err(reason) => return (Err(FetchError::Unreachable(reason)), None),
         };
-        let Ok(answered) = HttpsAddress::parse(&final_address) else {
+        let Ok(answered) = HttpsAddress::parse_final_address(&final_address) else {
             return (Err(FetchError::LeftHttps(final_address)), None);
         };
         let host = answered.host().clone();
@@ -1420,6 +1440,7 @@ mod tests {
             "http://data.iana.org/rdap/ipv4.json",
             "",
             "https://8.8.8.8/rdap/ipv4.json",
+            "https://8%2e8%2e8%2e8/",
             "https://data..iana.org/rdap/ipv4.json",
         ] {
             let pages = redirecting(final_address, list_page(200, b"list"));
@@ -1437,6 +1458,27 @@ mod tests {
             );
             assert_eq!(disk.saved, b"");
         }
+    }
+
+    #[test]
+    fn accepts_a_final_address_that_carries_escapes_after_its_host() {
+        let final_address = "https://release-assets.githubusercontent.com/a?se=2026-11-13T19%3A26%3A26Z&rscd=attachment%3B+filename%3Dx";
+        let pages = redirecting(final_address, list_page(200, b"list"));
+        let mut disk = Disk::default();
+        let fetched = fetch(
+            &pages,
+            &Validators::default(),
+            false,
+            Ceiling(u64::MAX),
+            &mut disk,
+        );
+        assert_eq!(
+            fetched,
+            Ok(Fetched::Changed {
+                validators: Validators::default(),
+            })
+        );
+        assert_eq!(disk.saved, b"list");
     }
 
     #[test]

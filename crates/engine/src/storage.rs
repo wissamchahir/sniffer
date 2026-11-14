@@ -898,6 +898,62 @@ mod tests {
     }
 
     #[test]
+    fn sets_aside_a_notebook_whose_tables_are_corrupt_and_starts_a_new_one() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let notebook = File::Notebook.open(folders.local()).expect("the notebook");
+        super::notebook::apply(&notebook, &label("Friend")).expect("a stored label");
+        drop(notebook);
+        let path = folders.local().join("Sniffer.sqlite");
+        let mut bytes = std::fs::read(&path).expect("its bytes");
+        assert!(bytes.len() > 8192);
+        for byte in bytes.iter_mut().skip(4096) {
+            *byte = 0xFF;
+        }
+        std::fs::write(&path, bytes).expect("a notebook with corrupt tables");
+        let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
+        let (problem, warnings) = opened
+            .storage_handle()
+            .read(|stored| (stored.notebook_problem.clone(), stored.warnings.clone()));
+        let edited = ask(opened.storage_handle(), |reply| {
+            Command::Edit(label("Again"), reply)
+        });
+        assert_eq!((problem, warnings.len(), edited), (None, 1, Ok(())));
+        assert!(folders.local().join("Sniffer.sqlite.corrupt").is_file());
+    }
+
+    #[test]
+    fn sets_aside_a_history_whose_tables_are_corrupt_and_starts_a_new_one() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let first = sniffer(
+            Ok(folders.clone()),
+            TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),
+        );
+        assert!(first.capture_handle().has_sent(CaptureCommand::start()));
+        assert!(until(first.changes_handle(), PATIENCE, || {
+            first
+                .capture_handle()
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        assert!(first.stop().is_ok());
+        let path = folders.local().join("History.sqlite");
+        let mut bytes = std::fs::read(&path).expect("its bytes");
+        assert!(bytes.len() > 8192);
+        for byte in bytes.iter_mut().skip(4096) {
+            *byte = 0xFF;
+        }
+        std::fs::write(&path, bytes).expect("a history with corrupt tables");
+        let opened = sniffer(Ok(folders.clone()), TestCapture::opened());
+        let asked = ask(opened.storage_handle(), |reply| {
+            Command::History(Query::Everyone, reply)
+        });
+        let warnings = opened.storage_handle().read(|stored| stored.warnings.len());
+        assert_eq!((asked, warnings), (Ok(Vec::new()), 1));
+        assert!(folders.local().join("History.sqlite.corrupt").is_file());
+    }
+
+    #[test]
     fn keeps_the_local_notebook_when_the_roaming_folder_also_holds_one() {
         let scratch = Scratch::new();
         let folders = folders(&scratch);

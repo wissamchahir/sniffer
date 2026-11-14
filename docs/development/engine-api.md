@@ -212,7 +212,7 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                                                                                                                     |
 | `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                                                                                                   |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
-| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `more: u32`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                                                                                                                      |
+| `ports::PortTrail`         | `first: u16`, `last: u16`, `between: PortsBetween`, `has_more: bool`, `changes: u32`; `Display` gives `first 3074, last 61234, between 50000 50001, 3 changes`                                                                                                                                                  |
 | `ports::PortsBetween`      | `ports()` and `count()`, the first 8 distinct ports a side used between its first and last                                                                                                                                                                                                                     |
 | `ports::BETWEEN_LIMIT`     | 8, the ports a trail keeps between its first and last                                                                                                                                                                                                                                                          |
 | `rates::Rate`              | `packets: u32`, `bytes: u64`, one whole second's count; `Display` gives `12 packets/s, 1.4 kB/s`                                                                                                                                                                                                               |
@@ -237,7 +237,7 @@ let rows: Vec<_> = sniffer.capture(|capturing| {
 A rate counts the packets whose `Datagram.time` falls in one whole second, never the time Sniffer handled them.
 `Rates::at(now)` gives the last whole second that ended before `now`, so a peer silent since then shows zero.
 `Rates::peaks(now)` gives the highest whole second for packets and for bytes, each with the second's start, and a tie keeps the earlier second.
-A `PortTrail` counts the packets whose port differs from the packet before it on that side, keeps the ports seen between the first and the last in first-seen order up to `ports::BETWEEN_LIMIT`, and counts the rest in `more`.
+A `PortTrail` counts the packets whose port differs from the packet before it on that side, keeps the ports seen between the first and the last in first-seen order up to `ports::BETWEEN_LIMIT`, and sets `has_more`, shown as `and more`, when it saw a port past that limit.
 `Peer::remote_ports` is the peer's side and `Peer::local_ports` the console's, each advanced by every datagram in both directions.
 
 Gaps are between packets received from the peer, by each packet's own time, and keep the latest 64, so `Gaps::spread()` is `None` until the peer has two received packets, and a packet whose time is before the previous one's adds a gap of 0.
@@ -529,8 +529,8 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
-`last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the newest sniff's `Times`.
-`PeerTimes::of_history(&PeerHistory)` puts the newest sniff's times in `session` and every join's times in `all_time`, so a front end reads both sides from one value.
+`last_rejoin()` gives the first packet of the latest stay after a leave, `stayed()` adds each stay's last packet minus its first, and `latest_session()` gives the peer's newest sniff's `Times`.
+`PeerTimes::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
 A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
 
@@ -622,7 +622,7 @@ for row in &sightings.rows {
 | `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
 | `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                |
 | `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                 |
-| `times::PeerTimes`           | `session: Option<Times>`, `all_time: Option<Times>`                                                                                         |
+| `times::PeerTimes`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                    |
 | `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |
 | `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all |
 | `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                      |

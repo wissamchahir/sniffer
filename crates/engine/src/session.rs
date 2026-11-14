@@ -255,18 +255,23 @@ impl Track {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
         }
-        let is_join_start = self.presence.is_left();
+        let is_after_last = now > self.since;
+        let is_join_start = self.presence.is_left() && is_after_last;
         if is_join_start {
             let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
             self.earlier.push(ended);
         }
         self.since = self.since.max(now);
-        self.presence = State::Active;
-        let join = &mut self.latest;
-        join.last_packet = join.last_packet.max(datagram.time);
-        match datagram.direction {
-            Direction::Sent => join.sent.add(datagram.bytes),
-            Direction::Received => join.received.add(datagram.bytes),
+        if is_after_last {
+            self.presence = State::Active;
+        }
+        if !self.presence.is_left() {
+            let join = &mut self.latest;
+            join.last_packet = join.last_packet.max(datagram.time);
+            match datagram.direction {
+                Direction::Sent => join.sent.add(datagram.bytes),
+                Direction::Received => join.received.add(datagram.bytes),
+            }
         }
         is_join_start
     }
@@ -406,8 +411,7 @@ impl Session {
         if self.phase != Phase::Live {
             return false;
         }
-        self.clock.heard(datagram.time, instant);
-        let now = self.clock.reading(datagram.time);
+        let now = self.clock.heard(datagram.time, instant);
         self.settle(now);
         let remote = datagram.remote;
         let before = self
@@ -1449,6 +1453,61 @@ mod tests {
             state(&session, PLAYERS[0]),
             Some((Kind::Player, State::Active, 0, 1))
         );
+    }
+
+    #[test]
+    fn a_clock_set_back_during_a_pause_never_shows_a_talking_peer_as_left() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        session.pause();
+        let resumed = 3_610_000;
+        session.resume(at(resumed), Instant::now());
+        for moment in (10_000..60_000).step_by(100) {
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Sent,
+                moment,
+                Owner::Unlisted,
+            );
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Received,
+                moment,
+                Owner::Unlisted,
+            );
+            session.advance(at(resumed + moment - 10_000 + 50));
+        }
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
+        assert_eq!((peer.state, peer.rejoins), (State::Active, 0));
+    }
+
+    #[test]
+    fn a_packet_stamped_at_or_before_a_left_peer_last_packet_leaves_it_left() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        session.advance(at(9_900) + Duration::from_millis(31_500) + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Left, 0, 1))
+        );
+        for moment in [9_900, 5_000] {
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Received,
+                moment,
+                Owner::Unlisted,
+            );
+            assert_eq!(
+                state(&session, PLAYERS[0]),
+                Some((Kind::Player, State::Left, 0, 1)),
+                "{moment}"
+            );
+        }
     }
 
     fn wave(players: &[[u8; 4]], relay_from: u64) -> Session {

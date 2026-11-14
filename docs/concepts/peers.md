@@ -41,7 +41,7 @@ A peer behind a relay also counts as left when its relay leaves.
 A join is one stay, from a peer's first packet to its last.
 A peer's time stayed is the sum of its stays, so the time it was away is left out.
 A stay still open ends at its last packet, not at now.
-`sniffer peer` shows the newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
+`sniffer peer` shows the peer's newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.
 
 ## Relays
 

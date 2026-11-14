@@ -13,7 +13,7 @@ pub struct Times {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PeerTimes {
-    pub session: Option<Times>,
+    pub last_session: Option<Times>,
     pub all_time: Option<Times>,
 }
 
@@ -21,7 +21,7 @@ impl PeerTimes {
     #[must_use]
     pub fn of_history(history: &PeerHistory) -> Self {
         Self {
-            session: history.latest_session(),
+            last_session: history.latest_session(),
             all_time: Some(Times {
                 rejoins: history.rejoins(),
                 first_seen: history.first_seen,
@@ -57,7 +57,7 @@ mod tests {
         assert_eq!(
             PeerTimes::of_history(&history),
             PeerTimes {
-                session: None,
+                last_session: None,
                 all_time: Some(Times {
                     rejoins: 1,
                     first_seen: first,

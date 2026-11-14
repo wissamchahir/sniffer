@@ -19,6 +19,7 @@ pub(super) enum Clock {
         last: SystemTime,
         elapsed: Duration,
         reference: Reference,
+        origin: Option<SystemTime>,
     },
 }
 
@@ -32,30 +33,59 @@ impl Default for Clock {
 }
 
 impl Clock {
-    pub(super) fn heard(&mut self, at: SystemTime, instant: Instant) {
-        *self = match *self {
-            Self::Stopped { elapsed, .. } => Self::Running {
-                started: at,
-                last: at,
+    pub(super) fn heard(&mut self, at: SystemTime, instant: Instant) -> Duration {
+        let (clock, reading) = match *self {
+            Self::Stopped { elapsed, .. } => (
+                Self::Running {
+                    started: at,
+                    last: at,
+                    elapsed,
+                    reference: Reference { time: at, instant },
+                    origin: None,
+                },
                 elapsed,
-                reference: Reference { time: at, instant },
-            },
+            ),
             Self::Running {
                 started,
                 last,
                 elapsed,
                 reference,
-            } => Self::Running {
-                started,
-                last: last.max(at),
-                elapsed,
-                reference: if at > reference.time {
-                    Reference { time: at, instant }
+                origin,
+            } => {
+                let (origin, heard) = if at < started {
+                    let origin = origin.unwrap_or(at);
+                    (
+                        Some(origin),
+                        started
+                            .checked_add(at.duration_since(origin).unwrap_or_default())
+                            .unwrap_or(started),
+                    )
                 } else {
-                    reference
-                },
-            },
+                    (None, at)
+                };
+                let reading =
+                    elapsed.saturating_add(heard.duration_since(started).unwrap_or_default());
+                (
+                    Self::Running {
+                        started,
+                        last: last.max(heard),
+                        elapsed,
+                        reference: if heard > reference.time {
+                            Reference {
+                                time: heard,
+                                instant,
+                            }
+                        } else {
+                            reference
+                        },
+                        origin,
+                    },
+                    reading,
+                )
+            }
         };
+        *self = clock;
+        reading
     }
 
     pub(super) fn reading(&self, at: SystemTime) -> Duration {
@@ -172,7 +202,7 @@ mod tests {
         clock.heard(at(100), start);
         assert!(matches!(
             clock,
-            Clock::Running { started, last, elapsed, .. }
+            Clock::Running { started, last, elapsed, origin: None, .. }
                 if started == at(100) && last == at(100) && elapsed.is_zero()
         ));
         clock.heard(at(110), start + Duration::from_secs(1));
@@ -195,6 +225,7 @@ mod tests {
                 started,
                 last,
                 elapsed,
+                origin: None,
                 ..
             } if started == at(9_000) && last == at(9_000) && elapsed == Duration::from_secs(10)
         ));

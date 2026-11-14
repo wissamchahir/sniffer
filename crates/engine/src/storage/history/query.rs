@@ -328,7 +328,7 @@ fn ports(
                 port(first)?,
                 port(last)?,
                 &ports,
-                bounded_count(more)?,
+                bounded_count(more)? > 0,
                 bounded_count(changes)?,
             )
             .ok_or_else(|| {

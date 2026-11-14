@@ -323,6 +323,10 @@ fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
     Some(text)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the console follow carries its frame's output, host, extra text, save and notes"
+)]
 pub(crate) fn follow(
     sniffer: &Sniffer,
     choice: Option<&Choice>,
