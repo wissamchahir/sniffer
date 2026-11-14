@@ -44,6 +44,7 @@ Each finish waits up to 30 seconds for its thread to end, and a service that end
 `StopError::Save(Problem)` says the last history save failed.
 `StopError::Service(Stopped)` names the first service thread that had panicked, with its `Cause`: `Said(Message)` or `Unsaid`; the app words it in `wording::stop_error`.
 `StopError::StillRunning(thread)` names a service thread that was still running after the deadline it was given, which is not joined.
+When more than one applies, `stop` reports `Save` first, then `StillRunning`, then `Service`.
 `service::Handle::finish` answers `service::FinishError::Stopped(Stopped)` or `service::FinishError::StillRunning(thread)`.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.

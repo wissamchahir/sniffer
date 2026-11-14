@@ -1349,17 +1349,43 @@ mod tests {
     #[test]
     fn saves_a_note_queued_just_before_it_finishes() {
         let sniffer = engine(&TestCapture::opened());
-        let file = File::default();
-        let recording = recording(&sniffer, &file);
+        let Gate {
+            writer,
+            is_flushed,
+            opener,
+            bytes,
+        } = Gate::new();
+        let scratch = Scratch::new();
+        let path = scratch.path().join("recording");
+        let recording = start(&sniffer, path.to_str().expect("a path"), |_| {
+            Ok(Box::new(writer))
+        })
+        .expect("the recorder starts");
+        assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
         let notes = recording.note_commands();
         assert!(notes.has_sent(Command::Note(Note::new("friend left").expect("a note"))));
-        assert!(until(sniffer.changes_handle(), PATIENCE, || recording
-            .progress()
-            .notes
-            == 1));
-        assert!(recording.finish().is_ok());
-        assert_eq!(kinds(&file.entries()), ["note", "ended"]);
-        assert!(file.entries().iter().any(
+        let view = recording.recorder.view();
+        let finished = thread::spawn(move || recording.finish());
+        let deadline = Instant::now() + PATIENCE;
+        while view.is_accepting_letters() {
+            assert!(
+                Instant::now() < deadline,
+                "the recorder never began to finish"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        let _ = opener.send(());
+        let progress = finished
+            .join()
+            .expect("the finish thread answers")
+            .expect("the recording finishes");
+        assert_eq!(progress.notes, 1);
+        let saved = lock(&bytes).clone();
+        let saved = entries(saved.as_slice())
+            .map_while(Result::ok)
+            .collect::<Vec<Entry>>();
+        assert_eq!(kinds(&saved), ["note", "ended"]);
+        assert!(saved.iter().any(
             |entry| matches!(entry, Entry::Note { note, .. } if note.to_string() == "friend left")
         ));
     }

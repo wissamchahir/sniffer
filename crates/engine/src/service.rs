@@ -851,6 +851,12 @@ impl<T> View<T> {
         self.lifecycle.death().map(|death| death.cause)
     }
 
+    #[cfg(test)]
+    #[must_use]
+    pub fn is_accepting_letters(&self) -> bool {
+        self.lifecycle.is_accepting_letters()
+    }
+
     fn death(&self) -> Option<Death> {
         self.lifecycle.death()
     }
@@ -870,12 +876,12 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Cause, Changes, FinishError, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply,
-        Service, ServicePhase, Sink, StartError, StartFailure, Stopped, View, cause_of, start,
-        start_on,
+        Cause, Changes, Doorbell, FinishError, Lifecycle, MAILBOX_CEILING, Mailbox, Moment,
+        Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure, Stopped, View,
+        cause_of, start, start_on,
     };
     use crate::message::Message;
-    use crate::test_support::{settle, settle_within};
+    use crate::test_support::{settle, settle_within, until};
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -1136,6 +1142,7 @@ pub(crate) mod tests {
     struct Counting {
         log: Publisher<Vec<String>>,
         dues: Arc<AtomicUsize>,
+        doorbell: Doorbell,
     }
 
     impl Service for Counting {
@@ -1155,6 +1162,7 @@ pub(crate) mod tests {
 
         fn due(&self, _now: Moment) -> Option<Instant> {
             self.dues.fetch_add(1, Ordering::Relaxed);
+            self.doorbell.ring();
             None
         }
     }
@@ -1164,6 +1172,7 @@ pub(crate) mod tests {
         let changes = Changes::default();
         let dues = Arc::new(AtomicUsize::new(0));
         let counted = Arc::clone(&dues);
+        let doorbell = changes.doorbell();
         let handle = start(
             Vec::new(),
             &changes,
@@ -1172,12 +1181,18 @@ pub(crate) mod tests {
                 for _ in 0..3 {
                     assert!(sink.has_delivered("event".to_owned()));
                 }
-                Counting { log, dues: counted }
+                Counting {
+                    log,
+                    dues: counted,
+                    doorbell,
+                }
             },
         )
         .expect("it starts");
         assert!(settle(&changes, &handle.view(), |log| log.len() == 3));
-        thread::sleep(Duration::from_millis(50));
+        assert!(until(&changes, PATIENCE, || {
+            dues.load(Ordering::Relaxed) >= 2
+        }));
         assert_eq!(dues.load(Ordering::Relaxed), 2);
         assert!(handle.has_sent("command".to_owned()));
         assert!(settle(&changes, &handle.view(), |log| {
@@ -1189,13 +1204,29 @@ pub(crate) mod tests {
     fn a_command_is_heard_while_due_work_remains() {
         let (changes, handle) = alarmed(0, 200);
         assert!(settle(&changes, &handle.view(), |log| !log.is_empty()));
-        let sent = Instant::now();
         assert!(handle.has_sent("label".to_owned()));
         assert!(settle(&changes, &handle.view(), |log| {
             log.iter().any(|word| word == "label")
         }));
-        let waited = sent.elapsed();
-        assert!(waited < Duration::from_millis(500), "{waited:?}");
+        assert!(settle(&changes, &handle.view(), |log| {
+            log.iter().filter(|word| *word == "unit").count() == 200
+        }));
+        let log = handle.read(Clone::clone);
+        let label = log
+            .iter()
+            .position(|word| word == "label")
+            .expect("the label is heard");
+        let last_unit = log
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| *word == "unit")
+            .nth(199)
+            .map(|(index, _)| index)
+            .expect("two hundred units");
+        assert!(
+            label < last_unit,
+            "the label at {label}, the 200th unit at {last_unit}"
+        );
     }
 
     #[test]

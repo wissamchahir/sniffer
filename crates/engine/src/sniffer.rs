@@ -681,10 +681,6 @@ fn wait_until<S: Service, T>(
         return Waited::Stopped(service.died());
     }
     loop {
-        changes.wait(STATISTICS_INTERVAL);
-        if is_interrupted() {
-            return Waited::Interrupted;
-        }
         if let Some(found) = service.read(&look) {
             return Waited::Ready(found);
         }
@@ -693,6 +689,15 @@ fn wait_until<S: Service, T>(
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Waited::Late;
+        }
+        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(STATISTICS_INTERVAL)
+        });
+        changes.wait(wait);
+        if is_interrupted() {
+            return Waited::Interrupted;
         }
     }
 }
@@ -781,10 +786,11 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::thread;
     use std::time::{Duration, Instant};
 
-    use super::{Sniffer, StopError, StorageOnly, Wiring, wait_for_answer};
-    use crate::adapter::{CaptureAdapter, Choice, Origin};
+    use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
+    use crate::adapter::{AdapterId, CaptureAdapter, Choice, Origin};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{
@@ -950,23 +956,55 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_kind_of_a_stop_that_fell_short() {
-        let save = StopError::Save(crate::storage::Problem::Failed(
-            crate::storage::ProblemFailure::Refused("disk I/O error".to_owned()),
-        ));
-        let service = StopError::Service(Stopped {
-            thread: "storage".to_owned(),
-            cause: Cause::Said(Message::new("the disk gave up")),
-            order: 0,
-        });
-        assert!(matches!(save, StopError::Save(_)));
-        assert!(matches!(
-            service,
-            StopError::Service(Stopped {
-                cause: Cause::Said(_),
-                ..
-            })
-        ));
+    fn a_stop_reports_a_failed_save_before_a_running_thread_before_a_stopped_service() {
+        fn problem() -> crate::storage::Problem {
+            crate::storage::Problem::Failed(crate::storage::ProblemFailure::Refused(
+                "disk I/O error".to_owned(),
+            ))
+        }
+
+        fn save() -> StopError {
+            StopError::Save(problem())
+        }
+
+        fn running() -> String {
+            "capturing".to_owned()
+        }
+
+        fn stopped() -> Stopped {
+            Stopped {
+                thread: "storage".to_owned(),
+                cause: Cause::Said(Message::new("the disk gave up")),
+                order: 0,
+            }
+        }
+
+        assert_eq!(stop_error(None, None, None), Ok(()));
+        assert_eq!(
+            stop_error(None, None, Some(stopped())),
+            Err(StopError::Service(stopped()))
+        );
+        assert_eq!(
+            stop_error(None, Some(running()), None),
+            Err(StopError::StillRunning(running()))
+        );
+        assert_eq!(stop_error(Some(problem()), None, None), Err(save()));
+        assert_eq!(
+            stop_error(Some(problem()), Some(running()), None),
+            Err(save())
+        );
+        assert_eq!(
+            stop_error(None, Some(running()), Some(stopped())),
+            Err(StopError::StillRunning(running()))
+        );
+        assert_eq!(
+            stop_error(Some(problem()), None, Some(stopped())),
+            Err(save())
+        );
+        assert_eq!(
+            stop_error(Some(problem()), Some(running()), Some(stopped())),
+            Err(save())
+        );
     }
 
     #[test]
@@ -997,9 +1035,17 @@ mod tests {
 
     #[test]
     fn a_wait_for_an_answer_keeps_waiting_until_its_deadline() {
-        let (_sender, answers) = mpsc::channel::<u32>();
-        let deadline = Some(Instant::now() + STATISTICS_INTERVAL + STATISTICS_INTERVAL / 10);
-        assert_eq!(wait_for_answer(&answers, deadline, &|| false), Waited::Late);
+        let (sender, answers) = mpsc::channel();
+        let deadline = Some(Instant::now() + STATISTICS_INTERVAL * 2);
+        let answering = thread::spawn(move || {
+            thread::sleep(STATISTICS_INTERVAL + STATISTICS_INTERVAL / 10);
+            let _ = sender.send(7);
+        });
+        assert_eq!(
+            wait_for_answer(&answers, deadline, &|| false),
+            Waited::Ready(7)
+        );
+        let _ = answering.join();
     }
 
     #[test]
@@ -1015,6 +1061,47 @@ mod tests {
             sniffer.wait_capture(None, &is_interrupted, |_| None::<()>),
             Waited::Interrupted
         );
+        assert!(sniffer.stop().is_ok());
+    }
+
+    fn engine_with_a_quiet_doorbell() -> Sniffer {
+        let mut sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .build()
+            .expect("the services start");
+        sniffer.changes = Changes::default();
+        sniffer
+    }
+
+    #[test]
+    fn a_wait_gives_up_at_its_deadline_before_the_next_tick() {
+        let sniffer = engine_with_a_quiet_doorbell();
+        let deadline = Instant::now() + Duration::from_millis(50);
+        let started = Instant::now();
+        assert_eq!(
+            sniffer.wait_capture(Some(deadline), &|| false, |_| None::<()>),
+            Waited::Late
+        );
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(50), "{waited:?}");
+        assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn a_wait_looks_before_it_waits_for_a_ring() {
+        let sniffer = engine_with_a_quiet_doorbell();
+        let started = Instant::now();
+        assert_eq!(
+            sniffer.wait_capture(
+                Some(Instant::now() + STATISTICS_INTERVAL),
+                &|| false,
+                |_| Some(7)
+            ),
+            Waited::Ready(7)
+        );
+        let waited = started.elapsed();
+        assert!(waited < STATISTICS_INTERVAL / 2, "{waited:?}");
         assert!(sniffer.stop().is_ok());
     }
 
@@ -1185,12 +1272,44 @@ mod tests {
             .build()
             .expect("the services start");
         assert_eq!(sniffer.device_choice(), saved);
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.device_choice() == saved)
+        }));
         let chosen = DeviceChoice::Device([0x02, 0x00, 0x00, 0x00, 0x00, 0x01]);
         assert!(sniffer.choose_device(chosen));
         assert!(until(&sniffer.changes, Duration::from_secs(1), || {
             sniffer
                 .capture
                 .read(|capturing| capturing.device_choice() == chosen)
+        }));
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn reads_a_saved_adapter_choice_and_sends_a_new_one_to_the_capture() {
+        let scratch = Scratch::new();
+        let saved = Choice::Chosen(AdapterId::of("{8EAF1B11-C398-4664-A300-6F4B82485CE5}"));
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        assert_eq!(storage.edit(Edit::Choose(saved.clone())), Ok(()));
+        assert!(storage.stop().is_ok());
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .with_folders(Ok(scratch.folders()))
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.choice() == &saved)
+        }));
+        let chosen = Choice::Chosen(AdapterId::of("{A1B2C3D4-E5F6-7890-ABCD-EF1234567890}"));
+        assert!(sniffer.choose(chosen.clone()));
+        assert!(until(&sniffer.changes, Duration::from_secs(1), || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.choice() == &chosen)
         }));
         assert!(sniffer.stop().is_ok());
     }

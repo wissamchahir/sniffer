@@ -3,7 +3,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, process};
@@ -748,6 +748,16 @@ impl Default for Shared {
     }
 }
 
+struct WatchGuard(Weak<Shared>);
+
+impl Drop for WatchGuard {
+    fn drop(&mut self) {
+        if let Some(shared) = self.0.upgrade() {
+            *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct TestCapture {
     pub npcap: Option<Result<Npcap, NpcapProblem>>,
@@ -948,7 +958,7 @@ impl CaptureSystem for TestCapture {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(changes.clone());
         changes.has_delivered(());
-        Some(Box::new(()))
+        Some(Box::new(WatchGuard(Arc::downgrade(&self.shared))))
     }
 
     fn open(
@@ -1051,7 +1061,7 @@ mod tests {
     use std::net::Ipv4Addr;
     use std::panic::{AssertUnwindSafe, catch_unwind};
     use std::sync::Arc;
-    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
     use std::time::Duration;
 
     use super::{
@@ -1210,11 +1220,8 @@ mod tests {
     fn lists_the_adapters_again_after_a_change_and_rings_the_watch() {
         let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
-        assert!(
-            computer
-                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
-                .is_some()
-        );
+        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(computer.listing_count(), 0);
         computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
@@ -1227,6 +1234,19 @@ mod tests {
     }
 
     #[test]
+    fn stops_ringing_a_watch_after_its_guard_is_dropped() {
+        let computer = TestCapture::opened();
+        let (rings, heard) = mpsc::channel();
+        let sink = Sink::new(move |()| rings.send(()).is_ok());
+        let watch = computer.watch_addresses(sink.clone());
+        assert!(watch.is_some());
+        assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
+        drop(watch);
+        computer.change_adapters(vec![adapter("OTHER", "Other adapter", OTHER)]);
+        assert_eq!(heard.try_recv(), Err(TryRecvError::Empty));
+    }
+
+    #[test]
     fn lists_the_adapters_again_after_a_delay() {
         let computer = TestCapture::with(
             vec![wi_fi()],
@@ -1236,11 +1256,8 @@ mod tests {
             ),
         );
         let (rings, heard) = mpsc::channel();
-        assert!(
-            computer
-                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
-                .is_some()
-        );
+        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(
             computer
@@ -1263,11 +1280,8 @@ mod tests {
         let other = vec![adapter("OTHER", "Other adapter", OTHER)];
         let computer = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
         let (rings, heard) = mpsc::channel();
-        assert!(
-            computer
-                .watch_addresses(Sink::new(move |()| rings.send(()).is_ok()))
-                .is_some()
-        );
+        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(
             computer
