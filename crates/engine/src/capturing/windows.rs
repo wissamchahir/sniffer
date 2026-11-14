@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter, ListFailure};
 use crate::capture::{self, CaptureEvent, Unopened};
+use crate::message::Message;
 use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
 use crate::service::Sink;
 use crate::special::Registry;
@@ -32,10 +33,15 @@ impl CaptureSystem for WindowsCapture {
         adapter::internet_address()
     }
 
-    fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
-        AddressWatch::start(move || {
-            changes.has_delivered(());
-        })
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>> {
+        AddressWatch::start(
+            move || {
+                changes.has_delivered(());
+            },
+            move |cause| {
+                failures.has_delivered(cause);
+            },
+        )
         .map(|watch| Box::new(watch) as Box<dyn Send>)
     }
 

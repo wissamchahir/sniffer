@@ -10,7 +10,7 @@ use sniffer_engine::analysis;
 use sniffer_engine::location::Locations;
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
-use crate::export::sweep_parts;
+use sniffer_engine::storage::sweep_parts;
 
 static STAGES: AtomicU64 = AtomicU64::new(0);
 

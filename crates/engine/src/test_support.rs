@@ -987,7 +987,11 @@ impl CaptureSystem for TestCapture {
         self.internet_address
     }
 
-    fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+    fn watch_addresses(
+        &self,
+        changes: Sink<()>,
+        _failures: Sink<Message>,
+    ) -> Option<Box<dyn Send>> {
         if !self.is_watching {
             return None;
         }
@@ -1154,7 +1158,10 @@ mod tests {
     fn sends_the_first_address_reading_when_the_watch_registers() {
         let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
-        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        let watch = computer.watch_addresses(
+            Sink::new(move |()| rings.send(()).is_ok()),
+            Sink::new(|_| true),
+        );
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
     }
@@ -1165,7 +1172,11 @@ mod tests {
             is_watching: false,
             ..TestCapture::opened()
         };
-        assert!(computer.watch_addresses(Sink::new(|()| true)).is_none());
+        assert!(
+            computer
+                .watch_addresses(Sink::new(|()| true), Sink::new(|_| true))
+                .is_none()
+        );
     }
 
     #[test]
@@ -1259,7 +1270,10 @@ mod tests {
     fn lists_the_adapters_again_after_a_change_and_rings_the_watch() {
         let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
-        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        let watch = computer.watch_addresses(
+            Sink::new(move |()| rings.send(()).is_ok()),
+            Sink::new(|_| true),
+        );
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(computer.listing_count(), 0);
@@ -1277,7 +1291,7 @@ mod tests {
         let computer = TestCapture::opened();
         let (rings, heard) = mpsc::channel();
         let sink = Sink::new(move |()| rings.send(()).is_ok());
-        let watch = computer.watch_addresses(sink.clone());
+        let watch = computer.watch_addresses(sink.clone(), Sink::new(|_| true));
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         drop(watch);
@@ -1295,7 +1309,10 @@ mod tests {
             ),
         );
         let (rings, heard) = mpsc::channel();
-        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        let watch = computer.watch_addresses(
+            Sink::new(move |()| rings.send(()).is_ok()),
+            Sink::new(|_| true),
+        );
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(
@@ -1319,7 +1336,10 @@ mod tests {
         let other = vec![adapter("OTHER", "Other adapter", OTHER)];
         let computer = TestCapture::with(vec![wi_fi()], Opening::Lists(other.clone()));
         let (rings, heard) = mpsc::channel();
-        let watch = computer.watch_addresses(Sink::new(move |()| rings.send(()).is_ok()));
+        let watch = computer.watch_addresses(
+            Sink::new(move |()| rings.send(()).is_ok()),
+            Sink::new(|_| true),
+        );
         assert!(watch.is_some());
         assert_eq!(heard.recv_timeout(PATIENCE), Ok(()));
         assert!(

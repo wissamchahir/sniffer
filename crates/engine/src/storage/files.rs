@@ -137,6 +137,9 @@ impl File {
             found,
             (!is_marked).then_some(self.application()),
         )?;
+        if self == Self::History {
+            crate::storage::history::add_missing_gap_columns(&database)?;
+        }
         check_integrity(&database)?;
         Ok(database)
     }
@@ -313,6 +316,13 @@ fn refuse_a_held_notebook(source: &Path) -> Result<(), Unopened> {
 static PARTS: AtomicU64 = AtomicU64::new(0);
 
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    write_through(path, |file| file.write_all(bytes))
+}
+
+fn write_through(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
@@ -330,11 +340,45 @@ pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
         .write(true)
         .create_new(true)
         .open(&part.path)?;
-    file.write_all(bytes)?;
+    let _ = file.try_lock();
+    write(&mut file)?;
     file.flush()?;
     file.sync_all()?;
+    let replaced = replace(&part.path, path);
     drop(file);
-    replace(&part.path, path)
+    replaced
+}
+
+pub fn sweep_parts(path: &Path) {
+    let name = path.file_name().unwrap_or(path.as_os_str());
+    let prefix = format!("{}.part.", name.to_string_lossy());
+    for entry in fs::read_dir(folder_of(path))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let candidate = entry.file_name().to_string_lossy().into_owned();
+        if is_a_part(&candidate, &prefix)
+            && let Ok(part) = fs::File::open(entry.path())
+            && part.try_lock().is_ok()
+        {
+            let _ = fs::remove_file(entry.path());
+            drop(part);
+        }
+    }
+}
+
+fn is_a_part(candidate: &str, prefix: &str) -> bool {
+    let Some(tail) = candidate.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some((process, stage)) = tail.split_once('-') else {
+        return false;
+    };
+    !process.is_empty()
+        && !stage.is_empty()
+        && process.bytes().all(|byte| byte.is_ascii_digit())
+        && stage.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn folder_of(path: &Path) -> &Path {
@@ -400,7 +444,10 @@ mod tests {
     use std::io::ErrorKind;
     use std::path::Path;
 
-    use super::{File, FileFailure, Unopened, folder_of, migrate, read_integer, write_atomically};
+    use super::{
+        File, FileFailure, Unopened, folder_of, migrate, read_integer, sweep_parts,
+        write_atomically, write_through,
+    };
 
     #[test]
     fn review_writes_a_file_named_without_a_folder() {
@@ -783,6 +830,39 @@ mod tests {
     }
 
     #[test]
+    fn adds_the_gap_columns_an_earlier_layout_six_left_out() {
+        let scratch = Scratch::new();
+        let earlier_six = "
+            ALTER TABLE joins ADD COLUMN smallest_bytes_sent INTEGER;
+            ALTER TABLE joins ADD COLUMN largest_bytes_sent INTEGER;
+            ALTER TABLE joins ADD COLUMN smallest_bytes_received INTEGER;
+            ALTER TABLE joins ADD COLUMN largest_bytes_received INTEGER;
+        ";
+        let history = crate::storage::history::LAYOUTS;
+        let at_six = [&history[..5], &[earlier_six]].concat();
+        let at_seven = [&at_six[..], &history[6..]].concat();
+        for (name, layouts) in [("six", at_six), ("seven", at_seven)] {
+            let folder = scratch.path().join(name);
+            std::fs::create_dir_all(&folder).expect("a folder");
+            let earlier = Database::open(&folder.join("History.sqlite")).expect("a file");
+            migrate(&earlier, &layouts, 0, Some(File::History.application()))
+                .expect("the earlier build's layouts");
+            drop(earlier);
+            let opened = File::History.open(&folder).expect("it opens");
+            assert_eq!(read_integer(&opened, "PRAGMA user_version"), Ok(7));
+            assert!(
+                opened
+                    .prepare("SELECT gap_count, gap_largest, remote_first FROM joins")
+                    .is_ok(),
+                "a history left at layout {name} has no gap columns"
+            );
+            drop(opened);
+            let reopened = File::History.open(&folder).expect("it opens again");
+            assert!(reopened.prepare("SELECT gap_count FROM joins").is_ok());
+        }
+    }
+
+    #[test]
     fn refuses_a_layout_newer_than_it_knows() {
         let scratch = Scratch::new();
         let future = Database::open(&scratch.path().join("History.sqlite")).expect("a file");
@@ -1040,6 +1120,22 @@ mod tests {
         write_atomically(&path, b"one").expect("the first write");
         write_atomically(&path, b"two").expect("the second write");
         assert_eq!(std::fs::read(&path).ok(), Some(b"two".to_vec()));
+        assert_eq!(part_names(scratch.path()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn keeps_a_part_its_writer_holds_open_from_a_sweep() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("table.csv");
+        let mut in_flight = Vec::new();
+        let written = write_through(&path, |file| {
+            sweep_parts(&path);
+            in_flight = part_names(scratch.path());
+            std::io::Write::write_all(file, b"whole")
+        });
+        assert_eq!(in_flight.len(), 1, "the sweep deleted the part in flight");
+        assert_eq!(written.map_err(|error| error.kind()), Ok(()));
+        assert_eq!(std::fs::read(&path).ok(), Some(b"whole".to_vec()));
         assert_eq!(part_names(scratch.path()), Vec::<String>::new());
     }
 

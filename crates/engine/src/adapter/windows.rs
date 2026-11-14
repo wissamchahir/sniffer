@@ -3,6 +3,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
 use windows::Win32::Networking::WinSock::SOCKADDR_INET;
 
+use crate::message::Message;
 use crate::notification::AddressChanges;
 
 const DOCUMENTATION_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
@@ -35,8 +36,11 @@ pub struct AddressWatch {
 }
 
 impl AddressWatch {
-    pub fn start(on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        let changes = AddressChanges::start(on_change)?;
+    pub fn start(
+        on_change: impl Fn() + Send + Sync + 'static,
+        on_failure: impl Fn(Message) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let changes = AddressChanges::start(on_change, on_failure)?;
         Some(Self { _changes: changes })
     }
 }
@@ -67,9 +71,12 @@ mod tests {
     fn reports_the_current_addresses_as_soon_as_it_starts() {
         let (sender, receiver) = mpsc::channel();
         let sender = std::sync::Mutex::new(sender);
-        let watch = AddressWatch::start(move || {
-            let _ = sender.lock().map(|sender| sender.send(()));
-        })
+        let watch = AddressWatch::start(
+            move || {
+                let _ = sender.lock().map(|sender| sender.send(()));
+            },
+            |_| {},
+        )
         .expect("Windows accepts the address watch");
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
         drop(watch);
@@ -79,9 +86,12 @@ mod tests {
     fn releases_its_callback_once_stopped() {
         let (sender, receiver) = mpsc::channel();
         let sender = std::sync::Mutex::new(sender);
-        let watch = AddressWatch::start(move || {
-            let _ = sender.lock().map(|sender| sender.send(()));
-        })
+        let watch = AddressWatch::start(
+            move || {
+                let _ = sender.lock().map(|sender| sender.send(()));
+            },
+            |_| {},
+        )
         .expect("Windows accepts the address watch");
         assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(()));
         drop(watch);

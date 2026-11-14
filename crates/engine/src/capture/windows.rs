@@ -320,7 +320,11 @@ pub(super) mod tests {
             Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
         }
 
-        fn watch_addresses(&self, _changes: crate::service::Sink<()>) -> Option<Box<dyn Send>> {
+        fn watch_addresses(
+            &self,
+            _changes: crate::service::Sink<()>,
+            _failures: crate::service::Sink<crate::message::Message>,
+        ) -> Option<Box<dyn Send>> {
             None
         }
 

@@ -14,7 +14,7 @@ use crate::watching::DeviceChoice;
 
 #[cfg(test)]
 use files::{File, Unopened};
-pub use files::{FileFailure, write_atomically};
+pub use files::{FileFailure, sweep_parts, write_atomically};
 pub use history::{PeerHistory, SeenCounts, StoredJoin};
 use notebook::{Change, Lists, Notes, RuleChange, Rules, Settings};
 pub use notebook::{
@@ -1618,6 +1618,117 @@ mod tests {
         })
         .expect("history answers");
         assert_eq!(everyone.len(), crate::peers::PEER_LIMIT);
+    }
+
+    const KILLED_FOLDER: &str = "SNIFFER_KILLED_FOLDER";
+
+    #[test]
+    fn labels_lists_and_history_survive_a_process_killed_without_a_clean_stop() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command as Process, Stdio};
+
+        use crate::storage::history::everyone;
+        use crate::storage::history::tests::wall;
+        use crate::storage::notebook::load;
+
+        let scratch = Scratch::new();
+        let mut child = Process::new(std::env::current_exe().expect("the test binary"))
+            .args([
+                "--exact",
+                "storage::tests::alone::writes_and_waits_to_be_killed",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env(KILLED_FOLDER, scratch.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the test binary starts");
+        let stdout = child.stdout.take().expect("the child has an output");
+        let is_written = BufReader::new(stdout)
+            .lines()
+            .map_while(Result::ok)
+            .any(|line| line.ends_with("written"));
+        assert!(is_written, "the child wrote nothing");
+        child.kill().expect("the child is killed");
+        let status = child.wait().expect("the child ends");
+        assert!(!status.success());
+        let loaded = load(
+            &File::Notebook
+                .open(scratch.path())
+                .expect("the notebook reopens"),
+        )
+        .expect("the notebook reads");
+        assert_eq!(
+            loaded
+                .notes
+                .label(FRIEND.into())
+                .map(|label| label.text.as_str()),
+            Some("Killed friend")
+        );
+        assert_eq!(
+            loaded.lists.of(FRIEND.into()),
+            ["Friends".to_owned()].into()
+        );
+        let found = everyone(
+            &File::History.open(scratch.path()).expect("history reopens"),
+            wall(60),
+        )
+        .expect("history reads");
+        assert_eq!(
+            found.iter().map(|peer| peer.address).collect::<Vec<_>>(),
+            [IpAddr::from(FRIEND)]
+        );
+        assert_eq!(found.first().map(|peer| peer.join_count), Some(1));
+    }
+
+    mod alone {
+        use std::io::{self, Write};
+        use std::net::IpAddr;
+
+        use super::KILLED_FOLDER;
+        use crate::capturing::Feed;
+        use crate::datagram::Direction;
+        use crate::storage::files::File;
+        use crate::storage::history::HistoryRecorder;
+        use crate::storage::history::tests::{Clock, datagram, real_run};
+        use crate::storage::notebook::apply;
+        use crate::storage::{Edit, NonEmptyText};
+        use crate::test_support::FRIEND;
+
+        #[test]
+        #[ignore = "runs in a child process that the parent test kills"]
+        fn writes_and_waits_to_be_killed() {
+            let folder = std::env::var_os(KILLED_FOLDER).expect("the folder of the parent test");
+            let folder = std::path::PathBuf::from(folder);
+            let notebook = File::Notebook.open(&folder).expect("the notebook opens");
+            let history = File::History.open(&folder).expect("history opens");
+            for edit in [
+                Edit::Label {
+                    peer: IpAddr::from(FRIEND),
+                    text: NonEmptyText::parse("Killed friend"),
+                },
+                Edit::AddToList {
+                    list: "Friends".to_owned(),
+                    peer: IpAddr::from(FRIEND),
+                },
+            ] {
+                apply(&notebook, &edit).expect("the edit saves");
+            }
+            let clock = Clock::new();
+            let mut recorder = HistoryRecorder::default();
+            recorder.feed(&Feed::Started(real_run()), &history, clock.at(0));
+            recorder.feed(
+                &datagram(FRIEND, Direction::Sent, 100, 1),
+                &history,
+                clock.at(1),
+            );
+            recorder.save(&history, clock.at(6)).expect("history saves");
+            println!("written");
+            io::stdout().flush().expect("the output flushes");
+            io::copy(&mut io::stdin(), &mut io::sink()).expect("the input ends");
+        }
     }
 
     #[test]

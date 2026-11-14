@@ -66,7 +66,11 @@ impl CaptureSystem for Replay {
         Some(COMPUTER.into())
     }
 
-    fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
+    fn watch_addresses(
+        &self,
+        _changes: Sink<()>,
+        _failures: Sink<Message>,
+    ) -> Option<Box<dyn Send>> {
         None
     }
 
