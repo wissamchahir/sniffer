@@ -1,0 +1,5 @@
+"#Report of estimated users per AS - Date: 02/11/2026, Window: 60 days"
+#Rank,AS,"AS Name",CC,"Users (est.)","% of Country","% of Internet","Samples"
+1,"AS55836","RELIANCEJIO-IN - Reliance Jio Infocomm Limited","IN",286831114,48.56,6.8735,79228981
+9,"AS24940","HETZNER-AS, DE","FI",80000,1.46,0.01,100
+10,"AS24940","HETZNER é","DE",80000,0.07,0.01,100

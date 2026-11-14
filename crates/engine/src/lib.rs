@@ -18,6 +18,8 @@ pub mod datagram;
 pub mod devices;
 pub mod export;
 pub mod folders;
+#[cfg(feature = "fuzzing")]
+pub mod fuzzing;
 pub mod gaps;
 pub mod http;
 mod json;

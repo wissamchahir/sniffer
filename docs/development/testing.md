@@ -50,9 +50,11 @@ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc 
 
 ## Fuzzing
 
-The packet reader has a fuzz target on the Mac, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
-It lives in its own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles it.
-Its seeds are frames built by `fuzz/src/bin/seeds.rs` from the same shapes the datagram tests use, with the test addresses only.
+Six readers have a fuzz target on the Mac, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
+The targets are `datagram` for `crates/engine/src/datagram.rs`, `json` for the JSON reader, `lists` for the list formats and the gzip step, `dns` for the decoded names and resolution of a DNS answer, `recording` for a recording file and `block` for an address block written as text.
+The DNS target stops at the decoded answer because the Windows record-chain walk only builds on Windows.
+The targets live in their own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles them.
+Their seeds are built by `fuzz/src/bin/seeds.rs` from the same shapes the existing tests use, with the test addresses only.
 
 Install the tool once:
 
@@ -60,20 +62,20 @@ Install the tool once:
 cargo install cargo-fuzz --version 0.13.2 --locked
 ```
 
-Rebuild the seeds after a change to their frames:
+Rebuild the seeds after a change to their shapes:
 
 ```text
 cargo run --manifest-path fuzz/Cargo.toml --bin seeds
 ```
 
-Run one fixed campaign of thirty minutes:
+Run one fixed campaign of ten minutes, with `datagram` or any target named above:
 
 ```text
-cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10
+cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=600 -timeout=10
 ```
 
-The run prints its executions and coverage as it goes and writes a crash to `fuzz/artifacts/datagram/`.
-Each crash becomes a test in `crates/engine/src/datagram.rs` and a fix, as the audit says.
+The run prints its executions and coverage as it goes and writes a crash to `fuzz/artifacts/<target>/`.
+Each crash becomes a test in the reader's file and a fix, as the audit says.
 
 ## Mutation testing
 

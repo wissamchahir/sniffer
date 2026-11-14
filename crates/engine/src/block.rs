@@ -244,6 +244,15 @@ impl TryFrom<&str> for IpRange {
     }
 }
 
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_text(bytes: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(bytes);
+    let block = AddressBlock::try_from(text.as_ref());
+    let range = IpRange::try_from(text.as_ref());
+    block.is_ok() || range.is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
