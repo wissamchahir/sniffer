@@ -122,7 +122,7 @@ A capture that fails mid-run pauses the same way and keeps its peers, so a resum
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 While paused, the capture run is closed, so no packet is read or counted, and a packet during the pause is never seen later.
-The session model stops its clock on `Paused` and starts it again on `Resumed`, so a pause never makes a peer quiet or left, and a rejoin still needs a packet stamped after the peer's last one.
+The session model stops its clock on `Paused` and starts it again on `Resumed`, so the time a capture is paused never makes a peer quiet or left, and a rejoin still needs a packet stamped after the peer's last one.
 `Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
 
 ### Adapters
@@ -254,21 +254,29 @@ Gaps are between packets received from the peer, by each packet's own time, and 
 ## Saving the peer table
 
 `export::csv(&sightings, now)` and `export::json(&sightings, now)` write the rows `sniffer watch` shows, in its order, with hidden peers left out.
-`now` is the read time a rate is counted against, so a rate is the last whole second that ended before it.
+`now` is the read time a rate and a peak are counted against, so a rate is the last whole second that ended before it, and a peak is a whole second that ended before it.
 Both writers use one column list, so a new column is one line in the engine and appears in both files.
 
 ```text
 address, country, country_source, country_source_date, sent_bytes, sent_packets,
 sent_smallest_packet, sent_largest_packet, sent_rate_packets, sent_rate_bytes,
+sent_packets_peak, sent_packets_peak_bytes, sent_packets_peak_at,
+sent_bytes_peak_packets, sent_bytes_peak, sent_bytes_peak_at,
 received_bytes, received_packets, received_smallest_packet, received_largest_packet,
-received_rate_packets, received_rate_bytes, last_packet, region, city, place_source,
-place_source_date, network_number, network_name, network_source, network_source_date,
-type, matched_kind, matched_name, matched_network, is_type_stale, is_provisional,
-classification_source, classification_source_date, organization, organization_source,
-organization_source_date, hostname, is_hostname_verified, hostname_source,
-hostname_source_date, label, session_kind, session_state, session_relay,
-session_rejoins, session_first_seen, session_last_seen, session_last_rejoin,
-session_stayed_seconds
+received_rate_packets, received_rate_bytes, received_packets_peak,
+received_packets_peak_bytes, received_packets_peak_at, received_bytes_peak_packets,
+received_bytes_peak, received_bytes_peak_at, remote_ports_first, remote_ports_last,
+remote_ports_between, remote_ports_has_more, remote_ports_changes, local_ports_first,
+local_ports_last, local_ports_between, local_ports_has_more, local_ports_changes,
+received_gap_count, received_gap_smallest, received_gap_lower_quartile,
+received_gap_median, received_gap_upper_quartile, received_gap_largest, last_packet,
+region, city, place_source, place_source_date, network_number, network_name,
+network_source, network_source_date, type, matched_kind, matched_name, matched_network,
+is_type_stale, is_provisional, classification_source, classification_source_date,
+organization, organization_source, organization_source_date, hostname,
+is_hostname_verified, hostname_source, hostname_source_date, label, session_kind,
+session_state, session_relay, session_rejoins, session_first_seen, session_last_seen,
+session_last_rejoin, session_stayed_seconds
 ```
 
 | Column                                                                                                                                                                                          | Holds                                                |
@@ -276,7 +284,14 @@ session_stayed_seconds
 | `address`                                                                                                                                                                                       | `Sighting.address`, IPv4 or IPv6                     |
 | `country`, `country_source`, `country_source_date`                                                                                                                                              | `Sighting.country` and its source                    |
 | `sent_bytes`, `sent_packets`, `sent_smallest_packet`, `sent_largest_packet`, `sent_rate_packets`, `sent_rate_bytes`                                                                             | the sent `TrafficSighting` and its rate at `now`     |
+| `sent_packets_peak`, `sent_packets_peak_bytes`, `sent_packets_peak_at`                                                                                                                          | the sent `Rates`' packet peak at `now`, its bytes and that second's start |
+| `sent_bytes_peak_packets`, `sent_bytes_peak`, `sent_bytes_peak_at`                                                                                                                              | the sent `Rates`' byte peak at `now`, its packets and that second's start |
 | `received_bytes`, `received_packets`, `received_smallest_packet`, `received_largest_packet`, `received_rate_packets`, `received_rate_bytes`                                                     | the received `TrafficSighting` and its rate at `now` |
+| `received_packets_peak`, `received_packets_peak_bytes`, `received_packets_peak_at`                                                                                                              | the received `Rates`' packet peak at `now`, its bytes and that second's start |
+| `received_bytes_peak_packets`, `received_bytes_peak`, `received_bytes_peak_at`                                                                                                                  | the received `Rates`' byte peak at `now`, its packets and that second's start |
+| `remote_ports_first`, `remote_ports_last`, `remote_ports_between`, `remote_ports_has_more`, `remote_ports_changes`                                                                              | `TrafficSighting.remote_ports`                       |
+| `local_ports_first`, `local_ports_last`, `local_ports_between`, `local_ports_has_more`, `local_ports_changes`                                                                                   | `TrafficSighting.local_ports`                        |
+| `received_gap_count`, `received_gap_smallest`, `received_gap_lower_quartile`, `received_gap_median`, `received_gap_upper_quartile`, `received_gap_largest`                                     | `TrafficSighting.received_gaps`, each in microseconds |
 | `last_packet`                                                                                                                                                                                   | `TrafficSighting.last_packet`                        |
 | `region`, `city`, `place_source`, `place_source_date`                                                                                                                                           | `Sighting.place` and its source                      |
 | `network_number`, `network_name`, `network_source`, `network_source_date`                                                                                                                       | `Sighting.network` and its source                    |
@@ -287,12 +302,15 @@ session_stayed_seconds
 | `session_kind`, `session_state`, `session_relay`, `session_rejoins`, `session_first_seen`, `session_last_seen`, `session_last_rejoin`, `session_stayed_seconds`                                 | `Sighting.session`                                   |
 
 A value the row does not hold is an empty field in CSV and `null` in JSON, and a measured zero stays 0.
-`last_packet`, the session times and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
+`last_packet`, the session times, each `*_peak_at` and every `*_source_date` are RFC 3339 UTC, with a fraction only when the time has one, and `session_stayed_seconds` is a raw number of seconds, with a fraction when the stay has one.
 `text::rfc3339(time)` writes that form, with a fraction only when the time has one.
 `session_kind` is `unconfirmed`, `player`, `relay` or `service`; `session_state` is `active`, `quiet`, `behind-relay`, `left` or `paused`.
 `matched_kind` is `list`, `company`, `network`, `hostname`, `registration` or `nothing`.
 `country_source`, `place_source`, `network_source`, `classification_source`, `organization_source` and `hostname_source` hold the origin that gave the value, as `OWNER KEY`, `RDAP` or `reverse DNS`, and the `*_source_date` column beside each holds that source's `as_of`.
 `network_number` is the AS number, and `network_name` is the name that goes with it, empty when the source named no name.
+`remote_ports_first` and `local_ports_first` are the first port each side used, `*_last` the last, `*_between` the kept ports in first-seen order, `*_has_more` says a port past the kept eight arrived, and `*_changes` counts the port changes.
+`received_gap_count`, `received_gap_smallest`, `received_gap_lower_quartile`, `received_gap_median`, `received_gap_upper_quartile` and `received_gap_largest` hold `TrafficSighting.received_gaps`, with `count` a number of gaps and the other five in microseconds.
+`sent_packets_peak` and `sent_bytes_peak` are the sent `Rates`' highest packet and byte counts in a whole second, and `sent_packets_peak_bytes` and `sent_bytes_peak_packets` are the other count in that same second, so the packets and bytes peaks can fall in different seconds.
 CSV follows RFC 4180 with CRLF line ends and a header row, and a field with a comma, quote or line break is quoted with its quotes doubled.
 A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
 JSON is one array of objects with the same names as keys, and every number is written with all its digits, never rounded.
@@ -506,7 +524,8 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 
 `StorageOnly::export()` gives every label, note and list as one `storage::NotebookFile`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
 A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
-The file is untrusted: `NotebookFile::read(reader)` bounds its size and every text and names the entry it refuses, and `NotebookFile::write()` prints it.
+An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size, and `NotebookFile::read(reader)` reads one back.
+Both name the entry they refuse, and `NotebookFile::write()` prints it.
 An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
 `storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
 `storage::check_list_name(list)` answers the same `EditError` the notebook would, so a front end that builds a list name from its own input refuses it before a transaction.
@@ -517,7 +536,7 @@ use sniffer_engine::storage::{AddressList, NotebookFile};
 
 let exported = storage.export().map_err(|problem| problem.to_string())?;
 std::fs::write(path, exported.write()).map_err(|error| error.to_string())?;
-let file = NotebookFile::read(File::open(path).map_err(|error| error.to_string())?)
+let file = NotebookFile::read_limited(File::open(path).map_err(|error| error.to_string())?)
     .map_err(|refusal| refusal.to_string())?;
 let report = storage.import(file, false).map_err(|problem| problem.to_string())?;
 let added = report.labels.added;
@@ -527,7 +546,7 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 
 | Type                     | Values                                                                                                                                                                                 |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `write`, `FORMAT` and `VERSION`                                                  |
+| `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `read_limited`, `write`, `FORMAT` and `VERSION`                                   |
 | `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                |
 | `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                         |
 | `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it |
@@ -741,7 +760,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
-`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
+`Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.
 Each of `country`, `place`, `network`, `classification`, `organization` and `hostname` has a `*_source: Option<Source>` beside it, and `DeviceSighting.maker` is an `Option<Sourced<String>>`.
 `DeviceSighting` pairs each local device with its maker, so no list of makers is zipped back by position.
 `Sightings::is_measured` says whether a session model runs, so a row with no session is `New` when measured and `Unmeasured` when not.

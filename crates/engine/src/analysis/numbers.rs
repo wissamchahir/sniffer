@@ -56,7 +56,7 @@ mod tests {
             packet(5700, "received", PLAYER, 90),
             packet(6000, "received", PLAYER, 90),
             line(6500, "note idle"),
-            packet(7000, "received", PLAYER, 90),
+            packet(7500, "received", PLAYER, 90),
             line(8000, "note playing"),
             packet(8100, "received", PLAYER, 90),
             line(8500, "note friend left"),
@@ -92,7 +92,7 @@ mod tests {
             ),
             (
                 Measurement::LeftAfter,
-                MeasuredValue::Microseconds(1_100_000),
+                MeasuredValue::Microseconds(1_500_000),
                 4,
                 "gaps of 1 players",
             ),
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(numbers.recording().packets, 28);
         for (number, measured, microseconds, samples) in [
             (Measurement::QuietAfter, numbers.quiet_after(), 500_000, 2),
-            (Measurement::LeftAfter, numbers.left_after(), 1_100_000, 4),
+            (Measurement::LeftAfter, numbers.left_after(), 1_500_000, 4),
             (Measurement::StreamGap, numbers.stream_gap(), 300_000, 2),
             (Measurement::StreamLasts, numbers.stream_lasts(), 200_000, 2),
             (

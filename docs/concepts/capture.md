@@ -50,12 +50,12 @@ On any other adapter, an address whose netmask Sniffer can't read is left out of
 The hotspot adapter loses its address, or disappears, when the hotspot stops.
 Sniffer then pauses every timer, and a peer that already left stays left while the others show paused.
 It reopens the adapter when it comes back.
-On resume, the timers start again from the moment the adapter comes back, so a peer that hears nothing still goes quiet and then left.
+On resume, the timers carry on from the silence each peer already showed, so a peer that hears nothing still goes quiet and then left.
 
 Typing `pause` in `sniffer watch` or `sniffer record` closes the capture run the same way, and only typing `resume` opens it again.
 An adapter that comes back while you paused never resumes the capture.
 Packets that cross the adapter during your pause are not read or counted, so they never reach the table, the session or the recording.
-On your resume, the timers start again from that moment, and the same peers, counts and history carry on.
+On your resume, the timers carry on from the silence each peer already showed, and the same peers, counts and history carry on.
 
 ## Choosing the adapter yourself
 

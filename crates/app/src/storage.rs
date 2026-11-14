@@ -9,7 +9,8 @@ use sniffer_engine::adapter::Choice;
 use sniffer_engine::lists::hiding::Rule;
 use sniffer_engine::sniffer::{Sniffer, StorageOnly};
 use sniffer_engine::storage::{
-    AddressList, Edit, NonEmptyText, NotebookFile, PeerHistory, Query, check_list_name, has_words,
+    AddressList, Edit, ImportFailure, LONGEST_FILE, NonEmptyText, NotebookFile, PeerHistory, Query,
+    check_list_name, has_words,
 };
 use sniffer_engine::watching::DeviceChoice;
 
@@ -246,6 +247,24 @@ fn add_from(
         .map_err(|error| unwritable(&error))
 }
 
+fn export_text(path: &str, notebook: &NotebookFile) -> Result<String, CommandFailure> {
+    let text = notebook.write();
+    let refusal = if text.len() > LONGEST_FILE {
+        Some(ImportFailure::TooBig {
+            longest: LONGEST_FILE,
+        })
+    } else {
+        NotebookFile::read(text.as_bytes()).err()
+    };
+    match refusal {
+        Some(refusal) => Err(CommandFailure::Unable(format!(
+            "Sniffer couldn't export {path}: {}",
+            wording::shown(&refusal.to_string())
+        ))),
+        None => Ok(text),
+    }
+}
+
 fn export(
     arguments: &[String],
     output: &mut dyn Write,
@@ -265,13 +284,13 @@ fn export(
         .lists
         .values()
         .fold(0_usize, |total, names| total.saturating_add(names.len()));
+    let text = export_text(path, &notebook)?;
     let mut file = (host.create)(path).map_err(|error| {
         CommandFailure::Unable(format!("Sniffer couldn't create {path}: {error}"))
     })?;
-    file.write_all(notebook.write().as_bytes())
-        .map_err(|error| {
-            CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
-        })?;
+    file.write_all(text.as_bytes()).map_err(|error| {
+        CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
+    })?;
     file.flush().map_err(|error| {
         CommandFailure::Unable(format!("Sniffer couldn't write {path}: {error}"))
     })?;
@@ -309,7 +328,7 @@ fn import(
     let file = File::open(path).map_err(|error| {
         CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
     })?;
-    let notebook = NotebookFile::read(file).map_err(|refusal| {
+    let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
         CommandFailure::Unable(format!(
             "Sniffer couldn't read {path}: {}",
             wording::shown(&refusal.to_string())
@@ -435,13 +454,16 @@ mod tests {
     use sniffer_engine::lists::hiding::RuleId;
     use sniffer_engine::service::Sink;
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::storage::{Command as StorageCommand, Problem, Query, StorageReply};
+    use sniffer_engine::storage::{
+        Command as StorageCommand, LONGEST_FILE, LONGEST_NOTE, NotebookFile, Problem, Query,
+        StorageReply,
+    };
     use sniffer_engine::test_support::{Scratch, WI_FI_ID};
 
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::tests::{Outcome, run_creating};
     use crate::command::{CommandFailure, Host, PEER_FLAG, options, with_engine};
-    use crate::storage::address;
+    use crate::storage::{address, export_text};
     use crate::wording;
 
     fn run(scratch: &Scratch, arguments: &[&str]) -> Outcome {
@@ -689,6 +711,56 @@ mod tests {
                 .starts_with(&format!("Sniffer couldn't create {path}: ")),
             "{}",
             existing.errors
+        );
+    }
+
+    #[test]
+    fn refuses_to_export_a_notebook_a_later_import_would_refuse() {
+        let too_big = NotebookFile {
+            notes: (0..4_097_u32)
+                .map(|number| {
+                    (
+                        IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                        "a".repeat(LONGEST_NOTE),
+                    )
+                })
+                .collect(),
+            ..NotebookFile::default()
+        };
+        assert_eq!(
+            export_text("notebook.json", &too_big),
+            Err(CommandFailure::Unable(format!(
+                "Sniffer couldn't export notebook.json: it is larger than {LONGEST_FILE} bytes"
+            )))
+        );
+        let too_long = NotebookFile {
+            notes: [(
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                "a".repeat(LONGEST_NOTE + 1),
+            )]
+            .into(),
+            ..NotebookFile::default()
+        };
+        assert_eq!(
+            export_text("notebook.json", &too_long),
+            Err(CommandFailure::Unable(
+                "Sniffer couldn't export notebook.json: entry 203.0.113.7 has a note longer than 16384 bytes"
+                    .to_owned()
+            ))
+        );
+        let within_limits = NotebookFile {
+            labels: [(
+                IpAddr::V4(Ipv4Addr::new(203, 0, 113, 7)),
+                "Friend".to_owned(),
+            )]
+            .into(),
+            ..NotebookFile::default()
+        };
+        let text =
+            export_text("notebook.json", &within_limits).expect("a notebook within the limits");
+        assert_eq!(
+            NotebookFile::read(text.as_bytes()).map(|file| file.labels.len()),
+            Ok(1)
         );
     }
 

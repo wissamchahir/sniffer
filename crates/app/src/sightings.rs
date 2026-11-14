@@ -362,6 +362,7 @@ mod tests {
     use sniffer_engine::lookups::ResolvedHostname;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
+    use sniffer_engine::ports::PortTrail;
     use sniffer_engine::rates::Rates;
     use sniffer_engine::session::{Kind, State};
     use sniffer_engine::sightings::{
@@ -412,6 +413,9 @@ mod tests {
                 },
                 sent_rates: Rates::default(),
                 received_rates: Rates::default(),
+                remote_ports: PortTrail::of(6672),
+                local_ports: PortTrail::of(6672),
+                received_gaps: None,
                 last_packet: now() - Duration::from_secs(120),
             }),
             country: None,

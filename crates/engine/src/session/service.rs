@@ -107,18 +107,19 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
-    use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
-    use super::EveryAddressUnlisted;
+    use super::super::clock::TICK;
+    use super::{EveryAddressUnlisted, SessionService};
     use crate::adapter::{Adapter, CaptureAdapter, ListFailure, Origin};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, Unopened};
     use crate::capturing::{CaptureSystem, Closing, Command, Feed, Run, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::lookups::service::tests::ManualClock;
     use crate::npcap::{Npcap, NpcapProblem};
     use crate::service::Sink;
-    use crate::service::{Changes, MAILBOX_CEILING, start};
+    use crate::service::{Changes, Handle, MAILBOX_CEILING, start};
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::Sniffer;
@@ -136,12 +137,6 @@ mod tests {
         is_present: Arc<AtomicBool>,
         changes: Arc<Mutex<Option<Sink<()>>>>,
         opened: Arc<AtomicUsize>,
-        ahead: Duration,
-        behind: Duration,
-        reorder: Duration,
-        later: Duration,
-        held: Duration,
-        first_ahead: Duration,
     }
 
     impl Computer {
@@ -197,12 +192,7 @@ mod tests {
             _special: Arc<Registry>,
         ) -> Result<(), Unopened> {
             let is_first = self.opened.fetch_add(1, Ordering::AcqRel) == 0;
-            let first_ahead = if is_first {
-                self.first_ahead
-            } else {
-                Duration::ZERO
-            };
-            let time = SystemTime::now() + self.ahead + first_ahead - self.behind;
+            let time = SystemTime::now();
             let packets = move |remote: Ipv4Addr, time: SystemTime| {
                 [Direction::Sent, Direction::Received].map(|direction| {
                     CaptureEvent::Datagram(Datagram {
@@ -225,19 +215,8 @@ mod tests {
                 events.has_delivered(packet);
             }
             if is_first {
-                let other = packets(OTHER, time + self.later - self.reorder);
-                if self.held.is_zero() {
-                    for packet in other {
-                        events.has_delivered(packet);
-                    }
-                } else {
-                    let held = self.held;
-                    thread::spawn(move || {
-                        thread::sleep(held);
-                        for packet in other {
-                            events.has_delivered(packet);
-                        }
-                    });
+                for packet in packets(OTHER, time) {
+                    events.has_delivered(packet);
                 }
             }
             Ok(())
@@ -456,74 +435,146 @@ mod tests {
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Closed));
     }
 
-    #[test]
-    fn never_mixes_the_packet_clock_with_the_wall_clock() {
-        let ahead = Computer {
-            ahead: Duration::from_secs(60),
-            ..Computer::default()
-        };
-        let report = crate::session::numbers::tests::REPORT;
-        let sniffer = assembled(&ahead, Numbers::read(report).expect("the report reads"));
-        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
-            == Some(State::Active)));
-        ahead.unplug();
-        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Paused));
-        ahead.plug();
-        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
-            && session.peer(PLAYER.into()).is_some_and(|peer| peer
-                .latest
-                .received
-                .packets
-                == 2)));
-        let other = sniffer
-            .session_handle()
-            .map(|session| session.read(|session| state_of(session, OTHER)));
-        assert_eq!(other, Some(Some(State::Active)));
-        let behind = Computer {
-            behind: Duration::from_secs(2),
-            ..Computer::default()
-        };
-        let sniffer = assembled(&behind, quick());
-        let started = Instant::now();
-        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
-            == Some(State::Left)));
-        assert!(started.elapsed() < Duration::from_secs(2));
+    struct Running {
+        handle: Handle<SessionService>,
+        feed: Sink<Feed>,
+        clock: ManualClock,
     }
 
-    fn left_within(computer: &Computer) -> Duration {
-        let sniffer = assembled(computer, slow());
-        let started = Instant::now();
-        assert!(has_seen(&sniffer, |session| state_of(session, PLAYER)
-            == Some(State::Left)));
-        started.elapsed()
+    impl Running {
+        fn new(numbers: Numbers) -> Self {
+            let clock = ManualClock::default();
+            let changes = Changes::with_clock(clock.clock());
+            let (sinks, sink) = mpsc::channel();
+            let handle = start(
+                Session::new(numbers),
+                &changes,
+                move |publisher, mailbox| {
+                    let _ = sinks.send(mailbox.sink(|feed| feed));
+                    super::SessionService::new(
+                        publisher,
+                        Box::new(EveryAddressUnlisted),
+                        Sink::new(|_: StorageEvent| true),
+                    )
+                },
+            )
+            .expect("the session service starts");
+            let feed = sink.recv().expect("a feed sink");
+            Self {
+                handle,
+                feed,
+                clock,
+            }
+        }
+
+        fn send(&self, feed: Feed) {
+            assert!(self.feed.has_delivered(feed));
+            assert!(self.handle.has_flushed());
+        }
+
+        fn packet(&self, remote: Ipv4Addr, time: SystemTime) {
+            for direction in [Direction::Sent, Direction::Received] {
+                self.send(Feed::Datagram(Datagram {
+                    ports: Ports {
+                        local: 3072,
+                        remote: 3072,
+                    },
+                    direction,
+                    bytes: 60,
+                    time,
+                    ..Datagram::sample(remote.into())
+                }));
+            }
+        }
+
+        fn wall(&self) -> SystemTime {
+            self.clock.clock().now().wall
+        }
+
+        fn instant(&self) -> Instant {
+            self.clock.clock().now().instant
+        }
+
+        fn phase(&self) -> Phase {
+            self.handle.read(Session::phase)
+        }
+
+        fn state(&self, address: Ipv4Addr) -> Option<State> {
+            self.handle.read(|session| state_of(session, address))
+        }
+
+        fn received(&self, address: Ipv4Addr) -> u64 {
+            self.handle.read(|session| {
+                session
+                    .peer(address.into())
+                    .map_or(0, |peer| peer.latest.received.packets)
+            })
+        }
+
+        fn next_change(&self) -> Option<SystemTime> {
+            self.handle.read(Session::next_change)
+        }
+
+        fn next_wake(&self) -> Option<Instant> {
+            self.handle.read(Session::next_wake)
+        }
+    }
+
+    #[test]
+    fn never_mixes_the_packet_clock_with_the_wall_clock() {
+        let numbers =
+            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+        let quiet = numbers.quiet_after().amount();
+        let running = Running::new(numbers);
+        let ahead = running.wall() + Duration::from_secs(60);
+        running.send(Feed::Started(run(1)));
+        running.packet(PLAYER, ahead);
+        running.packet(OTHER, ahead);
+        assert_eq!(running.state(OTHER), Some(State::Active));
+        assert_eq!(running.next_change(), Some(ahead + quiet + TICK));
+        running.send(Feed::Paused(Closing {
+            run: RunNumber::of(1),
+            statistics: None,
+        }));
+        assert_eq!(running.phase(), Phase::Paused);
+        running.send(Feed::Resumed(run(2)));
+        running.packet(PLAYER, ahead);
+        assert_eq!(running.phase(), Phase::Live);
+        assert_eq!(running.received(PLAYER), 2);
+        assert_eq!(running.state(OTHER), Some(State::Active));
+        let numbers = quick();
+        let quiet = numbers.quiet_after().amount();
+        let behind = Running::new(numbers);
+        let at = behind.wall() - Duration::from_secs(2);
+        behind.send(Feed::Started(run(1)));
+        behind.packet(PLAYER, at);
+        behind.packet(OTHER, at);
+        assert_eq!(behind.state(OTHER), Some(State::Active));
+        assert_eq!(behind.next_change(), Some(at + quiet + TICK));
     }
 
     #[test]
     fn starts_each_run_on_its_own_packet_clock() {
-        let resynced = Computer {
-            first_ahead: Duration::from_secs(60),
-            ..Computer::default()
-        };
-        let report = crate::session::numbers::tests::REPORT;
-        let sniffer = assembled(&resynced, Numbers::read(report).expect("the report reads"));
-        assert!(has_seen(&sniffer, |session| state_of(session, OTHER)
-            == Some(State::Active)));
-        resynced.unplug();
-        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Paused));
-        resynced.plug();
-        assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
-            && session.peer(PLAYER.into()).is_some_and(|peer| peer
-                .latest
-                .received
-                .packets
-                == 2)));
-        let session = sniffer.session_handle().expect("a session service");
-        let is_left = || session.read(|session| state_of(session, OTHER) == Some(State::Left));
-        assert!(!until(
-            sniffer.changes_handle(),
-            Duration::from_secs(1),
-            is_left
-        ));
+        let numbers =
+            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+        let quiet = numbers.quiet_after().amount();
+        let running = Running::new(numbers);
+        let first = running.wall() + Duration::from_secs(60);
+        running.send(Feed::Started(run(1)));
+        running.packet(PLAYER, first);
+        running.packet(OTHER, first);
+        assert_eq!(running.state(OTHER), Some(State::Active));
+        running.send(Feed::Paused(Closing {
+            run: RunNumber::of(1),
+            statistics: None,
+        }));
+        assert_eq!(running.phase(), Phase::Paused);
+        running.send(Feed::Resumed(run(2)));
+        running.packet(PLAYER, running.wall());
+        assert_eq!(running.phase(), Phase::Live);
+        assert_eq!(running.received(PLAYER), 2);
+        assert_eq!(running.state(OTHER), Some(State::Active));
+        assert_eq!(running.next_change(), Some(first + quiet + TICK));
     }
 
     fn run(number: u64) -> Run {
@@ -580,33 +631,83 @@ mod tests {
 
     #[test]
     fn keeps_time_by_the_newest_packet_of_the_run() {
-        let ahead = Computer {
-            later: Duration::from_secs(2),
-            ..Computer::default()
-        };
-        assert!(left_within(&ahead) < Duration::from_secs(2));
+        let numbers = slow();
+        let quiet = numbers.quiet_after().amount();
+        let running = Running::new(numbers);
+        let first = running.wall();
+        running.send(Feed::Started(run(1)));
+        running.packet(PLAYER, first);
+        assert_eq!(running.next_change(), Some(first + quiet + TICK));
+        let newest = first + Duration::from_secs(2);
+        running.packet(OTHER, newest);
+        assert_eq!(running.state(PLAYER), Some(State::Quiet));
+        assert_eq!(running.next_change(), Some(newest + quiet + TICK));
+        assert_eq!(running.next_wake(), Some(running.instant() + quiet + TICK));
     }
 
     #[test]
     fn keeps_time_by_when_a_packet_time_first_arrived() {
-        let late = Computer {
-            held: Duration::from_secs(2),
-            ..Computer::default()
-        };
-        assert!(left_within(&late) < Duration::from_secs(4));
+        let numbers =
+            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+        let quiet = numbers.quiet_after().amount();
+        let running = Running::new(numbers);
+        let first = running.wall();
+        running.send(Feed::Started(run(1)));
+        running.packet(PLAYER, first);
+        let newest = first + Duration::from_secs(2);
+        running.packet(OTHER, newest);
+        running.packet(OTHER, first);
+        let deadline = first + quiet + TICK;
+        assert_eq!(running.next_change(), Some(deadline));
+        assert_eq!(
+            running.next_wake(),
+            Some(running.instant() + deadline.duration_since(newest).unwrap_or_default())
+        );
     }
 
     #[test]
     fn wakes_on_time_after_a_packet_stamped_out_of_order() {
-        let reordered = Computer {
-            reorder: Duration::from_secs(2),
-            ..Computer::default()
-        };
-        let sniffer = assembled(&reordered, quick());
-        let started = Instant::now();
-        assert!(has_seen(&sniffer, |session| state_of(session, PLAYER)
-            == Some(State::Left)));
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let numbers = quick();
+        let quiet = numbers.quiet_after().amount();
+        let running = Running::new(numbers);
+        let first = running.wall();
+        running.send(Feed::Started(run(1)));
+        running.packet(PLAYER, first);
+        let earlier = running.next_wake().expect("a peer is ageing");
+        running.packet(OTHER, first - Duration::from_secs(2));
+        assert_eq!(running.next_change(), Some(first + quiet + TICK));
+        assert_eq!(running.next_wake(), Some(earlier));
+    }
+
+    #[test]
+    fn the_clock_tests_never_read_the_wall_clock_or_sleep() {
+        let source = include_str!("service.rs");
+        let mut mistakes = Vec::new();
+        for name in [
+            "never_mixes_the_packet_clock_with_the_wall_clock",
+            "starts_each_run_on_its_own_packet_clock",
+            "keeps_time_by_the_newest_packet_of_the_run",
+            "keeps_time_by_when_a_packet_time_first_arrived",
+            "wakes_on_time_after_a_packet_stamped_out_of_order",
+        ] {
+            let declaration = format!("fn {name}(");
+            let (_, rest) = source
+                .split_once(&declaration)
+                .expect("the clock test is declared");
+            let (body, _) = rest
+                .split_once("\n    }\n")
+                .expect("the clock test has an end");
+            if body.contains("Instant::now") {
+                mistakes.push(format!("{name} reads the wall clock"));
+            }
+            if body.contains("sleep(") {
+                mistakes.push(format!("{name} sleeps"));
+            }
+            if body.contains("until(") {
+                mistakes.push(format!("{name} waits on real time"));
+            }
+        }
+        assert!(mistakes.is_empty(), "{mistakes:?}");
     }
 
     #[test]

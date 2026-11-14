@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
+use crate::analysis::Spread;
 use crate::devices::Device;
 use crate::lists::Lists;
 use crate::lists::details::Located;
@@ -10,6 +11,7 @@ use crate::lists::ip_types::Classification;
 use crate::location::{Country, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
 use crate::peers::{Peer, Traffic};
+use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::session::{Kind, State};
 use crate::sniffer::Sniffer;
@@ -36,6 +38,9 @@ pub struct TrafficSighting {
     pub received: Traffic,
     pub sent_rates: Rates,
     pub received_rates: Rates,
+    pub remote_ports: PortTrail,
+    pub local_ports: PortTrail,
+    pub received_gaps: Option<Spread>,
     pub last_packet: SystemTime,
 }
 
@@ -141,6 +146,9 @@ impl Sniffer {
                             received: peer.received,
                             sent_rates: peer.sent_rates,
                             received_rates: peer.received_rates,
+                            remote_ports: peer.remote_ports,
+                            local_ports: peer.local_ports,
+                            received_gaps: peer.received_gaps.spread(),
                             last_packet: peer.last_packet,
                         }),
                         country: placed.and_then(|placed| {

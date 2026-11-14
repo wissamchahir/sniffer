@@ -175,12 +175,7 @@ impl File {
 
     pub(crate) fn set_aside(self, folder: &Path) -> Result<String, Unopened> {
         let name = self.name();
-        let mut number = 1;
-        let mut kept = format!("{name}.corrupt");
-        while folder.join(&kept).exists() {
-            number += 1;
-            kept = format!("{name}.corrupt{number}");
-        }
+        let kept = self.first_free_corrupt_name(folder);
         fs::rename(folder.join(name), folder.join(&kept))
             .map_err(|error| Unopened::File(error.into()))?;
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
@@ -195,14 +190,9 @@ impl File {
 
     fn set_sidecars_aside(self, folder: &Path) -> Result<(), Unopened> {
         let name = self.name();
-        let mut number = 1;
-        let mut kept = format!("{name}.corrupt");
-        while folder.join(format!("{kept}{WRITE_AHEAD_LOG}")).exists()
-            || folder.join(format!("{kept}{SHARED_MEMORY}")).exists()
-        {
-            number += 1;
-            kept = format!("{name}.corrupt{number}");
-        }
+        let kept = self
+            .newest_corrupt_name_without_sidecars(folder)
+            .unwrap_or_else(|| self.first_free_corrupt_name(folder));
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             let source = folder.join(format!("{name}{suffix}"));
             if source.exists() {
@@ -211,6 +201,51 @@ impl File {
             }
         }
         Ok(())
+    }
+
+    fn first_free_corrupt_name(self, folder: &Path) -> String {
+        let name = self.name();
+        let mut number = 1;
+        let mut kept = format!("{name}.corrupt");
+        while folder.join(&kept).is_file() || self.has_corrupt_sidecar(folder, &kept) {
+            number += 1;
+            kept = format!("{name}.corrupt{number}");
+        }
+        kept
+    }
+
+    fn newest_corrupt_name_without_sidecars(self, folder: &Path) -> Option<String> {
+        let name = self.name();
+        let prefix = format!("{name}.corrupt");
+        let mut newest: Option<(u64, String)> = None;
+        for entry in fs::read_dir(folder).ok()?.flatten() {
+            let file_name = entry.file_name();
+            let Some(text) = file_name.to_str() else {
+                continue;
+            };
+            let Some(rest) = text.strip_prefix(&prefix) else {
+                continue;
+            };
+            let number = match rest {
+                "" => 1,
+                digits => match digits.parse::<u64>() {
+                    Ok(number) if number > 1 => number,
+                    _ => continue,
+                },
+            };
+            if !folder.join(text).is_file() || self.has_corrupt_sidecar(folder, text) {
+                continue;
+            }
+            if newest.as_ref().is_none_or(|(known, _)| *known < number) {
+                newest = Some((number, text.to_owned()));
+            }
+        }
+        newest.map(|(_, text)| text)
+    }
+
+    fn has_corrupt_sidecar(self, folder: &Path, kept: &str) -> bool {
+        folder.join(format!("{kept}{WRITE_AHEAD_LOG}")).is_file()
+            || folder.join(format!("{kept}{SHARED_MEMORY}")).is_file()
     }
 
     pub(crate) fn move_from(self, folder: &Path, into: &Path) -> Result<(), Unopened> {
@@ -881,6 +916,59 @@ mod tests {
         let stayed = old.join("Sniffer.sqlite").exists();
         drop(held);
         assert_eq!((moved.is_err(), copied, stayed), (true, false, true));
+    }
+
+    #[test]
+    fn keeps_a_leftover_log_beside_the_corrupt_file_it_belongs_to() {
+        use crate::storage::service::open_file;
+
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(
+            folder.join("Sniffer.sqlite.corrupt"),
+            "an older corrupt file",
+        )
+        .expect("an older corrupt file");
+        std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+        std::fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
+        std::fs::create_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("a blocked log");
+        assert!(File::Notebook.set_aside(&folder).is_err());
+        std::fs::remove_dir(folder.join("Sniffer.sqlite.corrupt2-wal")).expect("the log again");
+        let (database, _) = open_file(File::Notebook, &folder);
+        assert!(database.is_ok());
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt2")).ok(),
+            Some(b"not a database".to_vec())
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+            Some(b"its log".to_vec())
+        );
+        assert!(!folder.join("Sniffer.sqlite.corrupt-wal").exists());
+    }
+
+    #[test]
+    fn keeps_a_log_set_aside_alone_when_a_later_corrupt_file_arrives() {
+        let scratch = Scratch::new();
+        let folder = scratch.path().join("Sniffer");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        std::fs::write(folder.join("Sniffer.sqlite.corrupt-wal"), "a kept log")
+            .expect("a kept log");
+        std::fs::write(folder.join("Sniffer.sqlite"), "not a database").expect("a corrupt file");
+        std::fs::write(folder.join("Sniffer.sqlite-wal"), "its log").expect("its log");
+        assert_eq!(
+            File::Notebook.set_aside(&folder),
+            Ok("Sniffer.sqlite.corrupt2".to_owned())
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt-wal")).ok(),
+            Some(b"a kept log".to_vec())
+        );
+        assert_eq!(
+            std::fs::read(folder.join("Sniffer.sqlite.corrupt2-wal")).ok(),
+            Some(b"its log".to_vec())
+        );
     }
 
     #[test]

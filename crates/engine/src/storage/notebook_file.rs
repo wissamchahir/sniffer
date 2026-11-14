@@ -10,7 +10,7 @@ use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words}
 
 pub(crate) const FORMAT: &str = "sniffer-notebook";
 pub(crate) const VERSION: u32 = 1;
-pub(crate) const LONGEST_FILE: usize = 67_108_864;
+pub const LONGEST_FILE: usize = 67_108_864;
 pub(crate) const MOST_ADDRESSES: usize = 20_000;
 
 const LONGEST_ADDRESS_LINE: usize = 64;
@@ -159,7 +159,15 @@ enum ReadProblem {
 }
 
 impl NotebookFile {
-    pub fn read(reader: impl Read) -> Result<Self, ImportFailure> {
+    pub fn read(mut reader: impl Read) -> Result<Self, ImportFailure> {
+        let mut bytes = Vec::new();
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(|error| ImportFailure::Unreadable(FileFailure::from(error)))?;
+        Self::parse(&bytes)
+    }
+
+    pub fn read_limited(reader: impl Read) -> Result<Self, ImportFailure> {
         let bytes = bounded(reader, LONGEST_FILE).map_err(|problem| match problem {
             ReadProblem::TooBig => ImportFailure::TooBig {
                 longest: LONGEST_FILE,
@@ -450,6 +458,26 @@ mod tests {
     }
 
     #[test]
+    fn reads_back_the_file_it_writes_for_a_notebook_of_full_notes() {
+        let notebook = NotebookFile {
+            notes: (0..4_097_u32)
+                .map(|number| {
+                    (
+                        IpAddr::V4(Ipv4Addr::from(0x0B00_0000 + number)),
+                        "a".repeat(LONGEST_NOTE),
+                    )
+                })
+                .collect(),
+            ..NotebookFile::default()
+        };
+        let written = notebook.write();
+        assert_eq!(
+            NotebookFile::read(Cursor::new(written.into_bytes())).map(|file| file.notes.len()),
+            Ok(4_097)
+        );
+    }
+
+    #[test]
     fn reads_back_a_file_with_ipv4_ipv6_and_text_that_needs_escaping() {
         let original = file();
         let text = original.write();
@@ -730,7 +758,7 @@ mod tests {
     fn refuses_a_file_past_its_size_and_a_text_past_its_limit() {
         let oversized = repeat(b'a').take(u64::try_from(LONGEST_FILE).expect("fits") + 1);
         assert_eq!(
-            NotebookFile::read(oversized),
+            NotebookFile::read_limited(oversized),
             Err(ImportFailure::TooBig {
                 longest: LONGEST_FILE
             })
