@@ -468,6 +468,29 @@ mod tests {
     }
 
     #[test]
+    fn warns_before_a_rule_hides_an_ipv6_block_whose_networks_share_a_terminal_record() {
+        use crate::test_support::fixtures::NETWORKS_V6_SHARED_GAME;
+        let mut locations = Locations::built_in();
+        let networks =
+            MaxMindDatabase::open(NETWORKS_V6_SHARED_GAME.to_vec(), MaxMindLayout::Networks)
+                .expect("the fixture is an ASN database");
+        locations.set_networks(Arc::new(networks));
+        let target = Target::Block(block("::/0"));
+        assert_eq!(
+            target.networks_within(&locations),
+            [AsNumber(33_353), AsNumber(33_353)],
+            "both IPv6 networks that share a terminal record are found"
+        );
+        assert_eq!(
+            match RuleBook::propose(target, &locations) {
+                Proposal::Warn(warned) => Some(warned.networks),
+                Proposal::Clear(_) => None,
+            },
+            Some(vec![company_network("Sony", AsNumber(33_353))])
+        );
+    }
+
+    #[test]
     fn warns_before_a_rule_hides_a_game_company_organization() {
         assert_eq!(
             warning(Target::Organization("Rockstar".to_owned())).map(|warned| warned.networks),

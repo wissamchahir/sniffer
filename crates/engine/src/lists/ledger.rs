@@ -22,7 +22,7 @@ pub enum LedgerProblem {
     Held,
 }
 
-enum Claim {
+pub(super) enum Claim {
     Held,
     Failed(Message),
 }
@@ -96,7 +96,7 @@ impl Ledger {
             .map_err(|error| LedgerProblem::Save(Message::new(error.to_string())))
     }
 
-    fn claim(&mut self, cache: &Shelf) -> Result<(), Claim> {
+    pub(super) fn claim(&mut self, cache: &Shelf) -> Result<(), Claim> {
         if self.held.is_some() {
             return Ok(());
         }

@@ -694,7 +694,7 @@ mod tests {
         fake.serve(other_arin_page, 404, b"");
         let running = run(&fake);
         fake.set_reach(Reach::Internet);
-        for address in [redirected, ripe, arin] {
+        for address in [redirected, ripe] {
             assert!(running.handle.has_sent(Command::look_up(address)));
         }
         assert!(running.has_settled(redirected, |answers| matches!(
@@ -710,6 +710,7 @@ mod tests {
                 host: Host::Refused { count: 1, .. },
             })
         )));
+        assert!(running.handle.has_sent(Command::look_up(arin)));
         assert!(running.has_settled(arin, |answers| answers.registration == Lookup::Nothing));
         assert_eq!(fake.fetched(), [IANA, arin_page, other_arin_page]);
     }

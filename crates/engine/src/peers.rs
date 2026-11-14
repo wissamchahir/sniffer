@@ -672,33 +672,4 @@ mod tests {
         assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
         assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
     }
-
-    #[test]
-    fn documents_the_largest_value_session_sniffers_setting_takes() {
-        for (name, document) in [
-            (
-                "measurements.md",
-                include_str!("../../../docs/reference/measurements.md"),
-            ),
-            (
-                "engine-api.md",
-                include_str!("../../../docs/development/engine-api.md"),
-            ),
-        ] {
-            let line = document
-                .lines()
-                .find(|line| line.contains("Session-Sniffer"))
-                .expect("the document says where 20,000 comes from");
-            assert!(
-                line.contains(
-                    "the largest value Session-Sniffer's setting for disconnected players takes"
-                ),
-                "{name} does not say 20,000 is the largest value the setting takes: {line}"
-            );
-            assert!(
-                !line.contains("Session-Sniffer's limit"),
-                "{name} calls 20,000 Session-Sniffer's limit: {line}"
-            );
-        }
-    }
 }

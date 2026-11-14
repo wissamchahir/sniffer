@@ -178,11 +178,21 @@ impl ListsService {
             .as_ref()
             .is_some_and(|place| place.ledger.is_held_elsewhere())
         {
-            self.publish_problem(Some(ListsProblem::Ledger(LedgerProblem::Held)));
-            let _ = self
-                .lists
-                .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
-            return;
+            let Some(mut place) = self.place.take() else {
+                return;
+            };
+            if place.ledger.claim(&place.shelf).is_ok() {
+                self.publish_problem(None);
+                self.load(&mut place, now);
+                self.place = Some(place);
+            } else {
+                self.place = Some(place);
+                self.publish_problem(Some(ListsProblem::Ledger(LedgerProblem::Held)));
+                let _ = self
+                    .lists
+                    .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
+                return;
+            }
         }
         if self.running.is_some() || self.link == Link::Unsure {
             return;

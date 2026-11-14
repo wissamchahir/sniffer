@@ -405,3 +405,53 @@ fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
     assert!(fourth.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }
+
+#[test]
+fn takes_the_ledger_and_downloads_once_the_holder_closes() {
+    let computer = Computer::new();
+    fs::create_dir_all(computer.shelf()).expect("the shelf is made");
+    fs::write(
+        computer.shelf().join("ledger.tsv"),
+        "cloudflare\t1700000000\t\t\t\t\t\t\n",
+    )
+    .expect("the ledger is kept");
+    let offline = Computer {
+        can_exchange: false,
+        reports: Some(Reach::Offline),
+        ..computer.clone()
+    };
+    let first = Refresher::start(&offline, unsubscribed(), None);
+    assert!(settle(&first.changes, &first.handle, Lists::is_idle));
+    let second = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&second.changes, &second.handle, Lists::is_idle));
+    let held = second.handle.read(|lists| lists.problem().cloned());
+    assert!(
+        matches!(held, Some(ListsProblem::Ledger(LedgerProblem::Held))),
+        "{held:?}"
+    );
+    assert!(first.handle.stop().is_ok());
+    assert!(computer.has_rung(Reach::Internet));
+    let has_downloaded = settle(&second.changes, &second.handle, |lists| {
+        lists.problem().is_none()
+            && lists
+                .statuses()
+                .iter()
+                .any(|status| status.key == "cloudflare" && status.records == Some(4))
+    });
+    assert!(
+        has_downloaded,
+        "the second Sniffer still says {:?} and cloudflare holds {:?} after the first closed",
+        second.handle.read(|lists| lists.problem().cloned()),
+        second.status("cloudflare").records
+    );
+    assert!(
+        computer
+            .asked()
+            .iter()
+            .any(|(address, _)| address.contains("ips-v4")),
+        "{:?}",
+        computer.asked()
+    );
+    assert!(second.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}

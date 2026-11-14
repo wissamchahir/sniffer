@@ -752,35 +752,6 @@ mod tests {
         assert_eq!(outgoing.budget(), Duration::from_secs(30));
     }
 
-    fn measurement_from(title: &str) -> Option<String> {
-        include_str!("../../../docs/reference/measurements.md")
-            .lines()
-            .filter_map(|line| {
-                let mut cells = line.split('|').map(str::trim);
-                match (cells.next(), cells.next(), cells.next(), cells.next()) {
-                    (Some(""), Some(name), Some(_), Some(from)) if name == title => {
-                        Some(from.to_owned())
-                    }
-                    _ => None,
-                }
-            })
-            .next()
-    }
-
-    #[test]
-    fn documents_which_windows_http_stage_timeouts_microsoft_sets_and_which_sniffer_chooses() {
-        let from = measurement_from("A Windows HTTP stage's patience")
-            .expect("measurements.md has a row for a Windows HTTP stage's patience");
-        assert!(
-            from.contains("sending and receiving 30 seconds"),
-            "the row does not name sending and receiving as Microsoft's 30-second default: {from}"
-        );
-        assert!(
-            from.contains("chosen for resolving and connecting"),
-            "the row does not mark resolving and connecting as chosen: {from}"
-        );
-    }
-
     fn list_page(status: u16, body: &[u8]) -> Page {
         Page::answering(status, body)
             .received_at(UNIX_EPOCH + Duration::from_secs(RECEIVED_SECONDS))

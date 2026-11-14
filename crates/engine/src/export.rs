@@ -99,52 +99,6 @@ const COLUMNS: &[Column] = &[
         },
     },
     Column {
-        name: "received_bytes",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.bytes),
-    },
-    Column {
-        name: "received_packets",
-        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.packets),
-    },
-    Column {
-        name: "received_smallest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.received.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.smallest))
-                })
-        },
-    },
-    Column {
-        name: "received_largest_packet",
-        cell: |sighting, _| {
-            sighting
-                .traffic
-                .and_then(|traffic| traffic.received.sizes)
-                .map_or(Cell::Unknown, |sizes| {
-                    Cell::Number(u64::from(sizes.largest))
-                })
-        },
-    },
-    Column {
-        name: "received_rate_packets",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(u64::from(traffic.received_rates.at(now).packets))
-            })
-        },
-    },
-    Column {
-        name: "received_rate_bytes",
-        cell: |sighting, now| {
-            sighting.traffic.map_or(Cell::Unknown, |traffic| {
-                Cell::Number(traffic.received_rates.at(now).bytes)
-            })
-        },
-    },
-    Column {
         name: "sent_packets_peak",
         cell: |sighting, now| {
             peak_number(
@@ -191,6 +145,52 @@ const COLUMNS: &[Column] = &[
     Column {
         name: "sent_bytes_peak_at",
         cell: |sighting, now| peak_time(sent_peaks(sighting, now), |peaks| peaks.bytes),
+    },
+    Column {
+        name: "received_bytes",
+        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.bytes),
+    },
+    Column {
+        name: "received_packets",
+        cell: |sighting, _| traffic_number(sighting, |traffic| traffic.received.packets),
+    },
+    Column {
+        name: "received_smallest_packet",
+        cell: |sighting, _| {
+            sighting
+                .traffic
+                .and_then(|traffic| traffic.received.sizes)
+                .map_or(Cell::Unknown, |sizes| {
+                    Cell::Number(u64::from(sizes.smallest))
+                })
+        },
+    },
+    Column {
+        name: "received_largest_packet",
+        cell: |sighting, _| {
+            sighting
+                .traffic
+                .and_then(|traffic| traffic.received.sizes)
+                .map_or(Cell::Unknown, |sizes| {
+                    Cell::Number(u64::from(sizes.largest))
+                })
+        },
+    },
+    Column {
+        name: "received_rate_packets",
+        cell: |sighting, now| {
+            sighting.traffic.map_or(Cell::Unknown, |traffic| {
+                Cell::Number(u64::from(traffic.received_rates.at(now).packets))
+            })
+        },
+    },
+    Column {
+        name: "received_rate_bytes",
+        cell: |sighting, now| {
+            sighting.traffic.map_or(Cell::Unknown, |traffic| {
+                Cell::Number(traffic.received_rates.at(now).bytes)
+            })
+        },
     },
     Column {
         name: "received_packets_peak",
@@ -1058,6 +1058,37 @@ mod tests {
         );
         assert_eq!(row.member("network_number"), Some(&Json::Number(15_169.0)));
         assert_eq!(row.member("is_hostname_verified"), Some(&Json::Bool(true)));
+    }
+
+    #[test]
+    fn writes_the_sent_peaks_before_the_received_totals_as_the_reference_shows() {
+        let names: Vec<&str> = COLUMNS.iter().map(|column| column.name).collect();
+        let after = |name: &str| {
+            names
+                .iter()
+                .position(|column| *column == name)
+                .and_then(|position| names.get(position + 1).copied())
+        };
+        assert_eq!(after("sent_rate_bytes"), Some("sent_packets_peak"));
+        assert_eq!(after("sent_bytes_peak_at"), Some("received_bytes"));
+
+        let reference = include_str!("../../../docs/reference/command-line.md");
+        let documented = reference
+            .lines()
+            .find(|line| line.starts_with("address,country,"))
+            .expect("the sample header in command-line.md");
+        let saved = csv(&Sightings::default(), at(1_762_527_386));
+        let written = records(&saved)
+            .into_iter()
+            .next()
+            .expect("the saved header");
+        assert_eq!(
+            written,
+            records(documented)
+                .into_iter()
+                .next()
+                .expect("the documented header")
+        );
     }
 
     #[test]

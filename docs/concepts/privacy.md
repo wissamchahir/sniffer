@@ -32,7 +32,7 @@ A registry that sends Sniffer on to another registry shows that one the address 
 The DNS servers Windows uses ask the name servers of the address's reverse zone, then of the zone that the returned name sits in, which the peer's network, or the peer, can run.
 
 Every download and RDAP request goes over HTTPS through Windows' own HTTP stack, with the proxy Windows uses, no cookies, no Windows logon, and `Sniffer/` and its version as its user agent.
-An RDAP request adds `Accept: application/rdap+json`, and a list request also returns the `ETag` or `Last-Modified` its server sent last time, in `If-None-Match` or `If-Modified-Since`, so those and the user agent are the only headers Sniffer sends.
+An RDAP request adds `Accept: application/rdap+json`, and a list request also returns the `ETag` or `Last-Modified` its server sent last time, in `If-None-Match` or `If-Modified-Since`, so those and the user agent are the only headers Sniffer adds, and Windows writes `Host`, `Connection: Keep-Alive` and `Accept-Encoding: gzip, deflate` on every request.
 Like any website, each server sees your PC's public address.
 `sniffer lists --try LIST --from ADDRESS` fetches the HTTPS address you give it once, and refuses one that holds a public IPv4 or IPv6 address.
 
