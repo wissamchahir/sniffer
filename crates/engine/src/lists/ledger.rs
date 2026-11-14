@@ -16,10 +16,17 @@ const TOLD: &str = "told";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LedgerProblem {
-    Read(Message),
+    Read(UnreadLedger),
     Save(Message),
-    Unreadable(Message),
+    Unreadable(UnreadLedger),
     Held,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UnreadLedger {
+    File(Message),
+    UnknownVersion(u64),
+    NoVersion,
 }
 
 pub(super) enum Claim {
@@ -32,7 +39,7 @@ pub(crate) struct Ledger {
     lock: FileName,
     held: Option<Held>,
     is_held_elsewhere: bool,
-    refusal: Option<Message>,
+    refusal: Option<UnreadLedger>,
 }
 
 impl Ledger {
@@ -63,7 +70,7 @@ impl Ledger {
         let memories = match cache.read(&self.name, longest()) {
             Ok(Some(ledger)) => decode(&ledger),
             Ok(None) => Ok(Vec::new()),
-            Err(error) => Err(Message::new(error.to_string())),
+            Err(error) => Err(UnreadLedger::File(Message::new(error.to_string()))),
         };
         match memories {
             Ok(memories) => {
@@ -164,13 +171,11 @@ pub(crate) fn encode<'memory>(
     ledger.into_bytes()
 }
 
-fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, Message> {
+fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, UnreadLedger> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
         Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true)),
-        Some(version) => Err(Message::new(format!(
-            "version {version} is one this Sniffer doesn't know"
-        ))),
+        Some(version) => Err(UnreadLedger::UnknownVersion(version)),
         None => Ok(memories(ledger.lines(), false)),
     }
 }
@@ -182,7 +187,7 @@ fn longest() -> u64 {
         .fold(0, u64::saturating_add)
 }
 
-fn version(ledger: &str) -> Result<Option<u64>, Message> {
+fn version(ledger: &str) -> Result<Option<u64>, UnreadLedger> {
     let Some(version) = ledger
         .lines()
         .next()
@@ -193,7 +198,7 @@ fn version(ledger: &str) -> Result<Option<u64>, Message> {
     version
         .parse()
         .map(Some)
-        .map_err(|_| Message::new("the first line is no version this Sniffer knows"))
+        .map_err(|_| UnreadLedger::NoVersion)
 }
 
 fn memories<'ledger>(
@@ -312,7 +317,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Ledger, LedgerProblem, decode, encode, escape, longest};
+    use super::{Ledger, LedgerProblem, UnreadLedger, decode, encode, escape, longest};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{EntityTag, LastModified, Validators};
@@ -514,7 +519,7 @@ mod tests {
     fn refuses_a_ledger_from_a_newer_sniffer() {
         let reason = decode(b"ledger 3\nmullvad\t1794052800\t\t\t\t\t\t\n")
             .expect_err("a newer version is refused");
-        assert!(reason.text().contains("version 3"), "{}", reason.text());
+        assert_eq!(reason, UnreadLedger::UnknownVersion(3));
     }
 
     #[test]
@@ -576,7 +581,7 @@ mod tests {
     #[test]
     fn refuses_a_ledger_whose_version_is_not_a_number() {
         let reason = decode(b"ledger one\n").expect_err("a malformed version is refused");
-        assert!(reason.text().contains("first line"), "{}", reason.text());
+        assert_eq!(reason, UnreadLedger::NoVersion);
     }
 
     #[test]

@@ -6,14 +6,14 @@ use crate::json::{DEEPEST_NESTING, Part, texts_at};
 const WIDEST_IPV4_PREFIX_LENGTH: u8 = 8;
 const WIDEST_IPV6_PREFIX_LENGTH: u8 = 12;
 
-pub(crate) enum AddressFormat<'list> {
+pub(crate) enum AddressFormat {
     Json {
-        paths: &'list [&'list [Part<'list>]],
+        paths: &'static [&'static [Part<'static>]],
         after: After,
     },
     Geofeed,
     Lines,
-    Fixed(&'list [&'list str]),
+    Fixed(&'static [&'static str]),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,7 +21,7 @@ pub(crate) enum After {
     Nothing,
     Signature,
 }
-pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<Blocks, ParseError> {
+pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Blocks, ParseError> {
     let ranges = match format {
         AddressFormat::Json { paths, after } => {
             let text = text(download)?;
@@ -32,7 +32,7 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
                     .map_or(text, |(document, _)| document),
             };
             texts_at(document, DEEPEST_NESTING, paths)
-                .map_err(|error| ParseError::Json(error.to_string()))?
+                .map_err(ParseError::from)?
                 .iter()
                 .map(|address| {
                     let block = AddressBlock::try_from(address.as_ref())

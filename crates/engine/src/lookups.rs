@@ -53,6 +53,7 @@ pub enum LookupFailure {
     Status(u16),
     TooLarge(Ceiling),
     Interrupted(Message),
+    Short { promised: u64, sent: u64 },
     TimedOut,
     Stopped,
     Lost,
@@ -62,17 +63,18 @@ pub enum LookupFailure {
 impl From<FetchError> for LookupFailure {
     fn from(error: FetchError) -> Self {
         match error {
-            FetchError::Stack(reason) => Self::HttpUnavailable(Message::new(reason)),
-            FetchError::Unreachable(reason) => Self::Unreachable(Message::new(reason)),
+            FetchError::Stack(reason) => Self::HttpUnavailable(reason),
+            FetchError::Unreachable(reason) => Self::Unreachable(reason),
             FetchError::RefusedRedirect => Self::RedirectRefused,
             FetchError::LeftHttps(_) => Self::LeftHttps,
             FetchError::Status { code, .. } => Self::Status(code),
             FetchError::TooLarge(ceiling) => Self::TooLarge(ceiling),
-            FetchError::Interrupted(reason) => Self::Interrupted(Message::new(reason)),
+            FetchError::Interrupted(reason) => Self::Interrupted(reason),
+            FetchError::Short { promised, sent } => Self::Short { promised, sent },
             FetchError::TimedOut => Self::TimedOut,
             FetchError::Stopped => Self::Stopped,
             FetchError::Lost => Self::Lost,
-            FetchError::Unsaved(reason) => Self::Unsaved(Message::new(reason)),
+            FetchError::Unsaved(reason) => Self::Unsaved(reason),
         }
     }
 }
@@ -497,16 +499,16 @@ mod tests {
     fn keeps_each_http_failure_as_its_own_kind() {
         let failures = [
             (
-                FetchError::Stack("WinHTTP is missing".to_owned()),
+                FetchError::Stack(Message::new("WinHTTP is missing")),
                 LookupFailure::HttpUnavailable(Message::new("WinHTTP is missing")),
             ),
             (
-                FetchError::Unreachable("timed out".to_owned()),
+                FetchError::Unreachable(Message::new("timed out")),
                 LookupFailure::Unreachable(Message::new("timed out")),
             ),
             (FetchError::RefusedRedirect, LookupFailure::RedirectRefused),
             (
-                FetchError::LeftHttps("https://example.net/".to_owned()),
+                FetchError::LeftHttps(Message::new("https://example.net/")),
                 LookupFailure::LeftHttps,
             ),
             (
@@ -521,14 +523,24 @@ mod tests {
                 LookupFailure::TooLarge(Ceiling(73_904)),
             ),
             (
-                FetchError::Interrupted("cut".to_owned()),
+                FetchError::Interrupted(Message::new("cut")),
                 LookupFailure::Interrupted(Message::new("cut")),
+            ),
+            (
+                FetchError::Short {
+                    promised: 10,
+                    sent: 3,
+                },
+                LookupFailure::Short {
+                    promised: 10,
+                    sent: 3,
+                },
             ),
             (FetchError::TimedOut, LookupFailure::TimedOut),
             (FetchError::Stopped, LookupFailure::Stopped),
             (FetchError::Lost, LookupFailure::Lost),
             (
-                FetchError::Unsaved("the disk is full".to_owned()),
+                FetchError::Unsaved(Message::new("the disk is full")),
                 LookupFailure::Unsaved(Message::new("the disk is full")),
             ),
         ];

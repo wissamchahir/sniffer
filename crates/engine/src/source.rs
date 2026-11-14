@@ -15,7 +15,7 @@ pub struct ListSource {
 }
 
 impl ListSource {
-    pub(crate) fn of(entry: &'static CatalogueEntry<'static>) -> Self {
+    pub(crate) fn of(entry: &'static CatalogueEntry) -> Self {
         Self {
             key: entry.key,
             owner: entry.owner,
@@ -63,7 +63,7 @@ pub struct Source {
 }
 
 impl Source {
-    pub(crate) fn list(entry: &'static CatalogueEntry<'static>, as_of: SystemTime) -> Self {
+    pub(crate) fn list(entry: &'static CatalogueEntry, as_of: SystemTime) -> Self {
         Self {
             origin: Origin::List(ListSource::of(entry)),
             as_of,
@@ -128,7 +128,7 @@ mod tests {
     use super::{BUILD_AT, ListSource, Origin, Source, Sourced, built_at};
     use crate::lists::catalogue::CATALOGUE;
 
-    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry<'static> {
+    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)

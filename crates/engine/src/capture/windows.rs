@@ -5,15 +5,19 @@ use super::{
     run,
 };
 use crate::block::AddressBlock;
+use crate::libpcap;
 use crate::message::Message;
 use crate::npcap::NpcapLibrary;
 use crate::special::Registry;
 
-fn opened(adapter: &str) -> Result<pcap::Capture<pcap::Active>, pcap::Error> {
+fn opened(
+    loaded: &NpcapLibrary,
+    adapter: &str,
+) -> Result<libpcap::Capture<libpcap::Active>, libpcap::Error> {
     let timeout = i32::try_from(STATISTICS_INTERVAL.as_millis()).unwrap_or(i32::MAX);
-    pcap::Capture::from_device(adapter).and_then(|inactive| {
+    libpcap::Capture::from_device(loaded, adapter).and_then(|inactive| {
         inactive
-            .promisc(false)
+            .promiscuous(false)
             .immediate_mode(true)
             .timeout(timeout)
             .open()
@@ -38,7 +42,7 @@ pub fn start(
 }
 
 fn start_on(
-    _loaded: NpcapLibrary,
+    loaded: NpcapLibrary,
     thread: std::thread::Builder,
     adapter: String,
     network: AddressBlock,
@@ -48,7 +52,7 @@ fn start_on(
     thread
         .spawn(move || {
             Reporter::new(send).report(|send| {
-                opened(&adapter)
+                opened(&loaded, &adapter)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
                         |error| {
@@ -66,13 +70,10 @@ fn start_on(
 
 #[cfg(test)]
 pub(super) mod tests {
-    use std::ffi::{CStr, c_char, c_void};
     use std::fs::File;
     use std::mem::size_of;
     use std::net::{IpAddr, Ipv4Addr, UdpSocket};
-    use std::os::windows::io::IntoRawHandle;
     use std::path::Path;
-    use std::ptr::NonNull;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::{Arc, mpsc};
     use std::time::{Duration, Instant};
@@ -81,6 +82,7 @@ pub(super) mod tests {
     use crate::adapter::{choose, internet_address, list};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
+    use crate::libpcap;
     use crate::npcap::detect;
     use crate::recorder;
     use crate::service::Handle;
@@ -92,26 +94,9 @@ pub(super) mod tests {
     use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
     use windows::Win32::System::Threading::GetCurrentProcess;
 
-    const ERROR_BUFFER_BYTES: usize = 256;
-
-    unsafe extern "C" {
-        fn pcap_hopen_offline(handle: isize, error: *mut c_char) -> *mut c_void;
-    }
-
-    pub(in crate::capture) fn open_recording(path: &Path) -> pcap::Capture<pcap::Offline> {
-        let handle = File::open(path)
-            .expect("the recording opens")
-            .into_raw_handle();
-        let mut error = [0_u8; ERROR_BUFFER_BYTES];
-        let capture =
-            unsafe { pcap_hopen_offline(handle.addr().cast_signed(), error.as_mut_ptr().cast()) };
-        let capture = NonNull::new(capture.cast()).unwrap_or_else(|| {
-            panic!(
-                "libpcap can't read the recording: {:?}",
-                CStr::from_bytes_until_nul(&error)
-            )
-        });
-        pcap::Capture::from(capture)
+    pub(in crate::capture) fn open_recording(path: &Path) -> libpcap::Capture<libpcap::Offline> {
+        let loaded = detect().expect("Npcap loads");
+        libpcap::Capture::from_file(&loaded, path).expect("the recording opens")
     }
 
     #[test]
@@ -221,15 +206,15 @@ pub(super) mod tests {
     }
 
     struct Rewritten {
-        live: pcap::Capture<pcap::Active>,
+        live: libpcap::Capture<libpcap::Active>,
         frame: Vec<u8>,
         count: u32,
         shape: Shape,
     }
 
     impl crate::capture::Frames for Rewritten {
-        fn link_type(&self) -> pcap::Linktype {
-            pcap::Linktype(12)
+        fn link_type(&self) -> libpcap::Linktype {
+            libpcap::Linktype(12)
         }
 
         fn next_frame(&mut self) -> crate::capture::Next<'_> {
@@ -264,8 +249,8 @@ pub(super) mod tests {
     }
 
     impl crate::capture::Frames for Endless {
-        fn link_type(&self) -> pcap::Linktype {
-            pcap::Linktype(12)
+        fn link_type(&self) -> libpcap::Linktype {
+            libpcap::Linktype(12)
         }
 
         fn next_frame(&mut self) -> crate::capture::Next<'_> {
@@ -323,7 +308,7 @@ pub(super) mod tests {
         fn watch_addresses(
             &self,
             _changes: crate::service::Sink<()>,
-            _failures: crate::service::Sink<crate::message::Message>,
+            _failures: crate::service::Sink<crate::service::Cause>,
         ) -> Option<Box<dyn Send>> {
             None
         }
@@ -345,7 +330,8 @@ pub(super) mod tests {
             let shape = self.shape;
             match self.load {
                 Load::Loopback => {
-                    let live = opened(&adapter.name)
+                    let loaded = detect().expect("Npcap loads");
+                    let live = opened(&loaded, &adapter.name)
                         .and_then(|capture| crate::capture::filtered(capture, network))
                         .map_err(|error| {
                             crate::capture::Unopened::Thread(crate::message::Message::new(

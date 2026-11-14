@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
-use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
+use crate::service::Cause;
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
 use crate::special::Registry;
 use crate::watching::DeviceChoice;
@@ -57,7 +57,7 @@ impl Command {
 
 pub enum Event {
     AddressesChanged,
-    AddressWatchFailed(Message),
+    AddressWatchFailed(Cause),
     Captured { run: RunNumber, event: CaptureEvent },
 }
 
@@ -68,7 +68,7 @@ pub trait CaptureSystem: Send + 'static {
 
     fn internet_address(&self) -> Option<IpAddr>;
 
-    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>>;
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Cause>) -> Option<Box<dyn Send>>;
 
     fn open(
         &self,

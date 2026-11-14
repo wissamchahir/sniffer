@@ -21,7 +21,7 @@ use crate::test_support::{Page, Scratch, ServedPages, settle};
 
 pub(super) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
-pub(super) fn entry(key: &str) -> &'static CatalogueEntry<'static> {
+pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
     CATALOGUE
         .iter()
         .find(|entry| entry.key == key)
@@ -142,14 +142,16 @@ impl Computer {
 
     pub(super) fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.folders_problem {
-            return Err(FolderError::Windows(problem.clone()));
+            return Err(FolderError::Windows(crate::message::Message::new(
+                problem.clone(),
+            )));
         }
         if self.has_folders {
             Ok(self.root.folders())
         } else {
-            Err(FolderError::Windows(
-                "Windows knows no local application data folder".to_owned(),
-            ))
+            Err(FolderError::Windows(crate::message::Message::new(
+                "Windows knows no local application data folder",
+            )))
         }
     }
 }
@@ -251,7 +253,7 @@ impl Refresher {
         Self { changes, handle }
     }
 
-    pub(super) fn status(&self, key: &str) -> ListStatus<'static> {
+    pub(super) fn status(&self, key: &str) -> ListStatus {
         self.handle.read(|lists| {
             lists
                 .statuses()

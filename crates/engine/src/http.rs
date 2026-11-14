@@ -12,6 +12,7 @@ use std::time::{Duration, Instant, SystemTime};
 #[cfg(windows)]
 pub use windows::WinHttp;
 
+use crate::message::Message;
 use crate::special;
 
 const SCHEME: &str = "https://";
@@ -351,17 +352,18 @@ pub enum Fetched {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FetchError {
-    Stack(String),
-    Unreachable(String),
+    Stack(Message),
+    Unreachable(Message),
     RefusedRedirect,
-    LeftHttps(String),
+    LeftHttps(Message),
     Status { code: u16, wait: Option<Duration> },
     TooLarge(Ceiling),
-    Interrupted(String),
+    Interrupted(Message),
+    Short { promised: u64, sent: u64 },
     TimedOut,
     Stopped,
     Lost,
-    Unsaved(String),
+    Unsaved(Message),
 }
 
 pub trait Exchange: Send {
@@ -534,10 +536,13 @@ impl Http {
             mut body,
         } = match exchange {
             Ok(incoming) => incoming,
-            Err(reason) => return (Err(FetchError::Unreachable(reason)), None),
+            Err(reason) => return (Err(FetchError::Unreachable(Message::new(reason))), None),
         };
         let Ok(answered) = HttpsAddress::parse_final_address(&final_address) else {
-            return (Err(FetchError::LeftHttps(final_address)), None);
+            return (
+                Err(FetchError::LeftHttps(Message::new(final_address))),
+                None,
+            );
         };
         let host = answered.host().clone();
         if is_overdue(deadline) {
@@ -632,9 +637,10 @@ fn receive(
         return Err(FetchError::TooLarge(ceiling));
     }
     if let Some(promised) = content_length.filter(|promised| *promised != bytes) {
-        return Err(FetchError::Interrupted(format!(
-            "the server promised {promised} bytes and sent {bytes}"
-        )));
+        return Err(FetchError::Short {
+            promised,
+            sent: bytes,
+        });
     }
     saving.flush().map_err(|error| saving.failure(&error))?;
     Ok(bytes)
@@ -673,8 +679,8 @@ enum Saving<'sink> {
 impl Saving<'_> {
     fn failure(&self, error: &io::Error) -> FetchError {
         match self {
-            Self::Failed => FetchError::Unsaved(error.to_string()),
-            Self::Writing(_) => FetchError::Interrupted(error.to_string()),
+            Self::Failed => FetchError::Unsaved(Message::new(error.to_string())),
+            Self::Writing(_) => FetchError::Interrupted(Message::new(error.to_string())),
         }
     }
 }
@@ -728,6 +734,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use crate::message::Message;
     use crate::test_support::{Page, ServedPages};
     use crate::time::Date;
 
@@ -1476,15 +1483,17 @@ mod tests {
         let cases = [
             (
                 100_000,
-                Err(FetchError::Interrupted(
-                    "the server promised 100000 bytes and sent 1000".to_owned(),
-                )),
+                Err(FetchError::Short {
+                    promised: 100000,
+                    sent: 1000,
+                }),
             ),
             (
                 5,
-                Err(FetchError::Interrupted(
-                    "the server promised 5 bytes and sent 1000".to_owned(),
-                )),
+                Err(FetchError::Short {
+                    promised: 5,
+                    sent: 1000,
+                }),
             ),
             (
                 1_000,
@@ -1519,7 +1528,7 @@ mod tests {
             );
             assert_eq!(
                 fetched,
-                Err(FetchError::LeftHttps(final_address.to_owned()))
+                Err(FetchError::LeftHttps(Message::new(final_address)))
             );
             assert_eq!(disk.saved, b"");
         }
@@ -1567,7 +1576,7 @@ mod tests {
         let pages = failing("no route");
         assert_eq!(
             fetch_once(&pages),
-            Err(FetchError::Unreachable("no route".to_owned()))
+            Err(FetchError::Unreachable(Message::new("no route")))
         );
     }
 

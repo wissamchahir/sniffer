@@ -14,6 +14,7 @@ use crate::lists::{
     Age, Command as ListsCommand, Failure, Lists, ListsProblem, ParseError, Trial, TrialAnswer,
 };
 use crate::lookups::AnswerSet;
+use crate::message::Message;
 use crate::service::Reply;
 use crate::test_support::fixtures::NETWORKS;
 use crate::test_support::{settle, until};
@@ -55,9 +56,9 @@ fn says_when_sniffers_own_http_stack_will_not_open() {
     }));
     assert_eq!(
         tried(&refresher, "cloudflare", "https://example.com/one"),
-        Err(Failure::Fetch(FetchError::Stack(
-            "WinHTTP didn't open".to_owned()
-        )))
+        Err(Failure::Fetch(FetchError::Stack(Message::new(
+            "WinHTTP didn't open"
+        ))))
     );
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
@@ -359,9 +360,9 @@ fn tries_a_list_from_another_address_without_keeping_it() {
     ));
     assert_eq!(
         tried(&unreachable, "cloudflare", "https://example.com/one"),
-        Err(Failure::Fetch(FetchError::Stack(
-            "WinHTTP didn't open".to_owned()
-        )))
+        Err(Failure::Fetch(FetchError::Stack(Message::new(
+            "WinHTTP didn't open"
+        ))))
     );
     assert!(unreachable.handle.stop().is_ok());
     let stackless = Refresher::start(&offline, unsubscribed(), Some(1 << 50));

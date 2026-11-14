@@ -1,18 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::io::Read;
 use std::net::IpAddr;
 
 use crate::json::{self, Json};
+use crate::message::Message;
 use crate::peers::PEER_LIMIT;
 
 use super::files::FileFailure;
 use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words};
 
-pub(crate) const FORMAT: &str = "sniffer-notebook";
-pub(crate) const VERSION: u32 = 1;
+pub const FORMAT: &str = "sniffer-notebook";
+pub const VERSION: u32 = 1;
 pub const LONGEST_FILE: usize = 67_108_864;
-pub(crate) const MOST_ADDRESSES: usize = PEER_LIMIT;
+pub const MOST_ADDRESSES: usize = PEER_LIMIT;
 
 const LONGEST_ADDRESS_LINE: usize = 64;
 
@@ -59,7 +59,8 @@ pub enum Section {
 }
 
 impl Section {
-    fn of(self) -> crate::StaticText<'static> {
+    #[must_use]
+    pub fn name(self) -> crate::StaticText<'static> {
         match self {
             Self::Labels => "labels",
             Self::Notes => "notes",
@@ -79,29 +80,6 @@ pub enum EntryProblem {
     ListNameTooLong,
 }
 
-impl fmt::Display for EntryProblem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotAnAddress => formatter.write_str("isn't an IPv4 or IPv6 address"),
-            Self::NotText(Section::Labels) => formatter.write_str("has a label that isn't text"),
-            Self::NotText(Section::Notes) => formatter.write_str("has a note that isn't text"),
-            Self::NotText(Section::Lists) => formatter.write_str("has a list name that isn't text"),
-            Self::NotLists => formatter.write_str("doesn't hold a list of list names"),
-            Self::Empty(Section::Labels) => formatter.write_str("has an empty label"),
-            Self::Empty(Section::Notes) => formatter.write_str("has an empty note"),
-            Self::Empty(Section::Lists) => formatter.write_str("has an empty list name"),
-            Self::LabelTooLong => {
-                write!(formatter, "has a label longer than {LONGEST_LABEL} bytes")
-            }
-            Self::NoteTooLong => write!(formatter, "has a note longer than {LONGEST_NOTE} bytes"),
-            Self::ListNameTooLong => write!(
-                formatter,
-                "has a list name longer than {LONGEST_LIST_NAME} bytes"
-            ),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ImportFailure {
     TooBig {
@@ -112,46 +90,17 @@ pub enum ImportFailure {
     Missing(Section),
     NotObject(Section),
     WrongFormat {
-        found: Option<String>,
+        found: Option<Message>,
     },
     WrongVersion,
     Newer {
-        found: String,
+        found: Message,
         known: u32,
     },
     Entry {
-        address: String,
+        address: Message,
         problem: EntryProblem,
     },
-}
-
-impl fmt::Display for ImportFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooBig { longest } => {
-                write!(formatter, "it is larger than {longest} bytes")
-            }
-            Self::Unreadable(error) => write!(formatter, "it couldn't be read: {error}"),
-            Self::NotJson => formatter.write_str("it isn't JSON"),
-            Self::Missing(section) => write!(formatter, "it has no {}", section.of()),
-            Self::NotObject(section) => write!(
-                formatter,
-                "its {} aren't an object keyed by address",
-                section.of()
-            ),
-            Self::WrongFormat { found: Some(found) } => {
-                write!(formatter, "it names the format {found}, not {FORMAT}")
-            }
-            Self::WrongFormat { found: None } => {
-                write!(formatter, "it has no format name")
-            }
-            Self::WrongVersion => write!(formatter, "its version isn't the number {VERSION}"),
-            Self::Newer { found, known } => {
-                write!(formatter, "its version {found} is newer than {known}")
-            }
-            Self::Entry { address, problem } => write!(formatter, "entry {address} {problem}"),
-        }
-    }
 }
 
 enum ReadProblem {
@@ -183,7 +132,7 @@ impl NotebookFile {
         let name = root.member("format").and_then(Json::text);
         if name != Some(FORMAT) {
             return Err(ImportFailure::WrongFormat {
-                found: name.map(str::to_owned),
+                found: name.map(Message::new),
             });
         }
         let version = match root.member("version") {
@@ -196,7 +145,7 @@ impl NotebookFile {
         }
         if version > f64::from(VERSION) {
             return Err(ImportFailure::Newer {
-                found: version.to_string(),
+                found: Message::new(version.to_string()),
                 known: VERSION,
             });
         }
@@ -289,7 +238,7 @@ impl NotebookFile {
 }
 
 fn members(root: &Json, section: Section) -> Result<&[(String, Json)], ImportFailure> {
-    match root.member(section.of()) {
+    match root.member(section.name()) {
         None => Err(ImportFailure::Missing(section)),
         Some(Json::Object(members)) => Ok(members),
         Some(_) => Err(ImportFailure::NotObject(section)),
@@ -304,7 +253,7 @@ fn address_of(address: &str) -> Result<IpAddr, ImportFailure> {
 
 fn entry(address: &str, problem: EntryProblem) -> ImportFailure {
     ImportFailure::Entry {
-        address: address.to_owned(),
+        address: Message::new(address),
         problem,
     }
 }
@@ -319,22 +268,6 @@ pub enum AddressListFailure {
     NotText,
     Line { number: usize },
     TooMany { most: usize },
-}
-
-impl fmt::Display for AddressListFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooBig { longest } => {
-                write!(formatter, "it is larger than {longest} bytes")
-            }
-            Self::Unreadable(error) => write!(formatter, "it couldn't be read: {error}"),
-            Self::NotText => formatter.write_str("it isn't UTF-8 text"),
-            Self::Line { number } => {
-                write!(formatter, "line {number} isn't an IPv4 or IPv6 address")
-            }
-            Self::TooMany { most } => write!(formatter, "it holds more than {most} addresses"),
-        }
-    }
 }
 
 impl AddressList {
@@ -399,7 +332,8 @@ mod tests {
 
     use super::{
         AddressList, AddressListFailure, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE,
-        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, NotebookFile, Section,
+        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Message, NotebookFile,
+        Section,
     };
 
     struct Broken;
@@ -508,7 +442,7 @@ mod tests {
         assert_eq!(
             read(r#"{"format":"other","version":1,"labels":{},"notes":{},"lists":{}}"#),
             Err(ImportFailure::WrongFormat {
-                found: Some("other".to_owned())
+                found: Some(Message::new("other"))
             })
         );
         assert_eq!(
@@ -527,7 +461,7 @@ mod tests {
         assert_eq!(
             read(r#"{"format":"sniffer-notebook","version":2,"labels":{},"notes":{},"lists":{}}"#),
             Err(ImportFailure::Newer {
-                found: "2".to_owned(),
+                found: Message::new("2"),
                 known: 1
             })
         );
@@ -603,7 +537,7 @@ mod tests {
             assert_eq!(
                 read(&text),
                 Err(ImportFailure::Entry {
-                    address: address.to_owned(),
+                    address: Message::new(address),
                     problem
                 }),
                 "{text}"
@@ -617,142 +551,6 @@ mod tests {
             read(r#"{"format":"sniffer-notebook","version":1,"labels":[],"notes":{},"lists":{}}"#),
             Err(ImportFailure::NotObject(Section::Labels))
         );
-        assert_eq!(
-            ImportFailure::Entry {
-                address: "203.0.113.7".to_owned(),
-                problem: EntryProblem::LabelTooLong
-            }
-            .to_string(),
-            "entry 203.0.113.7 has a label longer than 256 bytes"
-        );
-    }
-
-    #[test]
-    fn says_each_refusal_in_words() {
-        let read_error = FileFailure::from(io::Error::from(ErrorKind::Other));
-        let failures = [
-            (
-                ImportFailure::TooBig {
-                    longest: LONGEST_FILE,
-                },
-                format!("it is larger than {LONGEST_FILE} bytes"),
-            ),
-            (
-                ImportFailure::Unreadable(read_error.clone()),
-                "it couldn't be read: other error".to_owned(),
-            ),
-            (ImportFailure::NotJson, "it isn't JSON".to_owned()),
-            (
-                ImportFailure::Missing(Section::Labels),
-                "it has no labels".to_owned(),
-            ),
-            (
-                ImportFailure::NotObject(Section::Notes),
-                "its notes aren't an object keyed by address".to_owned(),
-            ),
-            (
-                ImportFailure::WrongFormat {
-                    found: Some("other".to_owned()),
-                },
-                "it names the format other, not sniffer-notebook".to_owned(),
-            ),
-            (
-                ImportFailure::WrongFormat { found: None },
-                "it has no format name".to_owned(),
-            ),
-            (
-                ImportFailure::WrongVersion,
-                "its version isn't the number 1".to_owned(),
-            ),
-            (
-                ImportFailure::Newer {
-                    found: "2".to_owned(),
-                    known: 1,
-                },
-                "its version 2 is newer than 1".to_owned(),
-            ),
-        ];
-        for (failure, sentence) in failures {
-            assert_eq!(failure.to_string(), sentence);
-        }
-        let problems = [
-            (EntryProblem::NotAnAddress, "isn't an IPv4 or IPv6 address"),
-            (
-                EntryProblem::NotText(Section::Labels),
-                "has a label that isn't text",
-            ),
-            (
-                EntryProblem::NotText(Section::Notes),
-                "has a note that isn't text",
-            ),
-            (
-                EntryProblem::NotText(Section::Lists),
-                "has a list name that isn't text",
-            ),
-            (EntryProblem::NotLists, "doesn't hold a list of list names"),
-            (EntryProblem::Empty(Section::Labels), "has an empty label"),
-            (EntryProblem::Empty(Section::Notes), "has an empty note"),
-            (
-                EntryProblem::Empty(Section::Lists),
-                "has an empty list name",
-            ),
-            (
-                EntryProblem::LabelTooLong,
-                "has a label longer than 256 bytes",
-            ),
-            (
-                EntryProblem::NoteTooLong,
-                "has a note longer than 16384 bytes",
-            ),
-            (
-                EntryProblem::ListNameTooLong,
-                "has a list name longer than 256 bytes",
-            ),
-        ];
-        for (problem, sentence) in problems {
-            assert_eq!(
-                ImportFailure::Entry {
-                    address: "203.0.113.7".to_owned(),
-                    problem
-                }
-                .to_string(),
-                format!("entry 203.0.113.7 {sentence}")
-            );
-        }
-    }
-
-    #[test]
-    fn says_why_an_address_list_is_refused() {
-        let read_error = FileFailure::from(io::Error::from(ErrorKind::Other));
-        let list_failures = [
-            (
-                AddressListFailure::TooBig {
-                    longest: LONGEST_FILE,
-                },
-                format!("it is larger than {LONGEST_FILE} bytes"),
-            ),
-            (
-                AddressListFailure::Unreadable(read_error),
-                "it couldn't be read: other error".to_owned(),
-            ),
-            (
-                AddressListFailure::NotText,
-                "it isn't UTF-8 text".to_owned(),
-            ),
-            (
-                AddressListFailure::Line { number: 2 },
-                "line 2 isn't an IPv4 or IPv6 address".to_owned(),
-            ),
-            (
-                AddressListFailure::TooMany {
-                    most: MOST_ADDRESSES,
-                },
-                format!("it holds more than {MOST_ADDRESSES} addresses"),
-            ),
-        ];
-        for (failure, sentence) in list_failures {
-            assert_eq!(failure.to_string(), sentence);
-        }
     }
 
     #[test]

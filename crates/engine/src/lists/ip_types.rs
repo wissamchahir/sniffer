@@ -379,10 +379,7 @@ impl Lists {
         }
     }
 
-    fn held(
-        &self,
-        is_wanted: impl Fn(&ListKind<'_>) -> bool,
-    ) -> Option<(&CatalogueEntry<'static>, &Shelved)> {
+    fn held(&self, is_wanted: impl Fn(&ListKind) -> bool) -> Option<(&CatalogueEntry, &Shelved)> {
         self.shelved
             .iter()
             .find(|shelved| is_wanted(&shelved.entry().kind))
@@ -516,13 +513,9 @@ impl Lists {
 }
 
 struct RegisteredFacts<'lists> {
-    category: Option<(Category, &'lists CatalogueEntry<'static>, &'lists Shelved)>,
-    share: Option<(
-        Option<Share>,
-        &'lists CatalogueEntry<'static>,
-        &'lists Shelved,
-    )>,
-    flagged: Option<((), &'lists CatalogueEntry<'static>, &'lists Shelved)>,
+    category: Option<(Category, &'lists CatalogueEntry, &'lists Shelved)>,
+    share: Option<(Option<Share>, &'lists CatalogueEntry, &'lists Shelved)>,
+    flagged: Option<((), &'lists CatalogueEntry, &'lists Shelved)>,
 }
 
 #[derive(Clone, Copy)]
@@ -548,7 +541,7 @@ fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static>
 
 fn registered(
     ip_type: IpType,
-    entry: &CatalogueEntry<'static>,
+    entry: &CatalogueEntry,
     shelved: &Shelved,
     network: AsNumber,
     is_stale: bool,
@@ -653,7 +646,7 @@ mod tests {
     };
     use crate::test_support::{GOOGLE, NOW};
 
-    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry<'static> {
+    fn entry(key: &str) -> &'static crate::lists::catalogue::CatalogueEntry {
         CATALOGUE
             .iter()
             .find(|entry| entry.key == key)

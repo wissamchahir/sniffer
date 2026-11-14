@@ -14,6 +14,8 @@ use crate::datagram::LEFT_OUT_PORTS;
 #[cfg(any(windows, test))]
 use crate::datagram::LinkLayer;
 use crate::datagram::{Datagram, Unread};
+#[cfg(any(windows, test))]
+use crate::libpcap;
 use crate::message::Message;
 #[cfg(any(windows, test))]
 use crate::service::Cause;
@@ -31,8 +33,9 @@ pub struct Statistics {
     pub dropped: u32,
 }
 
-impl From<pcap::Stat> for Statistics {
-    fn from(statistics: pcap::Stat) -> Self {
+#[cfg(any(windows, test))]
+impl From<libpcap::Stat> for Statistics {
+    fn from(statistics: libpcap::Stat) -> Self {
         Self {
             received: statistics.received,
             dropped: statistics.dropped,
@@ -86,11 +89,11 @@ enum Next<'frame> {
 }
 
 #[cfg(any(windows, test))]
-impl From<pcap::Error> for Next<'_> {
-    fn from(error: pcap::Error) -> Self {
+impl From<libpcap::Error> for Next<'_> {
+    fn from(error: libpcap::Error) -> Self {
         match error {
-            pcap::Error::TimeoutExpired => Self::Idle,
-            pcap::Error::NoMorePackets => Self::Finished,
+            libpcap::Error::TimeoutExpired => Self::Idle,
+            libpcap::Error::NoMorePackets => Self::Finished,
             other => Self::Failed(CaptureFailure::Npcap(Message::new(other.to_string()))),
         }
     }
@@ -98,7 +101,7 @@ impl From<pcap::Error> for Next<'_> {
 
 #[cfg(any(windows, test))]
 trait Frames {
-    fn link_type(&self) -> pcap::Linktype;
+    fn link_type(&self) -> libpcap::Linktype;
 
     fn next_frame(&mut self) -> Next<'_>;
 
@@ -106,8 +109,8 @@ trait Frames {
 }
 
 #[cfg(any(windows, test))]
-impl<T: pcap::Activated> Frames for pcap::Capture<T> {
-    fn link_type(&self) -> pcap::Linktype {
+impl<T: libpcap::Activated> Frames for libpcap::Capture<T> {
+    fn link_type(&self) -> libpcap::Linktype {
         self.get_datalink()
     }
 
@@ -129,7 +132,7 @@ impl<T: pcap::Activated> Frames for pcap::Capture<T> {
 }
 
 #[cfg(any(windows, test))]
-fn time_of(header: &pcap::PacketHeader) -> Option<SystemTime> {
+fn time_of(header: &libpcap::PacketHeader) -> Option<SystemTime> {
     let seconds = u64::try_from(header.ts.tv_sec).ok()?;
     let microseconds = u64::try_from(header.ts.tv_usec).ok()?;
     SystemTime::UNIX_EPOCH
@@ -242,10 +245,10 @@ fn run(
 }
 
 #[cfg(any(windows, test))]
-fn filtered<T: pcap::Activated>(
-    mut capture: pcap::Capture<T>,
+fn filtered<T: libpcap::Activated>(
+    mut capture: libpcap::Capture<T>,
     network: AddressBlock,
-) -> Result<pcap::Capture<T>, pcap::Error> {
+) -> Result<libpcap::Capture<T>, libpcap::Error> {
     capture.filter(&filter(network), true)?;
     Ok(capture)
 }
@@ -269,6 +272,7 @@ mod tests {
         middle_piece, udp,
     };
     use crate::datagram::{Datagram, Ports, Unread};
+    use crate::libpcap;
     use crate::message::Message;
     use crate::peers::{PEER_LIMIT, Peers, Traffic};
     use crate::sizes::Sizes;
@@ -329,13 +333,13 @@ mod tests {
         }
 
         #[cfg(windows)]
-        fn open(&self) -> pcap::Capture<pcap::Offline> {
+        fn open(&self) -> libpcap::Capture<libpcap::Offline> {
             super::windows::tests::open_recording(&self.0)
         }
 
         #[cfg(not(windows))]
-        fn open(&self) -> pcap::Capture<pcap::Offline> {
-            pcap::Capture::from_file(&self.0).expect("the recording opens")
+        fn open(&self) -> libpcap::Capture<libpcap::Offline> {
+            libpcap::Capture::from_file(&self.0).expect("the recording opens")
         }
     }
 
@@ -750,13 +754,13 @@ mod tests {
     }
 
     struct Script {
-        link_type: pcap::Linktype,
+        link_type: libpcap::Linktype,
         frames: Vec<Next<'static>>,
         statistics: Result<Option<Statistics>, CaptureFailure>,
     }
 
     impl Frames for Script {
-        fn link_type(&self) -> pcap::Linktype {
+        fn link_type(&self) -> libpcap::Linktype {
             self.link_type
         }
 
@@ -780,7 +784,7 @@ mod tests {
             dropped: 0,
         };
         let mut script = Script {
-            link_type: pcap::Linktype::ETHERNET,
+            link_type: libpcap::Linktype::ETHERNET,
             frames: vec![Next::Idle, Next::Idle],
             statistics: Ok(Some(statistics)),
         };
@@ -810,7 +814,7 @@ mod tests {
     #[test]
     fn says_why_it_stops_when_the_kernel_statistics_cannot_be_read() {
         let mut script = Script {
-            link_type: pcap::Linktype::ETHERNET,
+            link_type: libpcap::Linktype::ETHERNET,
             frames: vec![Next::Idle],
             statistics: Err(CaptureFailure::Npcap(Message::new(
                 "libpcap error: no statistics",
@@ -839,7 +843,7 @@ mod tests {
     #[test]
     fn notices_nobody_listens_while_no_packet_or_statistics_arrive() {
         let mut script = Script {
-            link_type: pcap::Linktype::ETHERNET,
+            link_type: libpcap::Linktype::ETHERNET,
             frames: vec![Next::Idle, Next::Idle, Next::Idle],
             statistics: Ok(None),
         };
@@ -860,7 +864,7 @@ mod tests {
     #[test]
     fn stops_when_nobody_listens_anymore() {
         let mut script = Script {
-            link_type: pcap::Linktype::ETHERNET,
+            link_type: libpcap::Linktype::ETHERNET,
             frames: vec![Next::Frame {
                 time: SystemTime::UNIX_EPOCH,
                 bytes: &[],
@@ -945,10 +949,10 @@ mod tests {
 
     #[test]
     fn reads_pcap_errors_as_idle_finished_or_failed() {
-        assert_eq!(Next::from(pcap::Error::TimeoutExpired), Next::Idle);
-        assert_eq!(Next::from(pcap::Error::NoMorePackets), Next::Finished);
+        assert_eq!(Next::from(libpcap::Error::TimeoutExpired), Next::Idle);
+        assert_eq!(Next::from(libpcap::Error::NoMorePackets), Next::Finished);
         assert_eq!(
-            Next::from(pcap::Error::PcapError("read error".to_owned())),
+            Next::from(libpcap::Error::PcapError("read error".to_owned())),
             Next::Failed(CaptureFailure::Npcap(Message::new(
                 "libpcap error: read error"
             )))
@@ -957,7 +961,7 @@ mod tests {
 
     #[test]
     fn keeps_the_kernel_drop_count() {
-        let statistics = Statistics::from(pcap::Stat {
+        let statistics = Statistics::from(libpcap::Stat {
             received: 530_002,
             dropped: 3,
             if_dropped: 0,
@@ -991,7 +995,7 @@ mod tests {
             .expect("the packet is built");
         let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535);
         let mut script = Script {
-            link_type: pcap::Linktype(12),
+            link_type: libpcap::Linktype(12),
             frames: vec![Next::Frame {
                 time,
                 bytes: packet.leak(),
@@ -1072,7 +1076,7 @@ mod tests {
     #[test]
     fn refuses_an_adapter_whose_packets_it_cannot_read() {
         let mut script = Script {
-            link_type: pcap::Linktype::LINUX_SLL,
+            link_type: libpcap::Linktype::LINUX_SLL,
             frames: vec![Next::Idle],
             statistics: Ok(Some(Statistics::default())),
         };

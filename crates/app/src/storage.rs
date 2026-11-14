@@ -75,7 +75,7 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
 pub(crate) fn rules(sniffer: &Sniffer) -> Result<Vec<Rule>, CommandFailure> {
     sniffer
         .rules()
-        .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
 }
 
 fn address(options: &Options<'_>) -> Result<IpAddr, CommandFailure> {
@@ -96,7 +96,7 @@ fn save(
     with_storage(host, |storage| {
         storage
             .edit(edit)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         writeln!(output, "{done}").map_err(|error| unwritable(&error))
     })
 }
@@ -211,7 +211,7 @@ fn list(
 }
 
 fn check_name(list: &str) -> Result<(), CommandFailure> {
-    check_list_name(list).map_err(|error| CommandFailure::Unable(error.to_string()))
+    check_list_name(list).map_err(|error| CommandFailure::Unable(wording::edit_error(&error)))
 }
 
 fn add_from(
@@ -227,7 +227,7 @@ fn add_from(
     let addresses = AddressList::read(file).map_err(|refusal| {
         CommandFailure::Unable(format!(
             "Sniffer couldn't read {path}: {}",
-            wording::shown(&refusal.to_string())
+            wording::address_list_failure(&refusal)
         ))
     })?;
     let notebook = NotebookFile {
@@ -241,7 +241,7 @@ fn add_from(
     let report = with_storage(host, |storage| {
         storage
             .import(notebook, false)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
     writeln!(output, "{}", render::added_from(list, &report.lists))
         .map_err(|error| unwritable(&error))
@@ -259,7 +259,7 @@ fn export_text(path: &str, notebook: &NotebookFile) -> Result<String, CommandFai
     match refusal {
         Some(refusal) => Err(CommandFailure::Unable(format!(
             "Sniffer couldn't export {path}: {}",
-            wording::shown(&refusal.to_string())
+            wording::import_failure(&refusal)
         ))),
         None => Ok(text),
     }
@@ -276,7 +276,7 @@ fn export(
     let notebook = with_storage(host, |storage| {
         storage
             .export()
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
     let labels = notebook.labels.len();
     let notes = notebook.notes.len();
@@ -331,13 +331,13 @@ fn import(
     let notebook = NotebookFile::read_limited(file).map_err(|refusal| {
         CommandFailure::Unable(format!(
             "Sniffer couldn't read {path}: {}",
-            wording::shown(&refusal.to_string())
+            wording::import_failure(&refusal)
         ))
     })?;
     let report = with_storage(host, |storage| {
         storage
             .import(notebook, is_replace)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
     })?;
     writeln!(output, "{}", render::imported(&report)).map_err(|error| unwritable(&error))
 }
@@ -376,12 +376,12 @@ fn choose(
         if let Some(choice) = adapter {
             storage
                 .edit(Edit::Choose(choice))
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         }
         if let Some(choice) = device {
             storage
                 .edit(Edit::ChooseDevice(choice))
-                .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         }
         for line in done {
             writeln!(output, "{line}").map_err(|error| unwritable(&error))?;
@@ -393,7 +393,7 @@ fn choose(
 fn histories(storage: &StorageOnly, query: Query) -> Result<Vec<PeerHistory>, CommandFailure> {
     storage
         .history(query)
-        .map_err(|problem| CommandFailure::Unable(problem.to_string()))
+        .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))
 }
 
 fn peer(
@@ -406,10 +406,10 @@ fn peer(
     let text = with_engine(host, |sniffer| {
         let notes = sniffer
             .notes(peer)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         let found = sniffer
             .history(Query::Peer(peer))
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?
             .pop();
         crate::lists::wait_loaded(sniffer, host)?;
         crate::lookups::settle(sniffer, host, [peer])?;

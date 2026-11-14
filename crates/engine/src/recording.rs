@@ -9,11 +9,12 @@ use crate::block::AddressBlock;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
 use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+use crate::message::Message;
 use crate::microseconds::Microseconds;
 
 const TITLE: &str = "sniffer-recording";
 
-pub(crate) const LONGEST_LINE: usize = 16_384;
+pub const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
 
 #[must_use]
@@ -601,42 +602,7 @@ pub enum ReadError {
         named: RunNumber,
         open: Option<RunNumber>,
     },
-    Failed(String),
-}
-
-impl fmt::Display for ReadError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotARecording => formatter.write_str("This file isn't a Sniffer recording."),
-            Self::Newer { found, known } => write!(
-                formatter,
-                "This recording is in version {found}, and this Sniffer reads up to version {known}."
-            ),
-            Self::Unreadable { line } => {
-                write!(formatter, "Line {line} isn't a line Sniffer writes.")
-            }
-            Self::TooLong { line } => write!(
-                formatter,
-                "Line {line} is longer than {LONGEST_LINE} bytes, the longest line Sniffer reads."
-            ),
-            Self::Cut { line } => write!(
-                formatter,
-                "The recording is cut short in line {line}, which was left out."
-            ),
-            Self::Run {
-                named,
-                open: Some(open),
-            } => write!(
-                formatter,
-                "The recording names run {named} while run {open} is open."
-            ),
-            Self::Run { named, open: None } => write!(
-                formatter,
-                "The recording names run {named} while no run is open."
-            ),
-            Self::Failed(reason) => write!(formatter, "The recording can't be read: {reason}"),
-        }
-    }
+    Failed(Message),
 }
 
 pub struct Entries<R> {
@@ -701,7 +667,7 @@ impl<R: BufRead> Entries<R> {
                 }
                 Some(Ok(Line::Whole(str::from_utf8(line).ok())))
             }
-            Err(error) => Some(Err(ReadError::Failed(error.to_string()))),
+            Err(error) => Some(Err(ReadError::Failed(Message::new(error.to_string())))),
         }
     }
 
@@ -779,8 +745,8 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
-        RunStatistics, Runs, entries, first_line,
+        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Message, Note, Opening, ReadError,
+        RunLifecycle, RunStatistics, Runs, entries, first_line,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -1436,11 +1402,8 @@ mod tests {
     fn names_a_recording_written_by_a_newer_sniffer() {
         let read = read("sniffer-recording 4\n1793999600.000000 ended\n");
         assert_eq!(
-            read.first()
-                .and_then(|result| result.as_ref().err())
-                .map(ToString::to_string)
-                .as_deref(),
-            Some("This recording is in version 4, and this Sniffer reads up to version 3.")
+            read.first(),
+            Some(&Err(ReadError::Newer { found: 4, known: 3 }))
         );
     }
 
@@ -1530,30 +1493,7 @@ mod tests {
         .collect();
         assert_eq!(
             read,
-            [Err(ReadError::Failed("the disk is gone".to_owned()))]
-        );
-        assert_eq!(
-            [
-                ReadError::NotARecording,
-                ReadError::Unreadable { line: 5 },
-                ReadError::Cut { line: 6 },
-                ReadError::Failed("the disk is gone".to_owned()),
-            ]
-            .map(|error| error.to_string()),
-            [
-                "This file isn't a Sniffer recording.",
-                "Line 5 isn't a line Sniffer writes.",
-                "The recording is cut short in line 6, which was left out.",
-                "The recording can't be read: the disk is gone",
-            ]
-        );
-    }
-
-    #[test]
-    fn names_the_longest_line_it_reads() {
-        assert_eq!(
-            ReadError::TooLong { line: 2 }.to_string(),
-            format!("Line 2 is longer than {LONGEST_LINE} bytes, the longest line Sniffer reads.")
+            [Err(ReadError::Failed(Message::new("the disk is gone")))]
         );
     }
 
@@ -1589,7 +1529,7 @@ mod tests {
         .collect();
         assert_eq!(
             read,
-            [Err(ReadError::Failed("the disk is gone".to_owned()))]
+            [Err(ReadError::Failed(Message::new("the disk is gone")))]
         );
     }
 

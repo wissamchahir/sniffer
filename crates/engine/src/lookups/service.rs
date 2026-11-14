@@ -9,12 +9,11 @@ pub(crate) mod tests;
 use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::sync::Arc;
-use std::sync::mpsc::Sender;
 use std::time::Instant;
 
 use super::hostname::{DnsReply, Family, Resolution};
 use super::kept::Kept;
-use super::registry::{Fetch, Job, start_courier};
+use super::registry::{Courier, Fetch, start_courier};
 use super::{
     Bootstrap, KeptAnswers, LookupAdmission, LookupFailure, LookupProblem, LookupSystem, Lookups,
 };
@@ -75,7 +74,7 @@ pub struct LookupService {
     hostnames: Queue,
     resolution: Option<Resolution>,
     paused_walks: VecDeque<PausedWalk>,
-    courier: Result<Sender<Job>, String>,
+    courier: Result<Courier, String>,
     bootstrap: Bootstrap,
     bootstrap_missing: Vec<Family>,
     bootstrap_retries: HashMap<Family, BootstrapRetry>,

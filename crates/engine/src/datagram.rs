@@ -7,6 +7,7 @@ use etherparse::{
 };
 
 use crate::block::AddressBlock;
+use crate::libpcap;
 use crate::special::Registry;
 use crate::teredo;
 
@@ -14,7 +15,7 @@ const DOMAIN_NAME_PORT: u16 = 53;
 const NETWORK_TIME_PORT: u16 = 123;
 pub(crate) const LEFT_OUT_PORTS: [u16; 2] = [DOMAIN_NAME_PORT, NETWORK_TIME_PORT];
 const TEREDO_PORT: u16 = 3544;
-const RAW_IP: pcap::Linktype = pcap::Linktype(12);
+const RAW_IP: libpcap::Linktype = libpcap::Linktype(12);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LinkLayer {
@@ -24,9 +25,9 @@ pub enum LinkLayer {
 
 impl LinkLayer {
     #[must_use]
-    pub fn of(link_type: pcap::Linktype) -> Option<Self> {
+    pub fn of(link_type: libpcap::Linktype) -> Option<Self> {
         match link_type {
-            pcap::Linktype::ETHERNET => Some(Self::Ethernet),
+            libpcap::Linktype::ETHERNET => Some(Self::Ethernet),
             RAW_IP => Some(Self::Ip),
             _ => None,
         }
@@ -400,6 +401,7 @@ pub(crate) mod tests {
 
     use super::{AddressReading, Datagram, Direction, LinkLayer, Ports, Unread};
     use crate::block::AddressBlock;
+    use crate::libpcap;
     use crate::special::{self, Registry};
 
     #[derive(Clone, Copy, Debug)]
@@ -1405,11 +1407,11 @@ pub(crate) mod tests {
     #[test]
     fn reads_the_link_types_npcap_gives_ethernet_and_raw_ip_adapters() {
         assert_eq!(
-            LinkLayer::of(pcap::Linktype::ETHERNET),
+            LinkLayer::of(libpcap::Linktype::ETHERNET),
             Some(LinkLayer::Ethernet)
         );
-        assert_eq!(LinkLayer::of(pcap::Linktype(12)), Some(LinkLayer::Ip));
-        assert_eq!(LinkLayer::of(pcap::Linktype::NULL), None);
+        assert_eq!(LinkLayer::of(libpcap::Linktype(12)), Some(LinkLayer::Ip));
+        assert_eq!(LinkLayer::of(libpcap::Linktype::NULL), None);
     }
 
     #[test]

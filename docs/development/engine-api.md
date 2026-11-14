@@ -216,6 +216,7 @@ A new choice applies to the packets after it and never clears the table, and a n
 `capturing::Feed` is the ordered stream of every packet the peer table admits: `Started(Run)`, `Resumed(Run)`, `Datagram(Datagram)`, `Paused(Closing)` and `Closed(Closing)`.
 A `Closing` holds the run's number and the last kernel statistics it reported, so a pause or a close keeps the last second's counts.
 A run that is created and fails to open is announced as started and then closed, so a recording of a failed start still names its run.
+Each change to the capture names the transitions it made, and the feed sends exactly those, so a run that fails while its adapter moves is announced as paused and then resumed, whether the listing that finds the adapter comes with the failure or after it.
 `Sniffer::record` is the front end's way onto the feed; the recorder subscribes once, before `start_capture`, so it always hears the run's `Started`.
 
 Packets from addresses before the console sent to them, with their distinct addresses, and packets left out of a full table never reach the feed.
@@ -485,14 +486,14 @@ let rules = sniffer.rules()?;                      // Vec<hiding::Rule>
 let choice = sniffer.choice();                     // the remembered adapter Choice
 ```
 
-| Type                      | Fields                                                                                                                                                                                                                                                                                   |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                             |
-| `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                   |
-| `storage::RuleKind`       | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                                    |
-| `storage::Problem`        | `NoFolders(String)`, `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; its `Display` is a sentence to show the user |
-| `storage::ProblemFailure` | `Database(String)`, a SQLite failure; `File(FileFailure)`, a file error's kind and text; `Foreign(String)`, another program's file; or `Refused(String)`, an edit the storage refused                                                                                                    |
-| `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, or `Failed(String)` for a storage failure                                                                                                                                                                                   |
+| Type                      | Fields                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `storage::PeerNotes`      | `label: Option<Stamped>`, `note: Option<Stamped>`, `lists: BTreeSet<String>`                                                                                                                                                                                                                                                                                 |
+| `storage::Stamped`        | `text`                                                                                                                                                                                                                                                                                                                                                       |
+| `storage::RuleKind`       | `Address`, `Block`, `Network`, `Organization`, `Type`                                                                                                                                                                                                                                                                                                        |
+| `storage::Problem`        | `NoFolders(FolderError)`, Windows named no AppData folder or a cache file had no name; `Held`, another Sniffer has the file; `Newer { found, known }`, a newer Sniffer's file; `Edit(EditError)`; `Corrupt { file, kept_as }`, an unreadable file kept under a new name; `Failed(ProblemFailure)`; `Stopped`; the app words it in `wording::storage_problem` |
+| `storage::ProblemFailure` | `Database(Message)`, a SQLite failure; `Unreadable`, a file SQLite can't read; `File(FileFailure)`, a file error's kind and its `reason()`; `Foreign(String)`, another program's file; or `Refused(Message)`, an edit the storage refused                                                                                                                    |
+| `storage::EditError`      | `EmptyListName`, `NotOnList`, `DuplicateRule`, `NoSuchRule`, `TooLong { kind, longest }`, `RuleNotReturned`, a stored rule SQLite didn't hand back, or `Failed(Message)` for a storage failure; the app words it in `wording::edit_error`                                                                                                                    |
 
 ### Commands
 
@@ -558,13 +559,13 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
     .map_err(|refusal| refusal.to_string())?;
 ```
 
-| Type                     | Values                                                                                                                                                                                 |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `read_limited`, `write`, `FORMAT` and `VERSION`                                   |
-| `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                |
-| `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                         |
-| `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it |
-| `storage::AddressList`   | `read` and `addresses`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`                                                 |
+| Type                     | Values                                                                                                                                                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `read_limited`, `write`, `FORMAT` and `VERSION`                                                                                 |
+| `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                                                               |
+| `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                                                                        |
+| `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it; the app words it in `wording::import_failure` |
+| `storage::AddressList`   | `read` and `addresses`; `storage::AddressListFailure` is `TooBig`, `Unreadable`, `NotText`, `Line`, which names the line, or `TooMany`; the app words it in `wording::address_list_failure`                                           |
 
 `PeerHistory::rejoins()` counts the joins after the first in each sniff, which the session model adds when a peer leaves and comes back, so it is 0 without a report.
 `PeerHistory::seen` counts a session in the last 24 hours, the last 7 days, the last 30 days, the last 365 days or all time when the peer's last packet in it falls inside that period, rolled back from the moment of the read, so a session with two joins counts once.
@@ -607,6 +608,7 @@ A read error ends the notes and publishes `Read(Message)`, whose message is the 
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)`, `StillRunning(thread)` or `Failed(RecordingFailure)`.
 `Failed` carries why the recorder could not write the file or read a note, `Stopped` says the recorder thread panicked, and `StillRunning` names the thread that didn't end within its 30-second deadline, so a recording that failed is never reported saved.
+`recording::entries(reader)` reads a recording back, and its `recording::ReadError` is `NotARecording`, `Newer { found, known }`, `Unreadable { line }`, `TooLong { line }`, `Cut { line }`, `Run { named, open }` or `Failed(Message)`, the reader's own text.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 
 ```rust
@@ -654,19 +656,19 @@ for row in &sightings.rows {
 }
 ```
 
-| Type                         | Values                                                                                                                                      |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                 |
-| `session::State`             | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                  |
-| `session::PeerSession`       | `address`, `kind`, `state`, `rejoins`, `times: Times`, `latest: Join`, `earlier: &[Join]`                                                   |
-| `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                         |
-| `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                |
-| `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                 |
-| `times::PeerTimes`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                    |
-| `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                          |
-| `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all |
-| `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                      |
-| `session::Refusal`           | why a report can't be used, naming the number                                                                                               |
+| Type                         | Values                                                                                                                                                                                                                                                                                          |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session::Kind`              | `Unconfirmed`, `Player`, `Relay`, `Service`                                                                                                                                                                                                                                                     |
+| `session::State`             | `Active`, `Quiet`, `BehindRelay(IpAddr)`, `Left`, `Paused`                                                                                                                                                                                                                                      |
+| `session::PeerSession`       | `address`, `kind`, `state`, `rejoins`, `times: Times`, `latest: Join`, `earlier: &[Join]`                                                                                                                                                                                                       |
+| `session::Join`              | `first_packet`, `last_packet`, `sent: Traffic`, `received: Traffic`                                                                                                                                                                                                                             |
+| `sightings::SessionSighting` | `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                    |
+| `times::Times`               | `rejoins`, `first_seen`, `last_seen`, `last_rejoin: Option<SystemTime>`, `stayed: Duration`                                                                                                                                                                                                     |
+| `times::PeerTimes`           | `last_session: Option<Times>`, `all_time: Option<Times>`                                                                                                                                                                                                                                        |
+| `session::Phase`             | `Idle`, `Live`, `Paused`, `Closed`                                                                                                                                                                                                                                                              |
+| `session::Owner`             | `Unlisted`, `Company`, `PartyHost`; an `Owners` implementation says which an address is, and `EveryAddressUnlisted` says `Unlisted` for all                                                                                                                                                     |
+| `session::Numbers`           | one accessor per number, each a `Measured<T>` with `amount()`, `samples()` and `how()`                                                                                                                                                                                                          |
+| `session::Refusal`           | why a report can't be used, naming the number: `NoSection`, `NoRecording`, `Unreadable(Message)`, the line; `Unknown(Message)` and `Repeated(Message)`, the name; `Missing`, `NotMeasured { number, why }`, `NoSamples` or `Contradicts(Contradiction)`; the app words it in `wording::refusal` |
 
 ## Lookups
 
@@ -733,9 +735,15 @@ let is_final = matches!(classification, Classification::Known(_));              
 
 `Lists::statuses()` gives each list's `ListStatus { key, owner, records, age, is_stale, is_fetching, error: Option<Failure>, credit }`, for a lists screen, with `Age` one of `NotDownloadedYet`, `BuiltIn`, `Updated(SystemTime)` or `Unknown` when a list's file outlived the ledger entry that dated it.
 `Lists::is_loaded()` says the built-in data is in, `is_idle()` that no download is waiting to start, and `problem()` gives a `ListsProblem`: `Unwatched`, `Folder(FolderError)`, `Ledger(LedgerProblem)`, `Unreadable(Failure)` or `Many`, which the app words in `wording::lists_problem`.
+`LedgerProblem` is `Read(UnreadLedger)`, `Save(Message)`, `Unreadable(UnreadLedger)`, a save refused because the read failed, or `Held`; `UnreadLedger` is `File(Message)`, `UnknownVersion(N)` or `NoVersion`.
+`folders::FolderError` is `Unnamed`, a cache file with no name, or `Windows(Message)`, Windows' own words for a folder it couldn't name.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
 `Sniffer::try_list(key, from, deadline, is_interrupted)` fetches one list once from another address, answers `Waited<TrialAnswer>`, where `TrialAnswer` is `Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
+`ParseError::NotJson { offset }` and `TooDeep { offset, deepest }` name where a JSON list stops being readable, and `NotText(Message)` carries the decoder's own words.
+`ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
+`Failure::Saved { list, reason }` is a kept list that can't be read back, and its `SavedFailure` is `File(Message)`, `Unparsed(ParseError)` or `Empty`.
+`Failure::Fetch(FetchError)` is a download that failed: `Stack`, `Unreachable`, `LeftHttps`, `Interrupted` and `Unsaved` carry Windows' or the server's own words as a `Message`, and `Short { promised, sent }` is a body whose length isn't the one its `Content-Length` promised.
 `Lists::place(address)` gives a region and city from DB-IP City Lite, and `Lists::maker(hardware_address)` a device's maker from the IEEE list; `Lists::located` and `Lists::sourced_maker` give those values with their sources.
 `Datagram::hardware` carries the Ethernet source, `Datagram::local_hardware` the device on the PC's side, and `devices::Devices`, from `Capturing::devices()`, keeps the devices that send.
 `Sniffer::neighbours` adds the devices Windows names without capturing and merges them by hardware address, as [Local devices](#local-devices) says.

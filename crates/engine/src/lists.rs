@@ -87,9 +87,9 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
 #[cfg(windows)]
 pub use windows::WindowsLists;
 
-pub use self::failure::Failure;
+pub use self::failure::{Failure, SavedFailure};
 pub use self::formats::ParseError;
-pub use self::ledger::LedgerProblem;
+pub use self::ledger::{LedgerProblem, UnreadLedger};
 #[cfg(test)]
 pub(crate) use self::schedule::Settings;
 pub use self::schedule::{Command, Event, ListsService, Sources, Trial, TrialAnswer};

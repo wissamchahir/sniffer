@@ -15,7 +15,7 @@ pub(crate) fn measured(report: &str) -> Result<SessionParts, CommandFailure> {
     let numbers = Numbers::read(&text).map_err(|refusal| {
         CommandFailure::Unable(format!(
             "Sniffer won't run the session model on {report}: {}.",
-            wording::shown(&refusal.to_string())
+            wording::refusal(&refusal)
         ))
     })?;
     Ok(SessionParts {

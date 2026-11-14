@@ -6,13 +6,21 @@ use sniffer_engine::devices::NeighbourProblem;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::http::{AddressError, FetchError};
 use sniffer_engine::line::LineState;
-use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
-use sniffer_engine::location::{AsNumber, Place};
+use sniffer_engine::lists::{
+    Failure, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
+};
+use sniffer_engine::location::{AsNumber, GeoIpError, Place};
 use sniffer_engine::lookups::{HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending};
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::recorder::{RecordingError, RecordingFailure};
+use sniffer_engine::recording::{LONGEST_LINE, ReadError};
 use sniffer_engine::service::{Cause, StartFailure, Step, Stopped};
+use sniffer_engine::session::{Contradiction, HEADING, Refusal};
 use sniffer_engine::sniffer::StopError;
+use sniffer_engine::storage::{
+    AddressListFailure, EditError, EntryProblem, FORMAT, ImportFailure, LONGEST_LABEL,
+    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, VERSION,
+};
 use sniffer_engine::text::{self, Counted};
 
 pub(crate) const UNKNOWN: &str = text::UNKNOWN;
@@ -191,7 +199,7 @@ pub(crate) fn stopped_text(stopped: &Stopped) -> String {
 
 pub(crate) fn stop_error(error: &StopError) -> String {
     match error {
-        StopError::Save(problem) => problem.to_string(),
+        StopError::Save(problem) => storage_problem(problem),
         StopError::Service(stopped) => stopped_text(stopped),
         StopError::StillRunning(thread) => still_running(thread),
     }
@@ -253,6 +261,9 @@ pub(crate) fn lookup_failure(failure: &LookupFailure) -> String {
         LookupFailure::Interrupted(reason) => {
             format!("The registry's answer didn't finish: {}", reason.text())
         }
+        LookupFailure::Short { promised, sent } => format!(
+            "The registry's answer didn't finish: the server promised {promised} bytes and sent {sent}"
+        ),
         LookupFailure::TimedOut => "The registry didn't answer in time".to_owned(),
         LookupFailure::Stopped => "Sniffer stopped the request".to_owned(),
         LookupFailure::Lost => "The lookup thread stopped before it answered".to_owned(),
@@ -314,14 +325,31 @@ pub(crate) fn lookup_problem(problem: &LookupProblem) -> String {
 fn folder_error(error: &FolderError) -> String {
     match error {
         FolderError::Unnamed => "Sniffer's cache files have no names".to_owned(),
-        FolderError::Windows(reason) => shown(reason),
+        FolderError::Windows(reason) => shown(reason.text()),
+    }
+}
+
+fn geoip_error(error: &GeoIpError) -> String {
+    match error {
+        GeoIpError::Unreadable(reason) => {
+            format!("the file isn't a GeoIP database: {}", reason.text())
+        }
+        GeoIpError::Loops => "the file isn't a GeoIP database: its search tree loops".to_owned(),
+        GeoIpError::BuiltInUnreadable => "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind".to_owned(),
+        GeoIpError::WrongDatabase { found, expected } => {
+            format!("the database is {}, not {}", found.text(), expected.text())
+        }
     }
 }
 
 pub(crate) fn parse_error(error: &ParseError) -> String {
     match error {
-        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {reason}"),
-        ParseError::Json(reason) | ParseError::GeoIp(reason) => reason.clone(),
+        ParseError::NotText(reason) => format!("the list isn't UTF-8 text: {}", reason.text()),
+        ParseError::NotJson { offset } => format!("not JSON at byte {offset}"),
+        ParseError::TooDeep { offset, deepest } => {
+            format!("nested deeper than {deepest} levels at byte {offset}")
+        }
+        ParseError::GeoIp(error) => geoip_error(error),
         ParseError::NoColumns { list, columns } => format!("{list} has no {columns} columns"),
         ParseError::NoColumn { list, column } => format!("{list} has no {column} column"),
         ParseError::NoAssignment { line } => format!("line {line} holds no assignment"),
@@ -348,10 +376,13 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
     let words = match failure {
         Failure::Address(address) => format!("{address} is no HTTPS address"),
         Failure::Fetch(FetchError::Stack(reason)) => {
-            format!("Sniffer couldn't open Windows' HTTP stack: {reason}")
+            format!(
+                "Sniffer couldn't open Windows' HTTP stack: {}",
+                reason.text()
+            )
         }
         Failure::Fetch(FetchError::Unreachable(reason)) => {
-            format!("the server can't be reached: {reason}")
+            format!("the server can't be reached: {}", reason.text())
         }
         Failure::Fetch(FetchError::Status { code, .. }) => {
             format!("the server answered {code}")
@@ -363,9 +394,14 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
             "the server sent Sniffer away from HTTPS".to_owned()
         }
         Failure::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
-            format!("the download didn't finish: {reason}")
+            format!("the download didn't finish: {}", reason.text())
         }
+        Failure::Fetch(FetchError::Short { promised, sent }) => format!(
+            "the download didn't finish: the server promised {promised} bytes and sent {sent}"
+        ),
         Failure::Unsaved(reason) => format!("the download didn't finish: {}", reason.text()),
+        Failure::NoFileName(key) => format!("the download didn't finish: {key} has no file name"),
+        Failure::NotAFileName(key) => format!("the download didn't finish: {key} is no file name"),
         Failure::Unparsed(error) => format!("the download isn't the list: {}", parse_error(error)),
         Failure::Empty => "the download holds no records".to_owned(),
         Failure::TooFew { records, held } => {
@@ -380,10 +416,12 @@ pub(crate) fn list_failure(failure: &Failure) -> String {
         }
         Failure::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
         Failure::Saved { list, reason } => {
-            format!(
-                "Sniffer couldn't read the saved {list} list: {}",
-                reason.text()
-            )
+            let reason = match reason {
+                SavedFailure::File(reason) => reason.text().to_owned(),
+                SavedFailure::Unparsed(error) => parse_error(error),
+                SavedFailure::Empty => "it holds no records".to_owned(),
+            };
+            format!("Sniffer couldn't read the saved {list} list: {reason}")
         }
         Failure::Stored(words) => words.text().to_owned(),
         Failure::NotPublished(month) => format!("the file for {month} isn't published yet"),
@@ -419,12 +457,22 @@ pub(crate) fn lists_problem(problem: &ListsProblem) -> String {
     }
 }
 
+fn unread_ledger(reason: &UnreadLedger) -> String {
+    match reason {
+        UnreadLedger::File(reason) => shown(reason.text()),
+        UnreadLedger::UnknownVersion(version) => {
+            format!("version {version} is one this Sniffer doesn't know")
+        }
+        UnreadLedger::NoVersion => "the first line is no version this Sniffer knows".to_owned(),
+    }
+}
+
 fn ledger_problem(problem: &LedgerProblem) -> String {
     match problem {
         LedgerProblem::Read(reason) => {
             format!(
                 "Sniffer couldn't read its list ledger: {}",
-                shown(reason.text())
+                unread_ledger(reason)
             )
         }
         LedgerProblem::Save(reason) => {
@@ -435,7 +483,7 @@ fn ledger_problem(problem: &LedgerProblem) -> String {
         }
         LedgerProblem::Unreadable(reason) => format!(
             "Sniffer couldn't save its list ledger: the ledger couldn't be read: {}",
-            shown(reason.text())
+            unread_ledger(reason)
         ),
         LedgerProblem::Held => {
             "Another Sniffer keeps the lists current, so this Sniffer didn't download any list."
@@ -463,6 +511,186 @@ pub(crate) fn lookup<T>(
     }
 }
 
+pub(crate) fn refusal(refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::NoSection => format!("The report has no \"{HEADING}\" section"),
+        Refusal::NoRecording => "The report doesn't name its recording".to_owned(),
+        Refusal::Unreadable(line) => format!(
+            "Sniffer can't read this line of the report: {}",
+            shown(line.text())
+        ),
+        Refusal::Unknown(name) => format!(
+            "The report names a number Sniffer doesn't know: {}",
+            shown(name.text())
+        ),
+        Refusal::Repeated(name) => format!("The report gives {} twice", shown(name.text())),
+        Refusal::Missing(number) => format!("The report has no line for {number}"),
+        Refusal::NotMeasured { number, why } => {
+            format!("{number} was not measured: {}", shown(why.text()))
+        }
+        Refusal::NoSamples(number) => format!("{number} was measured from no samples"),
+        Refusal::Contradicts(contradiction) => self::contradiction(contradiction),
+    }
+}
+
+pub(crate) fn contradiction(contradiction: &Contradiction) -> String {
+    match contradiction {
+        Contradiction::Zero(number) => format!("{number} is zero, which no measurement gives"),
+        Contradiction::QuietNotBeforeLeft => {
+            "Quiet after must be shorter than Left after, or no peer is quiet before it leaves"
+                .to_owned()
+        }
+        Contradiction::TogetherCountUnderTwo => {
+            "Together count must be at least 2, since going quiet together takes two".to_owned()
+        }
+        Contradiction::HalfTheVoice => "Only one of the two voice sizes was measured".to_owned(),
+        Contradiction::VoiceReversed => "Voice smallest is larger than Voice largest".to_owned(),
+        Contradiction::RelayingNotAboveOne => {
+            "Relaying above must be more than 1 time the median".to_owned()
+        }
+        Contradiction::SwitchAfterLeft => "Stream lasts plus Together within plus Stream gap must be shorter than Left after, or a relay switch is seen only after its players count as left".to_owned(),
+    }
+}
+
+pub(crate) fn storage_problem(problem: &Problem) -> String {
+    match problem {
+        Problem::NoFolders(FolderError::Unnamed) => {
+            "Sniffer couldn't use its storage: Sniffer's cache files have no names".to_owned()
+        }
+        Problem::NoFolders(FolderError::Windows(reason)) => format!(
+            "Sniffer couldn't find your AppData folders: {}",
+            shown(reason.text())
+        ),
+        Problem::Held => {
+            "Another Sniffer is using your storage. Close it and try again.".to_owned()
+        }
+        Problem::Newer { found, known } => format!(
+            "A newer Sniffer saved this storage, in layout {found}; this one knows up to layout {known}, so it leaves the file as it is."
+        ),
+        Problem::Edit(error) => edit_error(error),
+        Problem::Corrupt { file, kept_as } => format!(
+            "Sniffer couldn't read {file}, so it kept it as {kept_as} and started a new one."
+        ),
+        Problem::Failed(failure) => format!(
+            "Sniffer couldn't use its storage: {}",
+            problem_failure(failure)
+        ),
+        Problem::Stopped => "Sniffer's storage service stopped.".to_owned(),
+    }
+}
+
+fn problem_failure(failure: &ProblemFailure) -> String {
+    match failure {
+        ProblemFailure::Database(reason) | ProblemFailure::Refused(reason) => shown(reason.text()),
+        ProblemFailure::Unreadable => "a storage file is unreadable".to_owned(),
+        ProblemFailure::File(error) => shown(error.reason().text()),
+        ProblemFailure::Foreign(name) => format!("{name} holds another program's data"),
+    }
+}
+
+pub(crate) fn edit_error(error: &EditError) -> String {
+    match error {
+        EditError::EmptyListName => "A list needs a name.".to_owned(),
+        EditError::NotOnList => "That peer isn't on that list.".to_owned(),
+        EditError::DuplicateRule => "That hide rule already exists.".to_owned(),
+        EditError::NoSuchRule => "There is no such hide rule.".to_owned(),
+        EditError::TooLong { kind, longest } => {
+            format!("A {kind} holds at most {longest} bytes.")
+        }
+        EditError::RuleNotReturned => {
+            "Sniffer couldn't use its storage: the stored rule came back empty".to_owned()
+        }
+        EditError::Failed(reason) => {
+            format!("Sniffer couldn't use its storage: {}", shown(reason.text()))
+        }
+    }
+}
+
+pub(crate) fn import_failure(failure: &ImportFailure) -> String {
+    match failure {
+        ImportFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
+        ImportFailure::Unreadable(error) => {
+            format!("it couldn't be read: {}", shown(error.reason().text()))
+        }
+        ImportFailure::NotJson => "it isn't JSON".to_owned(),
+        ImportFailure::Missing(section) => format!("it has no {}", section.name()),
+        ImportFailure::NotObject(section) => {
+            format!("its {} aren't an object keyed by address", section.name())
+        }
+        ImportFailure::WrongFormat { found: Some(found) } => {
+            format!("it names the format {}, not {FORMAT}", shown(found.text()))
+        }
+        ImportFailure::WrongFormat { found: None } => "it has no format name".to_owned(),
+        ImportFailure::WrongVersion => format!("its version isn't the number {VERSION}"),
+        ImportFailure::Newer { found, known } => {
+            format!("its version {} is newer than {known}", shown(found.text()))
+        }
+        ImportFailure::Entry { address, problem } => format!(
+            "entry {} {}",
+            shown(address.text()),
+            entry_problem(*problem)
+        ),
+    }
+}
+
+fn entry_problem(problem: EntryProblem) -> String {
+    match problem {
+        EntryProblem::NotAnAddress => "isn't an IPv4 or IPv6 address".to_owned(),
+        EntryProblem::NotText(Section::Labels) => "has a label that isn't text".to_owned(),
+        EntryProblem::NotText(Section::Notes) => "has a note that isn't text".to_owned(),
+        EntryProblem::NotText(Section::Lists) => "has a list name that isn't text".to_owned(),
+        EntryProblem::NotLists => "doesn't hold a list of list names".to_owned(),
+        EntryProblem::Empty(Section::Labels) => "has an empty label".to_owned(),
+        EntryProblem::Empty(Section::Notes) => "has an empty note".to_owned(),
+        EntryProblem::Empty(Section::Lists) => "has an empty list name".to_owned(),
+        EntryProblem::LabelTooLong => format!("has a label longer than {LONGEST_LABEL} bytes"),
+        EntryProblem::NoteTooLong => format!("has a note longer than {LONGEST_NOTE} bytes"),
+        EntryProblem::ListNameTooLong => {
+            format!("has a list name longer than {LONGEST_LIST_NAME} bytes")
+        }
+    }
+}
+
+pub(crate) fn address_list_failure(failure: &AddressListFailure) -> String {
+    match failure {
+        AddressListFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
+        AddressListFailure::Unreadable(error) => {
+            format!("it couldn't be read: {}", shown(error.reason().text()))
+        }
+        AddressListFailure::NotText => "it isn't UTF-8 text".to_owned(),
+        AddressListFailure::Line { number } => {
+            format!("line {number} isn't an IPv4 or IPv6 address")
+        }
+        AddressListFailure::TooMany { most } => format!("it holds more than {most} addresses"),
+    }
+}
+
+pub(crate) fn read_error(error: &ReadError) -> String {
+    match error {
+        ReadError::NotARecording => "This file isn't a Sniffer recording.".to_owned(),
+        ReadError::Newer { found, known } => format!(
+            "This recording is in version {found}, and this Sniffer reads up to version {known}."
+        ),
+        ReadError::Unreadable { line } => format!("Line {line} isn't a line Sniffer writes."),
+        ReadError::TooLong { line } => format!(
+            "Line {line} is longer than {LONGEST_LINE} bytes, the longest line Sniffer reads."
+        ),
+        ReadError::Cut { line } => {
+            format!("The recording is cut short in line {line}, which was left out.")
+        }
+        ReadError::Run {
+            named,
+            open: Some(open),
+        } => format!("The recording names run {named} while run {open} is open."),
+        ReadError::Run { named, open: None } => {
+            format!("The recording names run {named} while no run is open.")
+        }
+        ReadError::Failed(reason) => {
+            format!("The recording can't be read: {}", shown(reason.text()))
+        }
+    }
+}
+
 pub(crate) fn credits() -> String {
     sniffer_engine::lists::credits()
         .into_iter()
@@ -478,24 +706,34 @@ mod tests {
 
     use sniffer_engine::adapter::{ListFailure, NetmaskProblem};
     use sniffer_engine::capture::{CaptureFailure, Unopened};
+    use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::line::{Delay, LineState};
-    use sniffer_engine::lists::{Failure, LedgerProblem, ListsProblem, ParseError};
-    use sniffer_engine::location::{AsNumber, Place};
+    use sniffer_engine::lists::{
+        Failure, LedgerProblem, ListsProblem, ParseError, SavedFailure, UnreadLedger,
+    };
+    use sniffer_engine::location::{AsNumber, GeoIpError, Place};
     use sniffer_engine::lookups::{
         Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending,
     };
     use sniffer_engine::message::Message;
     use sniffer_engine::recorder::{RecordingError, RecordingFailure};
+    use sniffer_engine::recording::ReadError;
     use sniffer_engine::service::{Cause, StartError, StartFailure, Step};
+    use sniffer_engine::session::{Contradiction, Measurement, Refusal};
     use sniffer_engine::sniffer::StopError;
-    use sniffer_engine::storage::{Problem, ProblemFailure};
+    use sniffer_engine::storage::{
+        AddressListFailure, EditError, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE,
+        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem, ProblemFailure,
+        Section, TextKind,
+    };
 
     use super::{
-        address_error, as_number, capture_failure, cause, hostname_failure, line, list_failure,
-        listing_failure, lists_problem, lookup, lookup_failure, lookup_problem, parse_error,
-        place_text, recording_error, recording_failure, start_failure, stop_error,
+        address_error, address_list_failure, as_number, capture_failure, cause, hostname_failure,
+        import_failure, line, list_failure, listing_failure, lists_problem, lookup, lookup_failure,
+        lookup_problem, parse_error, place_text, read_error, recording_error, recording_failure,
+        refusal, start_failure, stop_error, storage_problem,
     };
 
     #[test]
@@ -717,7 +955,10 @@ mod tests {
                 "The registry's answer passed its ceiling of 73904 bytes",
             ),
             (
-                LookupFailure::Interrupted(Message::new("the server promised 10 bytes and sent 3")),
+                LookupFailure::Short {
+                    promised: 10,
+                    sent: 3,
+                },
                 "The registry's answer didn't finish: the server promised 10 bytes and sent 3",
             ),
             (
@@ -743,7 +984,7 @@ mod tests {
     fn words_why_stopping_fell_short() {
         assert_eq!(
             stop_error(&StopError::Save(Problem::Failed(ProblemFailure::Refused(
-                "disk I/O error".to_owned()
+                Message::new("disk I/O error")
             )))),
             "Sniffer couldn't use its storage: disk I/O error"
         );
@@ -774,11 +1015,13 @@ mod tests {
                 "Sniffer couldn't find its cache folder: Sniffer's cache files have no names",
             ),
             (
-                ListsProblem::Folder(FolderError::Windows("Element not found.".to_owned())),
+                ListsProblem::Folder(FolderError::Windows(Message::new("Element not found."))),
                 "Sniffer couldn't find its cache folder: Element not found.",
             ),
             (
-                ListsProblem::Ledger(LedgerProblem::Read(Message::new("Permission denied"))),
+                ListsProblem::Ledger(LedgerProblem::Read(UnreadLedger::File(Message::new(
+                    "Permission denied",
+                )))),
                 "Sniffer couldn't read its list ledger: Permission denied",
             ),
             (
@@ -786,10 +1029,12 @@ mod tests {
                 "Sniffer couldn't save its list ledger: the disk is full",
             ),
             (
-                ListsProblem::Ledger(LedgerProblem::Unreadable(Message::new(
-                    "the first line is no version",
-                ))),
-                "Sniffer couldn't save its list ledger: the ledger couldn't be read: the first line is no version",
+                ListsProblem::Ledger(LedgerProblem::Unreadable(UnreadLedger::NoVersion)),
+                "Sniffer couldn't save its list ledger: the ledger couldn't be read: the first line is no version this Sniffer knows",
+            ),
+            (
+                ListsProblem::Ledger(LedgerProblem::Read(UnreadLedger::UnknownVersion(3))),
+                "Sniffer couldn't read its list ledger: version 3 is one this Sniffer doesn't know",
             ),
             (
                 ListsProblem::Ledger(LedgerProblem::Held),
@@ -811,9 +1056,9 @@ mod tests {
             assert_eq!(lists_problem(&problem), sentence);
         }
         assert_eq!(
-            lists_problem(&ListsProblem::Folder(FolderError::Windows(
-                "a folder said \u{1b}[31mred".to_owned()
-            ))),
+            lists_problem(&ListsProblem::Folder(FolderError::Windows(Message::new(
+                "a folder said \u{1b}[31mred"
+            )))),
             "Sniffer couldn't find its cache folder: a folder said \\u{1b}[31mred"
         );
     }
@@ -826,11 +1071,11 @@ mod tests {
                 "ftp://x is no HTTPS address",
             ),
             (
-                Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
+                Failure::Fetch(FetchError::Stack(Message::new("WinHTTP didn't open"))),
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
             ),
             (
-                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
+                Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7"))),
                 "the server can't be reached: 0x80072EE7",
             ),
             (
@@ -849,15 +1094,22 @@ mod tests {
                 "the server sent Sniffer away from HTTPS",
             ),
             (
-                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
+                Failure::Fetch(FetchError::LeftHttps(Message::new("http://x"))),
                 "the server sent Sniffer away from HTTPS",
             ),
             (
-                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
+                Failure::Fetch(FetchError::Interrupted(Message::new("cut"))),
                 "the download didn't finish: cut",
             ),
             (
-                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
+                Failure::Fetch(FetchError::Short {
+                    promised: 10,
+                    sent: 3,
+                }),
+                "the download didn't finish: the server promised 10 bytes and sent 3",
+            ),
+            (
+                Failure::Fetch(FetchError::Unsaved(Message::new("full"))),
                 "the download didn't finish: full",
             ),
             (
@@ -909,15 +1161,37 @@ mod tests {
                 "Sniffer couldn't start the download: Resource temporarily unavailable",
             ),
             (
+                Failure::NoFileName("cloudflare".to_owned()),
+                "the download didn't finish: cloudflare has no file name",
+            ),
+            (
+                Failure::NotAFileName("cloud/flare".to_owned()),
+                "the download didn't finish: cloud/flare is no file name",
+            ),
+            (
                 Failure::ThreadStopped,
                 "Sniffer's trial thread stopped before it answered",
             ),
             (
                 Failure::Saved {
                     list: "cloudflare".to_owned(),
-                    reason: Message::new("it holds no records"),
+                    reason: SavedFailure::Empty,
                 },
                 "Sniffer couldn't read the saved cloudflare list: it holds no records",
+            ),
+            (
+                Failure::Saved {
+                    list: "cloudflare".to_owned(),
+                    reason: SavedFailure::File(Message::new("Permission denied")),
+                },
+                "Sniffer couldn't read the saved cloudflare list: Permission denied",
+            ),
+            (
+                Failure::Saved {
+                    list: "dbip-city-lite".to_owned(),
+                    reason: SavedFailure::Unparsed(ParseError::GeoIp(GeoIpError::Loops)),
+                },
+                "Sniffer couldn't read the saved dbip-city-lite list: the file isn't a GeoIP database: its search tree loops",
             ),
             (
                 Failure::Stored(Message::new("the server answered 503")),
@@ -958,11 +1232,36 @@ mod tests {
     fn words_why_a_list_is_not_the_list() {
         let errors = [
             (
-                ParseError::NotText("bad byte".to_owned()),
+                ParseError::NotText(Message::new("bad byte")),
                 "the list isn't UTF-8 text: bad byte",
             ),
-            (ParseError::Json("bad json".to_owned()), "bad json"),
-            (ParseError::GeoIp("bad database".to_owned()), "bad database"),
+            (ParseError::NotJson { offset: 0 }, "not JSON at byte 0"),
+            (
+                ParseError::TooDeep {
+                    offset: 72,
+                    deepest: 64,
+                },
+                "nested deeper than 64 levels at byte 72",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::Unreadable(Message::new("not a database"))),
+                "the file isn't a GeoIP database: not a database",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::Loops),
+                "the file isn't a GeoIP database: its search tree loops",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::BuiltInUnreadable),
+                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::WrongDatabase {
+                    found: Message::new("DBIP-City-Lite"),
+                    expected: Message::new("GeoIP2-Country"),
+                }),
+                "the database is DBIP-City-Lite, not GeoIP2-Country",
+            ),
             (
                 ParseError::NoColumns {
                     list: "aws".to_owned(),
@@ -1037,9 +1336,9 @@ mod tests {
     fn words_why_lookup_answers_cannot_be_kept() {
         let problems = [
             (
-                LookupProblem::KeptFolder(FolderError::Windows(
-                    "Windows named no folder".to_owned(),
-                )),
+                LookupProblem::KeptFolder(FolderError::Windows(Message::new(
+                    "Windows named no folder",
+                ))),
                 "Sniffer couldn't keep lookup answers: Windows named no folder",
             ),
             (
@@ -1069,6 +1368,361 @@ mod tests {
         ];
         for (problem, sentence) in problems {
             assert_eq!(lookup_problem(&problem), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_report_cannot_be_used() {
+        let refusals = [
+            (
+                Refusal::NoSection,
+                "The report has no \"## Session numbers\" section",
+            ),
+            (
+                Refusal::NoRecording,
+                "The report doesn't name its recording",
+            ),
+            (
+                Refusal::Unreadable(Message::new("- Quiet after: 4 s\u{1b}[2J")),
+                "Sniffer can't read this line of the report: - Quiet after: 4 s\\u{1b}[2J",
+            ),
+            (
+                Refusal::Unknown(Message::new("Leaving after")),
+                "The report names a number Sniffer doesn't know: Leaving after",
+            ),
+            (
+                Refusal::Repeated(Message::new("Left after")),
+                "The report gives Left after twice",
+            ),
+            (
+                Refusal::Missing(Measurement::LeftAfter),
+                "The report has no line for Left after",
+            ),
+            (
+                Refusal::NotMeasured {
+                    number: Measurement::StreamGap,
+                    why: Message::new("no relay in the recording"),
+                },
+                "Stream gap was not measured: no relay in the recording",
+            ),
+            (
+                Refusal::NoSamples(Measurement::QuietAfter),
+                "Quiet after was measured from no samples",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::Zero(Measurement::QuietAfter)),
+                "Quiet after is zero, which no measurement gives",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::QuietNotBeforeLeft),
+                "Quiet after must be shorter than Left after, or no peer is quiet before it leaves",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::TogetherCountUnderTwo),
+                "Together count must be at least 2, since going quiet together takes two",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::HalfTheVoice),
+                "Only one of the two voice sizes was measured",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::VoiceReversed),
+                "Voice smallest is larger than Voice largest",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::RelayingNotAboveOne),
+                "Relaying above must be more than 1 time the median",
+            ),
+            (
+                Refusal::Contradicts(Contradiction::SwitchAfterLeft),
+                "Stream lasts plus Together within plus Stream gap must be shorter than Left after, or a relay switch is seen only after its players count as left",
+            ),
+        ];
+        for (reason, sentence) in refusals {
+            assert_eq!(refusal(&reason), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_storage_cannot_be_used() {
+        let file = FileFailure::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        let problems = [
+            (
+                Problem::NoFolders(FolderError::Windows(Message::new("Element not found."))),
+                "Sniffer couldn't find your AppData folders: Element not found.",
+            ),
+            (
+                Problem::NoFolders(FolderError::Unnamed),
+                "Sniffer couldn't use its storage: Sniffer's cache files have no names",
+            ),
+            (
+                Problem::Held,
+                "Another Sniffer is using your storage. Close it and try again.",
+            ),
+            (
+                Problem::Newer { found: 2, known: 1 },
+                "A newer Sniffer saved this storage, in layout 2; this one knows up to layout 1, so it leaves the file as it is.",
+            ),
+            (
+                Problem::Edit(EditError::EmptyListName),
+                "A list needs a name.",
+            ),
+            (
+                Problem::Edit(EditError::NotOnList),
+                "That peer isn't on that list.",
+            ),
+            (
+                Problem::Edit(EditError::DuplicateRule),
+                "That hide rule already exists.",
+            ),
+            (
+                Problem::Edit(EditError::NoSuchRule),
+                "There is no such hide rule.",
+            ),
+            (
+                Problem::Edit(EditError::TooLong {
+                    kind: TextKind::Label,
+                    longest: LONGEST_LABEL,
+                }),
+                "A label holds at most 256 bytes.",
+            ),
+            (
+                Problem::Edit(EditError::TooLong {
+                    kind: TextKind::Note,
+                    longest: LONGEST_NOTE,
+                }),
+                "A note holds at most 16384 bytes.",
+            ),
+            (
+                Problem::Edit(EditError::TooLong {
+                    kind: TextKind::ListName,
+                    longest: LONGEST_LIST_NAME,
+                }),
+                "A list name holds at most 256 bytes.",
+            ),
+            (
+                Problem::Edit(EditError::Failed(Message::new("disk I/O error"))),
+                "Sniffer couldn't use its storage: disk I/O error",
+            ),
+            (
+                Problem::Edit(EditError::RuleNotReturned),
+                "Sniffer couldn't use its storage: the stored rule came back empty",
+            ),
+            (
+                Problem::Corrupt {
+                    file: "Sniffer.sqlite".to_owned(),
+                    kept_as: "Sniffer.sqlite.corrupt".to_owned(),
+                },
+                "Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.",
+            ),
+            (
+                Problem::Failed(ProblemFailure::Database(Message::new("database is locked"))),
+                "Sniffer couldn't use its storage: database is locked",
+            ),
+            (
+                Problem::Failed(ProblemFailure::Unreadable),
+                "Sniffer couldn't use its storage: a storage file is unreadable",
+            ),
+            (
+                Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error"))),
+                "Sniffer couldn't use its storage: disk I/O error",
+            ),
+            (
+                Problem::Failed(ProblemFailure::Refused(Message::new("bad\u{1b}[2J"))),
+                "Sniffer couldn't use its storage: bad\\u{1b}[2J",
+            ),
+            (
+                Problem::Failed(ProblemFailure::File(file)),
+                "Sniffer couldn't use its storage: permission denied",
+            ),
+            (
+                Problem::Failed(ProblemFailure::Foreign("Sniffer.sqlite".to_owned())),
+                "Sniffer couldn't use its storage: Sniffer.sqlite holds another program's data",
+            ),
+            (Problem::Stopped, "Sniffer's storage service stopped."),
+        ];
+        for (problem, sentence) in problems {
+            assert_eq!(storage_problem(&problem), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_notebook_file_is_refused() {
+        let read_error = FileFailure::from(std::io::Error::from(std::io::ErrorKind::Other));
+        let failures = [
+            (
+                ImportFailure::TooBig {
+                    longest: LONGEST_FILE,
+                },
+                format!("it is larger than {LONGEST_FILE} bytes"),
+            ),
+            (
+                ImportFailure::Unreadable(read_error),
+                "it couldn't be read: other error".to_owned(),
+            ),
+            (ImportFailure::NotJson, "it isn't JSON".to_owned()),
+            (
+                ImportFailure::Missing(Section::Labels),
+                "it has no labels".to_owned(),
+            ),
+            (
+                ImportFailure::NotObject(Section::Notes),
+                "its notes aren't an object keyed by address".to_owned(),
+            ),
+            (
+                ImportFailure::WrongFormat {
+                    found: Some(Message::new("other")),
+                },
+                "it names the format other, not sniffer-notebook".to_owned(),
+            ),
+            (
+                ImportFailure::WrongFormat {
+                    found: Some(Message::new("bell\u{7}")),
+                },
+                "it names the format bell\\u{7}, not sniffer-notebook".to_owned(),
+            ),
+            (
+                ImportFailure::WrongFormat { found: None },
+                "it has no format name".to_owned(),
+            ),
+            (
+                ImportFailure::WrongVersion,
+                "its version isn't the number 1".to_owned(),
+            ),
+            (
+                ImportFailure::Newer {
+                    found: Message::new("2"),
+                    known: 1,
+                },
+                "its version 2 is newer than 1".to_owned(),
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(import_failure(&failure), sentence);
+        }
+        let problems = [
+            (EntryProblem::NotAnAddress, "isn't an IPv4 or IPv6 address"),
+            (
+                EntryProblem::NotText(Section::Labels),
+                "has a label that isn't text",
+            ),
+            (
+                EntryProblem::NotText(Section::Notes),
+                "has a note that isn't text",
+            ),
+            (
+                EntryProblem::NotText(Section::Lists),
+                "has a list name that isn't text",
+            ),
+            (EntryProblem::NotLists, "doesn't hold a list of list names"),
+            (EntryProblem::Empty(Section::Labels), "has an empty label"),
+            (EntryProblem::Empty(Section::Notes), "has an empty note"),
+            (
+                EntryProblem::Empty(Section::Lists),
+                "has an empty list name",
+            ),
+            (
+                EntryProblem::LabelTooLong,
+                "has a label longer than 256 bytes",
+            ),
+            (
+                EntryProblem::NoteTooLong,
+                "has a note longer than 16384 bytes",
+            ),
+            (
+                EntryProblem::ListNameTooLong,
+                "has a list name longer than 256 bytes",
+            ),
+        ];
+        for (problem, sentence) in problems {
+            assert_eq!(
+                import_failure(&ImportFailure::Entry {
+                    address: Message::new("203.0.113.7"),
+                    problem
+                }),
+                format!("entry 203.0.113.7 {sentence}")
+            );
+        }
+    }
+
+    #[test]
+    fn words_why_an_address_list_is_refused() {
+        let read_error = FileFailure::from(std::io::Error::from(std::io::ErrorKind::Other));
+        let failures = [
+            (
+                AddressListFailure::TooBig {
+                    longest: LONGEST_FILE,
+                },
+                format!("it is larger than {LONGEST_FILE} bytes"),
+            ),
+            (
+                AddressListFailure::Unreadable(read_error),
+                "it couldn't be read: other error".to_owned(),
+            ),
+            (
+                AddressListFailure::NotText,
+                "it isn't UTF-8 text".to_owned(),
+            ),
+            (
+                AddressListFailure::Line { number: 2 },
+                "line 2 isn't an IPv4 or IPv6 address".to_owned(),
+            ),
+            (
+                AddressListFailure::TooMany {
+                    most: MOST_ADDRESSES,
+                },
+                format!("it holds more than {MOST_ADDRESSES} addresses"),
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(address_list_failure(&failure), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_recording_cannot_be_read() {
+        let errors = [
+            (
+                ReadError::NotARecording,
+                "This file isn't a Sniffer recording.",
+            ),
+            (
+                ReadError::Newer { found: 4, known: 3 },
+                "This recording is in version 4, and this Sniffer reads up to version 3.",
+            ),
+            (
+                ReadError::Unreadable { line: 5 },
+                "Line 5 isn't a line Sniffer writes.",
+            ),
+            (
+                ReadError::TooLong { line: 2 },
+                "Line 2 is longer than 16384 bytes, the longest line Sniffer reads.",
+            ),
+            (
+                ReadError::Cut { line: 6 },
+                "The recording is cut short in line 6, which was left out.",
+            ),
+            (
+                ReadError::Run {
+                    named: RunNumber::of(2),
+                    open: Some(RunNumber::of(1)),
+                },
+                "The recording names run 2 while run 1 is open.",
+            ),
+            (
+                ReadError::Run {
+                    named: RunNumber::of(1),
+                    open: None,
+                },
+                "The recording names run 1 while no run is open.",
+            ),
+            (
+                ReadError::Failed(Message::new("the disk is gone")),
+                "The recording can't be read: the disk is gone",
+            ),
+        ];
+        for (error, sentence) in errors {
+            assert_eq!(read_error(&error), sentence);
         }
     }
 

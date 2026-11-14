@@ -1,14 +1,13 @@
 use std::net::IpAddr;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::mpsc::{self, Sender};
-use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
     PLATFORM_PATIENCE, Request,
 };
-use crate::service::{Moment, Reply, Sink};
+use crate::service::{Moment, Reply, Sink, Worker};
 use crate::time::SECONDS_PER_DAY;
 
 use super::hostname::Family;
@@ -106,52 +105,67 @@ pub struct Fetch {
     pub(crate) final_host: HostName,
 }
 
+pub(crate) struct Courier {
+    jobs: Sender<Job>,
+    worker: Worker,
+}
+
+impl Courier {
+    pub(crate) fn has_sent(&self, job: Job) -> bool {
+        self.jobs.send(job).is_ok()
+    }
+}
+
+impl Drop for Courier {
+    fn drop(&mut self) {
+        self.worker.stop();
+    }
+}
+
 pub(crate) fn start_courier(
     exchange: Box<dyn Exchange>,
     done: Sink<Fetch>,
-) -> Result<Sender<Job>, String> {
+) -> Result<Courier, String> {
     let (jobs, inbox) = mpsc::channel::<Job>();
     let mut http = Http::new(exchange);
-    thread::Builder::new()
-        .name("lookups-fetch".to_owned())
-        .spawn(move || {
-            for job in inbox {
-                let reply = Reply::new(
-                    done.clone(),
-                    Fetch {
-                        job: job.clone(),
-                        outcome: Err(FetchError::Lost),
-                        final_host: job.host().clone(),
+    Worker::spawn("lookups-fetch", None, move |stop| {
+        for job in inbox {
+            let reply = Reply::new(
+                done.clone(),
+                Fetch {
+                    job: job.clone(),
+                    outcome: Err(FetchError::Lost),
+                    final_host: job.host().clone(),
+                },
+            );
+            let fetched = panic::catch_unwind(AssertUnwindSafe(|| {
+                let mut body = Vec::new();
+                let (outcome, final_host) = http.fetch_and_host(
+                    &Request {
+                        address: job.address(),
+                        conditional: Conditional::Unconditional,
+                        ceiling: job.ceiling(),
+                        accept: job.accept(),
+                        budget: BUDGET,
+                        stop: Some(stop.flag()),
                     },
+                    &mut body,
                 );
-                let fetched = panic::catch_unwind(AssertUnwindSafe(|| {
-                    let mut body = Vec::new();
-                    let (outcome, final_host) = http.fetch_and_host(
-                        &Request {
-                            address: job.address(),
-                            conditional: Conditional::Unconditional,
-                            ceiling: job.ceiling(),
-                            accept: job.accept(),
-                            budget: BUDGET,
-                            stop: None,
-                        },
-                        &mut body,
-                    );
-                    (outcome.map(|_| body), final_host)
-                }));
-                let Ok((outcome, final_host)) = fetched else {
-                    continue;
-                };
-                let final_host = final_host.unwrap_or_else(|| job.host().clone());
-                reply.send(Fetch {
-                    job,
-                    outcome,
-                    final_host,
-                });
-            }
-        })
-        .map(|_| jobs)
-        .map_err(|error| error.to_string())
+                (outcome.map(|_| body), final_host)
+            }));
+            let Ok((outcome, final_host)) = fetched else {
+                continue;
+            };
+            let final_host = final_host.unwrap_or_else(|| job.host().clone());
+            reply.send(Fetch {
+                job,
+                outcome,
+                final_host,
+            });
+        }
+    })
+    .map(|worker| Courier { jobs, worker })
+    .map_err(|error| error.to_string())
 }
 
 pub(crate) fn spacing(host: &HostName) -> Duration {

@@ -195,7 +195,7 @@ mod tests {
         match Table::measure("not a recording\n", None) {
             Ok(_) => panic!("a file that is not a recording must be refused"),
             Err(reason) => {
-                assert_eq!(reason, "This file isn't a Sniffer recording.");
+                assert_eq!(reason, "NotARecording");
             }
         }
     }

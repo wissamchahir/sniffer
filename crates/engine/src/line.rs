@@ -174,7 +174,6 @@ impl Service for LineService {
 mod tests {
     use std::collections::VecDeque;
     use std::net::{IpAddr, Ipv4Addr};
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::{Arc, Mutex, PoisonError, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
@@ -187,62 +186,12 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capturing::{Closing, Feed, Run, RunNumber};
     use crate::datagram::Datagram;
-    use crate::service::{Changes, Clock, Handle, Moment, Service, Sink, start};
-    use crate::test_support::{GOOGLE, PATIENCE, THIS_COMPUTER, until};
+    use crate::service::{Changes, Handle, Service, Sink, start};
+    use crate::test_support::{GOOGLE, ManualClock, PATIENCE, THIS_COMPUTER, until};
 
     const FRIEND: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
     const CLOCK_READS_BEFORE_THE_FIRST_WAIT: u64 = 4;
-
-    #[derive(Clone)]
-    struct ManualClock {
-        base: Moment,
-        elapsed: Arc<Mutex<Duration>>,
-        reads: Arc<AtomicU64>,
-    }
-
-    impl Default for ManualClock {
-        fn default() -> Self {
-            Self {
-                base: Clock::system().now(),
-                elapsed: Arc::new(Mutex::new(Duration::ZERO)),
-                reads: Arc::default(),
-            }
-        }
-    }
-
-    impl ManualClock {
-        fn advance(&self, by: Duration) {
-            let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
-            *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
-        }
-
-        fn reads(&self) -> u64 {
-            self.reads.load(Ordering::SeqCst)
-        }
-
-        fn clock(&self) -> Clock {
-            let followed = self.clone();
-            Clock::from(move || followed.now())
-        }
-
-        fn now(&self) -> Moment {
-            self.reads.fetch_add(1, Ordering::SeqCst);
-            let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
-            Moment {
-                instant: self
-                    .base
-                    .instant
-                    .checked_add(elapsed)
-                    .unwrap_or(self.base.instant),
-                wall: self
-                    .base
-                    .wall
-                    .checked_add(elapsed)
-                    .unwrap_or(self.base.wall),
-            }
-        }
-    }
 
     #[derive(Clone, Default)]
     struct FakePinger {

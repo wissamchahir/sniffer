@@ -10,7 +10,7 @@ use sniffer_engine::capturing::CaptureSystem;
 use sniffer_engine::datagram::Datagram;
 use sniffer_engine::message::Message;
 use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapProblem, NpcapVersion};
-use sniffer_engine::service::Sink;
+use sniffer_engine::service::{Cause, Sink};
 use sniffer_engine::special::Registry;
 
 pub const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
@@ -66,11 +66,7 @@ impl CaptureSystem for Replay {
         Some(COMPUTER.into())
     }
 
-    fn watch_addresses(
-        &self,
-        _changes: Sink<()>,
-        _failures: Sink<Message>,
-    ) -> Option<Box<dyn Send>> {
+    fn watch_addresses(&self, _changes: Sink<()>, _failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         None
     }
 

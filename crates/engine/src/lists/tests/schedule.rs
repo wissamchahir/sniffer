@@ -279,7 +279,7 @@ fn keeps_a_cache_folder_failure_whole_for_the_screen() {
     assert!(matches!(
         problem,
         Some(ListsProblem::Folder(FolderError::Windows(reason)))
-            if reason == "a folder said \u{1b}[31mred"
+            if reason.text() == "a folder said \u{1b}[31mred"
     ));
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());

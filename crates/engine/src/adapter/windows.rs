@@ -3,8 +3,8 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddrV4};
 use windows::Win32::NetworkManagement::IpHelper::{GetBestRoute2, MIB_IPFORWARD_ROW2};
 use windows::Win32::Networking::WinSock::SOCKADDR_INET;
 
-use crate::message::Message;
 use crate::notification::AddressChanges;
+use crate::service::Cause;
 
 const DOCUMENTATION_ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 1);
 
@@ -38,7 +38,7 @@ pub struct AddressWatch {
 impl AddressWatch {
     pub fn start(
         on_change: impl Fn() + Send + Sync + 'static,
-        on_failure: impl Fn(Message) + Send + Sync + 'static,
+        on_failure: impl Fn(Cause) + Send + Sync + 'static,
     ) -> Option<Self> {
         let changes = AddressChanges::start(on_change, on_failure)?;
         Some(Self { _changes: changes })
