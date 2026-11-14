@@ -40,6 +40,8 @@ The maintainer's checks live in a private tooling repository, and the Windows te
 
 The Windows-only tests never run on the Mac, so `pc/pc-test` is the step before a merge that runs them.
 
+How to run the benchmark, and when, is under [The benchmark](#the-benchmark).
+
 Anyone can run the same Clippy lints:
 
 ```text
@@ -50,3 +52,19 @@ cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc 
 
 `Scripts/mutants` copies the worktree to the Windows PC and runs `cargo mutants --workspace` there by hand once per milestone, so Windows-only code counts too, and every mutant must fail a test.
 A mutant that no test on real hardware can kill is listed by name in `Scripts/unkillable`, and its reason goes in the worker's decision trail.
+
+## The benchmark
+
+`cargo run --release -p sniffer-benchmark -- FILE` replays a recording through the engine and prints one table: the floor, the rate of each mode, the most memory each mode holds, the time to its first unit, and the size of `sniffer.exe` beside it.
+`FILE` is a recording the PC made with `sniffer record`, and the modes are `floor`, `parse`, `parse and table` and `whole engine`.
+The floor reads the input and does nothing, and it counts the recording's lines; every other mode counts its datagrams.
+`parse` reads every line through Sniffer's own recording reader, `parse and table` also records every datagram in the peer table, and `whole engine` also runs every service the app starts, with the recording in place of Npcap.
+The session model is left out of `whole engine`, because it needs the numbers of a real analyser report, and no report exists for this PC's recording yet.
+The file is read once before the table, so every row starts from the same text and the memory column is that mode's own growth.
+The rate is the units after the first over the time after the start, so the start column carries the setup and the rate carries the throughput.
+A recording holds real peers' addresses, so it stays on the PC and never enters the repository; the benchmark's tests build a recording in memory instead.
+
+Run it once per milestone on the PC, on the same recording file and with nothing else running.
+To compare two commits, build each and run the same command on the same file, because the table always describes the build it runs in.
+A milestone has regressed when a number is worse than the last milestone's by more than the spread of its runs.
+The benchmark waits at most 60 seconds for one step, the load measurement's own deadline, so a stuck replay ends instead of hanging.

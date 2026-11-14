@@ -19,6 +19,7 @@ A number comes from a real capture, a measurement or a published source, and the
 | How long a test waits for one step                        | 5 seconds, five statistics intervals                     | Chosen, so a slow machine still sees five ticks before a test gives up                                                                                                                                |
 | How long the flood test drains                            | 10 seconds after the blast                               | Chosen, so the backlog measured at the end has time to clear                                                                                                                                          |
 | The load measurement's deadline                           | 60 seconds                                               | Chosen, above the 1.7 seconds the slowest measured shape took to handle what reached it, so a stuck run still ends                                                                                    |
+| A benchmark replay's deadline                             | 60 seconds                                               | Chosen, the load measurement's deadline, so a stuck replay ends instead of hanging                                                                                                                    |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 

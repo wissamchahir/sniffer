@@ -1,0 +1,202 @@
+use sniffer_engine::text::counted_grouped;
+
+use super::measure::{self, Measurement};
+
+pub struct Table {
+    measurements: Vec<Measurement>,
+    executable_bytes: Option<u64>,
+}
+
+impl Table {
+    pub fn measure(recording: &str, executable_bytes: Option<u64>) -> Result<Self, String> {
+        measure::measure(recording).map(|measurements| Self {
+            measurements,
+            executable_bytes,
+        })
+    }
+
+    pub fn render(&self) -> String {
+        let mut text = format!(
+            "{:<17}{:>10} {:<11}{:>11}{:>12}{:>20}{:>12}\n",
+            "mode", "count", "unit", "seconds", "a second", "most held", "start"
+        );
+        for measurement in &self.measurements {
+            text.push_str(&format!(
+                "{:<17}{:>10} {:<11}{:>11.6}{:>12}{:>20}{:>12.6}\n",
+                measurement.mode.name(),
+                grouped(measurement.count),
+                measurement.mode.unit(),
+                measurement.elapsed.as_secs_f64(),
+                grouped(measurement.rate()),
+                counted_grouped(measurement.most_held, "byte", "bytes"),
+                measurement.start.as_secs_f64()
+            ));
+        }
+        match self.executable_bytes {
+            Some(bytes) => text.push_str(&format!(
+                "sniffer.exe {}\n",
+                counted_grouped(bytes, "byte", "bytes")
+            )),
+            None => text.push_str("sniffer.exe absent\n"),
+        }
+        text
+    }
+}
+
+fn grouped(number: u64) -> String {
+    let digits = number.to_string();
+    let mut text = String::with_capacity(digits.len() + digits.len() / 3);
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            text.push(',');
+        }
+        text.push(digit);
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+    use std::time::{Duration, SystemTime};
+
+    use sniffer_engine::adapter::{AdapterId, Origin};
+    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::capturing::RunNumber;
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
+    use sniffer_engine::recording::{Entry, Opening, first_line};
+
+    use super::Table;
+
+    const COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);
+    const FRIENDS: [Ipv4Addr; 3] = [
+        Ipv4Addr::new(203, 0, 113, 7),
+        Ipv4Addr::new(203, 0, 113, 8),
+        Ipv4Addr::new(203, 0, 113, 9),
+    ];
+    const NAMES: [&str; 4] = ["floor", "parse", "parse and table", "whole engine"];
+
+    fn at(microseconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
+    }
+
+    fn recording() -> (String, u64, u64) {
+        let mut text = format!("{}\n", first_line());
+        let opening = Opening {
+            run: RunNumber::of(1),
+            origin: Origin::ThisComputer,
+            network: AddressBlock::try_from("192.168.137.0/24").expect("a network"),
+            adapter: AdapterId::of("{00000000-0000-0000-0000-000000000000}"),
+        };
+        text.push_str(
+            &Entry::Started {
+                time: at(1_793_999_534_000_000),
+                opening,
+            }
+            .to_string(),
+        );
+        text.push('\n');
+        let mut datagrams = 0;
+        for (index, friend) in FRIENDS.iter().enumerate() {
+            for step in 0..8_u16 {
+                let direction = if index == 2 || !step.is_multiple_of(2) {
+                    Direction::Received
+                } else {
+                    Direction::Sent
+                };
+                let datagram = Datagram {
+                    remote: (*friend).into(),
+                    reading: AddressReading::Ipv4Header,
+                    local: COMPUTER.into(),
+                    hardware: None,
+                    local_hardware: None,
+                    ports: Ports {
+                        local: 3074 + u16::try_from(index).expect("a small index"),
+                        remote: 3478,
+                    },
+                    direction,
+                    bytes: 48 + step,
+                    time: at(1_793_999_534_100_000 + u64::from(step) * 1_000 + index as u64),
+                };
+                text.push_str(&Entry::Datagram(datagram).to_string());
+                text.push('\n');
+                datagrams += 1;
+            }
+        }
+        text.push_str(
+            &Entry::Ended {
+                time: at(1_793_999_600_000_000),
+            }
+            .to_string(),
+        );
+        text.push('\n');
+        let lines = 1 + 1 + datagrams + 1;
+        (text, lines, datagrams)
+    }
+
+    fn count_in(rendered: &str, name: &str) -> u64 {
+        let row = rendered
+            .lines()
+            .find(|line| line.starts_with(name))
+            .expect("the row is in the table");
+        let rest = row
+            .strip_prefix(name)
+            .expect("the row starts with its name");
+        rest.split_whitespace()
+            .next()
+            .and_then(|cell| cell.replace(',', "").parse().ok())
+            .expect("the row's count")
+    }
+
+    #[test]
+    fn the_table_shows_the_floor_first_and_every_mode_after_it() {
+        let (recording, _, _) = recording();
+        let rendered = Table::measure(&recording, Some(4_182_016))
+            .expect("the recording is measured")
+            .render();
+        let rows: Vec<&str> = rendered.lines().skip(1).collect();
+        for (row, name) in rows.iter().zip(NAMES) {
+            assert!(row.starts_with(name), "{row} is not a {name} row");
+        }
+        assert_eq!(rows.len(), NAMES.len() + 1, "{rendered}");
+    }
+
+    #[test]
+    fn every_mode_counts_every_datagram_and_the_floor_counts_every_line() {
+        let (recording, lines, datagrams) = recording();
+        let rendered = Table::measure(&recording, None)
+            .expect("the recording is measured")
+            .render();
+        assert_eq!(count_in(&rendered, "floor"), lines, "{rendered}");
+        for name in ["parse", "parse and table", "whole engine"] {
+            assert_eq!(count_in(&rendered, name), datagrams, "{name}: {rendered}");
+        }
+    }
+
+    #[test]
+    fn the_table_names_the_size_of_the_sniffer_build() {
+        let (recording, _, _) = recording();
+        let table = Table::measure(&recording, Some(4_182_016)).expect("the recording is measured");
+        let rendered = table.render();
+        assert!(
+            rendered.contains("sniffer.exe 4,182,016 bytes"),
+            "{rendered}"
+        );
+        let absent = Table {
+            measurements: table.measurements,
+            executable_bytes: None,
+        }
+        .render();
+        assert!(absent.contains("sniffer.exe absent"), "{absent}");
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_recording_is_refused() {
+        match Table::measure("not a recording\n", None) {
+            Ok(_) => panic!("a file that is not a recording must be refused"),
+            Err(reason) => {
+                assert_eq!(reason, "This file isn't a Sniffer recording.");
+            }
+        }
+    }
+}

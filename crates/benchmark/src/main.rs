@@ -1,0 +1,164 @@
+mod measure;
+mod memory;
+mod replay;
+mod table;
+
+use std::ffi::OsString;
+use std::fs;
+use std::path::Path;
+use std::process::ExitCode;
+
+const USAGE: &str = "usage: sniffer-benchmark RECORDING";
+
+fn main() -> ExitCode {
+    if run(std::env::args_os().skip(1)) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+fn run(mut arguments: impl Iterator<Item = OsString>) -> bool {
+    let Some(path) = arguments.next() else {
+        eprintln!("{USAGE}");
+        return false;
+    };
+    if arguments.next().is_some() {
+        eprintln!("{USAGE}");
+        return false;
+    }
+    let Some(recording) = read(&path) else {
+        return false;
+    };
+    match table::Table::measure(&recording, executable_beside_benchmark()) {
+        Ok(table) => {
+            print!("{}", table.render());
+            true
+        }
+        Err(reason) => {
+            eprintln!("{reason}");
+            false
+        }
+    }
+}
+
+fn read(path: &OsString) -> Option<String> {
+    match fs::read_to_string(path) {
+        Ok(recording) => Some(recording),
+        Err(error) => {
+            eprintln!(
+                "the recording {} can't be read: {error}",
+                path.to_string_lossy()
+            );
+            None
+        }
+    }
+}
+
+fn executable_beside_benchmark() -> Option<u64> {
+    let current = std::env::current_exe().ok()?;
+    executable_in(current.parent()?)
+}
+
+fn executable_in(folder: &Path) -> Option<u64> {
+    ["sniffer.exe", "sniffer"].into_iter().find_map(|name| {
+        fs::metadata(folder.join(name))
+            .ok()
+            .map(|metadata| metadata.len())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    use sniffer_engine::adapter::{AdapterId, Origin};
+    use sniffer_engine::block::AddressBlock;
+    use sniffer_engine::capturing::RunNumber;
+    use sniffer_engine::datagram::{AddressReading, Datagram, Direction, Ports};
+    use sniffer_engine::recording::{Entry, Opening, first_line};
+
+    use super::{executable_in, run};
+
+    fn folder(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("sniffer-benchmark-{}-{name}", std::process::id()))
+    }
+
+    fn recording() -> String {
+        let opening = Opening {
+            run: RunNumber::of(1),
+            origin: Origin::ThisComputer,
+            network: AddressBlock::try_from("192.168.137.0/24").expect("a network"),
+            adapter: AdapterId::of("{00000000-0000-0000-0000-000000000000}"),
+        };
+        let datagram = Datagram {
+            remote: std::net::Ipv4Addr::new(203, 0, 113, 7).into(),
+            reading: AddressReading::Ipv4Header,
+            local: std::net::Ipv4Addr::new(192, 168, 137, 23).into(),
+            hardware: None,
+            local_hardware: None,
+            ports: Ports {
+                local: 3074,
+                remote: 3478,
+            },
+            direction: Direction::Sent,
+            bytes: 48,
+            time: SystemTime::UNIX_EPOCH,
+        };
+        format!(
+            "{}\n{}\n{}\n",
+            first_line(),
+            Entry::Started {
+                time: SystemTime::UNIX_EPOCH,
+                opening,
+            },
+            Entry::Datagram(datagram)
+        )
+    }
+
+    #[test]
+    fn refuses_an_invocation_without_a_recording() {
+        assert!(!run(std::iter::empty()));
+    }
+
+    #[test]
+    fn refuses_an_invocation_with_two_recordings() {
+        assert!(!run([
+            OsString::from("one.recording"),
+            OsString::from("two.recording")
+        ]
+        .into_iter()));
+    }
+
+    #[test]
+    fn refuses_a_recording_that_is_not_there() {
+        let missing = folder("missing").join("nothing.recording");
+        assert!(!run(std::iter::once(missing.into_os_string())));
+    }
+
+    #[test]
+    fn prints_the_table_of_a_recording_on_disk() {
+        let folder = folder("recording");
+        assert!(fs::create_dir_all(&folder).is_ok());
+        let path = folder.join("evening.recording");
+        assert!(fs::write(&path, recording()).is_ok());
+        assert!(run(std::iter::once(path.into_os_string())));
+        assert!(fs::remove_dir_all(&folder).is_ok());
+    }
+
+    #[test]
+    fn finds_the_sniffer_beside_the_benchmark() {
+        let folder = folder("executable");
+        assert!(fs::create_dir_all(&folder).is_ok());
+        assert_eq!(executable_in(&folder), None);
+        assert!(fs::write(folder.join("sniffer.exe"), [0_u8; 12]).is_ok());
+        assert_eq!(executable_in(&folder), Some(12));
+        assert!(fs::remove_file(folder.join("sniffer.exe")).is_ok());
+        assert!(fs::write(folder.join("sniffer"), [0_u8; 7]).is_ok());
+        assert_eq!(executable_in(&folder), Some(7));
+        assert!(fs::remove_dir_all(&folder).is_ok());
+    }
+}
