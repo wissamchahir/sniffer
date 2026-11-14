@@ -38,8 +38,13 @@ if let Err(why) = sniffer.stop() {
 ```
 
 `Sniffer::stop(self) -> Result<(), StopError>` stops the capture first, so its last feed reaches every subscriber, then the session, lookups and lists, the line, and storage last.
-Each service handles every command and event already queued in it, runs `end`, and is joined.
-`StopError::Save(Problem)` says the last history save failed, and `StopError::Service(Stopped)` names the first service thread that had panicked, with its `Cause`: `Said(Message)` or `Unsaid`; the app words it in `wording::stop_error`.
+`Sniffer::stop_within(self, longest)` waits up to `longest` for each service instead of 30 seconds.
+Each service handles every command and event already queued in it and runs `end`.
+Each finish waits up to 30 seconds for its thread to end, and a service that ends in time is joined.
+`StopError::Save(Problem)` says the last history save failed.
+`StopError::Service(Stopped)` names the first service thread that had panicked, with its `Cause`: `Said(Message)` or `Unsaid`; the app words it in `wording::stop_error`.
+`StopError::StillRunning(thread)` names a service thread that was still running after the deadline it was given, which is not joined.
+`service::Handle::finish` answers `service::FinishError::Stopped(Stopped)` or `service::FinishError::StillRunning(thread)`.
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
@@ -145,6 +150,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 | `Sniffer::pause()`                                         | Closes the capture run and answers `Waited<PauseAnswer>`: paused with the run, already paused with the run, not capturing, or stopped                                                              |
 | `Sniffer::resume()`                                        | Opens a new run on the paused adapter and answers `Waited<ResumeAnswer>`: resumed with the new run, not paused, no adapter, or stopped                                                             |
 | `Sniffer::stop()`                                          | Stops every service; the peers stay until the next start                                                                                                                                           |
+| `Sniffer::stop_within(longest)`                            | Stops every service, waiting at most `longest` for each one                                                                                                                                        |
 | `Recording::finish()`                                      | Stops the capture and waits for the close its stop caused to reach the recording                                                                                                                   |
 | `Sniffer::wait_capture(deadline, is_interrupted, look)`    | Waits for one capture state that satisfies `look`                                                                                                                                                  |
 | `Sniffer::record(path, create)`                            | Joins the capture feed and writes every item to a file                                                                                                                                             |
@@ -565,8 +571,8 @@ It publishes that state on the statistics tick, on a note, on a failure, when a 
 `Recording::note_commands()` gives the recorder's command handle, so a front end that reads typed lines sends `recorder::Command::Note` for each note itself.
 A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
-`RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)` or `Failed(RecordingFailure)`.
-`Failed` carries why the recorder could not write the file or read a note, and `Stopped` says the recorder thread panicked, so a recording that failed is never reported saved.
+`RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)`, `StillRunning(thread)` or `Failed(RecordingFailure)`.
+`Failed` carries why the recorder could not write the file or read a note, `Stopped` says the recorder thread panicked, and `StillRunning` names the thread that didn't end within its 30-second deadline, so a recording that failed is never reported saved.
 The app writes every sentence for these, so the engine reports a kind and never the words a person reads.
 
 ```rust

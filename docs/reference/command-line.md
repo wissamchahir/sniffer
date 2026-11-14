@@ -105,6 +105,7 @@ Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can cap
 
 Prints the frame when something changed, with a blank line between frames.
 Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
+At its `--for` deadline it takes one last snapshot, and prints that frame when the text changed.
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 

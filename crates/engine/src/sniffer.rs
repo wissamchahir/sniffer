@@ -22,8 +22,8 @@ use crate::network::WindowsNetwork;
 use crate::recorder::{Recording, RecordingError};
 use crate::service::Sink;
 use crate::service::{
-    Changes, Commands, Doorbell, Handle, Mailbox, Reply, Service, StartError, StartFailure, Step,
-    Stopped, Waited, start,
+    self, Changes, Commands, Doorbell, FinishError, Handle, Mailbox, Reply, Service, StartError,
+    StartFailure, Step, Stopped, Waited, start,
 };
 use crate::session::{Numbers, Owners, Session, SessionService};
 use crate::special::Registry;
@@ -143,6 +143,7 @@ fn start_lookups(
 pub enum StopError {
     Save(Problem),
     Service(Stopped),
+    StillRunning(String),
 }
 
 fn start_capturing(
@@ -609,22 +610,34 @@ impl Sniffer {
         self.lists.commands()
     }
 
-    pub fn stop(mut self) -> Result<(), StopError> {
+    pub fn stop(self) -> Result<(), StopError> {
+        self.stop_within(service::FINISH_PATIENCE)
+    }
+
+    pub fn stop_within(mut self, longest: Duration) -> Result<(), StopError> {
         let storage = self.storage.view();
-        let mut outcomes = vec![self.capture.finish()];
+        let mut outcomes = vec![self.capture.finish_within(longest)];
         if let Some(session) = self.session.take() {
-            outcomes.push(session.finish());
+            outcomes.push(session.finish_within(longest));
         }
-        outcomes.push(self.lookups.finish());
-        outcomes.push(self.lists.finish());
-        outcomes.push(self.line.finish());
-        outcomes.push(self.storage.finish());
+        outcomes.push(self.lookups.finish_within(longest));
+        outcomes.push(self.lists.finish_within(longest));
+        outcomes.push(self.line.finish_within(longest));
+        outcomes.push(self.storage.finish_within(longest));
         let saved = storage.read(|stored| stored.final_save_problem.clone());
+        let still_running = outcomes.iter().find_map(|outcome| match outcome {
+            Err(FinishError::StillRunning(thread)) => Some(thread.clone()),
+            _ => None,
+        });
         let stopped = outcomes
             .into_iter()
             .filter_map(Result::err)
+            .filter_map(|error| match error {
+                FinishError::Stopped(stopped) => Some(stopped),
+                FinishError::StillRunning(_) => None,
+            })
             .min_by_key(|stopped| stopped.order);
-        stop_error(saved, stopped)
+        stop_error(saved, still_running, stopped)
     }
 }
 
@@ -684,11 +697,16 @@ fn wait_until<S: Service, T>(
     }
 }
 
-fn stop_error(saved: Option<Problem>, outcome: Option<Stopped>) -> Result<(), StopError> {
-    match (saved, outcome) {
-        (Some(problem), _) => Err(StopError::Save(problem)),
-        (None, Some(stopped)) => Err(StopError::Service(stopped)),
-        (None, None) => Ok(()),
+fn stop_error(
+    saved: Option<Problem>,
+    still_running: Option<String>,
+    outcome: Option<Stopped>,
+) -> Result<(), StopError> {
+    match (saved, still_running, outcome) {
+        (Some(problem), _, _) => Err(StopError::Save(problem)),
+        (None, Some(thread), _) => Err(StopError::StillRunning(thread)),
+        (None, None, Some(stopped)) => Err(StopError::Service(stopped)),
+        (None, None, None) => Ok(()),
     }
 }
 
@@ -745,9 +763,15 @@ impl StorageOnly {
     pub fn stop(self) -> Result<(), StopError> {
         let saved = self.storage.view();
         let outcome = self.storage.finish().err();
+        let (still_running, stopped) = match outcome {
+            Some(FinishError::Stopped(stopped)) => (None, Some(stopped)),
+            Some(FinishError::StillRunning(thread)) => (Some(thread), None),
+            None => (None, None),
+        };
         stop_error(
             saved.read(|stored| stored.final_save_problem.clone()),
-            outcome,
+            still_running,
+            stopped,
         )
     }
 }
