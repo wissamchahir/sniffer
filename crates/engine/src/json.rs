@@ -5,8 +5,8 @@ use std::mem::size_of;
 
 use crate::storage::LONGEST_FILE;
 
+pub(crate) use reader::{JsonError, Part, Scalar, Step, texts_at, visit_along};
 use reader::{JsonEvent, walk};
-pub(crate) use reader::{Part, Scalar, Step, texts_at, visit_along};
 
 pub(crate) const DEEPEST_NESTING: usize = 512;
 const MOST_VALUES: usize = LONGEST_FILE / size_of::<Json>();

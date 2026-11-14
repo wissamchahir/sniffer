@@ -9,6 +9,7 @@ use windows::Win32::UI::Shell::{
 use windows::core::GUID;
 
 use super::{FolderError, Folders};
+use crate::message::Message;
 
 impl Folders {
     pub fn locate() -> Result<Self, FolderError> {
@@ -26,7 +27,7 @@ pub(crate) fn known_folder(folder: &GUID) -> Result<PathBuf, FolderError> {
             unsafe { CoTaskMemFree(Some(path.as_ptr().cast_const().cast())) };
             Ok(located)
         }
-        Err(error) => Err(FolderError::Windows(error.message())),
+        Err(error) => Err(FolderError::Windows(Message::new(error.message()))),
     }
 }
 

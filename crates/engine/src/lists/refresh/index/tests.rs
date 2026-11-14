@@ -4,9 +4,8 @@ use super::super::testing::{day, entry, ready};
 use super::load;
 use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
-use crate::lists::failure::Failure;
+use crate::lists::failure::{Failure, SavedFailure};
 use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
-use crate::message::Message;
 use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS, NETWORKS_V6, looping};
 
 #[test]
@@ -44,7 +43,7 @@ fn says_when_a_saved_list_cannot_be_read() {
         load(entry("cloudflare"), &shelf, None).err(),
         Some(Failure::Saved {
             list: "cloudflare".to_owned(),
-            reason: Message::new("it holds no records"),
+            reason: SavedFailure::Empty,
         })
     );
 }
@@ -64,7 +63,7 @@ fn refuses_a_saved_database_whose_tree_loops() {
         load(entry("origin-asn"), &shelf, Some(&day("20200101"))).err(),
         Some(Failure::Saved {
             list: "origin-asn".to_owned(),
-            reason: Message::new("it holds no records"),
+            reason: SavedFailure::Empty,
         })
     );
 }

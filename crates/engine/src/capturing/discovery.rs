@@ -3,8 +3,8 @@ use std::net::IpAddr;
 use crate::adapter::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen, find,
 };
-use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
+use crate::service::Cause;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Source {
@@ -115,7 +115,7 @@ impl Environment {
 pub(super) struct Discovery {
     environment: Environment,
     is_following_adapters: bool,
-    watch_failure: Option<Message>,
+    watch_failure: Option<Cause>,
     choice: Choice,
 }
 
@@ -192,11 +192,11 @@ impl Discovery {
         self.is_following_adapters
     }
 
-    pub(super) fn watch_failure(&self) -> Option<&Message> {
+    pub(super) fn watch_failure(&self) -> Option<&Cause> {
         self.watch_failure.as_ref()
     }
 
-    pub(super) fn watch_failed(&mut self, cause: Message) {
+    pub(super) fn watch_failed(&mut self, cause: Cause) {
         self.watch_failure.get_or_insert(cause);
     }
 

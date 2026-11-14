@@ -1,5 +1,9 @@
 use std::fmt;
 
+use crate::json::JsonError;
+use crate::location::GeoIpError;
+use crate::message::Message;
+
 mod addresses;
 mod categories;
 mod networks;
@@ -16,9 +20,10 @@ pub(crate) use registry::makers;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ParseError {
-    NotText(String),
-    Json(String),
-    GeoIp(String),
+    NotText(Message),
+    NotJson { offset: usize },
+    TooDeep { offset: usize, deepest: usize },
+    GeoIp(GeoIpError),
     NoColumns { list: String, columns: String },
     NoColumn { list: String, column: String },
     NoAssignment { line: usize },
@@ -34,11 +39,43 @@ pub enum ParseError {
     NoRegistryRows,
 }
 
+impl From<JsonError> for ParseError {
+    fn from(error: JsonError) -> Self {
+        match error {
+            JsonError::NotJson { offset } => Self::NotJson { offset },
+            JsonError::TooDeep { offset, deepest } => Self::TooDeep { offset, deepest },
+        }
+    }
+}
+
 impl fmt::Display for ParseError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::NotText(reason) => write!(formatter, "the list isn't UTF-8 text: {reason}"),
-            Self::Json(reason) | Self::GeoIp(reason) => formatter.write_str(reason),
+            Self::NotText(reason) => {
+                write!(formatter, "the list isn't UTF-8 text: {}", reason.text())
+            }
+            Self::NotJson { offset } => write!(formatter, "not JSON at byte {offset}"),
+            Self::TooDeep { offset, deepest } => write!(
+                formatter,
+                "nested deeper than {deepest} levels at byte {offset}"
+            ),
+            Self::GeoIp(GeoIpError::Unreadable(reason)) => write!(
+                formatter,
+                "the file isn't a GeoIP database: {}",
+                reason.text()
+            ),
+            Self::GeoIp(GeoIpError::Loops) => {
+                formatter.write_str("the file isn't a GeoIP database: its search tree loops")
+            }
+            Self::GeoIp(GeoIpError::BuiltInUnreadable) => formatter.write_str(
+                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind",
+            ),
+            Self::GeoIp(GeoIpError::WrongDatabase { found, expected }) => write!(
+                formatter,
+                "the database is {}, not {}",
+                found.text(),
+                expected.text()
+            ),
             Self::NoColumns { list, columns } => {
                 write!(formatter, "{list} has no {columns} columns")
             }
@@ -75,7 +112,8 @@ impl fmt::Display for ParseError {
 }
 
 pub(crate) fn text(download: &[u8]) -> Result<&str, ParseError> {
-    let text = str::from_utf8(download).map_err(|error| ParseError::NotText(error.to_string()))?;
+    let text = str::from_utf8(download)
+        .map_err(|error| ParseError::NotText(Message::new(error.to_string())))?;
     Ok(text.strip_prefix('\u{feff}').unwrap_or(text))
 }
 
@@ -92,7 +130,8 @@ mod tests {
     use crate::json::Step;
     use crate::lists::csv;
     use crate::lists::index::{Category, Share};
-    use crate::location::AsNumber;
+    use crate::location::{AsNumber, GeoIpError};
+    use crate::message::Message;
 
     fn cuts(text: &str) -> impl Iterator<Item = &str> {
         text.char_indices()
@@ -166,11 +205,11 @@ mod tests {
         );
         assert_eq!(
             super::categories(br#"[{"asn":1,"stats":{"a":}}]"#),
-            Err(ParseError::Json("not JSON at byte 23".to_owned()))
+            Err(ParseError::NotJson { offset: 23 })
         );
         assert_eq!(
             super::categories(br#"[{"asn":1,"stats":"\ud800"}]"#),
-            Err(ParseError::Json("not JSON at byte 19".to_owned()))
+            Err(ParseError::NotJson { offset: 19 })
         );
         let deeper = format!(
             "[{{\"stats\":{}{}}}]",
@@ -179,10 +218,10 @@ mod tests {
         );
         assert_eq!(
             super::categories(deeper.as_bytes()),
-            Err(ParseError::Json(format!(
-                "nested deeper than {DEEPEST_NESTING} levels at byte {}",
-                DEEPEST_NESTING + 8
-            )))
+            Err(ParseError::TooDeep {
+                offset: DEEPEST_NESTING + 8,
+                deepest: DEEPEST_NESTING,
+            })
         );
     }
 
@@ -463,9 +502,10 @@ mod tests {
         let brackets = "[".repeat(100_000);
         assert_eq!(
             addresses(&PIA, brackets.as_bytes()),
-            Err(ParseError::Json(format!(
-                "nested deeper than {DEEPEST_NESTING} levels at byte {DEEPEST_NESTING}"
-            )))
+            Err(ParseError::TooDeep {
+                offset: DEEPEST_NESTING,
+                deepest: DEEPEST_NESTING,
+            })
         );
     }
 
@@ -566,7 +606,7 @@ mod tests {
         }
         assert_eq!(
             addresses(&PIA, b"<html></html>"),
-            Err(ParseError::Json("not JSON at byte 0".to_owned()))
+            Err(ParseError::NotJson { offset: 0 })
         );
         assert!(text(b"10.0.0.0/8\xff").is_err());
     }
@@ -575,16 +615,35 @@ mod tests {
     fn says_each_parse_failure_in_a_sentence() {
         let failures = [
             (
-                ParseError::NotText("invalid utf-8".to_owned()),
+                ParseError::NotText(Message::new("invalid utf-8")),
                 "the list isn't UTF-8 text: invalid utf-8",
             ),
+            (ParseError::NotJson { offset: 0 }, "not JSON at byte 0"),
             (
-                ParseError::Json("not JSON at byte 0".to_owned()),
-                "not JSON at byte 0",
+                ParseError::TooDeep {
+                    offset: 72,
+                    deepest: 64,
+                },
+                "nested deeper than 64 levels at byte 72",
             ),
             (
-                ParseError::GeoIp("the database is X, not Y".to_owned()),
-                "the database is X, not Y",
+                ParseError::GeoIp(GeoIpError::Unreadable(Message::new("not a database"))),
+                "the file isn't a GeoIP database: not a database",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::Loops),
+                "the file isn't a GeoIP database: its search tree loops",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::BuiltInUnreadable),
+                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind",
+            ),
+            (
+                ParseError::GeoIp(GeoIpError::WrongDatabase {
+                    found: Message::new("DBIP-City-Lite"),
+                    expected: Message::new("GeoIP2-Country"),
+                }),
+                "the database is DBIP-City-Lite, not GeoIP2-Country",
             ),
             (
                 ParseError::NoColumns {

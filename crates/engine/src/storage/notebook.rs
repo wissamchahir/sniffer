@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId};
+use crate::message::Message;
 use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
@@ -184,29 +185,13 @@ pub enum EditError {
     DuplicateRule,
     NoSuchRule,
     TooLong { kind: TextKind, longest: usize },
-    Failed(String),
-}
-
-impl fmt::Display for EditError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::EmptyListName => formatter.write_str("A list needs a name."),
-            Self::NotOnList => formatter.write_str("That peer isn't on that list."),
-            Self::DuplicateRule => formatter.write_str("That hide rule already exists."),
-            Self::NoSuchRule => formatter.write_str("There is no such hide rule."),
-            Self::TooLong { kind, longest } => {
-                write!(formatter, "A {kind} holds at most {longest} bytes.")
-            }
-            Self::Failed(reason) => {
-                write!(formatter, "Sniffer couldn't use its storage: {reason}")
-            }
-        }
-    }
+    RuleNotReturned,
+    Failed(Message),
 }
 
 impl From<DatabaseError> for EditError {
     fn from(error: DatabaseError) -> Self {
-        Self::Failed(error.to_string())
+        Self::Failed(Message::new(error.to_string()))
     }
 }
 
@@ -437,6 +422,7 @@ mod tests {
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::IpType;
     use crate::location::AsNumber;
+    use crate::message::Message;
     use crate::storage::files::{File, read_integer};
     use crate::test_support::FRIEND;
     use crate::test_support::Scratch;
@@ -639,7 +625,7 @@ mod tests {
         let added = add_rule(&database, &key(RuleKind::Type, "Hosting"));
         assert_eq!(
             added.err(),
-            Some(EditError::Failed("no such table: rules".to_owned()))
+            Some(EditError::Failed(Message::new("no such table: rules")))
         );
     }
 
@@ -1010,7 +996,7 @@ mod tests {
         ] {
             assert_eq!(
                 apply(&database, &edit).err(),
-                Some(EditError::Failed("no such table: peers".to_owned()))
+                Some(EditError::Failed(Message::new("no such table: peers")))
             );
         }
         database
@@ -1018,11 +1004,11 @@ mod tests {
             .expect("a broken file");
         assert_eq!(
             change_rule(&database, RuleId(1), true),
-            Err(EditError::Failed("no such table: rules".to_owned()))
+            Err(EditError::Failed(Message::new("no such table: rules")))
         );
         assert_eq!(
             remove_rule(&database, RuleId(1)),
-            Err(EditError::Failed("no such table: rules".to_owned()))
+            Err(EditError::Failed(Message::new("no such table: rules")))
         );
     }
 }

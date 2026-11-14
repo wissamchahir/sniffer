@@ -38,7 +38,7 @@ impl ListsService {
         let exchange = self
             .network
             .exchange()
-            .map_err(|reason| Failure::Fetch(FetchError::Stack(reason)))?;
+            .map_err(|reason| Failure::Fetch(FetchError::Stack(Message::new(reason))))?;
         Ok(Task {
             entry,
             download,
@@ -188,7 +188,9 @@ impl ListsService {
             move |stop| {
                 let outcome = match (held, exchange) {
                     (None, _) => Err(Failure::UnknownList(key.clone())),
-                    (Some(_), Err(reason)) => Err(Failure::Fetch(FetchError::Stack(reason))),
+                    (Some(_), Err(reason)) => {
+                        Err(Failure::Fetch(FetchError::Stack(Message::new(reason))))
+                    }
                     (Some((entry, shelved)), Ok(exchange)) => {
                         let held = Existing {
                             validators: shelved.memory().validators(),

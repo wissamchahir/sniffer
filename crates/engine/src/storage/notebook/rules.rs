@@ -274,7 +274,7 @@ pub(crate) fn add(database: &Database, key: &RuleKey) -> Result<Rule, EditError>
         Err(error) if error.is_constraint() => Err(EditError::DuplicateRule),
         written => {
             written?;
-            added.ok_or_else(|| EditError::Failed("the stored rule came back empty".to_owned()))
+            added.ok_or(EditError::RuleNotReturned)
         }
     }
 }

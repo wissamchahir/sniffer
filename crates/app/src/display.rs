@@ -59,7 +59,7 @@ impl Frame {
         if let Some(cause) = &self.snapshot.address_watch_failure {
             lines.push(format!(
                 "Following address changes failed: {}. Sniffer keeps capturing.",
-                cause.text()
+                wording::cause(cause)
             ));
         }
         if !self.snapshot.is_following_adapters {
@@ -310,11 +310,15 @@ mod tests {
     fn names_the_cause_of_a_failed_address_watch() {
         let mut frame = stopped(Some(Ok(ADMINISTRATORS)), Source::Unchecked);
         assert!(!frame.render(0).contains("Following address changes failed"));
-        frame.snapshot.address_watch_failure = Some(sniffer_engine::message::Message::new(
-            "an address change that panics",
+        frame.snapshot.address_watch_failure = Some(sniffer_engine::service::Cause::Said(
+            sniffer_engine::message::Message::new("an address change that panics"),
         ));
         assert!(frame.render(0).contains(
             "Following address changes failed: an address change that panics. Sniffer keeps capturing.\n"
+        ));
+        frame.snapshot.address_watch_failure = Some(sniffer_engine::service::Cause::Unsaid);
+        assert!(frame.render(0).contains(
+            "Following address changes failed: it didn't say why. Sniffer keeps capturing.\n"
         ));
     }
 

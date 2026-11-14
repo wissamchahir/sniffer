@@ -6,10 +6,10 @@ use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure, Origin};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics};
 use crate::datagram::{Datagram, Unread};
 use crate::devices::Devices;
-use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::{Admission, PacketsBeforeConsoleSent, Peers, Roster};
 use crate::recording::{Opening, RunLifecycle, RunStatistics};
+use crate::service::Cause;
 use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
@@ -267,7 +267,7 @@ pub struct Snapshot {
     pub npcap: Option<Result<Npcap, NpcapProblem>>,
     pub source: Source,
     pub is_following_adapters: bool,
-    pub address_watch_failure: Option<Message>,
+    pub address_watch_failure: Option<Cause>,
     pub offer: Option<CaptureAdapter>,
     pub state: CaptureState,
     pub peer_count: usize,
@@ -377,11 +377,11 @@ impl Capturing {
     }
 
     #[must_use]
-    pub fn address_watch_failure(&self) -> Option<&Message> {
+    pub fn address_watch_failure(&self) -> Option<&Cause> {
         self.discovery.watch_failure()
     }
 
-    pub(crate) fn address_watch_failed(&mut self, cause: Message) {
+    pub(crate) fn address_watch_failed(&mut self, cause: Cause) {
         self.discovery.watch_failed(cause);
     }
 

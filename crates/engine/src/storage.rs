@@ -22,8 +22,8 @@ pub use notebook::{
     RuleKey, RuleKind, Stamped, TextKind, check_list_name, has_words,
 };
 pub use notebook_file::{
-    AddressList, AddressListFailure, Counts, EntryProblem, ImportFailure, ImportReport,
-    LONGEST_FILE, NotebookFile, Section,
+    AddressList, AddressListFailure, Counts, EntryProblem, FORMAT, ImportFailure, ImportReport,
+    LONGEST_FILE, MOST_ADDRESSES, NotebookFile, Section, VERSION,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use service::{Command, Event, Query, StorageService};
@@ -151,6 +151,7 @@ mod tests {
     use crate::lists::hiding::{Observed, RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::AsNumber;
+    use crate::message::Message;
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Sniffer, StopError, StorageOnly};
     use crate::storage::history::tests::datagram_at;
@@ -771,7 +772,7 @@ mod tests {
         assert_eq!(
             NotebookFile::read(Cursor::new(text)),
             Err(ImportFailure::Entry {
-                address: "203.0.113.7.8".to_owned(),
+                address: Message::new("203.0.113.7.8"),
                 problem: super::EntryProblem::NotAnAddress
             })
         );
@@ -951,7 +952,7 @@ mod tests {
             failed
                 .storage_handle()
                 .read(|stored| stored.notebook_problem.clone()),
-            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
+            Some(Problem::Failed(_))
         ));
         assert!(folders.roaming().join("Sniffer.sqlite").is_file());
         assert!(failed.stop().is_ok());
@@ -1220,10 +1221,7 @@ mod tests {
         permissions.set_mode(0o555);
         std::fs::set_permissions(&folder, permissions.clone()).expect("a read-only folder");
         let (database, warning) = open_file(File::Notebook, &folder);
-        assert!(matches!(
-            database.err(),
-            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
-        ));
+        assert!(matches!(database.err(), Some(Problem::Failed(_))));
         assert_eq!(warning, None);
         permissions.set_mode(0o755);
         std::fs::set_permissions(&folder, permissions).expect("the folder again");
@@ -1242,18 +1240,20 @@ mod tests {
         std::fs::write(folders.local(), "a file where the folder goes").expect("a file");
         let opened = sniffer(Ok(folders), TestCapture::opened());
         assert!(matches!(
-            opened.storage_handle().read(|stored| stored.notebook_problem.clone()),
-            Some(Problem::Failed(reason)) if !reason.to_string().is_empty()
+            opened
+                .storage_handle()
+                .read(|stored| stored.notebook_problem.clone()),
+            Some(Problem::Failed(_))
         ));
     }
 
     #[test]
     fn without_folders_storage_says_why() {
         let lost = sniffer(
-            Err(FolderError::Windows("Element not found.".to_owned())),
+            Err(FolderError::Windows(Message::new("Element not found."))),
             TestCapture::opened(),
         );
-        let problem = Problem::NoFolders("Element not found.".to_owned());
+        let problem = Problem::NoFolders(FolderError::Windows(Message::new("Element not found.")));
         assert_eq!(
             lost.storage_handle()
                 .read(|stored| stored.notebook_problem.clone()),
@@ -1287,7 +1287,10 @@ mod tests {
         );
         assert!(storage.stop().is_ok());
         let lost = StorageOnly::open(Err(FolderError::Unnamed)).expect("the storage opens");
-        assert!(matches!(lost.notes(FRIEND.into()), Err(Problem::Failed(_))));
+        assert!(matches!(
+            lost.notes(FRIEND.into()),
+            Err(Problem::NoFolders(FolderError::Unnamed))
+        ));
         assert!(lost.stop().is_ok());
     }
 
@@ -1316,7 +1319,10 @@ mod tests {
         );
         assert!(running.stop().is_ok());
         let lost = sniffer(Err(FolderError::Unnamed), TestCapture::opened());
-        assert!(matches!(lost.notes(FRIEND.into()), Err(Problem::Failed(_))));
+        assert!(matches!(
+            lost.notes(FRIEND.into()),
+            Err(Problem::NoFolders(FolderError::Unnamed))
+        ));
         assert!(lost.stop().is_ok());
     }
 
@@ -1326,9 +1332,7 @@ mod tests {
         assert_eq!(
             lost.storage_handle()
                 .read(|stored| stored.notebook_problem.clone()),
-            Some(Problem::Failed(ProblemFailure::Refused(
-                "Sniffer's cache files have no names".to_owned()
-            )))
+            Some(Problem::NoFolders(FolderError::Unnamed))
         );
     }
 
@@ -1365,7 +1369,7 @@ mod tests {
     #[test]
     fn a_missing_folder_does_not_fail_a_command_that_never_saved() {
         let lost = sniffer(
-            Err(FolderError::Windows("Element not found.".to_owned())),
+            Err(FolderError::Windows(Message::new("Element not found."))),
             TestCapture::opened(),
         );
         assert!(lost.stop().is_ok());
@@ -1427,7 +1431,7 @@ mod tests {
     }
 
     #[test]
-    fn says_each_problem_in_words() {
+    fn names_the_problem_of_each_file_that_will_not_open() {
         let scratch = Scratch::new();
         let path = scratch.path().join("broken.sqlite");
         std::fs::write(&path, "not a database").expect("a broken file");
@@ -1436,9 +1440,7 @@ mod tests {
             .expect_err("SQLite refuses the file");
         assert_eq!(
             Problem::from(super::Unopened::Database(corrupt)),
-            Problem::Failed(ProblemFailure::Database(
-                "a storage file is unreadable".to_owned()
-            ))
+            Problem::Failed(ProblemFailure::Unreadable)
         );
         assert_eq!(
             Problem::from(super::Unopened::Foreign("Sniffer.sqlite".to_owned())),
@@ -1449,73 +1451,13 @@ mod tests {
             Problem::from(super::Unopened::File(file.clone())),
             Problem::Failed(ProblemFailure::File(file.clone()))
         );
-        let words: Vec<String> = [
-            Problem::NoFolders("Element not found.".to_owned()),
-            Problem::Held,
-            Problem::Newer { found: 2, known: 1 },
-            Problem::Edit(EditError::EmptyListName),
-            Problem::Edit(EditError::NotOnList),
-            Problem::Edit(EditError::DuplicateRule),
-            Problem::Edit(EditError::NoSuchRule),
-            Problem::Corrupt {
-                file: "Sniffer.sqlite".to_owned(),
-                kept_as: "Sniffer.sqlite.corrupt".to_owned(),
-            },
-            Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned())),
-            Problem::Failed(ProblemFailure::File(file)),
-            Problem::Failed(ProblemFailure::Foreign("Sniffer.sqlite".to_owned())),
-            Problem::Stopped,
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        for (kind, longest, sentence) in [
-            (
-                TextKind::Label,
-                LONGEST_LABEL,
-                "A label holds at most 256 bytes.",
-            ),
-            (
-                TextKind::Note,
-                LONGEST_NOTE,
-                "A note holds at most 16384 bytes.",
-            ),
-            (
-                TextKind::ListName,
-                LONGEST_LIST_NAME,
-                "A list name holds at most 256 bytes.",
-            ),
-        ] {
-            assert_eq!(EditError::TooLong { kind, longest }.to_string(), sentence);
-        }
-        assert_eq!(
-            words,
-            [
-                "Sniffer couldn't find your AppData folders: Element not found.",
-                "Another Sniffer is using your storage. Close it and try again.",
-                "A newer Sniffer saved this storage, in layout 2; this one knows up to layout 1, so it leaves the file as it is.",
-                "A list needs a name.",
-                "That peer isn't on that list.",
-                "That hide rule already exists.",
-                "There is no such hide rule.",
-                "Sniffer couldn't read Sniffer.sqlite, so it kept it as Sniffer.sqlite.corrupt and started a new one.",
-                "Sniffer couldn't use its storage: disk I/O error",
-                "Sniffer couldn't use its storage: permission denied",
-                "Sniffer couldn't use its storage: Sniffer.sqlite holds another program's data",
-                "Sniffer's storage service stopped.",
-            ]
-        );
     }
 
     #[test]
     fn an_edit_failure_reads_like_a_storage_failure() {
         assert_eq!(
-            Problem::from(EditError::Failed("disk I/O error".to_owned())),
-            Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned()))
-        );
-        assert_eq!(
-            Problem::Edit(EditError::Failed("disk I/O error".to_owned())).to_string(),
-            "Sniffer couldn't use its storage: disk I/O error"
+            Problem::from(EditError::Failed(Message::new("disk I/O error"))),
+            Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error")))
         );
     }
 

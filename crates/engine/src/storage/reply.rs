@@ -1,7 +1,8 @@
-use std::fmt;
 use std::sync::mpsc::{self, Receiver};
 
 use crate::database::DatabaseError;
+use crate::folders::FolderError;
+use crate::message::Message;
 use crate::service::{Handle, Sink};
 
 use super::files::{FileFailure, Unopened};
@@ -10,7 +11,7 @@ use super::service::{Command, StorageService};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Problem {
-    NoFolders(String),
+    NoFolders(FolderError),
     Held,
     Newer { found: i64, known: i64 },
     Edit(EditError),
@@ -21,20 +22,11 @@ pub enum Problem {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProblemFailure {
-    Database(String),
+    Database(Message),
+    Unreadable,
     File(FileFailure),
     Foreign(String),
-    Refused(String),
-}
-
-impl fmt::Display for ProblemFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Database(reason) | Self::Refused(reason) => formatter.write_str(reason),
-            Self::File(error) => write!(formatter, "{error}"),
-            Self::Foreign(name) => write!(formatter, "{name} holds another program's data"),
-        }
-    }
+    Refused(Message),
 }
 
 impl From<Unopened> for Problem {
@@ -42,10 +34,12 @@ impl From<Unopened> for Problem {
         match unopened {
             Unopened::Newer { found, known } => Self::Newer { found, known },
             Unopened::Database(error) if error.is_busy() => Self::Held,
-            Unopened::Database(error) if error.is_corrupt() => Self::Failed(
-                ProblemFailure::Database("a storage file is unreadable".to_owned()),
-            ),
-            Unopened::Database(error) => Self::Failed(ProblemFailure::Database(error.to_string())),
+            Unopened::Database(error) if error.is_corrupt() => {
+                Self::Failed(ProblemFailure::Unreadable)
+            }
+            Unopened::Database(error) => {
+                Self::Failed(ProblemFailure::Database(Message::new(error.to_string())))
+            }
             Unopened::File(error) => Self::Failed(ProblemFailure::File(error)),
             Unopened::Foreign(name) => Self::Failed(ProblemFailure::Foreign(name)),
         }
@@ -63,30 +57,6 @@ impl From<EditError> for Problem {
         match error {
             EditError::Failed(reason) => Self::Failed(ProblemFailure::Refused(reason)),
             refusal => Self::Edit(refusal),
-        }
-    }
-}
-
-impl fmt::Display for Problem {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoFolders(reason) => write!(
-                formatter,
-                "Sniffer couldn't find your AppData folders: {reason}"
-            ),
-            Self::Held => formatter
-                .write_str("Another Sniffer is using your storage. Close it and try again."),
-            Self::Newer { found, known } => write!(
-                formatter,
-                "A newer Sniffer saved this storage, in layout {found}; this one knows up to layout {known}, so it leaves the file as it is."
-            ),
-            Self::Edit(error) => write!(formatter, "{error}"),
-            Self::Corrupt { file, kept_as } => write!(
-                formatter,
-                "Sniffer couldn't read {file}, so it kept it as {kept_as} and started a new one."
-            ),
-            Self::Failed(reason) => write!(formatter, "Sniffer couldn't use its storage: {reason}"),
-            Self::Stopped => formatter.write_str("Sniffer's storage service stopped."),
         }
     }
 }

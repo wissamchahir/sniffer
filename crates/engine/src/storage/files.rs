@@ -1,4 +1,3 @@
-use std::fmt;
 use std::fs;
 use std::io;
 use std::io::Write as _;
@@ -8,6 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::StaticText;
 use crate::database::{Database, DatabaseError};
+use crate::message::Message;
 use crate::replacing::replace;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub(crate) enum Unopened {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FileFailure {
     kind: io::ErrorKind,
-    reason: String,
+    reason: Message,
 }
 
 impl FileFailure {
@@ -35,20 +35,19 @@ impl FileFailure {
     pub fn kind(&self) -> io::ErrorKind {
         self.kind
     }
+
+    #[must_use]
+    pub fn reason(&self) -> &Message {
+        &self.reason
+    }
 }
 
 impl From<io::Error> for FileFailure {
     fn from(error: io::Error) -> Self {
         Self {
             kind: error.kind(),
-            reason: error.to_string(),
+            reason: Message::new(error.to_string()),
         }
-    }
-}
-
-impl fmt::Display for FileFailure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.reason)
     }
 }
 
@@ -660,9 +659,7 @@ mod tests {
         ));
         assert_eq!(
             broken.map(Problem::from),
-            Some(Problem::Failed(ProblemFailure::Database(
-                "a storage file is unreadable".to_owned()
-            )))
+            Some(Problem::Failed(ProblemFailure::Unreadable))
         );
     }
 
@@ -758,7 +755,7 @@ mod tests {
             .expect("writes again");
         assert!(matches!(
             moved,
-            Err(Unopened::File(reason)) if !reason.to_string().is_empty()
+            Err(Unopened::File(reason)) if !reason.reason().text().is_empty()
         ));
     }
 
@@ -889,7 +886,7 @@ mod tests {
         std::fs::write(&blocker, "a file where the folder goes").expect("a file");
         assert!(matches!(
             File::Notebook.open(&blocker).err(),
-            Some(Unopened::File(reason)) if !reason.to_string().is_empty()
+            Some(Unopened::File(reason)) if !reason.reason().text().is_empty()
         ));
         let corrupt = scratch.path().join("corrupt");
         std::fs::create_dir_all(&corrupt).expect("a folder");
@@ -1081,7 +1078,7 @@ mod tests {
     fn keeps_the_kind_of_a_file_error() {
         let failure = FileFailure::from(std::io::Error::from(ErrorKind::PermissionDenied));
         assert_eq!(failure.kind(), ErrorKind::PermissionDenied);
-        assert_eq!(failure.to_string(), "permission denied");
+        assert_eq!(failure.reason().text(), "permission denied");
     }
 
     fn part_names(folder: &Path) -> Vec<String> {

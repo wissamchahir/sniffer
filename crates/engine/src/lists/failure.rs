@@ -25,14 +25,23 @@ pub enum Failure {
     NotPublished(String),
     Unpacked(Message),
     Unsaved(Message),
+    NoFileName(String),
+    NotAFileName(String),
     Unstarted(Message),
     ThreadStopped,
     Saved {
         list: String,
-        reason: Message,
+        reason: SavedFailure,
     },
     Stored(Message),
     Stopped,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SavedFailure {
+    File(Message),
+    Unparsed(ParseError),
+    Empty,
 }
 
 impl Failure {
@@ -40,10 +49,13 @@ impl Failure {
         match self {
             Self::Address(address) => format!("{address} is no HTTPS address"),
             Self::Fetch(FetchError::Stack(reason)) => {
-                format!("Sniffer couldn't open Windows' HTTP stack: {reason}")
+                format!(
+                    "Sniffer couldn't open Windows' HTTP stack: {}",
+                    reason.text()
+                )
             }
             Self::Fetch(FetchError::Unreachable(reason)) => {
-                format!("the server can't be reached: {reason}")
+                format!("the server can't be reached: {}", reason.text())
             }
             Self::Fetch(FetchError::Status { code, .. }) => {
                 format!("the server answered {code}")
@@ -55,9 +67,14 @@ impl Failure {
                 "the server sent Sniffer away from HTTPS".to_owned()
             }
             Self::Fetch(FetchError::Interrupted(reason) | FetchError::Unsaved(reason)) => {
-                format!("the download didn't finish: {reason}")
+                format!("the download didn't finish: {}", reason.text())
             }
+            Self::Fetch(FetchError::Short { promised, sent }) => format!(
+                "the download didn't finish: the server promised {promised} bytes and sent {sent}"
+            ),
             Self::Unsaved(reason) => format!("the download didn't finish: {}", reason.text()),
+            Self::NoFileName(key) => format!("the download didn't finish: {key} has no file name"),
+            Self::NotAFileName(key) => format!("the download didn't finish: {key} is no file name"),
             Self::Unparsed(error) => format!("the download isn't the list: {error}"),
             Self::Empty => "the download holds no records".to_owned(),
             Self::TooFew { records, held } => format!(
@@ -72,10 +89,12 @@ impl Failure {
             }
             Self::ThreadStopped => "Sniffer's trial thread stopped before it answered".to_owned(),
             Self::Saved { list, reason } => {
-                format!(
-                    "Sniffer couldn't read the saved {list} list: {}",
-                    reason.text()
-                )
+                let reason = match reason {
+                    SavedFailure::File(reason) => reason.text().to_owned(),
+                    SavedFailure::Unparsed(error) => error.to_string(),
+                    SavedFailure::Empty => "it holds no records".to_owned(),
+                };
+                format!("Sniffer couldn't read the saved {list} list: {reason}")
             }
             Self::Stored(words) => words.text().to_owned(),
             Self::NotPublished(month) => format!("the file for {month} isn't published yet"),
@@ -96,9 +115,10 @@ impl Failure {
 
 #[cfg(test)]
 mod tests {
-    use super::Failure;
+    use super::{Failure, SavedFailure};
     use crate::http::{Ceiling, FetchError};
     use crate::lists::formats::ParseError;
+    use crate::location::GeoIpError;
     use crate::message::Message;
 
     #[test]
@@ -109,11 +129,11 @@ mod tests {
                 "ftp://x is no HTTPS address",
             ),
             (
-                Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
+                Failure::Fetch(FetchError::Stack(Message::new("WinHTTP didn't open"))),
                 "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
             ),
             (
-                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
+                Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7"))),
                 "the server can't be reached: 0x80072EE7",
             ),
             (
@@ -132,15 +152,22 @@ mod tests {
                 "the server sent Sniffer away from HTTPS",
             ),
             (
-                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
+                Failure::Fetch(FetchError::LeftHttps(Message::new("http://x"))),
                 "the server sent Sniffer away from HTTPS",
             ),
             (
-                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
+                Failure::Fetch(FetchError::Interrupted(Message::new("cut"))),
                 "the download didn't finish: cut",
             ),
             (
-                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
+                Failure::Fetch(FetchError::Short {
+                    promised: 10,
+                    sent: 3,
+                }),
+                "the download didn't finish: the server promised 10 bytes and sent 3",
+            ),
+            (
+                Failure::Fetch(FetchError::Unsaved(Message::new("full"))),
                 "the download didn't finish: full",
             ),
             (
@@ -183,15 +210,37 @@ mod tests {
                 "Sniffer couldn't start the download: no thread",
             ),
             (
+                Failure::NoFileName("cloudflare".to_owned()),
+                "the download didn't finish: cloudflare has no file name",
+            ),
+            (
+                Failure::NotAFileName("cloud/flare".to_owned()),
+                "the download didn't finish: cloud/flare is no file name",
+            ),
+            (
                 Failure::ThreadStopped,
                 "Sniffer's trial thread stopped before it answered",
             ),
             (
                 Failure::Saved {
                     list: "cloudflare".to_owned(),
-                    reason: Message::new("it holds no records"),
+                    reason: SavedFailure::Empty,
                 },
                 "Sniffer couldn't read the saved cloudflare list: it holds no records",
+            ),
+            (
+                Failure::Saved {
+                    list: "cloudflare".to_owned(),
+                    reason: SavedFailure::File(Message::new("Permission denied")),
+                },
+                "Sniffer couldn't read the saved cloudflare list: Permission denied",
+            ),
+            (
+                Failure::Saved {
+                    list: "dbip-city-lite".to_owned(),
+                    reason: SavedFailure::Unparsed(ParseError::GeoIp(GeoIpError::Loops)),
+                },
+                "Sniffer couldn't read the saved dbip-city-lite list: the file isn't a GeoIP database: its search tree loops",
             ),
             (
                 Failure::Stored(Message::new("the server answered 503")),

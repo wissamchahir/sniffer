@@ -121,7 +121,7 @@ fn parse(recording: &str, began: Instant) -> Result<(u64, Duration), String> {
     let mut start = Duration::ZERO;
     let mut bytes = 0_u64;
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| error.to_string())? {
+        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
             count += 1;
             bytes = bytes.wrapping_add(u64::from(datagram.bytes));
             if count == 1 {
@@ -138,7 +138,7 @@ fn parse_and_table(recording: &str, began: Instant) -> Result<(u64, Duration), S
     let mut count = 0;
     let mut start = Duration::ZERO;
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| error.to_string())? {
+        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
             count += 1;
             if count == 1 {
                 start = began.elapsed();
@@ -185,7 +185,7 @@ fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), Stri
 fn datagrams(recording: &str) -> Result<Vec<Datagram>, String> {
     let mut found = Vec::new();
     for entry in entries(recording.as_bytes()) {
-        if let Entry::Datagram(datagram) = entry.map_err(|error| error.to_string())? {
+        if let Entry::Datagram(datagram) = entry.map_err(|error| format!("{error:?}"))? {
             found.push(datagram);
         }
     }

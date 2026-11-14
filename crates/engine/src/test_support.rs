@@ -29,7 +29,7 @@ use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 use crate::service::Doorbell;
-use crate::service::{Changes, Clock, Moment, Sink, StartError, View};
+use crate::service::{Cause, Changes, Clock, Moment, Sink, StartError, View};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
@@ -202,9 +202,9 @@ impl TestEngine {
     pub fn new(lists: Arc<dyn ListsSystem>) -> Self {
         Self {
             capture: Box::new(TestCapture::opened()),
-            folders: Err(FolderError::Windows(
-                "this test keeps no folders".to_owned(),
-            )),
+            folders: Err(FolderError::Windows(Message::new(
+                "this test keeps no folders",
+            ))),
             network: Arc::new(UnpluggedNetwork),
             lookups: Box::new(UnpluggedLookups),
             lists,
@@ -845,7 +845,7 @@ pub struct Shared {
     pub endings: Mutex<Vec<Option<Sender<CaptureEnd>>>>,
     pub refusal: Mutex<Option<Unopened>>,
     pub detection: Mutex<Option<Result<Npcap, NpcapProblem>>>,
-    pub failures: Mutex<Vec<Sink<Message>>>,
+    pub failures: Mutex<Vec<Sink<Cause>>>,
     pub opened: Mutex<Vec<CaptureAdapter>>,
     pub probe: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub registrations: AtomicU32,
@@ -1021,13 +1021,13 @@ impl TestCapture {
             .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(probe));
     }
 
-    pub fn has_failed_watch(&self, message: Message) -> bool {
+    pub fn has_failed_watch(&self, cause: Cause) -> bool {
         self.shared
             .failures
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .first()
-            .is_some_and(|failures| failures.has_delivered(message))
+            .is_some_and(|failures| failures.has_delivered(cause))
     }
 
     #[must_use]
@@ -1152,7 +1152,7 @@ impl CaptureSystem for TestCapture {
         self.internet_address
     }
 
-    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>> {
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         self.shared.registrations.fetch_add(1, Ordering::AcqRel);
         self.shared
             .failures
@@ -1637,9 +1637,9 @@ mod tests {
         pages.failing_missing("no such page in the fake");
         assert_eq!(
             fetch(&pages, PAGE, None).0,
-            Err(FetchError::Unreachable(
-                "no such page in the fake".to_owned()
-            ))
+            Err(FetchError::Unreachable(Message::new(
+                "no such page in the fake"
+            )))
         );
     }
 
@@ -1689,7 +1689,9 @@ mod tests {
         );
         assert_eq!(
             fetch(&pages, "https://example.com/insecure", None).0,
-            Err(FetchError::LeftHttps("http://example.com/new".to_owned()))
+            Err(FetchError::LeftHttps(Message::new(
+                "http://example.com/new"
+            )))
         );
         pages.serve(
             "https://example.com/loop-one",
@@ -1701,9 +1703,9 @@ mod tests {
         );
         assert_eq!(
             fetch(&pages, "https://example.com/loop-one", None).0,
-            Err(FetchError::Unreachable(
-                "the fake redirected too many times".to_owned()
-            ))
+            Err(FetchError::Unreachable(Message::new(
+                "the fake redirected too many times"
+            )))
         );
     }
 

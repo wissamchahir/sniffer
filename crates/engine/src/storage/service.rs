@@ -16,7 +16,7 @@ use super::{history, notebook};
 
 use super::Stored;
 use super::files::{File, Unopened};
-use super::reply::{Problem, ProblemFailure, StorageReply};
+use super::reply::{Problem, StorageReply};
 
 pub enum Query {
     Everyone,
@@ -71,19 +71,11 @@ impl Storage {
                         .collect(),
                 )
             }
-            Err(FolderError::Windows(reason)) => (
-                Err(Problem::NoFolders(reason.clone())),
-                Err(Problem::NoFolders(reason)),
+            Err(error) => (
+                Err(Problem::NoFolders(error.clone())),
+                Err(Problem::NoFolders(error)),
                 Vec::new(),
             ),
-            Err(FolderError::Unnamed) => {
-                let reason = FolderError::Unnamed.to_string();
-                (
-                    Err(Problem::Failed(ProblemFailure::Refused(reason.clone()))),
-                    Err(Problem::Failed(ProblemFailure::Refused(reason))),
-                    Vec::new(),
-                )
-            }
         };
         Self {
             notebook,

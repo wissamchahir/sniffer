@@ -210,10 +210,12 @@ impl Network for Fake {
 impl Fake {
     fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.shelf_problem {
-            return Err(FolderError::Windows(problem.clone()));
+            return Err(FolderError::Windows(Message::new(problem.clone())));
         }
         let Some(root) = self.shelf_root.as_ref() else {
-            return Err(FolderError::Windows("the tests keep no cache".to_owned()));
+            return Err(FolderError::Windows(Message::new(
+                "the tests keep no cache",
+            )));
         };
         Ok(Folders::under(&root.join("Roaming"), &root.join("Local")))
     }
@@ -413,7 +415,9 @@ fn says_why_when_windows_http_stack_cannot_open() {
     let unplugged = run_with(
         Box::new(UnpluggedLookups),
         Arc::new(crate::network::UnpluggedNetwork),
-        Err(FolderError::Windows("the tests keep no cache".to_owned())),
+        Err(FolderError::Windows(Message::new(
+            "the tests keep no cache",
+        ))),
         &Clock::system(),
     );
     assert!(unplugged.handle.has_sent(Command::look_up(GOOGLE)));
@@ -434,7 +438,7 @@ fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
         running.handle.read(|lookups| {
             lookups.problem()
                 == Some(&LookupProblem::KeptFolder(FolderError::Windows(
-                    "Windows named no folder".to_owned(),
+                    Message::new("Windows named no folder"),
                 )))
         })
     }));

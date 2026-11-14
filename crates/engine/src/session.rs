@@ -14,7 +14,7 @@ use crate::recording::RunLifecycle;
 use crate::times::Times;
 use clock::{Clock, TICK};
 
-pub use numbers::{Contradiction, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
+pub use numbers::{Contradiction, HEADING, Measured, Measurement, Numbers, Ratio, Refusal, Voice};
 pub use service::{EveryAddressUnlisted, SessionService};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

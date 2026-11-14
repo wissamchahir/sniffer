@@ -32,7 +32,7 @@ pub(crate) fn addresses(format: &AddressFormat, download: &[u8]) -> Result<Block
                     .map_or(text, |(document, _)| document),
             };
             texts_at(document, DEEPEST_NESTING, paths)
-                .map_err(|error| ParseError::Json(error.to_string()))?
+                .map_err(ParseError::from)?
                 .iter()
                 .map(|address| {
                     let block = AddressBlock::try_from(address.as_ref())

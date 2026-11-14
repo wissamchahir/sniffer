@@ -1,7 +1,6 @@
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
-use std::fmt;
 use std::net::IpAddr;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
@@ -11,6 +10,7 @@ use ipnetwork::IpNetwork;
 use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
 use crate::location::{AsNumber, Country, NetworkName, Place};
+use crate::message::Message;
 
 const BUILT_IN_COUNTRIES: &[u8] =
     include_bytes!(concat!(env!("OUT_DIR"), "/user-country-ipv4.mmdb"));
@@ -30,27 +30,11 @@ pub(crate) enum MaxMindLayout {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum GeoIpError {
-    Unreadable(String),
+pub enum GeoIpError {
+    Unreadable(Message),
+    Loops,
     BuiltInUnreadable,
-    WrongDatabase { found: String, expected: String },
-}
-
-impl fmt::Display for GeoIpError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unreadable(reason) => {
-                write!(formatter, "the file isn't a GeoIP database: {reason}")
-            }
-            Self::BuiltInUnreadable => write!(
-                formatter,
-                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind"
-            ),
-            Self::WrongDatabase { found, expected } => {
-                write!(formatter, "the database is {found}, not {expected}")
-            }
-        }
-    }
+    WrongDatabase { found: Message, expected: Message },
 }
 
 pub(crate) struct MaxMindDatabase {
@@ -89,10 +73,13 @@ impl MaxMindDatabase {
     ) -> Result<Self, GeoIpError> {
         let expected = kind.ok_or(GeoIpError::BuiltInUnreadable)?;
         let reader = Reader::from_source(Cow::Owned(download))
-            .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
         let found = reader.metadata().database_type.clone();
         if found != expected {
-            return Err(GeoIpError::WrongDatabase { found, expected });
+            return Err(GeoIpError::WrongDatabase {
+                found: Message::new(found),
+                expected: Message::new(expected),
+            });
         }
         Ok(Self {
             reader,
@@ -179,7 +166,7 @@ type Records = OnceLock<Result<usize, GeoIpError>>;
 fn most_items<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
     usize::try_from(reader.metadata().node_count)
         .map(|nodes| nodes.saturating_add(1))
-        .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
 }
 
 fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
@@ -196,13 +183,13 @@ fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
     let limit = most_items(reader)?;
     let networks = reader
         .networks(WithinOptions::default())
-        .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
+        .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))?;
     let mut items = 0;
     let mut records = 0;
     for network in networks {
         items += 1;
         if items > limit {
-            return Err(GeoIpError::Unreadable("its search tree loops".to_owned()));
+            return Err(GeoIpError::Loops);
         }
         if network.is_ok() {
             records += 1;
@@ -262,13 +249,13 @@ pub(crate) struct Cities {
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
         Reader::from_source(download)
-            .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
             .and_then(|reader| Self::checked(CityReader::Loaded(reader)))
     }
 
     pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
         unsafe { Reader::open_mmap(path) }
-            .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+            .map_err(|error| GeoIpError::Unreadable(Message::new(error.to_string())))
             .and_then(|reader| Self::checked(CityReader::Mapped(reader)))
     }
 
@@ -276,8 +263,8 @@ impl Cities {
         let found = &reader.metadata().database_type;
         if found != CITIES {
             return Err(GeoIpError::WrongDatabase {
-                found: found.clone(),
-                expected: CITIES.to_owned(),
+                found: Message::new(found.clone()),
+                expected: Message::new(CITIES),
             });
         }
         Ok(Self {
@@ -354,7 +341,7 @@ mod tests {
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, WALKS};
+    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
     use crate::test_support::Scratch;
     use crate::test_support::fixtures::{CITIES, CITIES_V6, NETWORKS};
 
@@ -399,8 +386,8 @@ mod tests {
         assert_eq!(
             Cities::mapped(&path).err(),
             Some(GeoIpError::WrongDatabase {
-                found: "ASN (compat=GeoLite2-ASN)".to_owned(),
-                expected: "DBIP-City-Lite".to_owned(),
+                found: Message::new("ASN (compat=GeoLite2-ASN)"),
+                expected: Message::new("DBIP-City-Lite"),
             })
         );
     }
@@ -533,22 +520,6 @@ mod tests {
             open.as_secs_f64() * 1_000.0,
             working_set(),
             100_000.0 / looked.as_secs_f64()
-        );
-    }
-
-    #[test]
-    fn says_why_a_geoip_file_will_not_open() {
-        assert_eq!(
-            GeoIpError::Unreadable("not a database".to_owned()).to_string(),
-            "the file isn't a GeoIP database: not a database"
-        );
-        assert_eq!(
-            GeoIpError::WrongDatabase {
-                found: "DBIP-City-Lite".to_owned(),
-                expected: "GeoIP2-Country".to_owned(),
-            }
-            .to_string(),
-            "the database is DBIP-City-Lite, not GeoIP2-Country"
         );
     }
 }

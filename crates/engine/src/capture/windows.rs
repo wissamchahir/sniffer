@@ -308,7 +308,7 @@ pub(super) mod tests {
         fn watch_addresses(
             &self,
             _changes: crate::service::Sink<()>,
-            _failures: crate::service::Sink<crate::message::Message>,
+            _failures: crate::service::Sink<crate::service::Cause>,
         ) -> Option<Box<dyn Send>> {
             None
         }

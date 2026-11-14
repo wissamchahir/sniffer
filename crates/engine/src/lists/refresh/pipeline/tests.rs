@@ -22,7 +22,7 @@ use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::tests::published;
-use crate::location::Locations;
+use crate::location::{GeoIpError, Locations};
 use crate::test_support::fixtures::{CITIES, CITIES_V6, CLOUDFLARE, COUNTRIES, NETWORKS, looping};
 use crate::test_support::{NOW, Page, ServedPages};
 
@@ -632,9 +632,7 @@ fn refuses_a_downloaded_city_file_whose_tree_loops_and_keeps_nothing() {
     let (mut http, _) = serving(vec![("2026-11", answer(200, &looping(CITIES_V6)))]);
     assert_eq!(
         refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf).err(),
-        Some(Failure::Unparsed(ParseError::GeoIp(
-            "the file isn't a GeoIP database: its search tree loops".to_owned()
-        )))
+        Some(Failure::Unparsed(ParseError::GeoIp(GeoIpError::Loops)))
     );
     assert_eq!(shelf.names().expect("the shelf lists"), Vec::new());
 }

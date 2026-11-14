@@ -13,7 +13,9 @@ use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unope
 use crate::datagram::{Datagram, Direction};
 use crate::message::Message;
 use crate::npcap::NpcapProblem;
-use crate::service::{Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start};
+use crate::service::{
+    Cause, Changes, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, start,
+};
 use crate::special::Registry;
 use crate::test_support::{Opening, TestCapture, settle, until};
 use crate::watching::DeviceChoice;
@@ -125,10 +127,11 @@ fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
     assert!(
         bench
             .capture
-            .has_failed_watch(Message::new("an address change panicked"))
+            .has_failed_watch(Cause::Said(Message::new("an address change panicked")))
     );
     assert!(bench.has_settled(|capturing| {
-        capturing.address_watch_failure() == Some(&Message::new("an address change panicked"))
+        capturing.address_watch_failure()
+            == Some(&Cause::Said(Message::new("an address change panicked")))
     }));
     assert!(bench.handle.read(Capturing::is_following_adapters));
     assert!(bench.handle.died().is_none());

@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::fmt;
 use std::ops::Range;
 
 const HIGH_SURROGATES: Range<u32> = 0xD800..0xDC00;
@@ -40,20 +39,6 @@ pub(crate) enum JsonEvent<'text> {
 pub(crate) enum JsonError {
     NotJson { offset: usize },
     TooDeep { offset: usize, deepest: usize },
-}
-
-impl fmt::Display for JsonError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NotJson { offset } => write!(formatter, "not JSON at byte {offset}"),
-            Self::TooDeep { offset, deepest } => {
-                write!(
-                    formatter,
-                    "nested deeper than {deepest} levels at byte {offset}"
-                )
-            }
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -887,10 +872,11 @@ mod tests {
         );
         let deeper = format!("{}1{}", "[".repeat(7), "]".repeat(7));
         assert_eq!(
-            scalars_to(&deeper, 6)
-                .expect_err("seven levels are too deep")
-                .to_string(),
-            "nested deeper than 6 levels at byte 6"
+            scalars_to(&deeper, 6).expect_err("seven levels are too deep"),
+            JsonError::TooDeep {
+                offset: 6,
+                deepest: 6,
+            }
         );
     }
 
@@ -1035,16 +1021,20 @@ mod tests {
         );
         assert_eq!(
             visit_along(&deeper, 6, NOTHING, &mut |_, scalar| found.push(scalar))
-                .expect_err("seven levels are too deep")
-                .to_string(),
-            "nested deeper than 6 levels at byte 6"
+                .expect_err("seven levels are too deep"),
+            JsonError::TooDeep {
+                offset: 6,
+                deepest: 6,
+            }
         );
         let keyed = format!("{{\"a\":{}}}", "{\"a\":".repeat(6) + "1" + &"}".repeat(6));
         assert_eq!(
             visit_along(&keyed, 6, ONE_KEY, &mut |_, scalar| found.push(scalar))
-                .expect_err("seven levels are too deep")
-                .to_string(),
-            "nested deeper than 6 levels at byte 30"
+                .expect_err("seven levels are too deep"),
+            JsonError::TooDeep {
+                offset: 30,
+                deepest: 6,
+            }
         );
         assert_eq!(found, Vec::new());
     }
@@ -1100,7 +1090,7 @@ mod tests {
     #[test]
     fn says_where_the_text_stops_being_json() {
         let error = scalars("[1, x]").expect_err("x is not JSON");
-        assert_eq!(error.to_string(), "not JSON at byte 4");
+        assert_eq!(error, JsonError::NotJson { offset: 4 });
         for escape in [
             r#"["\x"]"#,
             r#"["\ude00"]"#,
@@ -1110,11 +1100,7 @@ mod tests {
         ] {
             let error = scalars(escape).expect_err("a bad escape is not JSON");
             let backslash = escape.find('\\').expect("an escape");
-            assert_eq!(
-                error.to_string(),
-                format!("not JSON at byte {backslash}"),
-                "{escape}"
-            );
+            assert_eq!(error, JsonError::NotJson { offset: backslash }, "{escape}");
         }
     }
 }

@@ -40,6 +40,7 @@ mod tests {
     use crate::capturing::RunNumber;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::location;
+    use crate::message::Message;
     use crate::recording::{self, Entry, Note, Opening, ReadError, RunStatistics};
     use crate::session::numbers::tests::{REPORT, report_with};
     use crate::session::tests::at;
@@ -246,7 +247,7 @@ mod tests {
             Numbers::read(&section),
             Err(Refusal::NotMeasured {
                 number: Measurement::QuietAfter,
-                why,
+                why: Message::new(why),
             })
         );
         let entries = recording::entries(Cursor::new(THIS_COMPUTER))

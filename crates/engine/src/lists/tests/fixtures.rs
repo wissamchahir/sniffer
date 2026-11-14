@@ -142,14 +142,16 @@ impl Computer {
 
     pub(super) fn folders(&self) -> Result<Folders, FolderError> {
         if let Some(problem) = &self.folders_problem {
-            return Err(FolderError::Windows(problem.clone()));
+            return Err(FolderError::Windows(crate::message::Message::new(
+                problem.clone(),
+            )));
         }
         if self.has_folders {
             Ok(self.root.folders())
         } else {
-            Err(FolderError::Windows(
-                "Windows knows no local application data folder".to_owned(),
-            ))
+            Err(FolderError::Windows(crate::message::Message::new(
+                "Windows knows no local application data folder",
+            )))
         }
     }
 }

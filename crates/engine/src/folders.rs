@@ -1,10 +1,10 @@
 #[cfg(windows)]
 mod windows;
 
-use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::cache::{FileName, Shelf};
+use crate::message::Message;
 
 #[cfg(all(windows, test))]
 pub(crate) use windows::folder_dot_net_reports;
@@ -12,7 +12,6 @@ pub(crate) use windows::folder_dot_net_reports;
 pub(crate) use windows::known_folder;
 
 const SNIFFER: &str = "Sniffer";
-const NO_NAMES: &str = "Sniffer's cache files have no names";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Folders {
@@ -23,23 +22,7 @@ pub struct Folders {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FolderError {
     Unnamed,
-    Windows(String),
-}
-
-impl fmt::Display for FolderError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.reason())
-    }
-}
-
-impl FolderError {
-    #[must_use]
-    pub fn reason(&self) -> &str {
-        match self {
-            Self::Unnamed => NO_NAMES,
-            Self::Windows(reason) => reason,
-        }
-    }
+    Windows(Message),
 }
 
 impl Folders {
@@ -113,21 +96,5 @@ mod tests {
             folders.cache("lists/other"),
             Err(FolderError::Unnamed)
         ));
-    }
-
-    #[test]
-    fn says_why_a_folder_has_no_name_or_windows_gave_none() {
-        assert_eq!(
-            FolderError::Unnamed.to_string(),
-            "Sniffer's cache files have no names"
-        );
-        assert_eq!(
-            FolderError::Windows("Element not found.".to_owned()).to_string(),
-            "Element not found."
-        );
-        assert_eq!(
-            FolderError::Windows("Element not found.".to_owned()).reason(),
-            "Element not found."
-        );
     }
 }

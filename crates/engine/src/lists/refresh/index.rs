@@ -3,13 +3,14 @@ use std::sync::Arc;
 use std::time::SystemTime;
 
 use super::super::catalogue::{CatalogueEntry, ListKind, ListSource};
-use super::super::failure::Failure;
+use super::super::failure::{Failure, SavedFailure};
 use super::super::formats::{self, ParseError};
 use super::super::index::{Blocks, Categories, Category, Makers, Networks, Shares};
 use super::super::upkeep::{Stamp, file_name};
 use super::failures::unreadable;
 use crate::cache::Shelf;
 use crate::location::{AsNumber, Cities, Locations, MaxMindDatabase, MaxMindLayout};
+use crate::message::Message;
 use crate::special::SpecialBlocks;
 
 pub(crate) enum Index {
@@ -63,7 +64,7 @@ impl Index {
         };
         match walked {
             Ok(_) => Ok(self),
-            Err(error) => Err(ParseError::GeoIp(error.to_string())),
+            Err(error) => Err(ParseError::GeoIp(error)),
         }
     }
 
@@ -218,14 +219,13 @@ impl ListKind {
             Self::Networks => database(download, MaxMindLayout::Networks),
             Self::Cities => Cities::open(download)
                 .map(|cities| Index::Cities(Arc::new(cities)))
-                .map_err(|error| ParseError::GeoIp(error.to_string())),
+                .map_err(ParseError::GeoIp),
         }
     }
 }
 
 fn database(download: Vec<u8>, layout: MaxMindLayout) -> Result<Index, ParseError> {
-    let database = MaxMindDatabase::open(download, layout)
-        .map_err(|error| ParseError::GeoIp(error.to_string()))?;
+    let database = MaxMindDatabase::open(download, layout).map_err(ParseError::GeoIp)?;
     Ok(Index::Database(Arc::new(database)))
 }
 
@@ -241,29 +241,29 @@ pub(crate) fn load(
         return Ok(None);
     };
     let index = if matches!(entry.kind, ListKind::Cities) {
-        let Some(path) = shelf
-            .found(&name, entry.ceiling())
-            .map_err(|error| unreadable(entry, &error.to_string()))?
+        let Some(path) = shelf.found(&name, entry.ceiling()).map_err(|error| {
+            unreadable(entry, SavedFailure::File(Message::new(error.to_string())))
+        })?
         else {
             return Ok(None);
         };
         Cities::mapped(&path)
             .map(|cities| Index::Cities(Arc::new(cities)))
-            .map_err(|error| unreadable(entry, &error.to_string()))?
+            .map_err(|error| unreadable(entry, SavedFailure::Unparsed(ParseError::GeoIp(error))))?
     } else {
-        let Some(download) = shelf
-            .read(&name, entry.ceiling())
-            .map_err(|error| unreadable(entry, &error.to_string()))?
+        let Some(download) = shelf.read(&name, entry.ceiling()).map_err(|error| {
+            unreadable(entry, SavedFailure::File(Message::new(error.to_string())))
+        })?
         else {
             return Ok(None);
         };
         entry
             .kind
             .parse(download)
-            .map_err(|error| unreadable(entry, &error.to_string()))?
+            .map_err(|error| unreadable(entry, SavedFailure::Unparsed(error)))?
     };
     if index.is_empty() {
-        return Err(unreadable(entry, "it holds no records"));
+        return Err(unreadable(entry, SavedFailure::Empty));
     }
     Ok(Some(index))
 }

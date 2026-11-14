@@ -244,7 +244,7 @@ fn problems(sightings: &Sightings) -> Vec<String> {
     sightings
         .problems
         .iter()
-        .map(|problem| format!("Storage: {problem}"))
+        .map(|problem| format!("Storage: {}", wording::storage_problem(problem)))
         .collect()
 }
 
@@ -360,6 +360,7 @@ mod tests {
     use sniffer_engine::location::Locations;
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::ResolvedHostname;
+    use sniffer_engine::message::Message;
     use sniffer_engine::npcap::{CaptureAccess, Npcap, NpcapVersion};
     use sniffer_engine::peers::Traffic;
     use sniffer_engine::ports::PortTrail;
@@ -623,7 +624,7 @@ mod tests {
             is_measured: false,
             problems: vec![
                 Problem::Held,
-                Problem::Failed(ProblemFailure::Refused("disk I/O error".to_owned())),
+                Problem::Failed(ProblemFailure::Refused(Message::new("disk I/O error"))),
             ],
         };
         let text = render(

@@ -242,7 +242,7 @@ fn unhide(
             .ok_or_else(|| CommandFailure::Unable(format!("No kept hide rule hides {key}.")))?;
         sniffer
             .remove_rule(id)
-            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+            .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         let text = render::unhidden(&key);
         writeln!(output, "{text}").map_err(|error| unwritable(&error))
     })
@@ -361,14 +361,14 @@ fn approve(
                 {
                     Some(kept) if kept.is_on => {}
                     Some(kept) => {
-                        sniffer
-                            .turn_rule_on(kept.id)
-                            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                        sniffer.turn_rule_on(kept.id).map_err(|problem| {
+                            CommandFailure::Unable(wording::storage_problem(&problem))
+                        })?;
                     }
                     None => {
-                        sniffer
-                            .add_rule(approved)
-                            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                        sniffer.add_rule(approved).map_err(|problem| {
+                            CommandFailure::Unable(wording::storage_problem(&problem))
+                        })?;
                     }
                 }
             }
@@ -1628,7 +1628,7 @@ pub(crate) mod tests {
             ],
             || Parts {
                 folders: Err(sniffer_engine::folders::FolderError::Windows(
-                    "this test keeps no lists".to_owned(),
+                    sniffer_engine::message::Message::new("this test keeps no lists"),
                 )),
                 network: Arc::new(TrialDying),
                 lists: Arc::new(TrialDying),
@@ -1965,7 +1965,7 @@ pub(crate) mod tests {
             ],
             || Parts {
                 folders: Err(sniffer_engine::folders::FolderError::Windows(
-                    "this test keeps no history".to_owned(),
+                    sniffer_engine::message::Message::new("this test keeps no history"),
                 )),
                 network: Arc::new(Unplugged),
                 lookups: Box::new(crate::test_support::UnpluggedLookups),

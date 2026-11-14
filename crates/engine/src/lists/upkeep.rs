@@ -455,14 +455,14 @@ mod tests {
     #[test]
     fn a_failure_backs_off_and_keeps_the_wait_the_server_asked_for() {
         let mut memory = Memory::default();
-        let unreachable = Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned()));
+        let unreachable = Failure::Fetch(FetchError::Unreachable(Message::new("0x80072EE7")));
         memory.failed(&unreachable, Every::Days(1), at(NOW));
         assert_eq!(memory.retry, Some(waiting(NOW + 60)));
         assert_eq!(
             memory.error.as_ref(),
-            Some(&Failure::Fetch(FetchError::Unreachable(
-                "0x80072EE7".to_owned()
-            )))
+            Some(&Failure::Fetch(FetchError::Unreachable(Message::new(
+                "0x80072EE7"
+            ))))
         );
         memory.failed(&unreachable, Every::Days(1), at(NOW + 60));
         assert_eq!(

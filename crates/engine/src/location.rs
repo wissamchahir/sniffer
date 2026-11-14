@@ -8,8 +8,7 @@ mod hex;
 mod reader;
 
 pub use atlas::Locations;
-#[cfg(test)]
-use reader::GeoIpError;
+pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 
 #[cfg(test)]
@@ -169,7 +168,7 @@ mod tests {
                 ),
             ));
         });
-        let loops = || Err(GeoIpError::Unreadable("its search tree loops".to_owned()));
+        let loops = || Err(GeoIpError::Loops);
         assert_eq!(
             open.recv_timeout(Duration::from_secs(20)),
             Ok((
@@ -399,13 +398,8 @@ mod tests {
     #[test]
     fn refuses_a_download_when_its_own_kind_cannot_be_read() {
         assert_eq!(
-            MaxMindDatabase::opened(NETWORKS.to_vec(), None, MaxMindLayout::Networks)
-                .err()
-                .map(|error| error.to_string()),
-            Some(
-                "Sniffer can't read its own copy of a GeoIP database, so it can't tell a download's kind"
-                    .to_owned()
-            )
+            MaxMindDatabase::opened(NETWORKS.to_vec(), None, MaxMindLayout::Networks).err(),
+            Some(GeoIpError::BuiltInUnreadable)
         );
     }
 

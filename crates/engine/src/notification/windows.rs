@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -21,7 +20,6 @@ use windows::Win32::NetworkManagement::IpHelper::{
 use windows::Win32::Networking::WinSock::{AF_INET, NL_NETWORK_CONNECTIVITY_HINT};
 use windows::core::PWSTR;
 
-use crate::message::Message;
 use crate::service::{Cause, cause_of};
 
 pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -88,13 +86,6 @@ impl<Callback> Cancellation<Callback> {
     }
 }
 
-fn failure_of(payload: &(dyn Any + Send)) -> Message {
-    match cause_of(payload) {
-        Cause::Said(message) => message,
-        Cause::Unsaid => Message::new("it didn't say why"),
-    }
-}
-
 type AddressCallback = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) struct AddressChanges {
@@ -104,11 +95,11 @@ pub(crate) struct AddressChanges {
 impl AddressChanges {
     pub(crate) fn start(
         on_change: impl Fn() + Send + Sync + 'static,
-        on_failure: impl Fn(Message) + Send + Sync + 'static,
+        on_failure: impl Fn(Cause) + Send + Sync + 'static,
     ) -> Option<Self> {
         let callback: AddressCallback = Box::new(move || {
             if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(&on_change)) {
-                on_failure(failure_of(payload.as_ref()));
+                on_failure(cause_of(payload.as_ref()));
             }
         });
         let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
@@ -383,6 +374,9 @@ mod tests {
         GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
     };
 
+    use crate::message::Message;
+    use crate::service::Cause;
+
     use super::{
         AddressCallback, AddressChanges, Deadlines, ToastOutcome, ToastQuery, ToastRegistration,
         address_changed, answered, query,
@@ -507,7 +501,10 @@ mod tests {
         let cause = failed
             .recv_timeout(Duration::from_secs(5))
             .expect("the failure is reported");
-        assert_eq!(cause.text(), "an address change that panics");
+        assert_eq!(
+            cause,
+            Cause::Said(Message::new("an address change that panics"))
+        );
         assert_eq!(changed.recv_timeout(Duration::from_secs(5)), Ok(()));
         unsafe {
             address_changed(
@@ -519,7 +516,10 @@ mod tests {
         let second = failed
             .recv_timeout(Duration::from_secs(5))
             .expect("a later failure is reported too");
-        assert_eq!(second.text(), "an address change that panics");
+        assert_eq!(
+            second,
+            Cause::Said(Message::new("an address change that panics"))
+        );
         drop(watch);
     }
 

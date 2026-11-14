@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::time::Duration;
 
+use crate::message::Message;
 use crate::microseconds::{DECIMALS, Microseconds, millionths, whole};
 
-pub(crate) const HEADING: &str = "## Session numbers";
+pub const HEADING: &str = "## Session numbers";
 pub(crate) const RECORDING: &str = "Recording";
 pub(crate) const NOT_MEASURED: &str = "not measured, ";
 pub(crate) const ITEM_PREFIX: &str = "- ";
@@ -145,70 +146,17 @@ pub enum Contradiction {
     SwitchAfterLeft,
 }
 
-impl fmt::Display for Contradiction {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Zero(number) => write!(formatter, "{number} is zero, which no measurement gives"),
-            Self::QuietNotBeforeLeft => formatter.write_str(
-                "Quiet after must be shorter than Left after, or no peer is quiet before it leaves",
-            ),
-            Self::TogetherCountUnderTwo => formatter
-                .write_str("Together count must be at least 2, since going quiet together takes two"),
-            Self::HalfTheVoice => {
-                formatter.write_str("Only one of the two voice sizes was measured")
-            }
-            Self::VoiceReversed => {
-                formatter.write_str("Voice smallest is larger than Voice largest")
-            }
-            Self::RelayingNotAboveOne => {
-                formatter.write_str("Relaying above must be more than 1 time the median")
-            }
-            Self::SwitchAfterLeft => formatter.write_str(
-                "Stream lasts plus Together within plus Stream gap must be shorter than Left after, or a relay switch is seen only after its players count as left",
-            ),
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     NoSection,
     NoRecording,
-    Unreadable(String),
-    Unknown(String),
-    Repeated(String),
+    Unreadable(Message),
+    Unknown(Message),
+    Repeated(Message),
     Missing(Measurement),
-    NotMeasured { number: Measurement, why: String },
+    NotMeasured { number: Measurement, why: Message },
     NoSamples(Measurement),
     Contradicts(Contradiction),
-}
-
-impl fmt::Display for Refusal {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NoSection => write!(formatter, "The report has no \"{HEADING}\" section"),
-            Self::NoRecording => formatter.write_str("The report doesn't name its recording"),
-            Self::Unreadable(line) => {
-                write!(
-                    formatter,
-                    "Sniffer can't read this line of the report: {line}"
-                )
-            }
-            Self::Unknown(name) => {
-                write!(
-                    formatter,
-                    "The report names a number Sniffer doesn't know: {name}"
-                )
-            }
-            Self::Repeated(name) => write!(formatter, "The report gives {name} twice"),
-            Self::Missing(number) => write!(formatter, "The report has no line for {number}"),
-            Self::NotMeasured { number, why } => {
-                write!(formatter, "{number} was not measured: {why}")
-            }
-            Self::NoSamples(number) => write!(formatter, "{number} was measured from no samples"),
-            Self::Contradicts(contradiction) => write!(formatter, "{contradiction}"),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -244,7 +192,7 @@ impl<'report> Lines<'report> {
     }
 
     fn add(&mut self, line: &'report str) -> Result<(), Refusal> {
-        let unreadable = || Refusal::Unreadable(line.to_owned());
+        let unreadable = || Refusal::Unreadable(Message::new(line));
         let (name, rest) = line
             .strip_prefix(ITEM_PREFIX)
             .and_then(|item| item.split_once(VALUE_SEPARATOR))
@@ -255,20 +203,23 @@ impl<'report> Lines<'report> {
             let number = Measurement::ALL
                 .into_iter()
                 .find(|number| number.to_string() == name)
-                .ok_or_else(|| Refusal::Unknown(name.to_owned()))?;
+                .ok_or_else(|| Refusal::Unknown(Message::new(name)))?;
             self.numbers.insert(number, rest).is_none()
         };
         if is_new {
             Ok(())
         } else {
-            Err(Refusal::Repeated(name.to_owned()))
+            Err(Refusal::Repeated(Message::new(name)))
         }
     }
 
     fn recording(&self) -> Result<RecordingFacts, Refusal> {
         let line = self.recording.ok_or(Refusal::NoRecording)?;
-        let unreadable =
-            || Refusal::Unreadable(format!("{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{line}"));
+        let unreadable = || {
+            Refusal::Unreadable(Message::new(format!(
+                "{ITEM_PREFIX}{RECORDING}{VALUE_SEPARATOR}{line}"
+            )))
+        };
         let mut parts = line.rsplitn(3, EVIDENCE_SEPARATOR);
         let (Some(packets), Some(length), Some(name)) = (parts.next(), parts.next(), parts.next())
         else {
@@ -292,8 +243,11 @@ impl<'report> Lines<'report> {
         read: impl Fn(&str) -> Option<T>,
     ) -> Result<Option<Measured<T>>, Refusal> {
         let line = *self.numbers.get(&number).ok_or(Refusal::Missing(number))?;
-        let unreadable =
-            || Refusal::Unreadable(format!("{ITEM_PREFIX}{number}{VALUE_SEPARATOR}{line}"));
+        let unreadable = || {
+            Refusal::Unreadable(Message::new(format!(
+                "{ITEM_PREFIX}{number}{VALUE_SEPARATOR}{line}"
+            )))
+        };
         if let Some(why) = line.strip_prefix(NOT_MEASURED) {
             if why.trim().is_empty() {
                 return Err(unreadable());
@@ -301,7 +255,7 @@ impl<'report> Lines<'report> {
             return if number.is_required() {
                 Err(Refusal::NotMeasured {
                     number,
-                    why: why.to_owned(),
+                    why: Message::new(why),
                 })
             } else {
                 Ok(None)
@@ -498,7 +452,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Contradiction, HEADING, Measurement, Numbers, RecordingFacts, Refusal};
+    use super::{Contradiction, HEADING, Measurement, Message, Numbers, RecordingFacts, Refusal};
 
     pub(crate) const REPORT: &str = "\
 # Analysis of synthetic-lobby.recording
@@ -542,11 +496,12 @@ Prose the model skips.
             .join("\n")
     }
 
-    fn refusal(report: &str) -> String {
-        Numbers::read(report)
-            .err()
-            .map(|refusal| refusal.to_string())
-            .unwrap_or_default()
+    fn refusal(report: &str) -> Option<Refusal> {
+        Numbers::read(report).err()
+    }
+
+    fn unreadable(line: impl Into<String>) -> Option<Refusal> {
+        Some(Refusal::Unreadable(Message::new(line)))
     }
 
     #[test]
@@ -611,7 +566,7 @@ Prose the model skips.
             "- Recording: synthetic, lobby.recording, 600.5 s, 41000 packets\n",
             "",
         );
-        assert_eq!(refusal(&without), "The report doesn't name its recording");
+        assert_eq!(refusal(&without), Some(Refusal::NoRecording));
         for recording in [
             "lobby, 600.5 s",
             "lobby, 600.5 s, many packets",
@@ -624,7 +579,7 @@ Prose the model skips.
             );
             assert_eq!(
                 refusal(&report),
-                format!("Sniffer can't read this line of the report: - Recording: {recording}")
+                unreadable(format!("- Recording: {recording}"))
             );
         }
         for (recording, length, packets) in [
@@ -645,9 +600,9 @@ Prose the model skips.
                 (length, packets)
             );
         }
-        assert!(
-            refusal(&REPORT.replace("## Session numbers", "## Other"))
-                .contains("\"## Session numbers\"")
+        assert_eq!(
+            refusal(&REPORT.replace("## Session numbers", "## Other")),
+            Some(Refusal::NoSection)
         );
     }
 
@@ -662,7 +617,7 @@ Prose the model skips.
         }
         assert_eq!(
             refusal(&report_with("Left after", None)),
-            "The report has no line for Left after"
+            Some(Refusal::Missing(Measurement::LeftAfter))
         );
     }
 
@@ -674,12 +629,15 @@ Prose the model skips.
         );
         assert_eq!(
             refusal(&unmeasured),
-            "Stream gap was not measured: no relay in the recording"
+            Some(Refusal::NotMeasured {
+                number: Measurement::StreamGap,
+                why: Message::new("no relay in the recording"),
+            })
         );
         let sampleless = report_with("Quiet after", Some("4 s, from 0 gaps, nothing"));
         assert_eq!(
             refusal(&sampleless),
-            "Quiet after was measured from no samples"
+            Some(Refusal::NoSamples(Measurement::QuietAfter))
         );
     }
 
@@ -716,7 +674,7 @@ Prose the model skips.
         ] {
             assert_eq!(
                 refusal(&report_with("Quiet after", Some(line))),
-                format!("Sniffer can't read this line of the report: - Quiet after: {line}"),
+                unreadable(format!("- Quiet after: {line}")),
                 "{line}"
             );
         }
@@ -727,8 +685,9 @@ Prose the model skips.
             ("Relaying above", "3 time, from 2 peers, how"),
             ("Voice largest", "not measured,  "),
         ] {
-            assert!(
-                refusal(&report_with(number, Some(line))).contains(line),
+            assert_eq!(
+                refusal(&report_with(number, Some(line))),
+                unreadable(format!("- {number}: {line}")),
                 "{line}"
             );
         }
@@ -736,10 +695,7 @@ Prose the model skips.
             "Prose the model skips.\n\n## Session numbers\n",
             "## Session numbers\nstray words\n",
         );
-        assert_eq!(
-            refusal(&stray),
-            "Sniffer can't read this line of the report: stray words"
-        );
+        assert_eq!(refusal(&stray), unreadable("stray words"));
     }
 
     #[test]
@@ -756,18 +712,24 @@ Prose the model skips.
         let unknown = REPORT.replace("- Left after:", "- Leaving after:");
         assert_eq!(
             refusal(&unknown),
-            "The report names a number Sniffer doesn't know: Leaving after"
+            Some(Refusal::Unknown(Message::new("Leaving after")))
         );
         let twice = REPORT.replace(
             "- Packets to show:",
             "- Left after: 31.5 s, from 1 silence, again\n- Packets to show:",
         );
-        assert_eq!(refusal(&twice), "The report gives Left after twice");
+        assert_eq!(
+            refusal(&twice),
+            Some(Refusal::Repeated(Message::new("Left after")))
+        );
         let recordings = REPORT.replace(
             "- Left after:",
             "- Recording: other, 1 s, 2 packets\n- Left after:",
         );
-        assert_eq!(refusal(&recordings), "The report gives Recording twice");
+        assert_eq!(
+            refusal(&recordings),
+            Some(Refusal::Repeated(Message::new("Recording")))
+        );
     }
 
     #[test]
@@ -825,7 +787,6 @@ Prose the model skips.
                 Err(Refusal::Contradicts(contradiction.clone())),
                 "{line}"
             );
-            assert_eq!(refusal(&report), contradiction.to_string());
         }
         assert!(
             Numbers::read(&report_with(
@@ -845,23 +806,6 @@ Prose the model skips.
                 .map(|voice| (voice.smallest.amount(), voice.largest.amount())),
             Some((212, 212))
         );
-        let messages: Vec<String> = [
-            Contradiction::Zero(Measurement::QuietAfter),
-            Contradiction::QuietNotBeforeLeft,
-            Contradiction::TogetherCountUnderTwo,
-            Contradiction::HalfTheVoice,
-            Contradiction::VoiceReversed,
-            Contradiction::RelayingNotAboveOne,
-            Contradiction::SwitchAfterLeft,
-        ]
-        .iter()
-        .map(ToString::to_string)
-        .collect();
-        assert_eq!(
-            messages[0],
-            "Quiet after is zero, which no measurement gives"
-        );
-        assert!(messages[6].starts_with("Stream lasts plus Together within plus Stream gap"));
     }
 
     #[test]
