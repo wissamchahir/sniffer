@@ -415,6 +415,7 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
             statistics: None
         }))
     );
+    assert!(!bench.has_captured(0, datagram(Direction::Sent)));
     bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
     assert!(bench.has_settled(|capturing| matches!(
         capturing.state(),

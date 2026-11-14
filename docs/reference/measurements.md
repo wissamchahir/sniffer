@@ -68,6 +68,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
 | A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                          |
+| The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
 | Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks                                    |
@@ -146,6 +147,7 @@ A page entry has a size for its page and a size for the file behind it.
 | A notebook list name's length          | 256 bytes                                                                                                        | Chosen, so a list name fits one peer's line while a hostile import stays small                                                 |
 | A notebook note's length               | 16,384 bytes                                                                                                     | The recording's longest line, which already holds a note cut at 16,351 bytes                                                   |
 | A notebook export or import file       | 67,108,864 bytes                                                                                                 | Chosen: 4,096 notes at the longest note, so a real notebook fits while a hostile file stays bounded                            |
+| A parsed notebook's values             | 2,097,152 values                                                                                                 | The notebook file limit of 67,108,864 bytes divided by the 32 bytes one `Json` value takes, so an import's tree takes no more memory than its file |
 | A plain text address list              | 20,000 addresses                                                                                                 | The peer limit a capture keeps                                                                                                 |
 
 ## IP types

@@ -1,8 +1,10 @@
-use super::super::catalogue::deepest_path;
 use super::super::index::Blocks;
 use super::{ParseError, text};
-use crate::block::IpRange;
-use crate::json::{Part, texts_at};
+use crate::block::{AddressBlock, IpRange};
+use crate::json::{DEEPEST_NESTING, Part, texts_at};
+
+const WIDEST_IPV4_PREFIX_LENGTH: u8 = 8;
+const WIDEST_IPV6_PREFIX_LENGTH: u8 = 12;
 
 pub(crate) enum AddressFormat<'list> {
     Json {
@@ -29,12 +31,13 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
                     .split_once("\n\n")
                     .map_or(text, |(document, _)| document),
             };
-            texts_at(document, deepest_path(), paths)
+            texts_at(document, DEEPEST_NESTING, paths)
                 .map_err(|error| ParseError::Json(error.to_string()))?
                 .iter()
                 .map(|address| {
-                    IpRange::try_from(address.as_ref())
-                        .map_err(|_| ParseError::NotAnAddress(address.to_string()))
+                    let block = AddressBlock::try_from(address.as_ref())
+                        .map_err(|_| ParseError::NotAnAddress(address.to_string()))?;
+                    range(block, address.as_ref())
                 })
                 .collect::<Result<Vec<_>, _>>()?
         }
@@ -45,7 +48,9 @@ pub(crate) fn addresses(format: &AddressFormat<'_>, download: &[u8]) -> Result<B
         AddressFormat::Fixed(blocks) => blocks
             .iter()
             .map(|block| {
-                IpRange::try_from(*block).map_err(|_| ParseError::NotAnAddress((*block).to_owned()))
+                let parsed = AddressBlock::try_from(*block)
+                    .map_err(|_| ParseError::NotAnAddress((*block).to_owned()))?;
+                range(parsed, block)
             })
             .collect::<Result<Vec<_>, _>>()?,
     };
@@ -64,7 +69,23 @@ fn lines<'text>(
         }
         let refusal = || ParseError::NoAddressBlock { line: index + 1 };
         let block = block(line).ok_or_else(refusal)?;
-        found.push(IpRange::try_from(block).map_err(|_| refusal())?);
+        let parsed = AddressBlock::try_from(block).map_err(|_| refusal())?;
+        found.push(range(parsed, block)?);
     }
     Ok(found)
+}
+
+fn range(block: AddressBlock, printed: &str) -> Result<IpRange, ParseError> {
+    let widest = if block.is_ipv4() {
+        WIDEST_IPV4_PREFIX_LENGTH
+    } else {
+        WIDEST_IPV6_PREFIX_LENGTH
+    };
+    if block.prefix_length() < widest {
+        return Err(ParseError::BlockTooWide {
+            block: printed.to_owned(),
+            widest,
+        });
+    }
+    Ok(IpRange::of(block))
 }

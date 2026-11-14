@@ -329,6 +329,9 @@ pub(crate) fn parse_error(error: &ParseError) -> String {
         ParseError::NoAsShare { line } => format!("line {line} holds no AS number and share"),
         ParseError::NoAddressBlock { line } => format!("line {line} holds no address block"),
         ParseError::NotAnAddress(address) => format!("{address} is no IP address or block"),
+        ParseError::BlockTooWide { block, widest } => {
+            format!("{block} is wider than a /{widest} block")
+        }
         ParseError::NoChecksum => "the checksum file holds no SHA-256".to_owned(),
         ParseError::NoPageLink => "the page link needs a start and an end".to_owned(),
         ParseError::NoPageFile { starts, ends } => {
@@ -993,6 +996,13 @@ mod tests {
             (
                 ParseError::NotAnAddress("1.2.3".to_owned()),
                 "1.2.3 is no IP address or block",
+            ),
+            (
+                ParseError::BlockTooWide {
+                    block: "::/0".to_owned(),
+                    widest: 12,
+                },
+                "::/0 is wider than a /12 block",
             ),
             (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
             (

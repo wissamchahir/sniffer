@@ -1,11 +1,15 @@
 mod reader;
 
 use std::fmt::Write as _;
+use std::mem::size_of;
+
+use crate::storage::LONGEST_FILE;
 
 use reader::{JsonEvent, walk};
 pub(crate) use reader::{Part, Scalar, Step, texts_at, visit};
 
-const DEEPEST_NESTING: usize = 512;
+pub(crate) const DEEPEST_NESTING: usize = 512;
+const MOST_VALUES: usize = LONGEST_FILE / size_of::<Json>();
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Json {
@@ -63,7 +67,11 @@ pub(crate) fn parse(bytes: &[u8]) -> Option<Json> {
         tree.take(path, event);
     })
     .ok()?;
-    tree.root
+    if tree.is_past_ceiling {
+        None
+    } else {
+        tree.root
+    }
 }
 
 #[must_use]
@@ -123,10 +131,19 @@ pub(crate) fn write_text(content: &str, text: &mut String) {
 struct Tree {
     open: Vec<(Option<String>, Json)>,
     root: Option<Json>,
+    values: usize,
+    is_past_ceiling: bool,
 }
 
 impl Tree {
     fn take(&mut self, path: &[Step<'_>], event: JsonEvent<'_>) {
+        if !matches!(event, JsonEvent::End) {
+            self.values = self.values.saturating_add(1);
+            if self.values > MOST_VALUES {
+                self.is_past_ceiling = true;
+                return;
+            }
+        }
         let container = match event {
             JsonEvent::Object => Json::Object(Vec::new()),
             JsonEvent::List => Json::List(Vec::new()),
@@ -210,6 +227,19 @@ pub(crate) mod tests {
 
     fn printed(json: &Json) -> String {
         print(json)
+    }
+
+    fn a_list_of_values(values: usize) -> Vec<u8> {
+        let mut text = String::with_capacity(values.saturating_mul(2).saturating_add(2));
+        text.push('[');
+        for index in 0..values.saturating_sub(1) {
+            if index > 0 {
+                text.push(',');
+            }
+            text.push('0');
+        }
+        text.push(']');
+        text.into_bytes()
     }
 
     pub(crate) fn object(members: Vec<(&str, Json)>) -> Json {
@@ -306,6 +336,13 @@ pub(crate) mod tests {
         assert!(parse(deepest.as_bytes()).is_some());
         assert_eq!(parse(deeper.as_bytes()), None);
         assert_eq!(parse(deeper_then_more.as_bytes()), None);
+    }
+
+    #[test]
+    fn refuses_a_document_with_more_values_than_the_notebook_allows() {
+        let ceiling = crate::storage::LONGEST_FILE / std::mem::size_of::<Json>();
+        assert!(parse(&a_list_of_values(ceiling)).is_some());
+        assert!(parse(&a_list_of_values(ceiling + 1)).is_none());
     }
 
     proptest! {

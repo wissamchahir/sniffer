@@ -670,6 +670,7 @@ pub(crate) mod tests {
 
     pub(crate) const CONSOLE_V6: [u8; 16] =
         [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
+    const THIS_COMPUTER_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
     pub(crate) const PLAYER_V6: [u8; 16] = [
         0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
     ];
@@ -796,6 +797,12 @@ pub(crate) mod tests {
             Unread::of(&both_public, LinkLayer::Ethernet, network()),
             Some(Unread::Ipv6)
         );
+    }
+
+    #[test]
+    fn counts_no_unread_ipv6_peer_for_a_dhcpv6_reply_from_this_computer() {
+        let reply = ipv6_udp(THIS_COMPUTER_V6, CONSOLE_V6, (547, 546), 40);
+        assert_eq!(Unread::of(&reply, LinkLayer::Ethernet, network()), None);
     }
 
     #[test]
@@ -942,6 +949,45 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn names_no_peer_a_stranger_writes_into_a_teredo_packet() {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let forged = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
+        let inner = ipv6_packet(forged, console, (6672, 6672), 16);
+        let from_the_server = teredo(SERVER, CONSOLE, (3544, 50_000), &inner);
+        assert_eq!(
+            read(&from_the_server).map(|datagram| datagram.remote),
+            Some(IpAddr::V4(Ipv4Addr::from([9, 9, 9, 9]))),
+            "the console's own Teredo server relays a bubble from the address it names"
+        );
+        let from_a_stranger = teredo(PLAYER, CONSOLE, (3544, 50_000), &inner);
+        assert_eq!(
+            read(&from_a_stranger).map(|datagram| datagram.remote),
+            None,
+            "RFC 4380 5.2.3: 81.12.40.7 is neither the console's server 65.54.227.120 nor the mapped address 9.9.9.9"
+        );
+    }
+
+    #[test]
+    fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
+        let link_local: [u8; 16] = [
+            0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
+        ];
+        let all_routers: [u8; 16] = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02];
+        let mut solicitation = Vec::new();
+        PacketBuilder::ipv6(link_local, all_routers, 255)
+            .icmpv6_raw(133, 0, [0; 4])
+            .write(&mut solicitation, &[])
+            .expect("the packet is built");
+        let frame = teredo(CONSOLE, SERVER, (50_000, 3544), &solicitation);
+        assert_eq!(read(&frame).map(|datagram| datagram.remote), None);
+        assert_eq!(
+            Unread::of(&frame, LinkLayer::Ethernet, network()),
+            None,
+            "RFC 4380 5.2.5: a router solicitation to the server carries no peer"
+        );
+    }
+
+    #[test]
     fn counts_a_received_native_teredo_packet_with_an_origin_as_unread() {
         let console = teredo_address(SERVER, CONSOLE, 50_000);
         let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
@@ -1016,6 +1062,17 @@ pub(crate) mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn reads_a_game_datagram_from_a_peer_whose_port_is_3544() {
+        let frame = teredo(PLAYER, CONSOLE, (3544, 3074), &[0xff; 100]);
+        assert_eq!(
+            read(&frame).map(|datagram| datagram.remote),
+            Some(IpAddr::V4(Ipv4Addr::from(PLAYER))),
+            "a payload that holds no IPv6 packet is no Teredo tunnel"
+        );
+        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
     }
 
     #[test]
@@ -1272,190 +1329,14 @@ pub(crate) mod tests {
         assert_eq!(LinkLayer::of(pcap::Linktype(12)), Some(LinkLayer::Ip));
         assert_eq!(LinkLayer::of(pcap::Linktype::NULL), None);
     }
-}
-
-#[cfg(test)]
-mod review_probes {
-    use std::net::{IpAddr, Ipv4Addr};
-    use std::time::SystemTime;
-
-    use etherparse::PacketBuilder;
-
-    use super::{Datagram, LinkLayer, Unread};
-    use crate::block::AddressBlock;
-    use crate::special::Registry;
-
-    const CONSOLE_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x17];
-    const PC_V6: [u8; 16] = [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
-
-    fn network() -> AddressBlock {
-        AddressBlock::try_from("192.168.137.0/24").expect("a block")
-    }
 
     #[test]
-    fn names_no_player_from_the_relay_an_origin_indication_names() {
-        let console: [u8; 16] = [
-            0x20, 0x01, 0, 0, 65, 54, 227, 120, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
-        ];
-        let native: [u8; 16] = [
-            0x20, 0x01, 0x48, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
-        ];
-        let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
-        PacketBuilder::ipv6(native, console, 64)
-            .udp(6672, 6672)
-            .write(&mut payload, &[0; 16])
-            .expect("the packet is built");
-        let mut frame = Vec::new();
-        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4([65, 54, 227, 120], [192, 168, 137, 23], 64)
-            .udp(3544, 50_001)
-            .write(&mut frame, &payload)
-            .expect("the frame is built");
-        let special = Registry::built_in();
-        assert_eq!(
-            Datagram::read(
-                &frame,
-                LinkLayer::Ethernet,
-                network(),
-                SystemTime::UNIX_EPOCH,
-                &special
-            )
-            .map(|datagram| (datagram.remote, datagram.reading)),
-            None,
-            "RFC 4380 5.3.1: the origin of a native IPv6 source is the relay that sent it to the server"
-        );
-        assert_eq!(
-            Unread::of(&frame, LinkLayer::Ethernet, network()),
-            Some(Unread::Teredo)
-        );
-        let _ = IpAddr::V4(Ipv4Addr::LOCALHOST);
-    }
-
-    #[test]
-    fn probe_lan_dhcpv6_reply_is_not_an_unread_ipv6_peer() {
-        let mut frame = Vec::new();
-        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv6(PC_V6, CONSOLE_V6, 64)
-            .udp(547, 546)
-            .write(&mut frame, &[0; 40])
-            .expect("the frame is built");
-        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
-    }
-}
-
-#[cfg(test)]
-mod second_review_probes {
-    use std::net::{IpAddr, Ipv4Addr};
-    use std::time::SystemTime;
-
-    use etherparse::PacketBuilder;
-
-    use super::{Datagram, LinkLayer, Unread};
-    use crate::block::AddressBlock;
-    use crate::special::Registry;
-
-    const CONSOLE: [u8; 4] = [192, 168, 137, 23];
-    const SERVER: [u8; 4] = [65, 54, 227, 120];
-    const PLAYER: [u8; 4] = [81, 12, 40, 7];
-    const VICTIM: [u8; 4] = [9, 9, 9, 9];
-
-    fn network() -> AddressBlock {
-        AddressBlock::try_from("192.168.137.0/24").expect("a block")
-    }
-
-    fn teredo_address(server: [u8; 4], client: [u8; 4], port: u16) -> [u8; 16] {
-        let mut address = [0; 16];
-        address[..4].copy_from_slice(&[0x20, 0x01, 0, 0]);
-        address[4..8].copy_from_slice(&server);
-        address[8..10].copy_from_slice(&0x8000_u16.to_be_bytes());
-        address[10..12].copy_from_slice(&(port ^ u16::MAX).to_be_bytes());
-        address[12..].copy_from_slice(&(u32::from_be_bytes(client) ^ u32::MAX).to_be_bytes());
-        address
-    }
-
-    fn envelope(source: [u8; 4], destination: [u8; 4], ports: (u16, u16), inner: &[u8]) -> Vec<u8> {
-        let mut frame = Vec::new();
-        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4(source, destination, 64)
-            .udp(ports.0, ports.1)
-            .write(&mut frame, inner)
-            .expect("the frame is built");
-        frame
-    }
-
-    fn remote(frame: &[u8]) -> Option<IpAddr> {
-        Datagram::read(
-            frame,
-            LinkLayer::Ethernet,
-            network(),
-            SystemTime::UNIX_EPOCH,
-            &Registry::built_in(),
-        )
-        .map(|datagram| datagram.remote)
-    }
-
-    #[test]
-    fn names_no_peer_a_stranger_writes_into_a_teredo_packet() {
-        let console = teredo_address(SERVER, CONSOLE, 50_000);
-        let forged = teredo_address(SERVER, VICTIM, 40_000);
-        let mut inner = Vec::new();
-        PacketBuilder::ipv6(forged, console, 64)
-            .udp(6672, 6672)
-            .write(&mut inner, &[0; 16])
-            .expect("the packet is built");
-        let from_the_server = envelope(SERVER, CONSOLE, (3544, 50_000), &inner);
-        assert_eq!(
-            remote(&from_the_server),
-            Some(IpAddr::V4(Ipv4Addr::from(VICTIM))),
-            "the console's own Teredo server relays a bubble from the address it names"
-        );
-        let from_a_stranger = envelope(PLAYER, CONSOLE, (3544, 50_000), &inner);
-        assert_eq!(
-            remote(&from_a_stranger),
-            None,
-            "RFC 4380 5.2.3: 81.12.40.7 is neither the console's server 65.54.227.120 nor the mapped address 9.9.9.9"
-        );
-    }
-
-    #[test]
-    fn counts_no_peer_in_the_router_solicitation_that_keeps_the_tunnel_open() {
-        let link_local: [u8; 16] = [
-            0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x80, 0, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe,
-        ];
-        let all_routers: [u8; 16] = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x02];
-        let mut solicitation = Vec::new();
-        PacketBuilder::ipv6(link_local, all_routers, 255)
-            .icmpv6_raw(133, 0, [0; 4])
-            .write(&mut solicitation, &[])
-            .expect("the packet is built");
-        let mut frame = Vec::new();
-        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
-            .ipv4(CONSOLE, SERVER, 64)
-            .udp(50_000, 3544)
-            .write(&mut frame, &solicitation)
-            .expect("the frame is built");
-        assert_eq!(remote(&frame), None);
-        assert_eq!(
-            Unread::of(&frame, LinkLayer::Ethernet, network()),
-            None,
-            "RFC 4380 5.2.5: a router solicitation to the server carries no peer"
-        );
-    }
-
-    #[test]
-    fn reads_a_game_datagram_from_a_peer_whose_port_is_3544() {
-        let player = [81, 12, 40, 7];
-        let mut frame = Vec::new();
-        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4(player, CONSOLE, 64)
-            .udp(3544, 3074)
-            .write(&mut frame, &[0xff; 100])
-            .expect("the frame is built");
-        assert_eq!(
-            remote(&frame),
-            Some(IpAddr::V4(std::net::Ipv4Addr::from(player))),
-            "a payload that holds no IPv6 packet is no Teredo tunnel"
-        );
-        assert_eq!(Unread::of(&frame, LinkLayer::Ethernet, network()), None);
+    fn declares_one_test_module() {
+        let source = include_str!("datagram.rs");
+        let count = source
+            .lines()
+            .filter(|line| line.trim() == "#[cfg(test)]")
+            .count();
+        assert_eq!(count, 1, "datagram.rs holds one test module");
     }
 }

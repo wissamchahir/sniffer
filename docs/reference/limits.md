@@ -23,6 +23,7 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
+Past 20,000 peers, a left-out address's replies are counted with the packets from before your console sent.
 A capture also keeps at most 20,000 devices, and counts the frames to new hardware addresses it leaves out after that.
 An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
@@ -103,6 +104,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - Labels show in `watch` and `record`, and not in `types`.
 - The beta has no retention, size cap or backup.
 - A notebook export or import file is at most 67,108,864 bytes, a label and a list name at most 256 bytes, a note at most 16,384 bytes, and a plain text list at most 20,000 addresses.
+- An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
 - An import merges and never removes, so a notebook entry the file doesn't hold stays on the PC, even with `--replace`.
 
 ## Everything else

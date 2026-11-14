@@ -103,50 +103,128 @@ mod tests {
 
     #[test]
     fn records_every_failure_in_the_ledger() {
-        let failures = [
-            Failure::Address("ftp://x".to_owned()),
-            Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
-            Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
-            Failure::Fetch(FetchError::Status {
-                code: 503,
-                wait: None,
-            }),
-            Failure::Fetch(FetchError::TooLarge(Ceiling(920))),
-            Failure::Fetch(FetchError::RefusedRedirect),
-            Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
-            Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
-            Failure::Fetch(FetchError::Unsaved("full".to_owned())),
-            Failure::Unsaved(Message::new("disk")),
-            Failure::Unparsed(ParseError::NoAddressBlock { line: 2 }),
-            Failure::Empty,
-            Failure::TooFew {
-                records: 1,
-                held: 4,
-            },
-            Failure::Older {
-                built: None,
-                held: None,
-            },
-            Failure::Checksum,
-            Failure::Unhashed,
-            Failure::UnknownList("missing".to_owned()),
-            Failure::Unstarted(Message::new("no thread")),
-            Failure::ThreadStopped,
-            Failure::Saved {
-                list: "cloudflare".to_owned(),
-                reason: Message::new("it holds no records"),
-            },
-            Failure::Stored(Message::new("the server answered 503")),
-            Failure::NotPublished("2026-11".to_owned()),
-            Failure::NoTrial("origin-asn".to_owned()),
-            Failure::Unpacked(Message::new("corrupt")),
-            Failure::Stopped,
-            Failure::Fetch(FetchError::TimedOut),
-            Failure::Fetch(FetchError::Lost),
-            Failure::Fetch(FetchError::Stopped),
+        let cases = [
+            (
+                Failure::Address("ftp://x".to_owned()),
+                "ftp://x is no HTTPS address",
+            ),
+            (
+                Failure::Fetch(FetchError::Stack("WinHTTP didn't open".to_owned())),
+                "Sniffer couldn't open Windows' HTTP stack: WinHTTP didn't open",
+            ),
+            (
+                Failure::Fetch(FetchError::Unreachable("0x80072EE7".to_owned())),
+                "the server can't be reached: 0x80072EE7",
+            ),
+            (
+                Failure::Fetch(FetchError::Status {
+                    code: 503,
+                    wait: None,
+                }),
+                "the server answered 503",
+            ),
+            (
+                Failure::Fetch(FetchError::TooLarge(Ceiling(920))),
+                "the download passed its ceiling of 920 bytes",
+            ),
+            (
+                Failure::Fetch(FetchError::RefusedRedirect),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::LeftHttps("http://x".to_owned())),
+                "the server sent Sniffer away from HTTPS",
+            ),
+            (
+                Failure::Fetch(FetchError::Interrupted("cut".to_owned())),
+                "the download didn't finish: cut",
+            ),
+            (
+                Failure::Fetch(FetchError::Unsaved("full".to_owned())),
+                "the download didn't finish: full",
+            ),
+            (
+                Failure::Unsaved(Message::new("disk")),
+                "the download didn't finish: disk",
+            ),
+            (
+                Failure::Unparsed(ParseError::NoAddressBlock { line: 2 }),
+                "the download isn't the list: line 2 holds no address block",
+            ),
+            (Failure::Empty, "the download holds no records"),
+            (
+                Failure::TooFew {
+                    records: 1,
+                    held: 4,
+                },
+                "the download holds 1 records, fewer than half of the 4 in use",
+            ),
+            (
+                Failure::Older {
+                    built: None,
+                    held: None,
+                },
+                "the download is older than the copy in use",
+            ),
+            (
+                Failure::Checksum,
+                "the download doesn't match its published SHA-256",
+            ),
+            (
+                Failure::Unhashed,
+                "Sniffer couldn't hash the download to check it",
+            ),
+            (
+                Failure::UnknownList("missing".to_owned()),
+                "no list is named missing",
+            ),
+            (
+                Failure::Unstarted(Message::new("no thread")),
+                "Sniffer couldn't start the download: no thread",
+            ),
+            (
+                Failure::ThreadStopped,
+                "Sniffer's trial thread stopped before it answered",
+            ),
+            (
+                Failure::Saved {
+                    list: "cloudflare".to_owned(),
+                    reason: Message::new("it holds no records"),
+                },
+                "Sniffer couldn't read the saved cloudflare list: it holds no records",
+            ),
+            (
+                Failure::Stored(Message::new("the server answered 503")),
+                "the server answered 503",
+            ),
+            (
+                Failure::NotPublished("2026-11".to_owned()),
+                "the file for 2026-11 isn't published yet",
+            ),
+            (
+                Failure::NoTrial("origin-asn".to_owned()),
+                "origin-asn takes no other address, since it is built in or checked against its own files",
+            ),
+            (
+                Failure::Unpacked(Message::new("corrupt")),
+                "the download doesn't unpack: corrupt",
+            ),
+            (Failure::Stopped, "a capture started, so the download waits"),
+            (
+                Failure::Fetch(FetchError::TimedOut),
+                "the server didn't answer in time",
+            ),
+            (
+                Failure::Fetch(FetchError::Lost),
+                "the download thread stopped before it answered",
+            ),
+            (
+                Failure::Fetch(FetchError::Stopped),
+                "a capture started, so the download waits",
+            ),
         ];
-        for failure in failures {
-            assert!(!failure.recorded().is_empty(), "{failure:?}");
+        for (failure, sentence) in cases {
+            assert_eq!(failure.recorded(), sentence, "{failure:?}");
         }
     }
 }

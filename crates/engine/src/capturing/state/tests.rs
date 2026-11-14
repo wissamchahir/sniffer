@@ -273,6 +273,18 @@ fn keeps_no_more_peers_than_its_limit() {
     assert_eq!(
         capturing.captured(
             RunNumber(1),
+            &from(Ipv4Addr::from(first + limit), Direction::Received)
+        ),
+        Some(Admission::Unanswered)
+    );
+    let replied = capturing.packets_before_console_sent();
+    assert_eq!(
+        (replied.packets(), replied.addresses(), capturing.left_out()),
+        (2, 2, 1)
+    );
+    assert_eq!(
+        capturing.captured(
+            RunNumber(1),
             &from(Ipv4Addr::from(first), Direction::Received)
         ),
         Some(Admission::Kept { is_new: false })
