@@ -40,6 +40,7 @@ With no command, Sniffer prints the help.
 - `--save FILE` takes a path ending in `.csv` or `.json`, in any case, and any other ending is refused before capturing.
 - `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
+- Closing the console window stops `watch` and `record` through the same shutdown, so they save what they hold.
 - In `watch` and `record`, typing `pause` or `resume` and pressing Enter pauses or resumes the capture, and any other line is a note in `record`.
 - `--adapter ID` takes an ID from `sniffer adapters`, in any case, with or without Npcap's `\Device\NPF_` prefix, or `automatic` for Automatic.
 - `--device HARDWARE` takes a hardware address in any common form, such as `A4:FC:77:01:02:03`, `a4-fc-77-01-02-03`, `a4fc.7701.0203` or `a4fc77010203`, in any case, or `all` for every device.
@@ -103,7 +104,7 @@ Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can cap
 ### `sniffer watch`
 
 Prints the frame when something changed, with a blank line between frames.
-Each frame is checked whenever a service reports a change, and once a second besides.
+Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 

@@ -349,16 +349,21 @@ pub(crate) fn follow(
         .map(|duration| deadline_at(host.pacer.now(), duration))
         .transpose()?;
     let mut shown: Option<String> = None;
+    let mut shown_at: Option<Instant> = None;
     loop {
-        show(
-            sniffer,
-            &frame,
-            output,
-            host,
-            extra,
-            &mut shown,
-            save.as_deref_mut(),
-        )?;
+        let is_due = until_frame(shown_at, host.pacer.now()).is_zero();
+        if is_due || frame.is_over() || sniffer.died().is_some() {
+            show(
+                sniffer,
+                &frame,
+                output,
+                host,
+                extra,
+                &mut shown,
+                save.as_deref_mut(),
+            )?;
+            shown_at = Some(host.pacer.now());
+        }
         stopped(sniffer)?;
         if frame.is_over() {
             break Err(CommandFailure::Reported);
@@ -382,20 +387,25 @@ pub(crate) fn follow(
                 }
             }
         }
-        let wait = deadline.map_or(STATISTICS_INTERVAL, |deadline| {
-            deadline
-                .saturating_duration_since(host.pacer.now())
-                .min(STATISTICS_INTERVAL)
+        let until_deadline = deadline.map_or(Duration::MAX, |deadline| {
+            deadline.saturating_duration_since(host.pacer.now())
         });
-        if wait.is_zero() {
+        if until_deadline.is_zero() {
             break Ok(());
         }
+        let wait = until_frame(shown_at, host.pacer.now()).min(until_deadline);
         host.pacer.wait(sniffer, wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
         frame = sniffer.capture(Frame::of);
     }
+}
+
+fn until_frame(shown_at: Option<Instant>, now: Instant) -> Duration {
+    shown_at.map_or(Duration::ZERO, |shown_at| {
+        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(shown_at))
+    })
 }
 
 #[cfg(test)]
@@ -1236,6 +1246,81 @@ pub(crate) mod tests {
             "the second frame replaced the empty table: {saved}"
         );
         assert_eq!(saved.lines().count(), 2, "{saved}");
+    }
+
+    struct Timed {
+        frames: Vec<Instant>,
+        release: Option<Sender<()>>,
+    }
+
+    impl Write for Timed {
+        fn write(&mut self, _bytes: &[u8]) -> std::io::Result<usize> {
+            unreachable!("frames arrive whole")
+        }
+
+        fn write_all(&mut self, _bytes: &[u8]) -> std::io::Result<()> {
+            self.frames.push(Instant::now());
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+            }
+            Ok(())
+        }
+
+        fn write_fmt(&mut self, arguments: std::fmt::Arguments<'_>) -> std::io::Result<()> {
+            self.write_all(arguments.to_string().as_bytes())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn prints_at_most_one_frame_a_second_as_the_first_session_page_says() {
+        let (release, released) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &crate::command::REAL_PACER,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Timed {
+            frames: Vec::new(),
+            release: Some(release),
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::from_secs(2)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert!(followed.is_ok(), "{followed:?}");
+        assert!(sniffer.stop().is_ok());
+        assert_eq!(output.frames.len(), 2);
+        let between = output.frames[1].duration_since(output.frames[0]);
+        assert!(
+            between >= Duration::from_secs(1),
+            "the second frame came {between:?} after the first"
+        );
     }
 
     #[test]
