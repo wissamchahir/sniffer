@@ -83,6 +83,10 @@ impl LookupService {
             }
             Job::Registration { peer, .. } => {
                 let address = *peer;
+                let first_host = fetch.job.host();
+                if first_host != &fetch.final_host {
+                    self.host_answered(first_host, now);
+                }
                 self.registration_fetched(
                     address,
                     &fetch.final_host,
@@ -740,6 +744,86 @@ mod tests {
             })
         )));
         assert_eq!(fake.fetched(), [IANA, arin_page]);
+    }
+
+    #[test]
+    fn spaces_the_host_first_asked_when_it_redirects_elsewhere() {
+        let fake = Fake::default();
+        fake.serve(
+            IANA,
+            200,
+            br#"{"services":[[["8.0.0.0/8"],["https:\/\/rdap.arin.net\/registry\/"]],[["200.0.0.0/8"],["https:\/\/rdap.lacnic.net\/rdap\/"]]]}"#,
+        );
+        let redirected = ipv4([200, 3, 14, 10]);
+        let next = ipv4([200, 160, 2, 3]);
+        let lacnic_page = "https://rdap.lacnic.net/rdap/ip/200.3.14.10";
+        let arin_page = "https://rdap.arin.net/registry/ip/200.3.14.10";
+        let next_page = "https://rdap.lacnic.net/rdap/ip/200.160.2.3";
+        fake.serve_redirecting(lacnic_page, arin_page);
+        fake.serve(arin_page, 404, b"");
+        fake.serve(next_page, 404, b"");
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(redirected)));
+        assert!(
+            running.has_settled(redirected, |answers| answers.registration
+                == Lookup::Nothing)
+        );
+        assert!(running.handle.has_sent(Command::look_up(next)));
+        let is_spaced = running.has_settled(next, |answers| {
+            matches!(
+                &answers.registration,
+                Lookup::Pending(Pending::Queued {
+                    host: Host::Spaced { .. },
+                })
+            )
+        });
+        let fetched = fake.fetched();
+        assert!(
+            is_spaced,
+            "LACNIC was asked twice with no spacing: {fetched:?}"
+        );
+    }
+
+    #[test]
+    fn a_redirected_retry_waits_for_the_host_it_asks_first() {
+        let clock = ManualClock::default();
+        let fake = Fake {
+            clock: clock.clock(),
+            ..Fake::default()
+        };
+        bootstrap(&fake);
+        let redirected = ipv4([8, 8, 8, 8]);
+        let other = ipv4([8, 8, 4, 4]);
+        let arin_page = "https://rdap.arin.net/registry/ip/8.8.8.8";
+        let ripe_page = "https://rdap.db.ripe.net/ip/8.8.8.8";
+        let other_page = "https://rdap.arin.net/registry/ip/8.8.4.4";
+        fake.serve_redirecting(arin_page, ripe_page);
+        fake.serve_with_wait(ripe_page, 429, b"", Some("60"));
+        fake.serve_with_wait(other_page, 503, b"", Some("7200"));
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(redirected)));
+        assert!(running.has_settled(redirected, |answers| is_retrying(
+            answers,
+            &LookupFailure::Status(429)
+        )));
+        assert!(running.handle.has_sent(Command::look_up(other)));
+        assert!(running.has_settled(other, |answers| is_retrying(
+            answers,
+            &LookupFailure::Status(503)
+        )));
+        assert_eq!(fake.fetched(), [IANA, arin_page, other_page]);
+        clock.advance(Duration::from_secs(61));
+        assert!(running.handle.has_flushed());
+        let is_asked_again = until(&running.changes, Duration::from_secs(1), || {
+            fake.fetched().len() > 3
+        });
+        let fetched = fake.fetched();
+        assert!(
+            !is_asked_again,
+            "ARIN asked for 7200 seconds and was asked again after 61: {fetched:?}"
+        );
     }
 
     #[test]

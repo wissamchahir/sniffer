@@ -425,11 +425,11 @@ pub(crate) mod tests {
     use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer};
 
     use super::{
-        Frame, STARTUP_PATIENCE, await_started, await_started_within, follow, settle_within, show,
-        stopped,
+        Frame, STARTUP_PATIENCE, STATISTICS_INTERVAL, await_started, await_started_within, follow,
+        settle_within, show, stopped,
     };
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
-    use crate::command::{CommandFailure, Host};
+    use crate::command::{CommandFailure, Host, Pacer};
 
     use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
@@ -1866,23 +1866,60 @@ pub(crate) mod tests {
     #[test]
     fn watch_ends_normally_when_the_console_asks_it_to_stop() {
         IS_INTERRUPTED.store(false, Ordering::Release);
-        let deadline = Instant::now() + Duration::from_millis(500);
-        let waiter = thread::spawn(move || {
-            while Instant::now() < deadline {
-                thread::sleep(Duration::from_millis(10));
-            }
-            IS_INTERRUPTED.store(true, Ordering::Release);
-        });
-        let outcome = crate::command::tests::run_creating_with(
-            &["watch", "--for", "10"],
-            || TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
-            "",
-            crate::recording::create,
-            &is_interrupted,
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new())).parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the engine is already assembled") };
+        let pacer = crate::test_support::TestPacer::default();
+        let started = pacer.now();
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &pacer,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_interrupted,
+        };
+        let mut output = Stopping {
+            written: Vec::new(),
+        };
+        let outcome = follow(
+            &sniffer,
+            None,
+            Some(Duration::from_secs(10)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
         );
-        assert!(waiter.join().is_ok());
-        assert_eq!(outcome.code, 0, "{}", outcome.errors);
-        assert_eq!(outcome.errors, "");
+        assert_eq!(outcome, Ok(()));
+        let written = String::from_utf8(output.written).expect("the output is text");
+        assert!(written.contains("Capturing, run 1"), "{written}");
+        assert_eq!(
+            pacer.now().saturating_duration_since(started),
+            STATISTICS_INTERVAL
+        );
+        assert!(sniffer.stop().is_ok());
+        IS_INTERRUPTED.store(false, Ordering::Release);
+    }
+
+    struct Stopping {
+        written: Vec<u8>,
+    }
+
+    impl Write for Stopping {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            IS_INTERRUPTED.store(true, Ordering::Release);
+            self.written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     proptest! {

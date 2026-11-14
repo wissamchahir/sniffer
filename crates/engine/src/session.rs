@@ -176,7 +176,7 @@ impl Stream {
                 *direction.pick(&mut *has_sent, &mut *has_received) = true;
                 let has_sent = *has_sent;
                 let has_received = *has_received;
-                let is_steady = has_sent && has_received && last.saturating_sub(start) >= lasts;
+                let is_steady = has_sent && has_received && last.saturating_sub(start) > lasts;
                 *self = if is_steady {
                     Self::Steady {
                         since: start,
@@ -1279,7 +1279,7 @@ mod tests {
     #[test]
     fn a_threshold_reached_exactly_is_not_yet_passed() {
         let mut session = session();
-        for moment in (0..6_000).step_by(412) {
+        for moment in (0..5_000).step_by(412).chain(std::iter::once(5_000)) {
             packet(&mut session, RELAY, Direction::Sent, moment, Owner::Company);
             packet(
                 &mut session,
@@ -1289,6 +1289,11 @@ mod tests {
                 Owner::Company,
             );
         }
+        assert_eq!(
+            state(&session, RELAY).map(|peer| peer.0),
+            Some(Kind::Service)
+        );
+        packet(&mut session, RELAY, Direction::Sent, 5_120, Owner::Company);
         assert_eq!(state(&session, RELAY).map(|peer| peer.0), Some(Kind::Relay));
         let mut session = self::session();
         play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
