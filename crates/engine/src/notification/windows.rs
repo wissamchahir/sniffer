@@ -1,11 +1,12 @@
 use std::any::Any;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
 use std::ptr;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{DNS_REQUEST_PENDING, HANDLE, WIN32_ERROR};
 use windows::Win32::NetworkManagement::Dns::{
@@ -180,6 +181,107 @@ struct ToastQuery {
     name: Vec<u16>,
     answer: Mutex<Option<ToastAnswer>>,
     cancel: Mutex<Option<Box<DNS_QUERY_RAW_CANCEL>>>,
+    deadline: Mutex<Option<Deadline>>,
+}
+
+type Deadline = (Instant, u64);
+
+struct Waiting {
+    queries: BTreeMap<Deadline, Weak<ToastQuery>>,
+    next: u64,
+    is_running: bool,
+}
+
+struct Deadlines {
+    waiting: Mutex<Waiting>,
+    changed: Condvar,
+}
+
+static DEADLINES: Deadlines = Deadlines::new();
+
+impl Deadlines {
+    const fn new() -> Self {
+        Self {
+            waiting: Mutex::new(Waiting {
+                queries: BTreeMap::new(),
+                next: 0,
+                is_running: false,
+            }),
+            changed: Condvar::new(),
+        }
+    }
+
+    fn waiting(&self) -> MutexGuard<'_, Waiting> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn has_scheduled(&'static self, query: &Arc<ToastQuery>, after: Duration) -> bool {
+        let now = Instant::now();
+        let at = now.checked_add(after).unwrap_or(now);
+        let mut waiting = self.waiting();
+        let deadline = (at, waiting.next);
+        waiting.next = waiting.next.wrapping_add(1);
+        if !waiting.is_running {
+            let spawned = thread::Builder::new()
+                .name("dns-timeout".to_owned())
+                .spawn(move || self.run());
+            if spawned.is_err() {
+                return false;
+            }
+            waiting.is_running = true;
+        }
+        let is_first = waiting
+            .queries
+            .first_key_value()
+            .is_none_or(|(first, _)| deadline < *first);
+        waiting.queries.insert(deadline, Arc::downgrade(query));
+        *query
+            .deadline
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(deadline);
+        drop(waiting);
+        if is_first {
+            self.changed.notify_one();
+        }
+        true
+    }
+
+    fn forget(&self, query: &ToastQuery) {
+        let deadline = query
+            .deadline
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(deadline) = deadline {
+            self.waiting().queries.remove(&deadline);
+        }
+    }
+
+    fn run(&self) {
+        let mut waiting = self.waiting();
+        loop {
+            let now = Instant::now();
+            let later = waiting.queries.split_off(&(now, u64::MAX));
+            let due = std::mem::replace(&mut waiting.queries, later);
+            if !due.is_empty() {
+                drop(waiting);
+                for query in due.into_values().filter_map(|query| query.upgrade()) {
+                    query.stop(ToastOutcome::TimedOut);
+                }
+                waiting = self.waiting();
+                continue;
+            }
+            let Some(((first, _), _)) = waiting.queries.first_key_value() else {
+                waiting.is_running = false;
+                return;
+            };
+            let wait = first.saturating_duration_since(now);
+            waiting = self
+                .changed
+                .wait_timeout(waiting, wait)
+                .map_or_else(|poisoned| poisoned.into_inner().0, |(waiting, _)| waiting);
+        }
+    }
 }
 
 impl ToastQuery {
@@ -198,11 +300,6 @@ impl ToastQuery {
         }
         let _ = panic::catch_unwind(AssertUnwindSafe(|| answer(outcome)));
     }
-
-    fn expire(self: Arc<Self>, after: Duration) {
-        thread::sleep(after);
-        self.stop(ToastOutcome::TimedOut);
-    }
 }
 
 pub(crate) fn query(
@@ -215,6 +312,7 @@ pub(crate) fn query(
         name: name.encode_utf16().chain([0]).collect(),
         answer: Mutex::new(Some(Box::new(answer))),
         cancel: Mutex::new(None),
+        deadline: Mutex::new(None),
     });
     let context = Arc::into_raw(Arc::clone(&query));
     let mut cancel = Box::new(DNS_QUERY_RAW_CANCEL::default());
@@ -236,17 +334,14 @@ pub(crate) fn query(
         return;
     }
     *query.cancel.lock().unwrap_or_else(PoisonError::into_inner) = Some(cancel);
-    let timer = Arc::clone(&query);
-    let spawned = thread::Builder::new()
-        .name("dns-timeout".to_owned())
-        .spawn(move || timer.expire(QUERY_TIMEOUT));
-    if spawned.is_err() {
+    if !DEADLINES.has_scheduled(&query, QUERY_TIMEOUT) {
         query.stop(ToastOutcome::TimedOut);
     }
 }
 
 unsafe extern "system" fn answered(context: *const c_void, results: *const DNS_QUERY_RAW_RESULT) {
     let query = unsafe { Arc::from_raw(context.cast::<ToastQuery>()) };
+    DEADLINES.forget(&query);
     let answer = query
         .answer
         .lock()
@@ -272,16 +367,81 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::Duration;
 
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
+    use windows::Win32::NetworkManagement::Dns::{
+        DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
+        DNS_TYPE_A,
+    };
     use windows::Win32::NetworkManagement::IpHelper::{
         MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
     };
     use windows::Win32::Networking::WinSock::{ADDRESS_FAMILY, AF_APPLETALK};
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
+    };
+    use windows::Win32::System::Threading::{
+        GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
+    };
 
     use super::{
-        AddressCallback, AddressChanges, ToastOutcome, ToastQuery, ToastRegistration,
-        address_changed, answered,
+        AddressCallback, AddressChanges, Deadlines, ToastOutcome, ToastQuery, ToastRegistration,
+        address_changed, answered, query,
     };
+
+    fn description_of(thread_id: u32) -> Option<String> {
+        let thread =
+            unsafe { OpenThread(THREAD_QUERY_LIMITED_INFORMATION, false, thread_id) }.ok()?;
+        let description = unsafe { GetThreadDescription(thread) }.ok();
+        let text = description.and_then(|description| {
+            let text = unsafe { description.to_string() }.ok();
+            unsafe { LocalFree(Some(HLOCAL(description.0.cast()))) };
+            text
+        });
+        let _ = unsafe { CloseHandle(thread) };
+        text
+    }
+
+    fn threads_named(name: &str) -> usize {
+        let process = unsafe { GetCurrentProcessId() };
+        let snapshot =
+            unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0) }.expect("a thread snapshot");
+        let mut entry = THREADENTRY32 {
+            dwSize: u32::try_from(size_of::<THREADENTRY32>()).expect("a small entry"),
+            ..THREADENTRY32::default()
+        };
+        let mut count = 0;
+        let mut found = unsafe { Thread32First(snapshot, &raw mut entry) };
+        while found.is_ok() {
+            if entry.th32OwnerProcessID == process
+                && description_of(entry.th32ThreadID).is_some_and(|description| description == name)
+            {
+                count += 1;
+            }
+            found = unsafe { Thread32Next(snapshot, &raw mut entry) };
+        }
+        let _ = unsafe { CloseHandle(snapshot) };
+        count
+    }
+
+    #[test]
+    fn holds_one_timer_thread_for_a_hundred_answered_questions() {
+        let options = u64::from(
+            (DNS_QUERY_WIRE_ONLY
+                | DNS_QUERY_NO_NETBT
+                | DNS_QUERY_NO_MULTICAST
+                | DNS_QUERY_TREAT_AS_FQDN)
+                .0,
+        );
+        for _ in 0..100 {
+            let (sender, receiver) = mpsc::channel();
+            query("localhost", DNS_TYPE_A.0, options, move |outcome| {
+                let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
+            });
+            assert_eq!(receiver.recv_timeout(Duration::from_secs(5)), Ok(true));
+        }
+        let timers = threads_named("dns-timeout");
+        assert!(timers <= 1, "{timers} timer threads");
+    }
 
     unsafe extern "system" fn never_called(
         _callback: *const c_void,
@@ -371,6 +531,7 @@ mod tests {
                 panic!("a DNS answer that panics");
             }))),
             cancel: Mutex::new(None),
+            deadline: Mutex::new(None),
         });
         let context = Arc::into_raw(Arc::clone(&query)).cast();
         unsafe { answered(context, ptr::null()) };
@@ -383,19 +544,50 @@ mod tests {
         );
     }
 
-    #[test]
-    fn delivers_a_timeout_once_when_no_answer_comes() {
-        let (sender, receiver) = mpsc::channel();
-        let query = Arc::new(ToastQuery {
+    fn waiting_query(outcomes: mpsc::Sender<bool>) -> Arc<ToastQuery> {
+        Arc::new(ToastQuery {
             name: Vec::new(),
             answer: Mutex::new(Some(Box::new(move |outcome: ToastOutcome<'_>| {
-                let _ = sender.send(matches!(outcome, ToastOutcome::TimedOut));
+                let _ = outcomes.send(matches!(outcome, ToastOutcome::TimedOut));
             }))),
             cancel: Mutex::new(None),
-        });
-        Arc::clone(&query).expire(Duration::from_millis(20));
-        assert_eq!(receiver.recv_timeout(Duration::from_secs(1)), Ok(true));
-        query.stop(ToastOutcome::TimedOut);
-        assert_eq!(receiver.try_recv(), Err(TryRecvError::Disconnected));
+            deadline: Mutex::new(None),
+        })
+    }
+
+    #[test]
+    fn delivers_a_timeout_once_when_no_answer_comes() {
+        let deadlines: &'static Deadlines = Box::leak(Box::new(Deadlines::new()));
+        let (later_sender, later_receiver) = mpsc::channel();
+        let later = waiting_query(later_sender);
+        assert!(deadlines.has_scheduled(&later, Duration::from_secs(10)));
+        let (sooner_sender, sooner_receiver) = mpsc::channel();
+        let sooner = waiting_query(sooner_sender);
+        assert!(deadlines.has_scheduled(&sooner, Duration::from_millis(20)));
+        assert_eq!(
+            sooner_receiver.recv_timeout(Duration::from_secs(1)),
+            Ok(true)
+        );
+        sooner.stop(ToastOutcome::TimedOut);
+        assert_eq!(sooner_receiver.try_recv(), Err(TryRecvError::Disconnected));
+        deadlines.forget(&later);
+        assert!(deadlines.waiting().queries.is_empty());
+        assert_eq!(later_receiver.try_recv(), Err(TryRecvError::Empty));
+        let (answered_sender, answered_receiver) = mpsc::channel();
+        let answered = waiting_query(answered_sender);
+        assert!(deadlines.has_scheduled(&answered, Duration::from_millis(20)));
+        deadlines.forget(&answered);
+        assert_eq!(
+            answered_receiver.recv_timeout(Duration::from_millis(200)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        let started = std::time::Instant::now();
+        while deadlines.waiting().is_running {
+            assert!(
+                started.elapsed() < Duration::from_secs(15),
+                "the timer thread ends"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }

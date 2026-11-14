@@ -9,7 +9,6 @@ use std::{env, fs};
 
 fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed=build.rs");
-    println!("cargo::rerun-if-changed=.build-date");
     println!("cargo::rerun-if-env-changed=SOURCE_DATE_EPOCH");
     let build_at = match env::var("SOURCE_DATE_EPOCH")
         .ok()

@@ -93,7 +93,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 | `storage`        | `Sniffer::assemble`, `StorageOnly` | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
 | `lookups`        | `Sniffer::assemble`                | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
 | `lookups-fetch`  | `lookups`                          | Makes the RDAP requests, one at a time                                                                      |
-| `dns-timeout`    | `lookups`, once per query          | Cancels a DNS query Windows hasn't answered in 10 seconds                                                   |
+| `dns-timeout`    | `lookups`, while a query waits     | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for every waiting query            |
 | `lists`          | `Sniffer::assemble`                | Loads the lists, refreshes the ones that are due, and answers IP types                                      |
 | `lists-download` | `lists`, once per refresh          | Downloads and checks one list                                                                               |
 | `lists-trial`    | `lists`, once per trial            | Fetches one list once from another address, and keeps nothing                                               |

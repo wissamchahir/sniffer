@@ -7,6 +7,12 @@ const LOW_SURROGATES: Range<u32> = 0xDC00..0xE000;
 const SUPPLEMENTARY_CODE_POINT_BASE: u32 = 0x10000;
 const SURROGATE_PAYLOAD_BITS: u32 = 10;
 const ESCAPE_HEX_DIGITS: usize = 4;
+const EVERY_BYTE: u64 = u64::from_le_bytes([1; size_of::<u64>()]);
+const EVERY_TOP_BIT: u64 = EVERY_BYTE << (u8::BITS - 1);
+
+fn zero_bytes(word: u64) -> u64 {
+    word.wrapping_sub(EVERY_BYTE) & !word & EVERY_TOP_BIT
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Step<'text> {
@@ -74,7 +80,11 @@ pub(crate) fn texts_at<'text>(
 }
 
 fn is_matching(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
-    pattern.len() == path.len()
+    pattern.len() == path.len() && is_leading_to(pattern, path)
+}
+
+fn is_leading_to(pattern: &[Part<'_>], path: &[Step<'_>]) -> bool {
+    path.len() <= pattern.len()
         && pattern
             .iter()
             .zip(path)
@@ -98,12 +108,13 @@ enum Expect {
     AfterValue,
 }
 
-struct Reader<'text> {
+struct Reader<'text, 'patterns> {
     text: &'text str,
     offset: usize,
     deepest: usize,
     frames: Vec<Frame>,
     path: Vec<Step<'text>>,
+    patterns: Option<&'patterns [&'patterns [Part<'patterns>]]>,
 }
 
 pub(crate) fn visit<'text>(
@@ -118,9 +129,31 @@ pub(crate) fn visit<'text>(
     })
 }
 
+pub(crate) fn visit_along<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: &[&[Part<'_>]],
+    visitor: &mut dyn FnMut(&[Step<'text>], Scalar<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, Some(patterns), &mut |path, event| {
+        if let JsonEvent::Scalar(scalar) = event {
+            visitor(path, scalar);
+        }
+    })
+}
+
 pub(crate) fn walk<'text>(
     text: &'text str,
     deepest: usize,
+    visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
+) -> Result<(), JsonError> {
+    read(text, deepest, None, visitor)
+}
+
+fn read<'text>(
+    text: &'text str,
+    deepest: usize,
+    patterns: Option<&[&[Part<'_>]]>,
     visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
 ) -> Result<(), JsonError> {
     let mut reader = Reader {
@@ -129,11 +162,12 @@ pub(crate) fn walk<'text>(
         deepest,
         frames: Vec::new(),
         path: Vec::new(),
+        patterns,
     };
     reader.document(visitor)
 }
 
-impl<'text> Reader<'text> {
+impl<'text> Reader<'text, '_> {
     fn document(
         &mut self,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
@@ -213,6 +247,10 @@ impl<'text> Reader<'text> {
         &mut self,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
     ) -> Result<Expect, JsonError> {
+        if self.is_off_every_pattern() {
+            self.pass_over()?;
+            return Ok(Expect::AfterValue);
+        }
         self.skip_space();
         match self.peek() {
             Some(b'{') => {
@@ -260,6 +298,130 @@ impl<'text> Reader<'text> {
             }
             _ => Err(self.error()),
         }
+    }
+
+    fn is_off_every_pattern(&self) -> bool {
+        self.patterns.is_some_and(|patterns| {
+            !patterns
+                .iter()
+                .any(|pattern| is_leading_to(pattern, &self.path))
+        })
+    }
+
+    fn pass_over(&mut self) -> Result<(), JsonError> {
+        let floor = self.frames.len();
+        loop {
+            self.skip_space();
+            match self.peek() {
+                Some(b'{') => {
+                    self.enter()?;
+                    self.offset += 1;
+                    self.frames.push(Frame::Object);
+                    self.skip_space();
+                    if self.peek() == Some(b'}') {
+                        self.offset += 1;
+                        self.frames.pop();
+                    } else {
+                        self.pass_over_key()?;
+                        continue;
+                    }
+                }
+                Some(b'[') => {
+                    self.enter()?;
+                    self.offset += 1;
+                    self.frames.push(Frame::Array);
+                    self.skip_space();
+                    if self.peek() == Some(b']') {
+                        self.offset += 1;
+                        self.frames.pop();
+                    } else {
+                        continue;
+                    }
+                }
+                Some(b'"') => self.pass_over_string()?,
+                Some(b't') => self.word("true")?,
+                Some(b'f') => self.word("false")?,
+                Some(b'n') => self.word("null")?,
+                Some(b'-' | b'0'..=b'9') => {
+                    self.number()?;
+                }
+                _ => return Err(self.error()),
+            }
+            loop {
+                if self.frames.len() == floor {
+                    return Ok(());
+                }
+                self.skip_space();
+                match (self.frames.last(), self.peek()) {
+                    (Some(Frame::Object), Some(b',')) => {
+                        self.offset += 1;
+                        self.pass_over_key()?;
+                        break;
+                    }
+                    (Some(Frame::Array), Some(b',')) => {
+                        self.offset += 1;
+                        break;
+                    }
+                    (Some(Frame::Object), Some(b'}')) | (Some(Frame::Array), Some(b']')) => {
+                        self.offset += 1;
+                        self.frames.pop();
+                    }
+                    _ => return Err(self.error()),
+                }
+            }
+        }
+    }
+
+    fn pass_over_key(&mut self) -> Result<(), JsonError> {
+        self.skip_space();
+        if self.peek() != Some(b'"') {
+            return Err(self.error());
+        }
+        self.pass_over_string()?;
+        self.skip_space();
+        if self.peek() != Some(b':') {
+            return Err(self.error());
+        }
+        self.offset += 1;
+        Ok(())
+    }
+
+    fn pass_over_string(&mut self) -> Result<(), JsonError> {
+        self.offset += 1;
+        loop {
+            self.plain();
+            match self.peek() {
+                Some(b'"') => {
+                    self.offset += 1;
+                    return Ok(());
+                }
+                Some(b'\\') => {
+                    self.offset += 1;
+                    self.escape()?;
+                }
+                _ => return Err(self.error()),
+            }
+        }
+    }
+
+    fn plain(&mut self) {
+        let mut rest = self.text.as_bytes().get(self.offset..).unwrap_or_default();
+        while let Some((bytes, after)) = rest.split_first_chunk() {
+            let word = u64::from_le_bytes(*bytes);
+            let ends = zero_bytes(word ^ (EVERY_BYTE * u64::from(b'"')))
+                | zero_bytes(word ^ (EVERY_BYTE * u64::from(b'\\')))
+                | word.wrapping_sub(EVERY_BYTE * u64::from(b' ')) & !word & EVERY_TOP_BIT;
+            if ends != 0 {
+                self.offset += usize::try_from(ends.trailing_zeros() / u8::BITS).unwrap_or(0);
+                return;
+            }
+            self.offset += bytes.len();
+            rest = after;
+        }
+        self.offset += rest
+            .iter()
+            .position(|byte| matches!(byte, b'"' | b'\\' | ..b' '))
+            .unwrap_or(rest.len());
     }
 
     fn close(&mut self, visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>)) {
@@ -310,13 +472,18 @@ impl<'text> Reader<'text> {
         scalar: Scalar<'text>,
         visitor: &mut dyn FnMut(&[Step<'text>], JsonEvent<'text>),
     ) -> Result<bool, JsonError> {
+        self.word(word)?;
+        self.emit(visitor, JsonEvent::Scalar(scalar));
+        Ok(true)
+    }
+
+    fn word(&mut self, word: &str) -> Result<(), JsonError> {
         let end = self.offset + word.len();
         if self.text.get(self.offset..end) != Some(word) {
             return Err(self.error());
         }
         self.offset = end;
-        self.emit(visitor, JsonEvent::Scalar(scalar));
-        Ok(true)
+        Ok(())
     }
 
     fn number(&mut self) -> Result<&'text str, JsonError> {
@@ -350,28 +517,26 @@ impl<'text> Reader<'text> {
     fn string(&mut self) -> Result<Cow<'text, str>, JsonError> {
         self.offset += 1;
         let start = self.offset;
-        loop {
-            match self.peek() {
-                Some(b'"') => {
-                    let text = self
-                        .text
-                        .get(start..self.offset)
-                        .ok_or_else(|| self.error())?;
-                    self.offset += 1;
-                    return Ok(Cow::Borrowed(text));
-                }
-                Some(b'\\') => {
-                    let mut text = self
-                        .text
-                        .get(start..self.offset)
-                        .ok_or_else(|| self.error())?
-                        .to_owned();
-                    self.escaped(&mut text)?;
-                    return Ok(Cow::Owned(text));
-                }
-                Some(b' '..) => self.offset += 1,
-                _ => return Err(self.error()),
+        self.plain();
+        match self.peek() {
+            Some(b'"') => {
+                let text = self
+                    .text
+                    .get(start..self.offset)
+                    .ok_or_else(|| self.error())?;
+                self.offset += 1;
+                Ok(Cow::Borrowed(text))
             }
+            Some(b'\\') => {
+                let mut text = self
+                    .text
+                    .get(start..self.offset)
+                    .ok_or_else(|| self.error())?
+                    .to_owned();
+                self.escaped(&mut text)?;
+                Ok(Cow::Owned(text))
+            }
+            _ => Err(self.error()),
         }
     }
 
@@ -480,7 +645,7 @@ impl<'text> Reader<'text> {
 mod tests {
     use std::borrow::Cow;
 
-    use super::{JsonError, Part, Scalar, Step, texts_at, visit};
+    use super::{JsonError, Part, Scalar, Step, texts_at, visit, visit_along};
 
     const DEEPEST: usize = 8;
 
@@ -727,6 +892,209 @@ mod tests {
                 .to_string(),
             "nested deeper than 6 levels at byte 6"
         );
+    }
+
+    fn scalars_along<'text>(
+        text: &'text str,
+        patterns: &[&[Part<'_>]],
+    ) -> Result<Vec<(String, Scalar<'text>)>, JsonError> {
+        let mut found = Vec::new();
+        visit_along(text, DEEPEST, patterns, &mut |path, scalar| {
+            let path: Vec<String> = path
+                .iter()
+                .map(|step| match step {
+                    Step::Key(key) => key.to_string(),
+                    Step::Index(index) => index.to_string(),
+                })
+                .collect();
+            found.push((path.join("."), scalar));
+        })?;
+        Ok(found)
+    }
+
+    const NOTHING: &[&[Part<'_>]] = &[];
+    const ROOT_ONLY: &[&[Part<'_>]] = &[&[]];
+    const ONE_KEY: &[&[Part<'_>]] = &[&[Part::Key("data")]];
+    const EACH_ITEM: &[&[Part<'_>]] = &[&[Part::Each], &[Part::Any, Part::Each, Part::Key("ip")]];
+
+    #[test]
+    fn visits_only_the_scalars_its_patterns_lead_to() {
+        let networks = r#"[{"asn":1,"metadata":{"handle":"LVLT-1","description":"a \"b\" \u00e9","category":"isp"},"stats":{"ipv4":{"prefixes":8},"ipv6":null,"providers":[7046,{"a":[]},[true,false]],"none":{},"empty":[]},"last":"2026-11-14"},7,{"asn":2,"metadata":"none"}]"#;
+        assert_eq!(
+            scalars_along(
+                networks,
+                &[
+                    &[Part::Each, Part::Key("asn")],
+                    &[Part::Each, Part::Key("metadata"), Part::Key("category")],
+                ]
+            )
+            .expect("the sample is JSON"),
+            vec![
+                ("0.asn".to_owned(), Scalar::Number("1")),
+                (
+                    "0.metadata.category".to_owned(),
+                    Scalar::Text(Cow::Borrowed("isp"))
+                ),
+                ("1".to_owned(), Scalar::Number("7")),
+                ("2.asn".to_owned(), Scalar::Number("2")),
+                ("2.metadata".to_owned(), Scalar::Text(Cow::Borrowed("none"))),
+            ]
+        );
+        assert_eq!(scalars_along(networks, NOTHING), Ok(Vec::new()));
+        assert_eq!(scalars_along(" 7 ", NOTHING), Ok(Vec::new()));
+        assert_eq!(
+            scalars_along("7", ROOT_ONLY),
+            Ok(vec![(String::new(), Scalar::Number("7"))])
+        );
+    }
+
+    #[test]
+    fn refuses_a_value_it_passes_over_as_it_refuses_one_it_visits() {
+        let document = r#"{"data":[{"ip":"198.44.138.19","weight":1.5e2,"on":true,"off":false,"x":null,"e":{},"l":[]}],"e":"\u00e9 \ud83d\ude00 é"}"#;
+        let mut texts: Vec<String> = document
+            .char_indices()
+            .map(|(end, _)| {
+                document
+                    .get(..end)
+                    .expect("a character boundary")
+                    .to_owned()
+            })
+            .collect();
+        texts.extend(
+            [
+                "",
+                "{\"a\" 1}",
+                "{\"a\":1,}",
+                "{\"a\":1,,\"b\":2}",
+                "{\"a\":1 \"b\":2}",
+                "{\"a\":}",
+                "{a:1}",
+                "{\"a\":{b:1}}",
+                "{\"a\":{\"b\" 1}}",
+                "{\"a\":{\"b\":1,c}}",
+                "{\"a\":{\"b\":1 \"c\":2}}",
+                "[1,]",
+                "[1,,2]",
+                "[1 2]",
+                "[[1 2]]",
+                "[[1,]]",
+                "[[1}]",
+                "[{\"a\":1]]",
+                "{,}",
+                "[01]",
+                "[1.]",
+                "[1e]",
+                "[-]",
+                "[.5]",
+                "[\"\\x\"]",
+                "[\"\\u12\"]",
+                "[\"\\ud83d\"]",
+                "[\"\\ud83d\\u0041\"]",
+                "[\"\\ude00\"]",
+                "[\"a\u{1}\"]",
+                "[\"\\na\u{1}\"]",
+                "[\"a",
+                "[\"a\\",
+                "[t]",
+                "[f]",
+                "[n]",
+                "[1] [2]",
+                "[1] x",
+                "{1:2}",
+                "[1}",
+                "{\"a\":1]",
+                "}",
+                "[[[[[[[[1]]]]]]]]",
+                "[[[[[[[[[1]]]]]]]]]",
+                "{\"data\":[[[[[[[{\"a\":1}]]]]]]]}",
+                " [ { \"data\" : [ 1 , { \"ip\" : \"a\" } ] , \"b\" : [ ] , \"c\" : { } } ] \r\n\t",
+            ]
+            .map(str::to_owned),
+        );
+        texts.push(document.to_owned());
+        for text in &texts {
+            let visited = scalars(text).map(|_| ());
+            for patterns in [NOTHING, ROOT_ONLY, ONE_KEY, EACH_ITEM] {
+                assert_eq!(
+                    scalars_along(text, patterns).map(|_| ()),
+                    visited,
+                    "{text:?} along {patterns:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn refuses_nesting_past_its_depth_inside_a_value_it_passes_over() {
+        let allowed = format!("{}1{}", "[".repeat(6), "]".repeat(6));
+        let deeper = format!("{}1{}", "[".repeat(7), "]".repeat(7));
+        let mut found = Vec::new();
+        assert_eq!(
+            visit_along(&allowed, 6, NOTHING, &mut |_, scalar| found.push(scalar)),
+            Ok(())
+        );
+        assert_eq!(
+            visit_along(&deeper, 6, NOTHING, &mut |_, scalar| found.push(scalar))
+                .expect_err("seven levels are too deep")
+                .to_string(),
+            "nested deeper than 6 levels at byte 6"
+        );
+        let keyed = format!("{{\"a\":{}}}", "{\"a\":".repeat(6) + "1" + &"}".repeat(6));
+        assert_eq!(
+            visit_along(&keyed, 6, ONE_KEY, &mut |_, scalar| found.push(scalar))
+                .expect_err("seven levels are too deep")
+                .to_string(),
+            "nested deeper than 6 levels at byte 30"
+        );
+        assert_eq!(found, Vec::new());
+    }
+
+    #[test]
+    fn ends_a_text_at_every_place_in_a_run_of_bytes() {
+        for length in 0..20 {
+            let run = "x".repeat(length);
+            let accented = format!("{run}é\u{7f}\u{80}😀{run}");
+            for patterns in [ROOT_ONLY, NOTHING] {
+                let closed = format!("\"{accented}\"");
+                let expected = if patterns == ROOT_ONLY {
+                    vec![(
+                        String::new(),
+                        Scalar::Text(Cow::Borrowed(accented.as_str())),
+                    )]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(scalars_along(&closed, patterns), Ok(expected), "{closed}");
+                for (stop, offset) in [
+                    (format!("\"{run}\u{1}{run}\""), length + 1),
+                    (format!("\"{run}\u{1f}{run}\""), length + 1),
+                    (format!("\"{run}\n\\{run}\""), length + 1),
+                    (format!("\"{run}\\x{run}\""), length + 1),
+                    (format!("\"{run}\"{run}\""), length + 2),
+                    (format!("\"{run}"), length + 1),
+                ] {
+                    assert_eq!(
+                        scalars_along(&stop, patterns),
+                        Err(JsonError::NotJson { offset }),
+                        "{stop:?}"
+                    );
+                }
+            }
+            let escaped = format!("\"{run}\\\"{run}\\\\{run}\"");
+            assert_eq!(
+                scalars(&escaped),
+                Ok(vec![(
+                    String::new(),
+                    Scalar::Text(Cow::Owned(format!("{run}\"{run}\\{run}")))
+                )]),
+                "{escaped}"
+            );
+            assert_eq!(
+                scalars_along(&escaped, NOTHING),
+                Ok(Vec::new()),
+                "{escaped}"
+            );
+        }
     }
 
     #[test]
