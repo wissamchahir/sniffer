@@ -1756,6 +1756,86 @@ mod tests {
     }
 
     #[test]
+    fn an_unrelated_deadline_does_not_gather_a_wave_that_was_short() {
+        let stranger = [95, 42, 18, 5];
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        play(&mut session, PLAYERS[1], 0..10_000, Owner::Unlisted);
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Sent,
+            9_000,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Received,
+            9_100,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Received,
+            9_500,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Sent,
+            9_800,
+            Owner::Unlisted,
+        );
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Received,
+            9_900,
+            Owner::Unlisted,
+        );
+        play(&mut session, RELAY, 8_500..30_000, Owner::Company);
+        assert_eq!(
+            state(&session, PLAYERS[2]),
+            Some((Kind::Unconfirmed, State::Quiet, 0, 1))
+        );
+        assert_eq!(session.relay_starts.len(), 1);
+        packet(
+            &mut session,
+            PLAYERS[2],
+            Direction::Sent,
+            9_850,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[2]),
+            Some((Kind::Player, State::Quiet, 0, 1))
+        );
+        play(&mut session, stranger, 20_000..29_000, Owner::Unlisted);
+        assert_eq!(
+            state(&session, RELAY).map(|peer| peer.1),
+            Some(State::Active)
+        );
+        assert_eq!(
+            state(&session, stranger).map(|peer| peer.1),
+            Some(State::Active)
+        );
+        session.advance(at(33_118) + Duration::from_micros(1));
+        assert_eq!(
+            state(&session, stranger).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        for player in PLAYERS {
+            assert_eq!(
+                state(&session, player).map(|peer| peer.1),
+                Some(State::Quiet)
+            );
+        }
+    }
+
+    #[test]
     fn too_few_players_or_a_relay_far_from_them_mean_nobody_is_behind_a_relay() {
         for (players, relay_from) in [
             (&PLAYERS[..2], 9_500),

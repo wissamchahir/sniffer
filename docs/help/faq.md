@@ -39,8 +39,8 @@ A peer's kind and state rest on times and counts that only a recording of a real
 ## Why don't I see IPv6 peers?
 
 Sniffer lists a peer by either an IPv4 or an IPv6 address, and lists an IPv6 peer when one end of the datagram is link-local or unique-local and the other is public.
-It counts IPv6 UDP between two addresses that are not link-local or unique-local as packets it can't read yet, in `sniffer status` and `sniffer watch`.
-It reads the IPv4 address and port a Teredo peer carries from the peer's Teredo address, and counts the Teredo packets it can't read in `sniffer status` and `sniffer watch` when there are any, since the origin indication on a received packet names the relay that sent it, not a peer.
+It counts IPv6 UDP between two addresses that are not link-local or unique-local as packets it can't read yet, in `sniffer watch`.
+It reads the IPv4 address and port a Teredo peer carries from the peer's Teredo address, and counts the Teredo packets it can't read in `sniffer watch` when there are any, since the origin indication on a received packet names the relay that sent it, not a peer.
 An IPv6 session between two public addresses shows none of its players.
 
 ## Why does a phone or a VPN show as ISP or Hosting?

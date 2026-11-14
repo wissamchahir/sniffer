@@ -17,6 +17,7 @@ Where each number comes from is in [measurements.md](measurements.md).
 | One adapter at a time              | A capture runs on one adapter                                                                                                                                                                                                                     |
 | Ethernet and raw IP links only     | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                                                                                                             |
 | No packet contents kept            | Sniffer reads each packet's addresses, ports, size and time, and a Teredo packet's inner addresses, and keeps no payload                                                                                                                          |
+| No promiscuous mode                | Sniffer opens the adapter with promiscuous mode off, so it sees only frames addressed to or sent by the PC's adapter, and a console on the same Wi-Fi that does not share through the PC shows nothing                                            |
 
 An IPv6 session between two public addresses shows none of its players, a Teredo session shows only the peers whose inner packets name an address Sniffer can read, and a relayed session shows the relay as one row and none of its players behind it.
 
@@ -96,7 +97,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 ## Storage
 
-- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose` and `unhide` refuse to run.
+- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `types` and `unhide` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
 - History keeps each join's ports from layout 7 on, and a join saved by an earlier Sniffer shows no ports.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.

@@ -82,9 +82,11 @@ Npcap, SQLite and Windows' own libraries aren't part of `sniffer.exe`: you insta
 | <https://crates.io/crates/windows_aarch64_msvc> | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 | <https://crates.io/crates/windows_x86_64_msvc>  | 0.36.1  | MIT OR Apache-2.0         | MIT          | Its license file names no copyright holder                   |
 
+Rust's standard library, `std`, `core` and `alloc`, is linked into `sniffer.exe` too, under MIT OR Apache-2.0, and Sniffer uses it under the MIT License, Copyright (c) The Rust Project Developers (see <https://thanks.rust-lang.org>).
+
 ### The MIT License
 
-For every crate above that Sniffer uses under the MIT License, with its copyright line from the table.
+For every crate above that Sniffer uses under the MIT License, with its copyright line from the table, and for the Rust standard library, with its copyright line from the paragraph above.
 
 ```text
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
