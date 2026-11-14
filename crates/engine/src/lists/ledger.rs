@@ -2,6 +2,7 @@ use std::fmt::Write as _;
 use std::io::ErrorKind;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::catalogue::{CATALOGUE, CatalogueEntry};
 use super::failure::Failure;
 use super::upkeep::{Memory, Retry, Stamp};
 use crate::cache::{Durability, FileName, Held, Shelf};
@@ -59,7 +60,7 @@ impl Ledger {
 
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
         let _ = self.claim(cache);
-        let memories = match cache.read(&self.name) {
+        let memories = match cache.read(&self.name, longest()) {
             Ok(Some(ledger)) => decode(&ledger),
             Ok(None) => Ok(Vec::new()),
             Err(error) => Err(Message::new(error.to_string())),
@@ -172,6 +173,13 @@ fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, Message> {
         ))),
         None => Ok(memories(ledger.lines(), false)),
     }
+}
+
+fn longest() -> u64 {
+    CATALOGUE
+        .iter()
+        .map(CatalogueEntry::ceiling)
+        .fold(0, u64::saturating_add)
 }
 
 fn version(ledger: &str) -> Result<Option<u64>, Message> {
@@ -304,7 +312,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Ledger, LedgerProblem, decode, encode, escape};
+    use super::{Ledger, LedgerProblem, decode, encode, escape, longest};
     use crate::cache::{FileName, Shelf};
     use crate::folders::Folders;
     use crate::http::{EntityTag, LastModified, Validators};
@@ -619,7 +627,10 @@ mod tests {
         second
             .save(&shelf, &[("nordvpn", remembered())])
             .expect("the second saves once the first leaves");
-        let kept = shelf.read(&second.name).expect("a read").expect("a ledger");
+        let kept = shelf
+            .read(&second.name, longest())
+            .expect("a read")
+            .expect("a ledger");
         assert_eq!(
             decode(&kept)
                 .expect("a ledger")

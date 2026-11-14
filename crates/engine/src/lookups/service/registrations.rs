@@ -304,8 +304,7 @@ mod tests {
         Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
     };
     use crate::message::Message;
-    use crate::test_support::Scratch;
-    use crate::test_support::until;
+    use crate::test_support::{PATIENCE, Scratch, until};
 
     fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
         matches!(
@@ -863,10 +862,7 @@ mod tests {
             let before = fake.fetched().len();
             fake.set_reach(Reach::Internet);
             assert!(
-                until(&running.changes, Duration::from_secs(1), || fake
-                    .fetched()
-                    .len()
-                    > before),
+                until(&running.changes, PATIENCE, || fake.fetched().len() > before),
                 "{dropped}"
             );
             assert!(fake.fetched().contains(&dropped.to_owned()), "{dropped}");

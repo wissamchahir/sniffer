@@ -14,6 +14,7 @@ pub(crate) const MAILBOX_CEILING: usize = 32_768;
 const RUN_LETTER_RESERVE: usize = 8;
 const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
 pub(crate) const FINISH_PATIENCE: Duration = Duration::from_secs(30);
+const DRAIN_POLL: Duration = Duration::from_millis(1);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -469,7 +470,7 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
         if is_quiet {
             return;
         }
-        thread::sleep(Duration::from_millis(1));
+        thread::sleep(DRAIN_POLL);
     }
 }
 
@@ -2089,5 +2090,13 @@ pub(crate) mod tests {
         );
         drop(gate);
         assert!(has_ended(&changes, &view, PATIENCE));
+    }
+
+    #[test]
+    fn measurements_names_the_drain_poll() {
+        assert_eq!(
+            crate::test_support::measurement("How often a draining service checks its queue"),
+            Some(u64::try_from(super::DRAIN_POLL.as_millis()).expect("the drain poll fits a u64"))
+        );
     }
 }

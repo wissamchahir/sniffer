@@ -197,7 +197,7 @@ pub(crate) fn load(
         return Ok(None);
     };
     let Some(download) = shelf
-        .read(&name)
+        .read(&name, entry.ceiling())
         .map_err(|error| unreadable(entry, &error.to_string()))?
     else {
         return Ok(None);

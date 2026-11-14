@@ -74,12 +74,12 @@ impl Shelf {
         Ok(())
     }
 
-    pub(crate) fn read(&self, name: &FileName) -> io::Result<Option<Vec<u8>>> {
+    pub(crate) fn read(&self, name: &FileName, longest: u64) -> io::Result<Option<Vec<u8>>> {
         if !self.is_built() {
             return Ok(None);
         }
-        match fs::read(self.folder.join(name.text())) {
-            Ok(bytes) => Ok(Some(bytes)),
+        match File::open(self.folder.join(name.text())) {
+            Ok(file) => bounded(file, longest).map(Some),
             Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
             Err(error) => Err(error),
         }
@@ -157,6 +157,19 @@ impl Shelf {
         file.try_lock()?;
         Ok(Held { file })
     }
+}
+
+fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
+    let limit = longest.saturating_add(1);
+    let mut bytes = Vec::new();
+    reader.take(limit).read_to_end(&mut bytes)?;
+    if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("the file is longer than {longest} bytes"),
+        ));
+    }
+    Ok(bytes)
 }
 
 pub(crate) struct Held {
@@ -244,18 +257,36 @@ impl Written {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{self, ErrorKind, Write};
+    use std::io::{self, ErrorKind, Read, Write};
     use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::{env, fs};
 
-    use super::{Durability, Shelf, Staged};
+    use super::{Durability, Shelf, Staged, bounded};
     use crate::cache::FileName;
     use crate::cache::file_name::LONGEST_FILE_NAME;
     use crate::folders::Folders;
     use crate::test_support::Scratch;
 
     const SCRATCH: &str = "SNIFFER_CACHE_SCRATCH";
+    const LONGEST: u64 = 1_024;
+
+    struct Counted<'bytes> {
+        left: &'bytes [u8],
+        bytes_read: usize,
+    }
+
+    impl Read for Counted<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let length = into.len().min(self.left.len());
+            let (target, _) = into.split_at_mut(length);
+            let (source, left) = self.left.split_at(length);
+            target.copy_from_slice(source);
+            self.left = left;
+            self.bytes_read += length;
+            Ok(length)
+        }
+    }
 
     fn shelf_under(root: &Path) -> Shelf {
         let folders = Folders::under(&root.join("Roaming"), &root.join("Local"));
@@ -351,7 +382,7 @@ mod tests {
         let longest_name = name(&"a".repeat(longest));
         save(&shelf, &longest_name, b"relays");
         assert_eq!(
-            shelf.read(&longest_name).expect("a read"),
+            shelf.read(&longest_name, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
         assert_eq!(shelf.names().expect("the names"), [longest_name]);
@@ -369,7 +400,7 @@ mod tests {
         save(&upper, &name("geo.MMDB"), b"second");
         let lower = scratch.shelf("lists").expect("a plain test shelf name");
         assert_eq!(
-            lower.read(&name("geo.mmdb")).expect("a read"),
+            lower.read(&name("geo.mmdb"), LONGEST).expect("a read"),
             Some(b"second".to_vec())
         );
         assert_eq!(lower.names().expect("the names"), [name("Geo.Mmdb")]);
@@ -382,13 +413,39 @@ mod tests {
         let scratch = Scratch::new();
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
-        assert_eq!(shelf.read(&mullvad).expect("a read"), None);
+        assert_eq!(shelf.read(&mullvad, LONGEST).expect("a read"), None);
         save(&shelf, &mullvad, b"relays");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
+    }
+
+    #[test]
+    fn refuses_a_cache_file_longer_than_its_longest_without_reading_further() {
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+        let mullvad = name("mullvad.json");
+        let longest = 8;
+        save(&shelf, &mullvad, b"relays!!!");
+        assert_eq!(
+            shelf.read(&mullvad, longest).map_err(|error| error.kind()),
+            Err(ErrorKind::InvalidData),
+            "a file longer than {longest} bytes is refused"
+        );
+        let mut counted = Counted {
+            left: &[b'a'; 32][..],
+            bytes_read: 0,
+        };
+        assert_eq!(
+            bounded(&mut counted, longest).map_err(|error| error.kind()),
+            Err(ErrorKind::InvalidData)
+        );
+        assert_eq!(
+            counted.bytes_read,
+            usize::try_from(longest).expect("a length") + 1
+        );
     }
 
     #[test]
@@ -398,7 +455,10 @@ mod tests {
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"old relays");
         save(&shelf, &mullvad, b"new");
-        assert_eq!(shelf.read(&mullvad).expect("a read"), Some(b"new".to_vec()));
+        assert_eq!(
+            shelf.read(&mullvad, LONGEST).expect("a read"),
+            Some(b"new".to_vec())
+        );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
@@ -427,7 +487,10 @@ mod tests {
             "the second commit on {}",
             share.display()
         );
-        assert_eq!(shelf.read(&mullvad).expect("a read"), Some(b"new".to_vec()));
+        assert_eq!(
+            shelf.read(&mullvad, LONGEST).expect("a read"),
+            Some(b"new".to_vec())
+        );
     }
 
     #[test]
@@ -444,7 +507,10 @@ mod tests {
             try_save(&shelf, &mullvad, b"new").map_err(|error| error.kind()),
             Ok(())
         );
-        assert_eq!(shelf.read(&mullvad).expect("a read"), Some(b"new".to_vec()));
+        assert_eq!(
+            shelf.read(&mullvad, LONGEST).expect("a read"),
+            Some(b"new".to_vec())
+        );
     }
 
     #[test]
@@ -476,7 +542,7 @@ mod tests {
             files_in(&scratch.shelf_folder("lists")),
             Vec::<String>::new()
         );
-        assert_eq!(shelf.read(&mullvad).expect("a read"), None);
+        assert_eq!(shelf.read(&mullvad, LONGEST).expect("a read"), None);
     }
 
     #[test]
@@ -490,13 +556,13 @@ mod tests {
         let mut written = staged.written().expect("synced");
         assert_eq!(written.read().expect("a read"), b"refused relays");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"old relays".to_vec())
         );
         drop(written);
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"old relays".to_vec())
         );
     }
@@ -514,7 +580,7 @@ mod tests {
         assert_eq!(written.read().expect("a second read"), b"new relays");
         written.commit().expect("the parsed download committed");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"new relays".to_vec())
         );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
@@ -533,7 +599,7 @@ mod tests {
         second.write_all(b"second").expect("written");
         first.commit().expect("the first download committed");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"first relays".to_vec())
         );
         second
@@ -542,7 +608,7 @@ mod tests {
             .commit()
             .expect("the second download committed");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"second".to_vec())
         );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
@@ -558,7 +624,7 @@ mod tests {
         drop(shelf.stage(&mullvad).expect("a second partial file"));
         save_staged(first);
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"first relays".to_vec())
         );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
@@ -571,10 +637,10 @@ mod tests {
         let mullvad = name("mullvad.json");
         save(&shelf, &mullvad, b"relays");
         fs::remove_dir_all(scratch.cache_folder()).expect("the cache deleted");
-        assert_eq!(shelf.read(&mullvad).expect("a read"), None);
+        assert_eq!(shelf.read(&mullvad, LONGEST).expect("a read"), None);
         save(&shelf, &mullvad, b"relays again");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays again".to_vec())
         );
     }
@@ -634,11 +700,11 @@ mod tests {
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         let observed = Outcome {
-            read_before: shelf.read(&mullvad).map_err(|error| error.kind()),
+            read_before: shelf.read(&mullvad, LONGEST).map_err(|error| error.kind()),
             names_before: shelf.names().map_err(|error| error.kind()),
             removed: shelf.remove(&mullvad).map_err(|error| error.kind()),
             saved: try_save(&shelf, &mullvad, b"relays").map_err(|error| error.kind()),
-            read_after: shelf.read(&mullvad).map_err(|error| error.kind()),
+            read_after: shelf.read(&mullvad, LONGEST).map_err(|error| error.kind()),
             is_a_real_folder: fs::symlink_metadata(folder).is_ok_and(|metadata| metadata.is_dir()),
             outside: snapshot(&outside),
         };
@@ -686,7 +752,7 @@ mod tests {
             .put(&mullvad, b"new relays", Durability::Unsynced)
             .expect("the second put");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"new relays".to_vec())
         );
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
@@ -728,7 +794,7 @@ mod tests {
             ["geo.mmdb.4242-7.partial", "mullvad.json"]
         );
         assert_eq!(
-            shelf.read(&name("mullvad.json")).expect("a read"),
+            shelf.read(&name("mullvad.json"), LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
     }
@@ -753,7 +819,7 @@ mod tests {
         shelf.sweep();
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
     }
@@ -771,7 +837,7 @@ mod tests {
             .sweep();
         save_staged(staged);
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
     }
@@ -790,7 +856,7 @@ mod tests {
             .sweep();
         written.commit().expect("the checked download committed");
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
     }
@@ -836,7 +902,7 @@ mod tests {
         );
         save_staged(staged);
         assert_eq!(
-            shelf.read(&mullvad).expect("a read"),
+            shelf.read(&mullvad, LONGEST).expect("a read"),
             Some(b"relays".to_vec())
         );
     }
@@ -920,7 +986,7 @@ mod tests {
         let shelf = scratch.shelf("lists").expect("a plain test shelf name");
         let mullvad = name("mullvad.json");
         fs::create_dir_all(scratch.shelf_folder("lists").join("mullvad.json")).expect("a folder");
-        assert!(shelf.read(&mullvad).is_err());
+        assert!(shelf.read(&mullvad, LONGEST).is_err());
         assert!(shelf.remove(&mullvad).is_err());
     }
 }

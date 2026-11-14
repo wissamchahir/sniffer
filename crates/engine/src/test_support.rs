@@ -265,6 +265,27 @@ pub fn settle_within<T>(
     until(changes, within, || view.read(&is_done))
 }
 
+#[cfg(test)]
+pub(crate) fn measurement(title: &str) -> Option<u64> {
+    let value = include_str!("../../../docs/reference/measurements.md")
+        .lines()
+        .filter_map(|line| line.strip_prefix('|'))
+        .find_map(|row| {
+            let mut cells = row.split('|').map(str::trim);
+            let name = cells.next()?;
+            let value = cells.next()?;
+            (name == title).then_some(value)
+        })?;
+    value
+        .chars()
+        .skip_while(|character| !character.is_ascii_digit())
+        .take_while(|character| character.is_ascii_digit() || *character == ',')
+        .filter(|character| character.is_ascii_digit())
+        .collect::<String>()
+        .parse()
+        .ok()
+}
+
 pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 18, 17);
 pub const HOTSPOT: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 1);
 pub const CONSOLE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 23);

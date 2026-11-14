@@ -339,6 +339,14 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn measurements_names_the_nesting_ceiling() {
+        assert_eq!(
+            crate::test_support::measurement("A JSON document's deepest nesting"),
+            Some(u64::try_from(super::DEEPEST_NESTING).expect("the ceiling fits a u64"))
+        );
+    }
+
+    #[test]
     fn refuses_a_document_with_more_values_than_the_notebook_allows() {
         let ceiling = crate::storage::LONGEST_FILE / std::mem::size_of::<Json>();
         assert!(parse(&a_list_of_values(ceiling)).is_some());

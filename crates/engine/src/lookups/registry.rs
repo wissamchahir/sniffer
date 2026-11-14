@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::http::{
     Accept, AddressError, Ceiling, Conditional, Exchange, FetchError, HostName, Http, HttpsAddress,
-    Request,
+    PLATFORM_PATIENCE, Request,
 };
 use crate::service::{Moment, Reply, Sink};
 use crate::time::SECONDS_PER_DAY;
@@ -17,11 +17,11 @@ const BOOTSTRAP_IPV4: &str = "https://data.iana.org/rdap/ipv4.json";
 const BOOTSTRAP_IPV6: &str = "https://data.iana.org/rdap/ipv6.json";
 const BOOTSTRAP_IPV4_CEILING: Ceiling = Ceiling(22_516);
 const BOOTSTRAP_IPV6_CEILING: Ceiling = Ceiling(5_904);
-const ANSWER_CEILING: Ceiling = Ceiling(73_904);
+pub(crate) const ANSWER_CEILING: Ceiling = Ceiling(73_904);
 const LACNIC: &str = "rdap.lacnic.net";
 pub(crate) const LACNIC_SPACING: Duration = Duration::from_secs(6);
 const RIPE: &str = "rdap.db.ripe.net";
-const BUDGET: Duration = Duration::from_secs(30);
+const BUDGET: Duration = PLATFORM_PATIENCE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Job {

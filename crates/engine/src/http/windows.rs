@@ -18,10 +18,9 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing};
+use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE};
 
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
-const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
 const REDIRECT_LIMIT: u32 = 1;
 
 struct WinHttpHandle(*mut c_void);

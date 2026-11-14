@@ -1584,7 +1584,7 @@ pub(crate) mod tests {
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Vec::new();
-        let started = Instant::now();
+        let started = pacer.now();
         let outcome = follow(
             &sniffer,
             None,
@@ -1596,7 +1596,10 @@ pub(crate) mod tests {
             None,
         );
         assert_eq!(outcome, Ok(()));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            pacer.now().saturating_duration_since(started),
+            Duration::from_secs(2)
+        );
         assert!(sniffer.stop().is_ok());
     }
 

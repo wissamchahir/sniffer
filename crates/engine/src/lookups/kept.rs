@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use super::registry::ANSWER_CEILING;
 use super::{LookupProblem, Registration, ResolvedHostname, Settled, SettledAnswer};
 use crate::cache::{Durability, FileName, Shelf};
 use crate::message::Message;
@@ -213,7 +214,7 @@ impl Kept {
     }
 
     fn text(&mut self, name: &FileName) -> Option<String> {
-        let bytes = match self.shelf.read(name) {
+        let bytes = match self.shelf.read(name, ANSWER_CEILING.0) {
             Ok(Some(bytes)) => bytes,
             Ok(None) => return None,
             Err(error) => {
@@ -409,6 +410,7 @@ pub(crate) mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
+    use super::ANSWER_CEILING;
     use super::{
         KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration,
     };
@@ -600,7 +602,10 @@ pub(crate) mod tests {
             Some(now)
         );
         let registration = shelf(&scratch)
-            .read(&FileName::new("registration-8.8.8.8").expect("a plain name"))
+            .read(
+                &FileName::new("registration-8.8.8.8").expect("a plain name"),
+                ANSWER_CEILING.0,
+            )
             .expect("a read")
             .expect("a registration");
         let text = String::from_utf8(registration).expect("text");
@@ -820,7 +825,10 @@ pub(crate) mod tests {
         assert_eq!(kept.registration_answer(GOOGLE, expired), None);
         assert_eq!(
             shelf(&scratch)
-                .read(&FileName::new("registration-8.8.8.8").expect("a plain name"))
+                .read(
+                    &FileName::new("registration-8.8.8.8").expect("a plain name"),
+                    ANSWER_CEILING.0,
+                )
                 .ok()
                 .flatten(),
             None
@@ -853,7 +861,10 @@ pub(crate) mod tests {
             at(NOW),
         );
         let file = shelf(&scratch)
-            .read(&FileName::new("hostname-8.8.8.8").expect("a plain name"))
+            .read(
+                &FileName::new("hostname-8.8.8.8").expect("a plain name"),
+                ANSWER_CEILING.0,
+            )
             .expect("a read")
             .expect("a hostname");
         let text = String::from_utf8(file).expect("text");
@@ -1015,6 +1026,57 @@ pub(crate) mod tests {
             kept.problem(),
             Some(LookupProblem::KeptReading(_))
         ));
+    }
+
+    #[test]
+    fn starts_past_a_kept_answer_longer_than_its_longest() {
+        let scratch = Scratch::new();
+        let folder = folder(&scratch);
+        fs::create_dir_all(&folder).expect("the shelf folder is made");
+        fs::write(
+            folder.join("registration-8.8.8.8"),
+            vec![b'a'; usize::try_from(ANSWER_CEILING.0).expect("a length") + 1],
+        )
+        .expect("the oversized answer is written");
+        let valid = at(NOW + Duration::from_hours(1))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        write(
+            &scratch,
+            "hostname-8.8.4.4",
+            &format!(
+                "until {valid}\nkept {}\nverified dns.google\n",
+                NOW.as_secs()
+            ),
+        );
+        write(
+            &scratch,
+            "registration-8.8.4.4",
+            &format!(
+                "until {valid}\nkept {}\nfirst 8.8.4.0\nlast 8.8.4.255\n",
+                NOW.as_secs()
+            ),
+        );
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
+        assert!(matches!(
+            kept.problem(),
+            Some(LookupProblem::KeptReading(_))
+        ));
+        assert_eq!(
+            kept.hostname_answer(ipv4([8, 8, 4, 4]), at(NOW)),
+            Some(Settled::Found(ResolvedHostname::Verified(
+                "dns.google".to_owned()
+            )))
+        );
+        assert_eq!(
+            kept.registration_answer(ipv4([8, 8, 4, 4]), at(NOW)),
+            Some(Settled::Found(Registration {
+                first_address: ipv4([8, 8, 4, 0]),
+                last_address: ipv4([8, 8, 4, 255]),
+                ..Registration::default()
+            }))
+        );
     }
 
     #[test]

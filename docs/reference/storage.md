@@ -49,6 +49,8 @@ Its first line is `until <seconds>`, the moment Sniffer stops using the answer, 
 An older registration file without `kept` is dated by `until` minus its 24-hour lifetime, and an older hostname file is asked again rather than dated by a guess.
 
 Sniffer writes a cache file whole: it writes a `<name>.<process>-<stage>.partial` file first, then renames it over the name, so a reader sees the old file or the new one, never half of either.
+Sniffer reads a cache file only up to the longest its source can write: the RDAP answer's ceiling for a kept answer, the list's own size ceiling for a list file, and every list's ceiling together for the ledger.
+A cache file longer than its limit is reported and left unread, so a file something else made larger cannot stop a start.
 A start removes the `.partial` files a killed run left, unless another Sniffer is still writing one.
 The ledger and the list files it names are synced to the disk, so a power cut doesn't leave a list file the ledger dates but can't be read.
 An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.

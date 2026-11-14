@@ -13,7 +13,7 @@ use crate::microseconds::Microseconds;
 
 const TITLE: &str = "sniffer-recording";
 
-const LONGEST_LINE: usize = 16_384;
+pub(crate) const LONGEST_LINE: usize = 16_384;
 const LONGEST_NOTE: usize = LONGEST_LINE - 33;
 
 #[must_use]

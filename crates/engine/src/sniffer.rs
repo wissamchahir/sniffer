@@ -795,6 +795,7 @@ mod tests {
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::{
         CaptureService, CaptureState, Capturing, Command, PauseAnswer, PauseReason, ResumeAnswer,
+        StartAnswer,
     };
     use crate::connectivity::Reach;
     use crate::datagram::Datagram;
@@ -813,11 +814,12 @@ mod tests {
     use crate::peers::Traffic;
     use crate::service::Sink;
     use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
+    use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::special::Registry;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
     use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
-    use crate::test_support::{settle_within, until};
+    use crate::test_support::{PATIENCE, settle_within, until};
     use crate::watching::DeviceChoice;
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
@@ -1137,6 +1139,29 @@ mod tests {
         assert!(until(&sniffer.changes, Duration::from_secs(10), || sniffer
             .lists
             .read(Lists::is_idle)));
+    }
+
+    #[test]
+    fn counts_the_feeds_it_sends_and_waits_for_the_session_to_see_them() {
+        let numbers =
+            Numbers::read(crate::session::numbers::tests::REPORT).expect("the report reads");
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .with_session(numbers, EveryAddressUnlisted)
+            .build()
+            .expect("the services start");
+        assert!(matches!(
+            sniffer.start_capture(None, None, &|| false),
+            Waited::Ready(StartAnswer::Started(_))
+        ));
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer
+            .capture
+            .read(|capturing| capturing.peers().count() == 1)));
+        let sent = sniffer.capture(Capturing::feeds_sent);
+        assert_eq!(sent, 2);
+        assert!(until(&sniffer.changes, PATIENCE, || sniffer.has_seen_feeds(sent)));
+        assert!(!sniffer.has_seen_feeds(sent + 1));
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]

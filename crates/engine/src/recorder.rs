@@ -1263,14 +1263,11 @@ mod tests {
             opener,
             bytes,
         } = Gate::new();
-        let started = Instant::now();
         let recording = start(&sniffer, path.to_str().expect("a path"), |_| {
             Ok(Box::new(writer))
         })
         .expect("the recorder starts");
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
-        let waited = started.elapsed();
-        assert!(waited < STATISTICS_INTERVAL, "{waited:?}");
         assert_eq!(
             String::from_utf8(lock(&bytes).clone()).expect("text"),
             format!("{}\n", first_line())

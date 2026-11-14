@@ -56,6 +56,32 @@ pub mod watching;
 
 #[cfg(test)]
 mod tests {
+    const SOURCES: [(&str, &str); 9] = [
+        ("capture.rs", include_str!("capture.rs")),
+        ("http.rs", include_str!("http.rs")),
+        ("http/windows.rs", include_str!("http/windows.rs")),
+        ("line.rs", include_str!("line.rs")),
+        ("lookups/registry.rs", include_str!("lookups/registry.rs")),
+        ("peers.rs", include_str!("peers.rs")),
+        ("recording.rs", include_str!("recording.rs")),
+        ("storage/notebook.rs", include_str!("storage/notebook.rs")),
+        (
+            "storage/notebook_file.rs",
+            include_str!("storage/notebook_file.rs"),
+        ),
+    ];
+
+    fn production(name: &str) -> &'static str {
+        SOURCES
+            .iter()
+            .find(|entry| entry.0 == name)
+            .map(|(_, source)| *source)
+            .expect("the source is listed")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("production code starts the file")
+    }
+
     #[test]
     fn keeps_the_cache_and_json_modules_private() {
         let declarations: Vec<&str> = include_str!("lib.rs").lines().map(str::trim).collect();
@@ -63,5 +89,33 @@ mod tests {
         assert!(declarations.contains(&"mod json;"));
         assert!(!declarations.contains(&"pub mod cache;"));
         assert!(!declarations.contains(&"pub mod json;"));
+    }
+
+    #[test]
+    fn each_shared_number_is_written_once() {
+        let shared: [(&[&str], &str); 4] = [
+            (&["peers.rs", "storage/notebook_file.rs"], "20_000"),
+            (&["recording.rs", "storage/notebook.rs"], "16_384"),
+            (&["capture.rs", "line.rs"], "from_secs(1)"),
+            (
+                &["http.rs", "http/windows.rs", "lookups/registry.rs"],
+                "from_secs(30)",
+            ),
+        ];
+        for (names, literal) in shared {
+            let mut written = Vec::new();
+            for &name in names {
+                for (position, line) in production(name).lines().enumerate() {
+                    if line.contains(literal) {
+                        written.push(format!("{name}:{}", position + 1));
+                    }
+                }
+            }
+            assert_eq!(
+                written.len(),
+                1,
+                "{literal} is written once, but at {written:?}"
+            );
+        }
     }
 }

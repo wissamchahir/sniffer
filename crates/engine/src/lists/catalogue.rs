@@ -172,6 +172,16 @@ impl<'list> CatalogueEntry<'list> {
         self.largest_measured().value().saturating_mul(GROWTH) > CAPTURE_LIMIT
     }
 
+    pub(crate) fn ceiling(&self) -> u64 {
+        match self.source {
+            ListSource::BuiltIn => 0,
+            ListSource::Feed(download) => download.expected.ceiling(),
+            ListSource::Page { file, .. } => file.ceiling(),
+            ListSource::Checksummed { file, .. } => file.expected.ceiling(),
+            ListSource::Monthly { unpacked, .. } => unpacked.value().saturating_mul(GROWTH),
+        }
+    }
+
     pub(crate) fn downloadable(&self) -> Option<Downloadable<'list>> {
         self.source.downloadable()
     }
@@ -1004,5 +1014,24 @@ mod tests {
             .and_then(|entry| entry.credit)
             .expect("brianhama's notice");
         assert!(brianhama.starts_with("MIT License\n\nCopyright (c) 2025 Brian Hamachek"));
+    }
+
+    #[test]
+    fn measurements_names_the_unpacked_city_list() {
+        let unpacked = CATALOGUE
+            .iter()
+            .find(|entry| entry.key == "dbip-city-lite")
+            .and_then(|entry| match &entry.source {
+                ListSource::Monthly { unpacked, .. } => Some(unpacked.value()),
+                ListSource::BuiltIn
+                | ListSource::Feed(_)
+                | ListSource::Page { .. }
+                | ListSource::Checksummed { .. } => None,
+            })
+            .expect("the city list is a monthly download");
+        assert_eq!(
+            crate::test_support::measurement("dbip-city-lite unpacked"),
+            Some(unpacked)
+        );
     }
 }
