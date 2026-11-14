@@ -9,7 +9,8 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
     WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_AUTOLOGON_POLICY,
     WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_OPTION_DECOMPRESSION,
-    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
+    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
+    WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_URL,
     WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
     WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
@@ -21,6 +22,7 @@ use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing};
 
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
 const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
+const REDIRECT_LIMIT: u32 = 1;
 
 struct WinHttpHandle(*mut c_void);
 
@@ -71,6 +73,10 @@ impl HttpSession {
             WINHTTP_OPTION_REDIRECT_POLICY,
             Some(&WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP.to_ne_bytes()),
         )?;
+        session.0.set_option(
+            WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
+            Some(&REDIRECT_LIMIT.to_ne_bytes()),
+        )?;
         Ok(session)
     }
 
@@ -84,7 +90,15 @@ impl HttpSession {
                 milliseconds,
             )
         }
-        .map_err(|error| error.to_string())
+        .map_err(|error| error.to_string())?;
+        self.0.set_option(
+            WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
+            Some(
+                &u32::try_from(milliseconds)
+                    .unwrap_or(u32::MAX)
+                    .to_ne_bytes(),
+            ),
+        )
     }
 
     fn connect(&self, address: &HttpsAddress) -> Result<HttpConnection, String> {
@@ -342,13 +356,15 @@ mod tests {
         WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
         WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
         WINHTTP_CALLBACK_STATUS_HANDLE_CREATED, WINHTTP_OPEN_REQUEST_FLAGS,
-        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CONTEXT_VALUE, WINHTTP_OPTION_PROXY,
-        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
-        WINHTTP_OPTION_REQUEST_STATS, WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT,
-        WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT,
-        WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS, WinHttpQueryOption,
-        WinHttpRequestHeadersSize, WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize,
-        WinHttpResponseBodySize, WinHttpSetOption, WinHttpSetStatusCallback,
+        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CONTEXT_VALUE,
+        WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_PROXY,
+        WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
+        WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REQUEST_STATS,
+        WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS,
+        WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT, WINHTTP_REQUEST_STAT_ENTRY,
+        WINHTTP_REQUEST_STATS, WinHttpQueryOption, WinHttpRequestHeadersSize,
+        WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize, WinHttpResponseBodySize,
+        WinHttpSetOption, WinHttpSetStatusCallback,
     };
 
     use super::super::{
@@ -415,6 +431,21 @@ mod tests {
         }
         .expect("WinHTTP keeps statistics for the request");
         statistics.rgullStats[usize::try_from(entry.0).expect("a small index")]
+    }
+
+    fn queried(handle: *mut c_void, option: u32) -> u32 {
+        let mut value = 0;
+        let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
+        unsafe {
+            WinHttpQueryOption(
+                handle,
+                option,
+                Some((&raw mut value).cast()),
+                &raw mut length,
+            )
+        }
+        .expect("WinHTTP reports the option");
+        value
     }
 
     fn request_headers_size_and_cookie(
@@ -521,6 +552,31 @@ mod tests {
                 .set_timeouts(milliseconds(budget))
                 .expect("WinHTTP takes the timeouts");
         }
+    }
+
+    #[test]
+    fn bounds_the_wait_for_headers_and_the_redirects_of_a_request() {
+        let http = WinHttp::open().expect("WinHTTP opens");
+        http.send(&Outgoing {
+            address: &address(BOOTSTRAP),
+            headers: vec![],
+            budget: Duration::from_secs(5),
+        })
+        .expect("IANA answers");
+        assert_eq!(
+            queried(
+                http.session.handle(),
+                WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT
+            ),
+            5_000
+        );
+        assert_eq!(
+            queried(
+                http.session.handle(),
+                WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS
+            ),
+            1
+        );
     }
 
     #[test]

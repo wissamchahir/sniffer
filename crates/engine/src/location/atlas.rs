@@ -1,7 +1,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
-use ipnetwork::{IpNetwork, Ipv4Network};
+use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::AddressBlock;
@@ -79,12 +79,14 @@ impl Locations {
     }
 
     pub(crate) fn networks_within(&self, block: AddressBlock) -> Vec<AsNumber> {
-        let IpAddr::V4(first) = block.first_address() else {
-            return Vec::new();
+        let cidr = match block.first_address() {
+            IpAddr::V4(first) => Ipv4Network::new(first, block.prefix_length())
+                .ok()
+                .map(IpNetwork::V4),
+            IpAddr::V6(first) => Ipv6Network::new(first, block.prefix_length())
+                .ok()
+                .map(IpNetwork::V6),
         };
-        let cidr = Ipv4Network::new(first, block.prefix_length())
-            .ok()
-            .map(IpNetwork::V4);
         self.networks
             .as_ref()
             .zip(cidr)

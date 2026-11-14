@@ -8,7 +8,7 @@ Where each number comes from is in [measurements.md](measurements.md).
 | Limit                              | Because                                                                                                                                                                                                                                           |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An IPv6 peer needs one private end | Sniffer lists an IPv6 UDP peer only when one end is link-local or unique-local and the other is public                                                                                                                                            |
-| Some Teredo packets only counted   | UDP port 3544 carries IPv6 in an IPv4 tunnel; Sniffer reads the peer from the public Teredo address its inner packet names, and counts the packets with none; a received origin indication names the relay that sent it to the server, not a peer |
+| Some Teredo packets only counted   | UDP port 3544 tunnels IPv6; Sniffer reads the peer from a public Teredo address, counts a native global address, drops other tunnel packets, and reads a non-IPv6 payload as ordinary; a received origin indication names the relay, not a peer   |
 | UDP only                           | TCP carries the store, logins and updates, not the game's peers                                                                                                                                                                                   |
 | No ports 53 and 123                | They carry DNS and NTP                                                                                                                                                                                                                            |
 | IPv4 fragments only                | A fragmented IPv4 datagram counts once, from its first fragment, which carries its ports. The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read                                             |
@@ -63,7 +63,7 @@ On a real adapter, and at a console under a real game, the ceiling and the kerne
 
 Each service's queue holds at most 32,768 letters.
 The ceiling is the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449`, and above the 20,000-peer limit, so one packet from every peer fits in a burst; at the measured 48 bytes a letter, it caps a queue at 1,572,864 bytes.
-A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history.
+A letter left behind is one Sniffer did not handle, so a session that falls this far behind can miss a peer's packet in that run's history, while each queue keeps its last 8 letters for a run's start, pause, resume and close, which packets cannot fill.
 
 Measured on the PC on 2026-11-08 at commit `4c5be52`, whose rebased form is `fa818e7`, with the same test, across its three shapes:
 

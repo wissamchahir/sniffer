@@ -1,5 +1,5 @@
 use std::ffi::{OsStr, c_void};
-use std::fs::{File, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::mem::{offset_of, size_of};
 use std::os::windows::ffi::OsStrExt;
@@ -12,7 +12,9 @@ use windows::Wdk::Storage::FileSystem::{
     FILE_RENAME_IGNORE_READONLY_ATTRIBUTE, FILE_RENAME_POSIX_SEMANTICS,
     FILE_RENAME_REPLACE_IF_EXISTS,
 };
-use windows::Win32::Foundation::HANDLE;
+use windows::Win32::Foundation::{
+    ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER, ERROR_NOT_SUPPORTED, HANDLE,
+};
 use windows::Win32::Storage::FileSystem::{
     DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX,
@@ -59,6 +61,17 @@ fn os_error(error: Error) -> io::Error {
 
 fn length(bytes: usize) -> io::Result<u32> {
     u32::try_from(bytes).map_err(io::Error::other)
+}
+
+fn is_rename_unsupported(error: &Error) -> bool {
+    let code = error.code();
+    [
+        ERROR_INVALID_FUNCTION,
+        ERROR_NOT_SUPPORTED,
+        ERROR_INVALID_PARAMETER,
+    ]
+    .into_iter()
+    .any(|number| number.to_hresult() == code)
 }
 
 pub(crate) fn remove_entry(path: &Path) -> io::Result<()> {
@@ -108,10 +121,12 @@ pub(crate) fn replace(source: &Path, target: &Path) -> io::Result<()> {
             information.cast_const().cast::<c_void>(),
             buffer_size,
         )
-    }
-    .map_err(os_error);
+    };
     drop(old_copy);
-    renamed
+    match renamed {
+        Err(error) if is_rename_unsupported(&error) => fs::rename(source, target),
+        renamed => renamed.map_err(os_error),
+    }
 }
 
 #[cfg(test)]

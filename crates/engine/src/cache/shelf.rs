@@ -402,6 +402,34 @@ mod tests {
         assert_eq!(files_in(&scratch.shelf_folder("lists")), ["mullvad.json"]);
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn a_commit_replaces_the_old_file_on_a_network_share() {
+        let scratch = Scratch::new();
+        let local = scratch.path().to_string_lossy().into_owned();
+        let local = local.trim_start_matches(r"\\?\");
+        let (drive, rest) = local.split_once(':').expect("a drive path");
+        let share = PathBuf::from(format!(r"\\localhost\{drive}${rest}"));
+        fs::create_dir_all(share.join("probe")).expect("the administrative share is reachable");
+        let shelf = shelf_under(&share);
+        let mullvad = name("mullvad.json");
+        assert_eq!(
+            try_save(&shelf, &mullvad, b"old relays")
+                .map_err(|error| (error.kind(), error.raw_os_error())),
+            Ok(()),
+            "the first commit on {}",
+            share.display()
+        );
+        assert_eq!(
+            try_save(&shelf, &mullvad, b"new")
+                .map_err(|error| (error.kind(), error.raw_os_error())),
+            Ok(()),
+            "the second commit on {}",
+            share.display()
+        );
+        assert_eq!(shelf.read(&mullvad).expect("a read"), Some(b"new".to_vec()));
+    }
+
     #[test]
     fn a_commit_replaces_a_read_only_old_file() {
         let scratch = Scratch::new();

@@ -225,7 +225,7 @@ fn retires_the_old_list_once_the_ledger_names_the_new_one() {
         .lines()
         .find(|line| line.starts_with("origin-asn\t"))
         .expect("the ledger names the list");
-    assert!(line.ends_with(stamp), "{line}");
+    assert_eq!(line.split('\t').nth(7), Some(stamp), "{line}");
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }
@@ -417,5 +417,51 @@ fn answers_each_trial_with_its_own_result() {
         }))
     );
     assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn keeps_the_wait_a_server_asked_for_across_a_launch() {
+    let mut computer = Computer::new();
+    computer.retry_after = Some(("cloudflare".to_owned(), "3600".to_owned()));
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_idle
+    ));
+    assert!(matches!(
+        refresher.status("cloudflare").error,
+        Some(Failure::Fetch(FetchError::Status { code: 429, .. }))
+    ));
+    assert!(refresher.handle.stop().is_ok());
+    let ledger =
+        fs::read_to_string(computer.shelf().join("ledger.tsv")).expect("the ledger is saved");
+    let line = ledger
+        .lines()
+        .find(|line| line.starts_with("cloudflare\t"))
+        .expect("the ledger names the list");
+    let not_before: u64 = line
+        .split('\t')
+        .nth(5)
+        .expect("a retry time")
+        .parse()
+        .expect("the ledger keeps the retry time");
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("after the epoch")
+        .as_secs();
+    assert!(not_before > now + 3000, "{line}");
+    let asked = computer.asked().len();
+    let again = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&again.changes, &again.handle, Lists::is_idle));
+    let newest = computer.asked()[asked..].to_vec();
+    assert!(
+        newest
+            .iter()
+            .all(|(address, _)| !address.contains("ips-v4")),
+        "asked again within the hour the server told Sniffer to wait: {newest:?}"
+    );
+    assert!(again.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }

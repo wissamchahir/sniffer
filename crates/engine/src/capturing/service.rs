@@ -224,7 +224,10 @@ impl CaptureService {
         let number = run.number;
         let (events, cancel) = self
             .mailbox
-            .sink(move |event| Event::Captured { run: number, event })
+            .sink_reserving_room(
+                move |event| Event::Captured { run: number, event },
+                |event: &CaptureEvent| matches!(event, CaptureEvent::Ended(_)),
+            )
             .cancellable();
         self.open_run = Some(OpenRun {
             number,

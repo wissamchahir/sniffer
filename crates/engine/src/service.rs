@@ -10,6 +10,8 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::message::Message;
 
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
+const RUN_LETTER_RESERVE: usize = 8;
+const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -559,6 +561,15 @@ impl<S: Service> Mailbox<S> {
         &self,
         wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
     ) -> Sink<T> {
+        self.sink_reserving_room(wrap, |_| true)
+    }
+
+    #[must_use]
+    pub fn sink_reserving_room<T: 'static>(
+        &self,
+        wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
+        is_run_letter: impl Fn(&T) -> bool + Send + Sync + 'static,
+    ) -> Sink<T> {
         let letters = self.letters.clone();
         let lifecycle = Arc::clone(&self.lifecycle);
         let backlog = Arc::clone(&self.backlog);
@@ -566,6 +577,10 @@ impl<S: Service> Mailbox<S> {
         Sink::new(move |item| {
             if !lifecycle.is_accepting_letters() {
                 return false;
+            }
+            if !is_run_letter(&item) && backlog.load(Ordering::Relaxed) >= DATAGRAM_CEILING {
+                left_behind.fetch_add(1, Ordering::Relaxed);
+                return true;
             }
             backlog.fetch_add(1, Ordering::Relaxed);
             match letters.try_send(Letter::Event(wrap(item))) {
@@ -1755,6 +1770,49 @@ pub(crate) mod tests {
         assert!(!heard.contains(&u32::MAX));
         assert_eq!(handle.backlog(), 0);
         assert_eq!(handle.left_behind(), 1);
+    }
+
+    #[test]
+    fn a_full_queue_keeps_room_for_a_run_letter() {
+        let changes = Changes::default();
+        let (started, starts) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (heard, numbers) = mpsc::channel();
+        let (sinks, sink) = mpsc::channel();
+        let handle = start((), &changes, move |_, mailbox: Mailbox<Gated>| {
+            let _ = sinks.send((
+                mailbox.sink_reserving_room(|number: u32| number, |_| false),
+                mailbox.sink(|number: u32| number),
+            ));
+            Gated {
+                started,
+                gate,
+                heard,
+            }
+        })
+        .expect("it starts");
+        let (datagram_sink, run_sink) = sink.recv().expect("two sinks");
+        assert!(datagram_sink.has_delivered(0));
+        assert_eq!(starts.recv_timeout(PATIENCE), Ok(0));
+        let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
+        for number in 1..=ceiling.saturating_add(1) {
+            assert!(datagram_sink.has_delivered(number));
+        }
+        assert!(handle.left_behind() > 0, "the datagrams fill the queue");
+        let left_behind = handle.left_behind();
+        assert!(run_sink.has_delivered(u32::MAX));
+        for _ in 0..=ceiling.saturating_add(1) {
+            assert!(opener.send(()).is_ok());
+        }
+        let mut heard = Vec::new();
+        while let Ok(number) = numbers.recv_timeout(PATIENCE) {
+            heard.push(number);
+            if number == u32::MAX {
+                break;
+            }
+        }
+        assert_eq!(heard.last(), Some(&u32::MAX), "the run letter arrives");
+        assert_eq!(handle.left_behind(), left_behind);
     }
 
     #[test]

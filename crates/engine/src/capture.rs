@@ -552,6 +552,25 @@ mod tests {
         ]
     }
 
+    const CONSOLE_TEREDO: [u8; 16] = [
+        0x20, 0x01, 0, 0, 0x41, 0x36, 0xe3, 0x78, 0x80, 0, 0x3c, 0xaf, 0x3f, 0x57, 0x76, 0xe8,
+    ];
+
+    fn unread_teredo_packet() -> Vec<u8> {
+        let mut packet = Vec::new();
+        etherparse::PacketBuilder::ipv6(PLAYER_V6, CONSOLE_TEREDO, 64)
+            .udp(6672, 6672)
+            .write(&mut packet, &[0; 16])
+            .expect("the unread packet is built");
+        let mut frame = Vec::new();
+        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
+            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
+            .udp(3544, 50_001)
+            .write(&mut frame, &packet)
+            .expect("the frame is built");
+        frame
+    }
+
     #[test]
     fn counts_only_the_ipv6_and_teredo_packets_it_cannot_read() {
         let mut game = Vec::new();
@@ -560,12 +579,7 @@ mod tests {
             .udp(50_000, 3478)
             .write(&mut game, &[0; 20])
             .expect("the frame is built");
-        let mut tunnel = Vec::new();
-        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
-            .udp(3544, 50_001)
-            .write(&mut tunnel, &[0; 20])
-            .expect("the frame is built");
+        let tunnel = unread_teredo_packet();
         let mut inner = Vec::new();
         etherparse::PacketBuilder::ipv6(
             [
@@ -625,12 +639,7 @@ mod tests {
             .udp(50_000, 3478)
             .write(&mut game, &[0; 20])
             .expect("the frame is built");
-        let mut tunnel = Vec::new();
-        etherparse::PacketBuilder::ethernet2([2, 0, 0, 0, 0, 2], [2, 0, 0, 0, 0, 1])
-            .ipv4([74, 125, 250, 129], [192, 168, 18, 17], 64)
-            .udp(3544, 50_001)
-            .write(&mut tunnel, &[0; 20])
-            .expect("the frame is built");
+        let tunnel = unread_teredo_packet();
         let multicast = [0xff, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xfb];
         let frames: Vec<(u32, u32, Vec<u8>)> = [
             ipv6_udp(CONSOLE_V6, PLAYER_V6, (6672, 6672), 10),

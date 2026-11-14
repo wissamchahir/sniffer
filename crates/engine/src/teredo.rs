@@ -22,22 +22,37 @@ pub(crate) struct Endpoint {
     pub(crate) reading: AddressReading,
 }
 
-pub(crate) fn peer(payload: &[u8], direction: Direction) -> Option<TeredoPeer> {
-    let packet = parts(payload)?;
-    let header = Ipv6HeaderSlice::from_slice(packet).ok()?;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TunnelReading {
+    NotTunnel,
+    NoPeer,
+    Peer(TeredoPeer),
+}
+
+pub(crate) fn read(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> TunnelReading {
+    let Some(packet) = parts(payload) else {
+        return TunnelReading::NotTunnel;
+    };
+    let Ok(header) = Ipv6HeaderSlice::from_slice(packet) else {
+        return TunnelReading::NotTunnel;
+    };
     let (local, remote) = direction.pick(
         (header.source_addr(), header.destination_addr()),
         (header.destination_addr(), header.source_addr()),
     );
     if !is_teredo(local) || !is_remote(remote) || remote == local {
-        return None;
+        return TunnelReading::NoPeer;
     }
-    let endpoint = mapped(remote).map(|(address, port)| Endpoint {
-        address,
-        port,
-        reading: AddressReading::TeredoAddress,
-    });
-    Some(TeredoPeer {
+    let endpoint = mapped(remote)
+        .filter(|(address, _)| {
+            !direction.is_received() || outer == server(local) || outer == *address
+        })
+        .map(|(address, port)| Endpoint {
+            address,
+            port,
+            reading: AddressReading::TeredoAddress,
+        });
+    TunnelReading::Peer(TeredoPeer {
         address: remote,
         endpoint,
     })
@@ -69,6 +84,11 @@ fn is_remote(address: Ipv6Addr) -> bool {
         || address.is_unique_local())
 }
 
+fn server(address: Ipv6Addr) -> Ipv4Addr {
+    let [_, _, upper, lower, ..] = address.segments();
+    Ipv4Addr::from((u32::from(upper) << 16) | u32::from(lower))
+}
+
 fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
     if !is_teredo(address) {
         return None;
@@ -85,9 +105,10 @@ mod tests {
 
     use etherparse::PacketBuilder;
 
-    use super::{Endpoint, TeredoPeer, peer};
+    use super::{Endpoint, TeredoPeer, TunnelReading, read};
     use crate::datagram::{AddressReading, Direction};
 
+    const SERVER: Ipv4Addr = Ipv4Addr::new(65, 54, 227, 120);
     const CONSOLE: [u8; 16] = [
         0x20, 0x01, 0x00, 0x00, 0x41, 0x36, 0xe3, 0x78, 0x80, 0x00, 0x3c, 0xaf, 0x3f, 0x57, 0x76,
         0xe8,
@@ -99,6 +120,13 @@ mod tests {
     const NATIVE: [u8; 16] = [
         0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x07,
     ];
+
+    fn peer(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> Option<TeredoPeer> {
+        match read(payload, outer, direction) {
+            TunnelReading::Peer(peer) => Some(peer),
+            TunnelReading::NotTunnel | TunnelReading::NoPeer => None,
+        }
+    }
 
     fn packet(source: [u8; 16], destination: [u8; 16]) -> Vec<u8> {
         let mut packet = Vec::new();
@@ -118,12 +146,32 @@ mod tests {
         });
         let some = |address| Some(TeredoPeer { address, endpoint });
         assert_eq!(
-            peer(&packet(CONSOLE, PLAYER), Direction::Sent),
+            peer(&packet(CONSOLE, PLAYER), SERVER, Direction::Sent),
             some(PLAYER.into())
         );
         assert_eq!(
-            peer(&packet(PLAYER, CONSOLE), Direction::Received),
+            peer(&packet(PLAYER, CONSOLE), SERVER, Direction::Received),
             some(PLAYER.into())
+        );
+        assert_eq!(
+            peer(
+                &packet(PLAYER, CONSOLE),
+                Ipv4Addr::new(81, 12, 40, 7),
+                Direction::Received
+            ),
+            some(PLAYER.into())
+        );
+    }
+
+    #[test]
+    fn tells_no_tunnel_from_a_tunnel_that_names_no_peer() {
+        assert_eq!(
+            read(&[0xff; 40], SERVER, Direction::Sent),
+            TunnelReading::NotTunnel
+        );
+        assert_eq!(
+            read(&packet(NATIVE, CONSOLE), SERVER, Direction::Sent),
+            TunnelReading::NoPeer
         );
     }
 
@@ -146,10 +194,16 @@ mod tests {
         });
         let mut payload = vec![0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb];
         payload.extend(packet(NATIVE, CONSOLE));
-        assert_eq!(peer(&payload, Direction::Received), native);
-        assert_eq!(peer(&packet(NATIVE, CONSOLE), Direction::Received), native);
-        assert_eq!(peer(&payload, Direction::Sent), None);
-        assert_eq!(peer(&packet(CONSOLE, NATIVE), Direction::Sent), native);
+        assert_eq!(peer(&payload, SERVER, Direction::Received), native);
+        assert_eq!(
+            peer(&packet(NATIVE, CONSOLE), SERVER, Direction::Received),
+            native
+        );
+        assert_eq!(peer(&payload, SERVER, Direction::Sent), None);
+        assert_eq!(
+            peer(&packet(CONSOLE, NATIVE), SERVER, Direction::Sent),
+            native
+        );
     }
 
     #[test]
@@ -159,7 +213,7 @@ mod tests {
         payload.extend([0x00, 0x00, 0xfe, 0xae, 0xfe, 0xfd, 0xfc, 0xfb]);
         payload.extend(packet(NATIVE, CONSOLE));
         assert_eq!(
-            peer(&payload, Direction::Received).map(|peer| (peer.address, peer.endpoint)),
+            peer(&payload, SERVER, Direction::Received).map(|peer| (peer.address, peer.endpoint)),
             Some((NATIVE.into(), None))
         );
     }
@@ -174,7 +228,11 @@ mod tests {
             "ff02::1".parse().expect("an address"),
         ] {
             assert_eq!(
-                peer(&packet(remote.octets(), CONSOLE), Direction::Received),
+                peer(
+                    &packet(remote.octets(), CONSOLE),
+                    SERVER,
+                    Direction::Received
+                ),
                 None,
                 "{remote}"
             );
@@ -183,29 +241,39 @@ mod tests {
 
     #[test]
     fn reads_no_peer_from_the_console_itself() {
-        assert_eq!(peer(&packet(CONSOLE, CONSOLE), Direction::Sent), None);
-        assert_eq!(peer(&packet(CONSOLE, CONSOLE), Direction::Received), None);
+        assert_eq!(
+            peer(&packet(CONSOLE, CONSOLE), SERVER, Direction::Sent),
+            None
+        );
+        assert_eq!(
+            peer(&packet(CONSOLE, CONSOLE), SERVER, Direction::Received),
+            None
+        );
     }
 
     #[test]
     fn reads_no_peer_from_a_packet_that_does_not_carry_one() {
-        assert_eq!(peer(&[], Direction::Sent), None);
-        assert_eq!(peer(&[0x00, 0x00, 0x01], Direction::Sent), None);
-        assert_eq!(peer(&[0x00, 0x01, 0x00], Direction::Received), None);
+        assert_eq!(peer(&[], SERVER, Direction::Sent), None);
+        assert_eq!(peer(&[0x00, 0x00, 0x01], SERVER, Direction::Sent), None);
+        assert_eq!(peer(&[0x00, 0x01, 0x00], SERVER, Direction::Received), None);
         assert_eq!(
-            peer(&[0x00, 0x01, 0xff, 0xff, 0], Direction::Received),
+            peer(&[0x00, 0x01, 0xff, 0xff, 0], SERVER, Direction::Received),
             None
         );
-        assert_eq!(peer(&packet(NATIVE, CONSOLE), Direction::Sent), None);
+        assert_eq!(
+            peer(&packet(NATIVE, CONSOLE), SERVER, Direction::Sent),
+            None
+        );
         let mut changed = packet(CONSOLE, PLAYER);
         changed[0] = 0x40;
-        assert_eq!(peer(&changed, Direction::Sent), None);
+        assert_eq!(peer(&changed, SERVER, Direction::Sent), None);
         assert_eq!(
             peer(
                 &packet(
                     [0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1],
                     CONSOLE
                 ),
+                SERVER,
                 Direction::Received
             ),
             None

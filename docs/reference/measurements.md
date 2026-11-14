@@ -62,7 +62,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | Number                                 | Value                                     | From                                                                            |
 | -------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | How often each list refreshes          | Daily, every 7 or 30 days, or each month  | Each list's own updates, as [ip-data.md](ip-data.md) says                       |
-| A list's size ceiling                  | 4 times its size                          | Each size measured on 2026-11-09, and the factor chosen                         |
+| A list's size ceiling                  | 4 times its size                          | Sizes measured on 2026-11-09 and 2026-11-13, and the factor chosen              |
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
 | A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                          |
@@ -73,7 +73,8 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 
 ### Each list's measured size
 
-Each size was measured on 2026-11-09 from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
+Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
+All were measured on 2026-11-09 except Starlink's and Google's VPN, measured again on 2026-11-13.
 A page entry has a size for its page and a size for the file behind it.
 
 | List                 | Measured bytes |
@@ -85,7 +86,7 @@ A page entry has a size for its page and a size for the file behind it.
 | pia                  | 183,075        |
 | ivpn                 | 73,754         |
 | windscribe           | 233,861        |
-| google-vpn           | 573,332        |
+| google-vpn           | 1,078,375      |
 | aws                  | 2,753,473      |
 | google-cloud         | 117,975        |
 | azure page           | 128,294        |
@@ -97,7 +98,7 @@ A page entry has a size for its page and a size for the file behind it.
 | cloudflare           | 230            |
 | cloudflare-v6        | 104            |
 | fastly               | 451            |
-| starlink             | 160,844        |
+| starlink             | 521,300        |
 | ipverse              | 70,098,296     |
 | brianhama            | 24,159         |
 | apnic                | 3,884,963      |
@@ -136,6 +137,8 @@ A page entry has a size for its page and a size for the file behind it.
 | An HTTP date's year window             | 1900 to 9999, and a two-digit year more than 50 years ahead reads as the most recent past year                   | RFC 9110 section 5.6.7 for the two-digit rule, and the year window chosen                                                      |
 | A list request's budget                | 1 hour                                                                                                           | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.63 Mbit/s                                            |
 | A Windows HTTP stage's patience        | 30 seconds, or the request's shorter budget                                                                      | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
+| The wait for a whole response head     | 30 seconds, or the request's shorter budget                                                                      | The same patience as a Windows HTTP stage, applied to the head in place of Microsoft's 90-second receive-response default     |
+| Redirects one request follows          | 1                                                                                                                | Measured on 2026-11-14: the longest chain among the list addresses is one, on the ip-location-db GitHub release files          |
 | The periods a peer's seen counts cover | The last 24 hours, the last 7 days, the last 30 days, the last 365 days, and all time, rolled back from the read | Chosen by the maintainer on 2026-11-11, since a calendar week or month starts on a different day in each country               |
 | A notebook label's length              | 256 bytes                                                                                                        | Chosen, so a label fits one table column while a hostile import stays small                                                    |
 | A notebook list name's length          | 256 bytes                                                                                                        | Chosen, so a list name fits one peer's line while a hostile import stays small                                                 |

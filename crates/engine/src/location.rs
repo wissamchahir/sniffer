@@ -207,6 +207,23 @@ mod tests {
     }
 
     #[test]
+    fn lists_the_networks_inside_an_ipv6_block() {
+        let mut locations = Locations::built_in();
+        locations.set_networks(Arc::new(
+            MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
+                .expect("the fixture is an ASN database"),
+        ));
+        let inside = |text| {
+            AddressBlock::try_from(text)
+                .map(|block| locations.networks_within(block))
+                .expect("a block")
+        };
+        assert_eq!(inside("2a00:1450:4001:82f::/64"), [AsNumber(15_169)]);
+        assert_eq!(inside("2a00:1450:4001:830::/64"), []);
+        assert_eq!(inside("104.255.104.0/24"), []);
+    }
+
+    #[test]
     fn finds_nothing_for_a_private_address() {
         assert_eq!(
             Locations::built_in().locate(Ipv4Addr::new(192, 168, 137, 1)),

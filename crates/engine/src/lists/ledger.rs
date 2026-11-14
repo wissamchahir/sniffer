@@ -10,7 +10,8 @@ use crate::message::Message;
 
 pub(crate) const NAME: &str = "ledger.tsv";
 pub(crate) const LOCK: &str = "ledger.lock";
-const VERSION: &str = "ledger 1";
+const VERSION: &str = "ledger 2";
+const TOLD: &str = "told";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LedgerProblem {
@@ -29,6 +30,7 @@ pub(crate) struct Ledger {
     name: FileName,
     lock: FileName,
     held: Option<Held>,
+    is_held_elsewhere: bool,
     refusal: Option<Message>,
 }
 
@@ -38,6 +40,7 @@ impl Ledger {
             name: FileName::known(NAME),
             lock: FileName::known(LOCK),
             held: None,
+            is_held_elsewhere: false,
             refusal: None,
         }
     }
@@ -48,6 +51,10 @@ impl Ledger {
 
     pub(crate) fn is_holding(&self) -> bool {
         self.held.is_some()
+    }
+
+    pub(crate) fn is_held_elsewhere(&self) -> bool {
+        self.is_held_elsewhere
     }
 
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
@@ -95,10 +102,17 @@ impl Ledger {
         match cache.hold(&self.lock) {
             Ok(held) => {
                 self.held = Some(held);
+                self.is_held_elsewhere = false;
                 Ok(())
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => Err(Claim::Held),
-            Err(error) => Err(Claim::Failed(Message::new(error.to_string()))),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                self.is_held_elsewhere = true;
+                Err(Claim::Held)
+            }
+            Err(error) => {
+                self.is_held_elsewhere = false;
+                Err(Claim::Failed(Message::new(error.to_string())))
+            }
         }
     }
 }
@@ -114,13 +128,19 @@ pub(crate) fn encode<'memory>(
             .map(|error| error.recorded().replace(['\t', '\r', '\n'], " "));
         let retry = memory.retry().and_then(|retry| {
             let not_before = seconds(Some(retry.not_before()));
-            (!not_before.is_empty()).then(|| (retry.streak().to_string(), not_before))
+            (!not_before.is_empty()).then(|| {
+                (
+                    retry.streak().to_string(),
+                    not_before,
+                    if retry.is_told() { TOLD } else { "" }.to_owned(),
+                )
+            })
         });
-        let (streak, not_before) = retry.unwrap_or_default();
+        let (streak, not_before, told) = retry.unwrap_or_default();
         let stamp = memory.stamp().map(Stamp::name);
         let _ = writeln!(
             ledger,
-            "{key}\t{}\t{}\t{}\t{streak}\t{not_before}\t{}\t{}",
+            "{key}\t{}\t{}\t{}\t{streak}\t{not_before}\t{}\t{}\t{told}",
             seconds(memory.confirmed()),
             escape(
                 memory
@@ -146,7 +166,7 @@ pub(crate) fn encode<'memory>(
 fn decode(ledger: &[u8]) -> Result<Vec<(String, Memory)>, Message> {
     let ledger = String::from_utf8_lossy(ledger);
     match version(&ledger)? {
-        Some(1) => Ok(memories(ledger.lines().skip(1), true)),
+        Some(1 | 2) => Ok(memories(ledger.lines().skip(1), true)),
         Some(version) => Err(Message::new(format!(
             "version {version} is one this Sniffer doesn't know"
         ))),
@@ -194,21 +214,22 @@ fn memory(line: &str, is_escaped: bool) -> Option<(String, Memory)> {
         .next()
         .and_then(|field| text(field, is_escaped))
         .and_then(|text| Stamp::parse(&text));
+    let is_told = fields.next().is_some_and(|field| field == TOLD);
     Some((
         key.to_owned(),
         Memory::new(
             confirmed,
             Validators::parse(entity_tag, last_modified),
-            retry(streak, not_before),
+            retry(streak, not_before, is_told),
             error,
             stamp,
         ),
     ))
 }
 
-fn retry(streak: Option<u32>, not_before: Option<SystemTime>) -> Option<Retry> {
+fn retry(streak: Option<u32>, not_before: Option<SystemTime>, is_told: bool) -> Option<Retry> {
     match (streak, not_before) {
-        (Some(streak), Some(not_before)) => Some(Retry::new(not_before, streak)),
+        (Some(streak), Some(not_before)) => Some(Retry::new(not_before, streak, is_told)),
         _ => None,
     }
 }
@@ -340,6 +361,7 @@ mod tests {
             any::<bool>(),
             any::<bool>(),
             any::<bool>(),
+            any::<bool>(),
             0_u64..=253_402_300_799,
             any::<u32>(),
             a_field_value(),
@@ -353,6 +375,7 @@ mod tests {
                     has_entity_tag,
                     has_last_modified,
                     has_retry,
+                    is_told,
                     not_before,
                     streak,
                     entity_tag,
@@ -368,7 +391,11 @@ mod tests {
                                 .then(|| LastModified::of(last_modified)),
                         },
                         has_retry.then(|| {
-                            Retry::new(UNIX_EPOCH + Duration::from_secs(not_before), streak)
+                            Retry::new(
+                                UNIX_EPOCH + Duration::from_secs(not_before),
+                                streak,
+                                is_told,
+                            )
                         }),
                         Some(Failure::Stored(Message::new(error))),
                         stamp,
@@ -388,7 +415,7 @@ mod tests {
                 Some("\"6aedb464-9668\"".to_owned()),
                 Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             ),
-            Some(Retry::new(at(NOW + 60), 1)),
+            Some(Retry::new(at(NOW + 60), 1, true)),
             Some(Failure::Stored(Message::new("Mullvad answered 503"))),
             Some(Stamp::Day("20261107".to_owned())),
         )
@@ -415,7 +442,7 @@ mod tests {
 
     #[test]
     fn writes_a_version_line_first() {
-        assert!(encode([("mullvad", &remembered())]).starts_with(b"ledger 1\n"));
+        assert!(encode([("mullvad", &remembered())]).starts_with(b"ledger 2\n"));
     }
 
     #[test]
@@ -438,7 +465,7 @@ mod tests {
 
     #[test]
     fn keeps_a_line_with_an_unknown_extra_field() {
-        let ledger = b"ledger 1\naws\t1794052800\t\"tag\"\t\t2\t1794052860\t\t20261107\textra\n";
+        let ledger = b"ledger 1\naws\t1794052800\t\"tag\"\t\t2\t1794052860\t\t20261107\t\textra\n";
         let [(key, memory)] =
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
@@ -460,7 +487,7 @@ mod tests {
             <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
         assert_eq!(key, "aws");
         assert_eq!(memory.confirmed(), None);
-        assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2)));
+        assert_eq!(memory.retry(), Some(Retry::new(at(NOW + 60), 2, false)));
         assert_eq!(
             memory.validators().entity_tag.as_ref().map(EntityTag::text),
             Some("\"tag\"")
@@ -477,9 +504,9 @@ mod tests {
 
     #[test]
     fn refuses_a_ledger_from_a_newer_sniffer() {
-        let reason = decode(b"ledger 2\nmullvad\t1794052800\t\t\t\t\t\t\n")
+        let reason = decode(b"ledger 3\nmullvad\t1794052800\t\t\t\t\t\t\n")
             .expect_err("a newer version is refused");
-        assert!(reason.text().contains("version 2"), "{}", reason.text());
+        assert!(reason.text().contains("version 3"), "{}", reason.text());
     }
 
     #[test]
@@ -490,7 +517,7 @@ mod tests {
                 Some("\"a\tb\\c\"".to_owned()),
                 Some("Fri,\t06 Nov 2026".to_owned()),
             ),
-            Some(Retry::new(at(NOW + 60), 1)),
+            Some(Retry::new(at(NOW + 60), 1, false)),
             Some(Failure::Stored(Message::new("line one\r\nline\ttwo"))),
             Some(Stamp::Day("20261107".to_owned())),
         );
@@ -550,7 +577,7 @@ mod tests {
         let memory = Memory::new(
             remembered.confirmed(),
             remembered.validators().clone(),
-            Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2)),
+            Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2, true)),
             remembered.error().cloned(),
             remembered.stamp().cloned(),
         );

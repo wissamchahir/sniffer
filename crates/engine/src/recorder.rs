@@ -283,7 +283,9 @@ impl Recorder {
         is_joined: &Arc<AtomicBool>,
     ) -> Self {
         is_joined.store(
-            capture.has_subscribed(Subscription::Feed(mailbox.sink(std::convert::identity))),
+            capture.has_subscribed(Subscription::Feed(
+                mailbox.sink_reserving_room(std::convert::identity, Feed::is_run_letter),
+            )),
             Ordering::Release,
         );
         Self {

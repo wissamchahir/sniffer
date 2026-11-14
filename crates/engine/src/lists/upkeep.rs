@@ -16,11 +16,16 @@ const DATABASE: &str = ".mmdb";
 pub(crate) struct Retry {
     not_before: SystemTime,
     streak: u32,
+    is_told: bool,
 }
 
 impl Retry {
-    pub(crate) fn new(not_before: SystemTime, streak: u32) -> Self {
-        Self { not_before, streak }
+    pub(crate) fn new(not_before: SystemTime, streak: u32, is_told: bool) -> Self {
+        Self {
+            not_before,
+            streak,
+            is_told,
+        }
     }
 
     pub(crate) fn not_before(&self) -> SystemTime {
@@ -29,6 +34,10 @@ impl Retry {
 
     pub(crate) fn streak(&self) -> u32 {
         self.streak
+    }
+
+    pub(crate) fn is_told(&self) -> bool {
+        self.is_told
     }
 }
 
@@ -193,7 +202,7 @@ impl Memory {
     }
 
     pub(crate) fn network_returned(&mut self) {
-        self.retry = None;
+        self.retry = self.retry.filter(|retry| retry.is_told);
     }
 
     fn month(&self) -> Option<Month> {
@@ -297,6 +306,7 @@ pub(crate) fn retry(
     Retry {
         not_before: ours.max(theirs.min(longest)),
         streak,
+        is_told: told.is_some(),
     }
 }
 
@@ -367,6 +377,14 @@ mod tests {
         Retry {
             not_before: at(seconds),
             streak: 1,
+            is_told: false,
+        }
+    }
+
+    fn told(seconds: u64) -> Retry {
+        Retry {
+            is_told: true,
+            ..waiting(seconds)
         }
     }
 
@@ -392,7 +410,8 @@ mod tests {
             first,
             Retry {
                 not_before: at(NOW + 60),
-                streak: 1
+                streak: 1,
+                is_told: false
             }
         );
         let second = retry(Some(first), None, Every::Days(1), now);
@@ -400,7 +419,8 @@ mod tests {
             second,
             Retry {
                 not_before: at(NOW + 120),
-                streak: 2
+                streak: 2,
+                is_told: false
             }
         );
         for (told, not_before) in [
@@ -410,16 +430,13 @@ mod tests {
             (Some(Duration::ZERO), NOW + 60),
             (Some(Duration::MAX), NOW + DAY),
         ] {
-            assert_eq!(
-                retry(None, told, Every::Days(1), now).not_before,
-                at(not_before),
-                "{told:?}"
-            );
+            let asked = retry(None, told, Every::Days(1), now);
+            assert_eq!(asked.not_before, at(not_before), "{told:?}");
+            assert!(asked.is_told, "{told:?}");
         }
-        assert_eq!(
-            retry(None, Some(Duration::from_secs(90 * DAY)), Every::Month, now).not_before,
-            at(NOW + 31 * DAY)
-        );
+        let monthly = retry(None, Some(Duration::from_secs(90 * DAY)), Every::Month, now);
+        assert_eq!(monthly.not_before, at(NOW + 31 * DAY));
+        assert!(monthly.is_told);
     }
 
     #[test]
@@ -450,7 +467,8 @@ mod tests {
             memory.retry,
             Some(Retry {
                 not_before: at(NOW + 60 + 120),
-                streak: 2
+                streak: 2,
+                is_told: false
             })
         );
         let mut told = Memory::default();
@@ -466,7 +484,8 @@ mod tests {
             told.retry,
             Some(Retry {
                 not_before: at(NOW + 3 * HOUR),
-                streak: 1
+                streak: 1,
+                is_told: true
             })
         );
     }
@@ -480,10 +499,13 @@ mod tests {
     }
 
     #[test]
-    fn a_returned_network_clears_every_wait() {
+    fn a_returned_network_clears_a_backoff_wait_and_keeps_the_wait_a_server_asked_for() {
         let mut memory = Memory::default().with_retry(waiting(NOW + 60));
         memory.network_returned();
         assert_eq!(memory.retry, None);
+        let mut asked = Memory::default().with_retry(told(NOW + 3 * HOUR));
+        asked.network_returned();
+        assert_eq!(asked.retry, Some(told(NOW + 3 * HOUR)));
     }
 
     #[test]
