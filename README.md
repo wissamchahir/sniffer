@@ -8,7 +8,7 @@ Sniffer shows who is in your game session, from your console's traffic passing t
 It is a command-line program, `sniffer.exe`, that lists each peer your console exchanges UDP with: its country, network, IP type and organization, its traffic each way, your label, the hide rule that hides it, and how long ago its last packet passed.
 It sees direct IPv4 UDP peers only: a session carried over IPv6 shows none of its players, and a relayed session shows the relay as one row and none of its players.
 
-- It only listens, and never sends, spoofs or redirects traffic.
+- Its capture only listens, and never sends, spoofs or redirects traffic; what Sniffer itself sends is in [privacy.md's table](docs/concepts/privacy.md#what-leaves-the-pc).
 - It never looks up usernames.
 - Your labels, lists, notes and history stay on the PC.
 - Only RDAP and reverse DNS lookups see a peer's address, as [privacy.md](docs/concepts/privacy.md) says.

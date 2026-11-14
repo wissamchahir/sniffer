@@ -10,6 +10,7 @@ use sniffer_engine::analysis;
 use sniffer_engine::location::Locations;
 
 use crate::command::{CommandFailure, Host, SAVE_FLAG, options, unwritable};
+use crate::export::sweep_parts;
 
 static STAGES: AtomicU64 = AtomicU64::new(0);
 
@@ -68,7 +69,7 @@ impl Drop for Part {
 }
 
 fn save_numbers(saved: &str, numbers: &str, host: &Host<'_>) -> io::Result<()> {
-    sweep_parts(saved);
+    sweep_parts(Path::new(saved));
     let part = Part::new(saved);
     let lock = write_part(&part.path, numbers, host)?;
     let linked = fs::hard_link(&part.path, saved);
@@ -89,30 +90,6 @@ fn write_part(path: &str, numbers: &str, host: &Host<'_>) -> io::Result<File> {
     let lock = File::open(path)?;
     lock.try_lock()?;
     Ok(lock)
-}
-
-fn sweep_parts(saved: &str) {
-    let saved = Path::new(saved);
-    if let Some(name) = saved.file_name() {
-        let folder = saved
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .unwrap_or_else(|| Path::new("."));
-        sweep_folder(folder, &name.to_string_lossy());
-    }
-}
-
-fn sweep_folder(folder: &Path, name: &str) {
-    let exact = format!("{name}.part");
-    let prefixed = format!("{exact}.");
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let file_name = entry.file_name();
-        let candidate = file_name.to_string_lossy();
-        let is_part = candidate.as_ref() == exact || candidate.starts_with(&prefixed);
-        if is_part && File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok()) {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
 }
 
 #[cfg(test)]
@@ -300,7 +277,6 @@ mod tests {
         let recording = Recording::new();
         fs::write(&recording.0, evening()).expect("the recording is written");
         let numbers = Recording::new();
-        fs::write(format!("{}.part", numbers.path()), "half").expect("the crashed part");
         fs::write(format!("{}.part.4242-0", numbers.path()), "half").expect("an old part");
         let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
         assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
@@ -310,6 +286,32 @@ mod tests {
                 .starts_with("## Session numbers\n")
         );
         assert_eq!(part_files(&numbers), Vec::<String>::new());
+    }
+
+    #[test]
+    fn sweeps_a_part_a_killed_run_left() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        let part = format!("{}.part.4242-0", numbers.path());
+        fs::write(&part, "half").expect("a leftover part");
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        assert!(!Path::new(&part).exists());
+    }
+
+    #[test]
+    fn keeps_a_file_of_yours_whose_name_only_starts_like_a_part() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        let yours = format!("{}.part.two-of-my-own-notes.txt", numbers.path());
+        fs::write(&yours, "my own notes").expect("a file of the user's");
+        let outcome = run_without_engine(&["analyse", recording.path(), "--save", numbers.path()]);
+        assert_eq!((outcome.code, outcome.errors.as_str()), (0, ""));
+        let is_kept = Path::new(&yours).exists();
+        let _ = fs::remove_file(&yours);
+        assert!(is_kept, "Sniffer deleted a file it never wrote");
     }
 
     #[test]

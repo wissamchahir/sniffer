@@ -27,10 +27,10 @@ pub(super) fn how<'text>(number: Measurement) -> &'text str {
             "the longest burst of a company address at home with party chat off, its packets never further apart than Stream gap"
         }
         Measurement::TogetherWithin => {
-            "the largest distance between the last packet received in a joining stretch from an unlisted address that then went silent and the first packet of the next playing stretch's relay"
+            "the largest distance between the last packet either way in a joining stretch from a player that then went silent and the first packet of the next playing stretch's relay"
         }
         Measurement::TogetherCount => {
-            "the fewest unlisted addresses that went silent after one joining stretch whose playing stretch had a relay"
+            "the fewest players that went silent after one joining stretch whose playing stretch had a relay"
         }
         Measurement::VoiceSmallest => {
             "the smallest packet of the Sony or Microsoft address with the most packets at home with party chat on"

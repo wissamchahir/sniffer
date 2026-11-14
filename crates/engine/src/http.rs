@@ -5,7 +5,7 @@ mod date;
 
 use std::fmt;
 use std::io::{self, Read, Write};
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -168,14 +168,22 @@ fn is_plain_final_address(text: &str) -> bool {
 }
 
 fn has_a_public_address(text: &str) -> bool {
-    text.split(|character: char| !character.is_ascii_digit() && character != '.')
+    let has_a_public_ipv4_address = text
+        .split(|character: char| !character.is_ascii_digit() && character != '.')
         .any(|run| {
             run.split('.')
                 .collect::<Vec<_>>()
                 .array_windows()
                 .filter_map(dotted_quad)
                 .any(special::is_public)
+        });
+    let has_a_public_ipv6_address = text
+        .split(|character: char| {
+            !character.is_ascii_hexdigit() && character != ':' && character != '.'
         })
+        .filter_map(|run| run.parse::<Ipv6Addr>().ok())
+        .any(special::is_public);
+    has_a_public_ipv4_address || has_a_public_ipv6_address
 }
 
 fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
@@ -1032,6 +1040,20 @@ mod tests {
             "https://rdap.arin.net/registry/ip/8.8..8.8",
         ] {
             assert_eq!(address(text).text(), text);
+        }
+    }
+
+    #[test]
+    fn refuses_a_list_address_that_holds_a_public_ipv6_address() {
+        for text in [
+            "https://lists.example/check?ip=2606:4700:4700::1111",
+            "https://lists.example/ip/2001:4860:4860::8888",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse_list(text),
+                Err(AddressError::CarriesAPublicAddress),
+                "{text}"
+            );
         }
     }
 

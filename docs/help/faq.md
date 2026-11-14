@@ -12,7 +12,7 @@ Sniffer supports only Windows 11, x64 or ARM64.
 
 ## Does it change my network?
 
-No. It only listens, and never sends, spoofs or redirects a packet.
+No. Its capture only listens, and never sends, spoofs or redirects a packet; what Sniffer itself sends is in [privacy.md's table](../concepts/privacy.md#what-leaves-the-pc).
 It never turns Mobile Hotspot or Internet Connection Sharing on or off, and never changes an adapter, the firewall or a driver.
 
 ## Can it block or kick a player?

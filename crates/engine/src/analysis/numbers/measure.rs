@@ -268,20 +268,16 @@ impl Facts {
     ) -> Vec<u64> {
         self.series
             .iter()
-            .filter(|series| series.owner == Owner::Unlisted)
+            .filter(|series| series.is_player())
             .filter_map(|series| {
                 let last = series
                     .packets
                     .iter()
-                    .filter(|packet| {
-                        packet.direction == Direction::Received
-                            && timeline.run(packet.time) == Some(window.join.number)
-                    })
+                    .filter(|packet| timeline.run(packet.time) == Some(window.join.number))
                     .map(|packet| packet.time)
                     .max()?;
                 let is_silent = !series.packets.iter().any(|packet| {
-                    packet.direction == Direction::Received
-                        && window.join.end.is_none_or(|end| packet.time >= end)
+                    window.join.end.is_none_or(|end| packet.time >= end)
                         && window.next_session.is_none_or(|next| packet.time < next)
                 });
                 is_silent.then(|| last.abs_diff(relay_start))
