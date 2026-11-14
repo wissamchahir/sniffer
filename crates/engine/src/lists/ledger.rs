@@ -30,6 +30,7 @@ pub(crate) struct Ledger {
     name: FileName,
     lock: FileName,
     held: Option<Held>,
+    is_held_elsewhere: bool,
     refusal: Option<Message>,
 }
 
@@ -39,6 +40,7 @@ impl Ledger {
             name: FileName::known(NAME),
             lock: FileName::known(LOCK),
             held: None,
+            is_held_elsewhere: false,
             refusal: None,
         }
     }
@@ -49,6 +51,10 @@ impl Ledger {
 
     pub(crate) fn is_holding(&self) -> bool {
         self.held.is_some()
+    }
+
+    pub(crate) fn is_held_elsewhere(&self) -> bool {
+        self.is_held_elsewhere
     }
 
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
@@ -96,10 +102,17 @@ impl Ledger {
         match cache.hold(&self.lock) {
             Ok(held) => {
                 self.held = Some(held);
+                self.is_held_elsewhere = false;
                 Ok(())
             }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => Err(Claim::Held),
-            Err(error) => Err(Claim::Failed(Message::new(error.to_string()))),
+            Err(error) if error.kind() == ErrorKind::WouldBlock => {
+                self.is_held_elsewhere = true;
+                Err(Claim::Held)
+            }
+            Err(error) => {
+                self.is_held_elsewhere = false;
+                Err(Claim::Failed(Message::new(error.to_string())))
+            }
         }
     }
 }

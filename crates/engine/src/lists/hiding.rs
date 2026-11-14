@@ -22,13 +22,8 @@ impl Target {
     fn networks_within(&self, locations: &Locations) -> Vec<AsNumber> {
         match self {
             Self::Block(block) => locations.networks_within(*block),
-            Self::Address(IpAddr::V4(address)) => {
-                locations.network_number(*address).into_iter().collect()
-            }
-            Self::Address(IpAddr::V6(_))
-            | Self::Network(_)
-            | Self::Organization(_)
-            | Self::Type(_) => Vec::new(),
+            Self::Address(address) => locations.network_number(*address).into_iter().collect(),
+            Self::Network(_) | Self::Organization(_) | Self::Type(_) => Vec::new(),
         }
     }
 
@@ -428,6 +423,48 @@ mod tests {
             Some(vec![company_network("Rockstar", AsNumber(46_555))])
         );
         assert_eq!(warning(Target::Address(GOOGLE.into())), None);
+    }
+
+    #[test]
+    fn review_finds_the_network_of_an_ipv6_address_or_block_before_a_rule_hides_it() {
+        use crate::test_support::fixtures::NETWORKS_V6;
+        let mut locations = Locations::built_in();
+        let networks = MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture is an ASN database");
+        locations.set_networks(Arc::new(networks));
+        let address: IpAddr = "2a00:1450:4001:82f::200e".parse().expect("an address");
+        assert_eq!(locations.network_number(address), Some(AsNumber(15_169)));
+        assert_eq!(
+            Target::Address(address).networks_within(&locations),
+            [AsNumber(15_169)]
+        );
+        assert_eq!(
+            Target::Block(block("2a00:1450:4001:82f::/64")).networks_within(&locations),
+            [AsNumber(15_169)]
+        );
+    }
+
+    #[test]
+    fn warns_before_a_rule_hides_an_ipv6_address_or_block_of_a_game_company_network() {
+        use crate::test_support::fixtures::NETWORKS_V6_GAME;
+        let mut locations = Locations::built_in();
+        let networks = MaxMindDatabase::open(NETWORKS_V6_GAME.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture is an ASN database");
+        locations.set_networks(Arc::new(networks));
+        let warning = |target| match RuleBook::propose(target, &locations) {
+            Proposal::Warn(warned) => Some(warned.networks),
+            Proposal::Clear(_) => None,
+        };
+        assert_eq!(
+            warning(Target::Address(
+                "2a00:1450:4001:82f::200e".parse().expect("an address")
+            )),
+            Some(vec![company_network("Sony", AsNumber(33_353))])
+        );
+        assert_eq!(
+            warning(Target::Block(block("2a00:1450:4001:82f::/64"))),
+            Some(vec![company_network("Sony", AsNumber(33_353))])
+        );
     }
 
     #[test]

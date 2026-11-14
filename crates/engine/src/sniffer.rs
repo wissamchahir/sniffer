@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use crate::adapter::{CaptureAdapter, Choice};
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
-    CaptureService, CaptureSystem, Capturing, Command, PauseAnswer, ResumeAnswer, StartAnswer,
-    StartRefusal, Subscription,
+    CaptureService, CaptureSystem, Capturing, Command, Feed, PauseAnswer, ResumeAnswer,
+    StartAnswer, StartRefusal, Subscription,
 };
 use crate::devices::{self, Device, Neighbourhood, Neighbours};
 use crate::folders::{FolderError, Folders};
@@ -110,7 +110,9 @@ fn start_session(
         let fallback = Sink::new(|_: Event| false);
         let history = events.map_or(fallback, |events| events.sink(|event: Event| event));
         wiring.join(
-            capture.has_subscribed(Subscription::History(mailbox.sink(|feed| feed))),
+            capture.has_subscribed(Subscription::History(
+                mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter),
+            )),
             Step::SessionFeed,
         );
         SessionService::new(publisher, owners, history)
@@ -166,7 +168,9 @@ fn start_storage(
     let storage = start(Stored::default(), changes, move |publisher, mailbox| {
         let service = StorageService::new(publisher, folders);
         wire.join(
-            feed.has_subscribed(Subscription::History(mailbox.sink(Event::Feed))),
+            feed.has_subscribed(Subscription::History(
+                mailbox.sink_reserving_room(Event::Feed, Feed::is_run_letter),
+            )),
             Step::HistoryFeed,
         );
         *slot = Some(mailbox);
@@ -235,7 +239,9 @@ fn start_line(
         changes,
         move |publisher, mailbox| {
             wire.join(
-                feed.has_subscribed(Subscription::Runs(mailbox.sink(|feed| feed))),
+                feed.has_subscribed(Subscription::Runs(
+                    mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter),
+                )),
                 Step::LineFeed,
             );
             LineService::new(publisher, pinger)

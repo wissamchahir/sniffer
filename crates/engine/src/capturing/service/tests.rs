@@ -11,12 +11,14 @@ use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unope
 use crate::datagram::{Datagram, Direction};
 use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
-use crate::service::{Changes, Doorbell, Sink, View, start};
+use crate::service::{
+    Changes, Doorbell, MAILBOX_CEILING, Mailbox, Moment, Reply, Service, Sink, View, start,
+};
 use crate::special::Registry;
 use crate::test_support::{settle, until};
 use crate::watching::DeviceChoice;
 
-use super::{CaptureService, CaptureSystem, Command, Subscription};
+use super::{CaptureService, CaptureSystem, Command, PauseAnswer, Subscription};
 use crate::capturing::fixture::{
     HOME, HOTSPOT, IDLE, OTHER_HOTSPOT, PATIENCE, PLAYER, SHARED, WIFI, computer_adapters,
     datagram, from, ipv6_datagram, named, npcap, running,
@@ -829,6 +831,102 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
     assert!(bench.handle.has_sent(Command::Stop));
     assert!(matches!(heard.recv_timeout(PATIENCE), Ok(Feed::Closed(_))));
     assert!(heard.try_recv().is_err());
+}
+
+struct Held {
+    heard: std::sync::mpsc::Sender<Feed>,
+    gate: std::sync::mpsc::Receiver<()>,
+    is_held: bool,
+}
+
+impl Service for Held {
+    type Command = ();
+    type Event = Feed;
+    type State = ();
+
+    const THREAD: &str = "held";
+
+    fn command(&mut self, (): (), _now: Moment) {}
+
+    fn event(&mut self, feed: Feed, _now: Moment) {
+        if self.is_held {
+            self.is_held = false;
+            let _ = self.gate.recv_timeout(PATIENCE);
+        }
+        let _ = self.heard.send(feed);
+    }
+}
+
+fn feed_datagram() -> Feed {
+    match datagram(Direction::Sent) {
+        CaptureEvent::Datagram(packet) => Feed::Datagram(packet),
+        _ => panic!("the fixture gives a datagram"),
+    }
+}
+
+#[test]
+fn a_full_feed_queue_still_hears_a_pause() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (sink_sender, sink_receiver) = std::sync::mpsc::channel();
+    let (feeds, heard) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let held_changes = Changes::default();
+    let held = start((), &held_changes, move |_, mailbox: Mailbox<Held>| {
+        let sink = mailbox.sink_reserving_room(|feed| feed, Feed::is_run_letter);
+        let _ = sink_sender.send(sink);
+        Held {
+            heard: feeds,
+            gate,
+            is_held: true,
+        }
+    })
+    .expect("the held service starts");
+    let sink = sink_receiver.recv_timeout(PATIENCE).expect("the feed sink");
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Feed(sink.clone()))
+    );
+    let ceiling = u32::try_from(MAILBOX_CEILING).expect("the ceiling fits a u32");
+    for _ in 0..=ceiling {
+        if held.left_behind() > 0 {
+            break;
+        }
+        assert!(sink.has_delivered(feed_datagram()));
+    }
+    assert!(held.left_behind() > 0, "the datagrams fill the queue");
+    let left_behind = held.left_behind();
+    let (reply, answers) = Reply::channel(PauseAnswer::Stopped);
+    assert!(bench.handle.has_sent(Command::Pause(reply)));
+    assert_eq!(
+        answers.recv_timeout(PATIENCE),
+        Ok(PauseAnswer::Paused(RunNumber(1)))
+    );
+    assert!(release.send(()).is_ok());
+    let mut has_heard_pause = false;
+    while let Ok(feed) = heard.recv_timeout(PATIENCE) {
+        if matches!(
+            feed,
+            Feed::Paused(Closing {
+                run: RunNumber(1),
+                statistics: None
+            })
+        ) {
+            has_heard_pause = true;
+            break;
+        }
+    }
+    assert_eq!(
+        held.left_behind(),
+        left_behind,
+        "the pause is not left behind"
+    );
+    assert!(
+        has_heard_pause,
+        "the pause arrives after the held service drains"
+    );
 }
 
 #[test]

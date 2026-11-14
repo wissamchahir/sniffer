@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use super::ListsSystem;
 use super::catalogue::CATALOGUE;
 use super::failure::Failure;
+use super::ledger::LedgerProblem;
 use super::refresh::Refreshed;
 use super::state::{ListCache, Lists, ListsProblem, Shelved};
 use super::upkeep::{DownloadState, next_to_start, next_wake};
@@ -172,6 +173,17 @@ impl ListsService {
     }
 
     pub(super) fn pump(&mut self, now: Moment) {
+        if self
+            .place
+            .as_ref()
+            .is_some_and(|place| place.ledger.is_held_elsewhere())
+        {
+            self.publish_problem(Some(ListsProblem::Ledger(LedgerProblem::Held)));
+            let _ = self
+                .lists
+                .update_if(|lists| !lists.is_idle, |lists| lists.is_idle = true);
+            return;
+        }
         if self.running.is_some() || self.link == Link::Unsure {
             return;
         }

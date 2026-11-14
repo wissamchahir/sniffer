@@ -280,6 +280,7 @@ pub mod fixtures {
     pub const COUNTRIES_V6: &[u8] = include_bytes!("location/test-countries-v6.mmdb");
     pub const NETWORKS: &[u8] = include_bytes!("location/test-networks.mmdb");
     pub const NETWORKS_V6: &[u8] = include_bytes!("location/test-networks-v6.mmdb");
+    pub const NETWORKS_V6_GAME: &[u8] = include_bytes!("location/test-networks-v6-game.mmdb");
     pub const CITIES: &[u8] = include_bytes!("lists/test-cities.mmdb");
     pub const CITIES_V6: &[u8] = include_bytes!("lists/test-cities-v6.mmdb");
     pub const CITIES_CITY_ONLY: &[u8] = include_bytes!("lists/test-cities-city-only.mmdb");

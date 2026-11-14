@@ -166,6 +166,11 @@ pub enum Feed {
 
 impl Feed {
     #[must_use]
+    pub fn is_run_letter(&self) -> bool {
+        !matches!(self, Self::Datagram(_))
+    }
+
+    #[must_use]
     pub fn run_lifecycle(&self) -> Option<RunLifecycle> {
         match self {
             Self::Started(_) => Some(RunLifecycle::Started),
@@ -234,6 +239,7 @@ pub struct Capturing {
     unread_ipv6: u64,
     unread_teredo: u64,
     last_run: Generation,
+    list_start: Option<RunNumber>,
     feeds_sent: u64,
 }
 
@@ -249,6 +255,7 @@ impl Default for Capturing {
             unread_ipv6: 0,
             unread_teredo: 0,
             last_run: Generation::default(),
+            list_start: None,
             feeds_sent: 0,
         }
     }
@@ -434,13 +441,17 @@ impl Capturing {
         self.discovery.detected(detection);
     }
 
+    fn began_list(&self, number: RunNumber) -> bool {
+        self.list_start == Some(number)
+    }
+
     fn closing(&self) -> Option<Closing> {
         match &self.state {
-            CaptureState::Stopped
-            | CaptureState::Failed {
+            CaptureState::Stopped => None,
+            CaptureState::Failed {
+                run,
                 reason: CaptureFailure::Unopened(_),
-                ..
-            } => None,
+            } if self.began_list(run.number) => None,
             CaptureState::Capturing { run, statistics } => Some(Closing {
                 run: run.number,
                 statistics: *statistics,
@@ -475,6 +486,7 @@ impl Capturing {
         self.unread_ipv6 = 0;
         self.unread_teredo = 0;
         let run = self.next_run(adapter);
+        self.list_start = Some(run.number);
         self.state = CaptureState::Capturing {
             run: run.clone(),
             statistics: None,
@@ -587,10 +599,14 @@ impl Capturing {
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
                 let held = run.clone();
-                let is_new_list = matches!(reason, CaptureFailure::Unopened(_));
+                let is_new_list =
+                    matches!(reason, CaptureFailure::Unopened(_)) && self.began_list(held.number);
                 match listing.find(&held.adapter) {
                     Some(adapter) => {
                         let next = self.next_run(adapter);
+                        if is_new_list {
+                            self.list_start = Some(next.number);
+                        }
                         self.state = CaptureState::Capturing {
                             run: next.clone(),
                             statistics: None,
@@ -684,7 +700,7 @@ impl Capturing {
         }
         let (reason, is_closed) = match end {
             CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => {
-                (CaptureFailure::Unopened(reason), true)
+                (CaptureFailure::Unopened(reason), self.began_list(number))
             }
             CaptureEnd::Failed(failure) => (failure, false),
             CaptureEnd::Finished | CaptureEnd::Stopped => (CaptureFailure::EndedOnItsOwn, false),

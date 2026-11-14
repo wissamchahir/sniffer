@@ -3,6 +3,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use super::fixtures::{Computer, Refresher, entry, shelf_files, unsubscribed};
 use crate::cache::{FileName, LISTS_SHELF};
+use crate::connectivity::Reach;
 use crate::folders::FolderError;
 use crate::http::Validators;
 use crate::lists::catalogue::CATALOGUE;
@@ -13,7 +14,7 @@ use crate::lists::state::{age, problem, record, retiring};
 use crate::lists::upkeep::Stamp;
 use crate::lists::{Age, Failure, LedgerProblem, Lists, ListsProblem, Shelved, credits};
 use crate::special::Registry;
-use crate::test_support::fixtures::NETWORKS;
+use crate::test_support::fixtures::{CLOUDFLARE, NETWORKS};
 use crate::test_support::settle;
 
 #[test]
@@ -350,5 +351,57 @@ fn a_second_sniffer_leaves_the_files_the_ledger_does_not_name() {
     assert!(settle(&third.changes, &third.handle, Lists::is_idle));
     assert!(!shelf_files(&computer).contains(&stray.to_owned()));
     assert!(third.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn a_second_sniffer_downloads_a_list_once_not_at_each_start() {
+    let computer = Computer::new();
+    fs::create_dir_all(computer.shelf()).expect("the shelf is made");
+    fs::write(computer.shelf().join("cloudflare"), CLOUDFLARE).expect("an older list is kept");
+    fs::write(computer.shelf().join("origin-asn-20200101.mmdb"), NETWORKS)
+        .expect("an older database is kept");
+    fs::write(
+        computer.shelf().join("ledger.tsv"),
+        "cloudflare\t1700000000\t\t\t\t\t\t\norigin-asn\t1700000000\t\t\t\t\t\t20200101\n",
+    )
+    .expect("the ledger is kept");
+    let mut offline = computer.clone();
+    offline.can_exchange = false;
+    offline.reports = Some(Reach::Offline);
+    let first = Refresher::start(&offline, unsubscribed(), None);
+    assert!(settle(&first.changes, &first.handle, Lists::is_idle));
+    let second = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&second.changes, &second.handle, Lists::is_idle));
+    assert_eq!(second.status("cloudflare").records, Some(4));
+    assert!(second.handle.stop().is_ok());
+    let asked = computer.asked().len();
+    let third = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&third.changes, &third.handle, Lists::is_idle));
+    assert_eq!(third.status("cloudflare").records, Some(4));
+    let newest = computer.asked()[asked..].to_vec();
+    assert!(
+        newest
+            .iter()
+            .all(|(address, _)| !address.contains("ips-v4") && !address.contains("origin-asn")),
+        "downloaded again what the second Sniffer already downloaded: {newest:?}"
+    );
+    let names = shelf_files(&computer);
+    assert!(third.handle.stop().is_ok());
+    assert!(first.handle.stop().is_ok());
+    let fourth = Refresher::start(&offline, unsubscribed(), None);
+    assert!(settle(&fourth.changes, &fourth.handle, Lists::is_idle));
+    assert_eq!(
+        shelf_files(&computer)
+            .iter()
+            .filter(|name| name.starts_with("origin-asn-"))
+            .count(),
+        names
+            .iter()
+            .filter(|name| name.starts_with("origin-asn-"))
+            .count(),
+        "the next launch removed the database the second Sniffer downloaded"
+    );
+    assert!(fourth.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }

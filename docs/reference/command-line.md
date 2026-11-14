@@ -372,5 +372,6 @@ Refreshes the lists that are due, waits for Windows to report the network, then 
 The `Records` column counts the rows a list holds after duplicate keys and overlapping ranges collapse.
 An age reads `Not downloaded yet`, `Built in`, `Updated 3 hours ago` or `Downloaded, age unknown`, with `, stale` or `, refreshing` after it.
 The first run downloads every list, which takes about a minute.
+Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and says the other Sniffer keeps the lists current.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.

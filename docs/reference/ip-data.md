@@ -140,6 +140,7 @@ The daily country and AS downloads add IPv6 answers.
 - A paused capture still counts as running.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - A wait the server named with `Retry-After` is kept across a launch and a network return.
+- A second Sniffer that can't hold the ledger downloads nothing, and the Sniffer that holds it keeps the lists current.
 - If Windows can't report whether the PC is online, Sniffer can't retry a failed list as soon as the network comes back, so the list waits for its own retry.
 - ip-location-db comes only from its GitHub release, never from jsDelivr, whose copies stopped updating on 2026-06-17.
 - DB-IP City Lite comes from DB-IP itself, and Sniffer keeps last month's file until the new one is published.
@@ -157,6 +158,7 @@ The daily country and AS downloads add IPv6 answers.
 ### Checks before a list is used
 
 - HTTPS only, and a redirect must end on an HTTPS address with a domain name.
+- A download follows at most one redirect.
 - Each list has a size ceiling, and the download stops when it is reached.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
 - ip-location-db files must match the SHA-256 published beside them.

@@ -429,7 +429,8 @@ fn ledger_problem(problem: &LedgerProblem) -> String {
             shown(reason.text())
         ),
         LedgerProblem::Held => {
-            "Sniffer couldn't save its list ledger: another Sniffer is using its cache".to_owned()
+            "Another Sniffer keeps the lists current, so this Sniffer didn't download any list."
+                .to_owned()
         }
     }
 }
@@ -775,7 +776,7 @@ mod tests {
             ),
             (
                 ListsProblem::Ledger(LedgerProblem::Held),
-                "Sniffer couldn't save its list ledger: another Sniffer is using its cache",
+                "Another Sniffer keeps the lists current, so this Sniffer didn't download any list.",
             ),
             (
                 ListsProblem::Unreadable(Failure::Empty),

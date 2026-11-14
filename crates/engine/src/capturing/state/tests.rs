@@ -861,6 +861,126 @@ fn announces_a_run_that_fails_to_open_as_started_and_closed() {
 }
 
 #[test]
+fn a_refused_reopen_pauses_and_keeps_the_list() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    assert!(
+        capturing
+            .captured(RunNumber(1), &datagram(Direction::Sent))
+            .is_some()
+    );
+    capturing.pause();
+    let (_, transitions) = capturing.resume(Some(Ok(listing(
+        computer_adapters(HOME, SHARED, IDLE),
+        HOME,
+    ))));
+    assert!(matches!(
+        transitions.as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+    assert_eq!(
+        capturing.end(
+            RunNumber(2),
+            CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+                "no thread"
+            )))),
+            Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+        ),
+        [Transition::Paused(Closing {
+            run: RunNumber(2),
+            statistics: None
+        })]
+    );
+    assert_eq!(
+        capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME))),
+        []
+    );
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME)))
+            .as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(3),
+                ..
+            },
+            is_new_list: false
+        }]
+    ));
+    assert_eq!(capturing.peers().count(), 1);
+}
+
+#[test]
+fn a_stop_after_a_refused_reopen_closes_that_run() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.pause();
+    capturing.resume(Some(Ok(listing(
+        computer_adapters(HOME, SHARED, IDLE),
+        HOME,
+    ))));
+    capturing.end(
+        RunNumber(2),
+        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+            "no thread",
+        )))),
+        Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+    );
+    assert_eq!(
+        capturing.stop(),
+        [Transition::Closed(Closing {
+            run: RunNumber(2),
+            statistics: None
+        })]
+    );
+}
+
+#[test]
+fn a_failed_open_of_a_reopened_list_closes_it() {
+    let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
+    capturing.start();
+    capturing.end(
+        RunNumber(1),
+        CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+            "no thread",
+        )))),
+        Some(Ok(listing(computer_adapters(HOME, SHARED, IDLE), HOME))),
+    );
+    capturing.listed(Ok(listing(computer_adapters(HOME, IDLE, IDLE), HOME)));
+    assert!(matches!(
+        capturing
+            .listed(Ok(listing(computer_adapters(HOME, IDLE, SHARED), HOME)))
+            .as_slice(),
+        [Transition::Opened {
+            run: Run {
+                number: RunNumber(2),
+                ..
+            },
+            is_new_list: true
+        }]
+    ));
+    assert_eq!(
+        capturing.end(
+            RunNumber(2),
+            CaptureEnd::Failed(CaptureFailure::Unopened(Unopened::Thread(Message::new(
+                "no thread"
+            )))),
+            None,
+        ),
+        [Transition::Closed(Closing {
+            run: RunNumber(2),
+            statistics: None
+        })]
+    );
+}
+
+#[test]
 fn closes_a_paused_run_when_stopped_or_started_again() {
     let mut capturing = ready(computer_adapters(HOME, SHARED, IDLE));
     capturing.start();

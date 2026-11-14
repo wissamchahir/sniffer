@@ -361,7 +361,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         source: ListSource::Feed(Remote {
             address: "https://www.gstatic.com/vpn/geofeed",
             expected: Expected {
-                measured: Bytes::of(573_332),
+                measured: Bytes::of(1_078_375),
                 conditional: IfChanged,
             },
         }),
@@ -611,7 +611,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         source: ListSource::Feed(Remote {
             address: "https://geoip.starlinkisp.net/feed.csv",
             expected: Expected {
-                measured: Bytes::of(160_844),
+                measured: Bytes::of(521_300),
                 conditional: IfChanged,
             },
         }),
