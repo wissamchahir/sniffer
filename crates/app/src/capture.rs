@@ -25,6 +25,7 @@ use crate::lists;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
+use crate::wording;
 
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
@@ -313,7 +314,7 @@ fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
     let mut text = format!("Watching {chosen}");
     if let Some(maker) = sniffer.lists(|lists| lists.maker(hardware)) {
         text.push_str(", ");
-        text.push_str(&maker);
+        text.push_str(&wording::shown(&maker));
     }
     if !frame.snapshot.can_tell_devices_apart {
         text.push('\n');

@@ -74,23 +74,31 @@ fn lists(
             )));
         }
     };
-    let text = with_engine(host, |sniffer| {
+    let (text, is_failed) = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
         wait(sniffer, host, deadline, Lists::is_idle)?.ready(LISTS_STOPPED)?;
         let trial = match &asked {
             Some((key, from)) => trial_within(sniffer, host, key, from, deadline)?,
             None => None,
         };
-        Ok(sniffer.lists(|lists| {
+        let text = sniffer.lists(|lists| {
             let trial = if asked.is_some() {
                 trial.as_ref()
             } else {
                 lists.trial()
             };
             render::lists(lists, (host.clock)(), trial, asked.as_ref())
-        }))
+        });
+        let is_failed =
+            asked.is_some() && trial.as_ref().is_none_or(|trial| trial.outcome.is_err());
+        Ok((text, is_failed))
     })?;
-    write!(output, "{text}").map_err(|error| unwritable(&error))
+    write!(output, "{text}").map_err(|error| unwritable(&error))?;
+    if is_failed {
+        Err(CommandFailure::Reported)
+    } else {
+        Ok(())
+    }
 }
 
 fn trial_within(
@@ -1492,6 +1500,7 @@ pub(crate) mod tests {
             "{}",
             accepted.output
         );
+        assert_eq!(accepted.code, 0, "{}", accepted.errors);
         let unknown = run_creating(
             &[
                 "lists",
@@ -1509,6 +1518,30 @@ pub(crate) mod tests {
                 .output
                 .contains("refused, no list is named nothing;")
         );
+    }
+
+    #[test]
+    fn a_trial_that_is_refused_exits_with_1() {
+        let unknown = run_creating(
+            &[
+                "lists",
+                "--try",
+                "nothing",
+                "--from",
+                "https://example.com/",
+            ],
+            served(),
+            "",
+            crate::recording::create,
+        );
+        assert!(
+            unknown
+                .output
+                .contains("refused, no list is named nothing;"),
+            "{}",
+            unknown.output
+        );
+        assert_eq!(unknown.code, 1);
     }
 
     #[test]
@@ -1572,7 +1605,7 @@ pub(crate) mod tests {
             "",
             crate::recording::create,
         );
-        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(outcome.code, 1, "{}", outcome.errors);
         assert!(
             outcome.output.contains(
                 "Tried cloudflare once from https://example.com/panic: refused, Sniffer's trial thread stopped before it answered; the list in use is unchanged."
@@ -1741,7 +1774,7 @@ pub(crate) mod tests {
             "",
             crate::recording::create,
         );
-        assert_eq!(outcome.code, 0);
+        assert_eq!(outcome.code, 1);
         assert!(outcome.output.starts_with("List "), "{}", outcome.output);
         assert!(
             outcome.output.contains(

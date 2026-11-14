@@ -7,6 +7,7 @@ use crate::text;
 
 const LONGEST_NAME: usize = 253;
 const LONGEST_LABEL: usize = 63;
+#[cfg(any(windows, test))]
 pub(super) const HOSTNAME_LIFETIME: Duration = Duration::from_secs(i32::MAX.unsigned_abs() as u64);
 
 #[derive(Clone, Debug, PartialEq, Eq)]

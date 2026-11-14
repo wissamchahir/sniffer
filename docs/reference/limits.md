@@ -23,6 +23,7 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
+A capture also keeps at most 20,000 devices, and counts the frames to new hardware addresses it leaves out after that.
 An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.

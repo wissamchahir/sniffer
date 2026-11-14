@@ -1245,6 +1245,68 @@ mod tests {
         assert!(!watched.output.contains("Watching"), "{}", watched.output);
     }
 
+    struct HostileRegistry;
+
+    impl sniffer_engine::network::Network for HostileRegistry {
+        fn exchange(&self) -> Result<Box<dyn sniffer_engine::http::Exchange>, String> {
+            let pages = sniffer_engine::test_support::ServedPages::default();
+            pages.serve_containing(
+                "oui.csv",
+                sniffer_engine::test_support::Page::answering(
+                    200,
+                    b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,Evil\x1b[2J\x1b]0;owned\x07 Corp,Nowhere\r\n",
+                ),
+            );
+            Ok(Box::new(pages))
+        }
+
+        fn watch_reach(
+            &self,
+            changes: Sink<sniffer_engine::connectivity::Reach>,
+        ) -> Option<Box<dyn Send>> {
+            changes.has_delivered(sniffer_engine::connectivity::Reach::Internet);
+            Some(Box::new(()))
+        }
+    }
+
+    #[test]
+    fn the_watching_line_cannot_send_an_escape_sequence_to_the_terminal() {
+        let scratch = Scratch::new();
+        let folders = scratch.folders();
+        let parts = move || Parts {
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
+            lists: Arc::new(crate::lists::tests::Served),
+            network: Arc::new(HostileRegistry),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            )),
+            folders: Ok(folders.clone()),
+            line: Box::new(crate::test_support::SteadyPinger),
+        };
+        let run = |arguments: &[&str]| {
+            run_creating(arguments, parts.clone(), "", crate::recording::create)
+        };
+        assert_eq!(run(&["lists"]).code, 0);
+        assert_eq!(run(&["choose", "--device", "28-6f-b9-01-02-03"]).code, 0);
+        let watched = run(&["watch", "--for", "1"]);
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched.output.contains("Watching 28:6F:B9:01:02:03, Evil"),
+            "{:?}",
+            watched.output
+        );
+        assert!(
+            !watched
+                .output
+                .chars()
+                .any(|character| character == '\u{1b}' || character == '\u{7}'),
+            "{:?}",
+            watched.output
+        );
+    }
+
     #[test]
     fn listens_to_every_form_of_a_hardware_address() {
         let scratch = Scratch::new();

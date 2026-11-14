@@ -1,12 +1,11 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use super::hostname::HOSTNAME_LIFETIME;
 use super::{LookupProblem, Registration, ResolvedHostname, Settled, SettledAnswer};
 use crate::cache::{Durability, FileName, Shelf};
 use crate::message::Message;
 
-const REGISTRATION_LIFETIME: Duration = Duration::from_hours(24);
+const KEPT_LIFETIME: Duration = Duration::from_hours(24);
 const UNTIL: &str = "until ";
 const KEPT: &str = "kept ";
 
@@ -96,7 +95,7 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<ResolvedHostname>> {
-        let loaded = self.load(&name("hostname", address)?, now, HOSTNAME_LIFETIME)?;
+        let loaded = self.load(&name("hostname", address)?, now)?;
         let at = loaded.kept?;
         let lines = lines(&loaded.text);
         let [(word, saved)] = lines.as_slice() else {
@@ -120,10 +119,10 @@ impl Kept {
         address: IpAddr,
         now: SystemTime,
     ) -> Option<SettledAnswer<Registration>> {
-        let loaded = self.load(&name("registration", address)?, now, REGISTRATION_LIFETIME)?;
+        let loaded = self.load(&name("registration", address)?, now)?;
         let at = loaded
             .kept
-            .or_else(|| loaded.until.checked_sub(REGISTRATION_LIFETIME))?;
+            .or_else(|| loaded.until.checked_sub(KEPT_LIFETIME))?;
         let answer = read_registration(&loaded.text, address)?;
         Some(SettledAnswer { answer, at })
     }
@@ -165,7 +164,12 @@ impl Kept {
         if !lifetime.is_zero()
             && let Some(name) = name("hostname", address)
         {
-            self.store(&name, &[line], now.checked_add(lifetime), now);
+            self.store(
+                &name,
+                &[line],
+                now.checked_add(lifetime.min(KEPT_LIFETIME)),
+                now,
+            );
         }
     }
 
@@ -175,7 +179,7 @@ impl Kept {
         registration: &Settled<Registration>,
         now: SystemTime,
     ) {
-        let until = now.checked_add(REGISTRATION_LIFETIME);
+        let until = now.checked_add(KEPT_LIFETIME);
         let lines = match registration {
             Settled::Found(found) => found_lines(found),
             Settled::Nothing => vec![KeptAnswer::Nothing.word().to_owned()],
@@ -226,7 +230,7 @@ impl Kept {
         }
     }
 
-    fn load(&mut self, name: &FileName, now: SystemTime, longest: Duration) -> Option<Loaded> {
+    fn load(&mut self, name: &FileName, now: SystemTime) -> Option<Loaded> {
         let text = self.text(name)?;
         let (first, rest) = text.split_once('\n')?;
         let until = first
@@ -235,7 +239,7 @@ impl Kept {
             .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))?;
         if until <= now
             || now
-                .checked_add(longest)
+                .checked_add(KEPT_LIFETIME)
                 .is_some_and(|latest| until > latest)
         {
             self.remove(name);
@@ -406,7 +410,7 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        Kept, KeptAnswer, Key, REGISTRATION_LIFETIME, UNTIL, found_lines, lines, read_registration,
+        KEPT_LIFETIME, Kept, KeptAnswer, Key, UNTIL, found_lines, lines, read_registration,
     };
     use crate::cache::{Durability, FileName, Shelf};
     use crate::lookups::{LookupProblem, Registration, ResolvedHostname, Settled};
@@ -602,7 +606,7 @@ pub(crate) mod tests {
         let text = String::from_utf8(registration).expect("text");
         assert!(text.starts_with(&format!(
             "until {}\nkept {}\n",
-            (NOW + REGISTRATION_LIFETIME).as_secs(),
+            (NOW + KEPT_LIFETIME).as_secs(),
             NOW.as_secs()
         )));
     }
@@ -628,7 +632,7 @@ pub(crate) mod tests {
         assert_eq!(
             kept_at,
             at(until
-                .checked_sub(REGISTRATION_LIFETIME)
+                .checked_sub(KEPT_LIFETIME)
                 .expect("the lifetime is shorter than the test's time"))
         );
     }
@@ -812,13 +816,91 @@ pub(crate) mod tests {
                 .checked_sub(Duration::from_hours(48))
                 .unwrap_or(now),
         );
-        let expired = at(NOW + REGISTRATION_LIFETIME);
+        let expired = at(NOW + KEPT_LIFETIME);
         assert_eq!(kept.registration_answer(GOOGLE, expired), None);
         assert_eq!(
             shelf(&scratch)
                 .read(&FileName::new("registration-8.8.8.8").expect("a plain name"))
                 .ok()
                 .flatten(),
+            None
+        );
+    }
+
+    #[test]
+    fn forgets_a_hostname_within_a_year_whatever_lifetime_its_record_claims() {
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
+        kept.keep_hostname(
+            GOOGLE,
+            &Settled::Found(ResolvedHostname::Verified("old-owner.example".to_owned())),
+            crate::lookups::hostname::HOSTNAME_LIFETIME,
+            at(NOW),
+        );
+        let a_year_later = at(NOW + Duration::from_hours(24 * 365));
+        let mut restarted = Kept::new(shelf(&scratch), a_year_later);
+        assert_eq!(restarted.hostname_answer(GOOGLE, a_year_later), None);
+    }
+
+    #[test]
+    fn keeps_a_hostname_no_longer_than_the_ceiling_its_record_claims() {
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
+        kept.keep_hostname(
+            GOOGLE,
+            &Settled::Found(ResolvedHostname::Verified("old-owner.example".to_owned())),
+            crate::lookups::hostname::HOSTNAME_LIFETIME,
+            at(NOW),
+        );
+        let file = shelf(&scratch)
+            .read(&FileName::new("hostname-8.8.8.8").expect("a plain name"))
+            .expect("a read")
+            .expect("a hostname");
+        let text = String::from_utf8(file).expect("text");
+        assert!(text.starts_with(&format!(
+            "until {}\nkept {}\n",
+            (NOW + KEPT_LIFETIME).as_secs(),
+            NOW.as_secs()
+        )));
+    }
+
+    #[test]
+    fn forgets_a_hostname_file_dated_past_the_ceiling() {
+        let scratch = Scratch::new();
+        let until = at(NOW + Duration::from_hours(25))
+            .duration_since(UNIX_EPOCH)
+            .expect("after the epoch")
+            .as_secs();
+        write(
+            &scratch,
+            "hostname-8.8.8.8",
+            &format!(
+                "until {until}\nkept {}\nverified old-owner.example\n",
+                NOW.as_secs()
+            ),
+        );
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
+        assert_eq!(kept.hostname_answer(GOOGLE, at(NOW)), None);
+        assert!(!folder(&scratch).join("hostname-8.8.8.8").exists());
+    }
+
+    #[test]
+    fn forgets_a_hostname_when_its_own_lifetime_ends_first() {
+        let scratch = Scratch::new();
+        let mut kept = Kept::new(shelf(&scratch), at(NOW));
+        let hostname = ResolvedHostname::Verified("dns.google".to_owned());
+        kept.keep_hostname(
+            GOOGLE,
+            &Settled::Found(hostname.clone()),
+            Duration::from_hours(1),
+            at(NOW),
+        );
+        assert_eq!(
+            kept.hostname_answer(GOOGLE, at(NOW + Duration::from_mins(59))),
+            Some(Settled::Found(hostname))
+        );
+        assert_eq!(
+            kept.hostname_answer(GOOGLE, at(NOW + Duration::from_hours(1))),
             None
         );
     }

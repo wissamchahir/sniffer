@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;
 use crate::message::Message;
+use crate::peers::PEER_LIMIT;
 
 const MOBILE_HOTSPOT: &str = "Mobile Hotspot";
 const NEIGHBOUR_TABLE: &str = "neighbour table";
@@ -20,6 +21,7 @@ pub struct Device {
 pub struct Devices {
     by_hardware: HashMap<[u8; 6], Device>,
     arrival_order: Vec<[u8; 6]>,
+    left_out: u64,
 }
 
 impl Devices {
@@ -31,6 +33,10 @@ impl Devices {
             return;
         };
         if self.by_hardware.contains_key(&hardware) {
+            return;
+        }
+        if self.arrival_order.len() >= PEER_LIMIT {
+            self.left_out = self.left_out.saturating_add(1);
             return;
         }
         self.arrival_order.push(hardware);
@@ -47,6 +53,11 @@ impl Devices {
         self.arrival_order
             .iter()
             .filter_map(|hardware| self.by_hardware.get(hardware))
+    }
+
+    #[must_use]
+    pub fn left_out(&self) -> u64 {
+        self.left_out
     }
 
     #[cfg(test)]
@@ -384,6 +395,42 @@ mod tests {
         );
         assert_eq!(devices.count(), 2);
         assert!(!devices.is_empty());
+    }
+
+    #[test]
+    fn keeps_no_more_devices_than_peers_when_every_frame_names_a_new_hardware_address() {
+        let mut devices = Devices::default();
+        for number in 0..100_000_u32 {
+            let [_, second, third, fourth] = number.to_be_bytes();
+            devices.record(datagram(
+                [74, 125, 250, 129],
+                CONSOLE,
+                Some([0x02, 0x00, 0x00, second, third, fourth]),
+                Direction::Sent,
+            ));
+        }
+        assert!(
+            devices.count() <= crate::peers::PEER_LIMIT,
+            "{} devices kept",
+            devices.count()
+        );
+    }
+
+    #[test]
+    fn counts_the_frames_a_full_device_table_leaves_out() {
+        let mut devices = Devices::default();
+        let limit = u32::try_from(crate::peers::PEER_LIMIT).expect("the limit fits a count");
+        for number in 0..=limit {
+            let [_, second, third, fourth] = number.to_be_bytes();
+            devices.record(datagram(
+                [74, 125, 250, 129],
+                CONSOLE,
+                Some([0x02, 0x00, 0x00, second, third, fourth]),
+                Direction::Sent,
+            ));
+        }
+        assert_eq!(devices.count(), crate::peers::PEER_LIMIT);
+        assert_eq!(devices.left_out(), 1);
     }
 
     #[test]

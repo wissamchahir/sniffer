@@ -345,6 +345,78 @@ mod tests {
     }
 
     #[test]
+    fn reads_every_record_of_an_answer_too_large_for_one_datagram_over_the_internet() {
+        use windows::Win32::NetworkManagement::Dns::{
+            DNS_PROTOCOL_TCP, DNS_QUERY_WIRE_ONLY, DNS_TYPE_TEXT,
+        };
+
+        for name in ["google.com", "microsoft.com"] {
+            let (sender, receiver) = mpsc::channel();
+            crate::notification::query(
+                name,
+                DNS_TYPE_TEXT.0,
+                u64::from(DNS_QUERY_WIRE_ONLY.0),
+                move |outcome| {
+                    let seen = match outcome {
+                        ToastOutcome::Answered(result) => {
+                            let mut parsed = 0_u32;
+                            let mut next: *const DNS_RECORDA = result.queryRecords;
+                            while let Some(record) = unsafe { next.as_ref() } {
+                                if record.wType == DNS_TYPE_TEXT.0 {
+                                    parsed += 1;
+                                }
+                                next = record.pNext;
+                            }
+                            let prefix = if result.protocol == DNS_PROTOCOL_TCP {
+                                2
+                            } else {
+                                0
+                            };
+                            let header: Vec<u8> = if result.queryRawResponse.is_null() {
+                                Vec::new()
+                            } else {
+                                let length = usize::try_from(result.queryRawResponseSize)
+                                    .expect("a size")
+                                    .min(12 + prefix);
+                                unsafe {
+                                    std::slice::from_raw_parts(
+                                        result.queryRawResponse.add(prefix),
+                                        length.saturating_sub(prefix),
+                                    )
+                                }
+                                .to_vec()
+                            };
+                            let is_truncated = header.get(2).is_some_and(|flags| flags & 0x02 != 0);
+                            let answers = match (header.get(6), header.get(7)) {
+                                (Some(high), Some(low)) => u32::from(*high) * 256 + u32::from(*low),
+                                _ => 0,
+                            };
+                            (
+                                format!(
+                                    "status {} bytes {} truncated {is_truncated} protocol {} header answers {answers} parsed records {parsed}",
+                                    result.queryStatus,
+                                    result.queryRawResponseSize,
+                                    result.protocol
+                                ),
+                                is_truncated,
+                            )
+                        }
+                        ToastOutcome::Missing => ("no result".to_owned(), true),
+                        ToastOutcome::Refused(status) => (format!("refused {status}"), true),
+                        ToastOutcome::TimedOut => ("timed out".to_owned(), true),
+                    };
+                    let _ = sender.send(seen);
+                },
+            );
+            let (seen, is_truncated) = receiver
+                .recv_timeout(Duration::from_secs(30))
+                .expect("Windows answers within its DNS timeout");
+            println!("MEASURED {name} TXT: {seen}");
+            assert!(!is_truncated, "{name} TXT: {seen}");
+        }
+    }
+
+    #[test]
     fn says_why_windows_gave_no_answer() {
         let pointer = Question::Pointer(IpAddr::V4(Ipv4Addr::new(8, 8, 8, 8)));
         assert_eq!(

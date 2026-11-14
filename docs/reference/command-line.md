@@ -378,3 +378,5 @@ The first run downloads every list, which takes about a minute.
 Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and says the other Sniffer keeps the lists current.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.
+A trial that is refused, or that hadn't finished when Sniffer stopped waiting, exits with 1.
+A trial that read its records exits with 0.
