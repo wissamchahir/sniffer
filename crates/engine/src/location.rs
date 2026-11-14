@@ -148,6 +148,52 @@ mod tests {
     }
 
     #[test]
+    fn review_counts_the_records_of_a_database_whose_tree_loops() {
+        let reader = maxminddb::Reader::from_source(NETWORKS_V6.to_vec()).expect("a database");
+        let nodes = usize::try_from(reader.metadata().node_count).expect("a count");
+        let record_bits = usize::from(reader.metadata().record_size);
+        let tree_bytes = nodes * record_bits * 2 / 8;
+        let mut looping = NETWORKS_V6.to_vec();
+        for byte in looping.iter_mut().take(tree_bytes) {
+            *byte = 0;
+        }
+        let (opened, open) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = opened.send(MaxMindDatabase::open(looping, MaxMindLayout::Networks).is_err());
+        });
+        assert_eq!(
+            open.recv_timeout(Duration::from_secs(20)),
+            Ok(true),
+            "the looping tree is refused"
+        );
+    }
+
+    #[test]
+    fn keeps_the_record_counts_of_the_six_fixture_databases() {
+        for (download, layout) in [
+            (NETWORKS, MaxMindLayout::Networks),
+            (NETWORKS_V6, MaxMindLayout::Networks),
+            (COUNTRIES, MaxMindLayout::Countries),
+            (COUNTRIES_V6, MaxMindLayout::Countries),
+        ] {
+            assert_eq!(
+                MaxMindDatabase::open(download.to_vec(), layout)
+                    .expect("a fixture database")
+                    .records(),
+                1
+            );
+        }
+        for download in [CITIES, CITIES_V6] {
+            assert_eq!(
+                Cities::open(download.to_vec())
+                    .expect("a fixture database")
+                    .records(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn lists_the_networks_inside_a_block() {
         let locations = Locations::built_in();
         let inside = |text| {

@@ -436,6 +436,23 @@ mod tests {
     }
 
     #[test]
+    fn a_resume_after_a_pause_records_one_echo_at_the_resume() {
+        let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
+        started.run();
+        started.pause();
+        started.clock.advance(Duration::from_secs(3));
+        started.resume();
+        assert!(started.until(|state| state.sent == 2));
+        assert_eq!(
+            started.state().log.last().map(|echo| echo.at),
+            Some(started.clock.now().wall)
+        );
+        started.close();
+        assert_eq!(started.state().sent, 2);
+        assert!(started.handle.stop().is_ok());
+    }
+
+    #[test]
     fn no_echo_runs_while_paused_or_after_the_capture_closes() {
         let started = Started::new(CLOUDFLARE.into(), FakePinger::default());
         started.run();

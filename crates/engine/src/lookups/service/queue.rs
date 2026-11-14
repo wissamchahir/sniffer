@@ -16,10 +16,13 @@ pub(super) struct Waiting {
 
 impl Waiting {
     pub(super) fn due(&self, bootstrap: &Bootstrap, hosts: &Hosts) -> Instant {
-        self.host
-            .as_ref()
-            .or_else(|| bootstrap.base(self.address).map(HttpsAddress::host))
-            .and_then(|host| hosts.until(host))
+        let stored = self.host.as_ref().and_then(|host| hosts.until(host));
+        let started = bootstrap
+            .base(self.address)
+            .map(HttpsAddress::host)
+            .and_then(|host| hosts.until(host));
+        stored
+            .max(started)
             .map_or(self.not_before, |until| until.max(self.not_before))
     }
 }

@@ -176,7 +176,7 @@ impl Stream {
                 *direction.pick(&mut *has_sent, &mut *has_received) = true;
                 let has_sent = *has_sent;
                 let has_received = *has_received;
-                let is_steady = has_sent && has_received && last.saturating_sub(start) >= lasts;
+                let is_steady = has_sent && has_received && last.saturating_sub(start) > lasts;
                 *self = if is_steady {
                     Self::Steady {
                         since: start,
@@ -255,7 +255,7 @@ impl Track {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
         }
-        let is_after_last = now > self.since;
+        let is_after_last = datagram.time > self.latest.last_packet;
         let is_join_start = self.presence.is_left() && is_after_last;
         if is_join_start {
             let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
@@ -1279,7 +1279,7 @@ mod tests {
     #[test]
     fn a_threshold_reached_exactly_is_not_yet_passed() {
         let mut session = session();
-        for moment in (0..6_000).step_by(412) {
+        for moment in (0..5_000).step_by(412).chain(std::iter::once(5_000)) {
             packet(&mut session, RELAY, Direction::Sent, moment, Owner::Company);
             packet(
                 &mut session,
@@ -1289,6 +1289,11 @@ mod tests {
                 Owner::Company,
             );
         }
+        assert_eq!(
+            state(&session, RELAY).map(|peer| peer.0),
+            Some(Kind::Service)
+        );
+        packet(&mut session, RELAY, Direction::Sent, 5_120, Owner::Company);
         assert_eq!(state(&session, RELAY).map(|peer| peer.0), Some(Kind::Relay));
         let mut session = self::session();
         play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
@@ -1508,6 +1513,30 @@ mod tests {
                 "{moment}"
             );
         }
+    }
+
+    #[test]
+    fn a_packet_stamped_before_the_resume_of_its_run_revives_a_left_peer() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        session.advance(at(9_900) + Duration::from_millis(31_500) + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Left, 0, 1))
+        );
+        session.pause();
+        session.resume(at(10_200), Instant::now());
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            10_100,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Active, 1, 2))
+        );
     }
 
     fn wave(players: &[[u8; 4]], relay_from: u64) -> Session {

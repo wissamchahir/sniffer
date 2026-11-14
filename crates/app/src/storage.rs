@@ -18,6 +18,7 @@ use crate::command::{
     PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable,
     with_engine, with_storage,
 };
+use crate::wording;
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -223,7 +224,10 @@ fn add_from(
         CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
     })?;
     let addresses = AddressList::read(file).map_err(|refusal| {
-        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {refusal}"))
+        CommandFailure::Unable(format!(
+            "Sniffer couldn't read {path}: {}",
+            wording::shown(&refusal.to_string())
+        ))
     })?;
     let notebook = NotebookFile {
         lists: addresses
@@ -306,7 +310,10 @@ fn import(
         CommandFailure::Unable(format!("Sniffer couldn't read {path}: {error}"))
     })?;
     let notebook = NotebookFile::read(file).map_err(|refusal| {
-        CommandFailure::Unable(format!("Sniffer couldn't read {path}: {refusal}"))
+        CommandFailure::Unable(format!(
+            "Sniffer couldn't read {path}: {}",
+            wording::shown(&refusal.to_string())
+        ))
     })?;
     let report = with_storage(host, |storage| {
         storage
@@ -771,6 +778,29 @@ mod tests {
             "198.51.100.20",
             &["Label: none", "Note: none", "Lists: none", "Never seen."],
         );
+    }
+
+    #[test]
+    fn a_refused_notebook_cannot_send_an_escape_sequence_to_the_terminal() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("notebook.json");
+        for file in [
+            r#"{"format":"sniffer-notebook","version":1,"labels":{"\u001b[2J\u001b]0;owned\u0007":"Bad"},"notes":{},"lists":{}}"#,
+            r#"{"format":"\u001b[2J\u001b]0;owned\u0007","version":1,"labels":{},"notes":{},"lists":{}}"#,
+            r#"{"format":"sniffer-notebook","version":"\u001b[2J","labels":{},"notes":{},"lists":{}}"#,
+        ] {
+            std::fs::write(&path, file).expect("a notebook file");
+            let outcome = run(&scratch, &["import", path.to_str().expect("a text path")]);
+            assert_eq!(outcome.code, 1);
+            assert!(
+                !outcome
+                    .errors
+                    .chars()
+                    .any(|character| character == '\u{1b}' || character == '\u{7}'),
+                "{:?}",
+                outcome.errors
+            );
+        }
     }
 
     #[test]

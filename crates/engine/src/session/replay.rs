@@ -151,6 +151,60 @@ mod tests {
         );
     }
 
+    struct Listed;
+
+    impl crate::session::Owners for Listed {
+        fn owner(&self, address: std::net::IpAddr) -> crate::session::Owner {
+            analysis::owner(&analysis::tests::locate(address))
+        }
+    }
+
+    #[test]
+    fn the_service_burst_stream_lasts_was_measured_from_is_not_a_relay_stream() {
+        use crate::analysis::tests::{RELAY, STARTED, line, packet, recording};
+        let text = recording(&[
+            line(0, STARTED),
+            line(1000, "note home"),
+            packet(2000, "sent", RELAY, 80),
+            packet(2100, "received", RELAY, 80),
+            packet(2200, "sent", RELAY, 80),
+            line(3000, "note playing"),
+            packet(3100, "sent", RELAY, 80),
+            packet(3400, "received", RELAY, 80),
+            line(4000, "note home"),
+            line(5000, "closed 1"),
+        ]);
+        let section = analysis::tests::facts(&text).section();
+        let measured = |name: &str| {
+            section
+                .lines()
+                .find_map(|line| line.strip_prefix(&format!("- {name}: ")))
+                .expect("a measured line")
+                .to_owned()
+        };
+        assert!(measured("Stream lasts").starts_with("0.200000 s, "));
+        assert!(measured("Stream gap").starts_with("0.300000 s, "));
+        let report = report_with("Stream lasts", Some(&measured("Stream lasts"))).replace(
+            "- Stream gap: 0.412 s, from 6 relay streams, the longest gap inside a relay stream",
+            &format!("- Stream gap: {}", measured("Stream gap")),
+        );
+        let numbers = Numbers::read(&report).expect("the report reads");
+        assert_eq!(
+            numbers.stream_gap().amount(),
+            std::time::Duration::from_millis(300)
+        );
+        let at_home = recording::entries(Cursor::new(text))
+            .collect::<Result<Vec<_>, _>>()
+            .expect("the recording reads")
+            .into_iter()
+            .take(5);
+        let session = Session::replay(numbers, at_home, &Listed).expect("the recording replays");
+        assert_eq!(
+            session.peer(RELAY.into()).map(|peer| peer.kind),
+            Some(Kind::Service)
+        );
+    }
+
     #[test]
     fn refuses_a_recording_whose_closed_names_another_run() {
         let numbers = Numbers::read(REPORT).expect("the report reads");

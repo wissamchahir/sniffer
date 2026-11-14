@@ -36,13 +36,20 @@ pub(crate) fn stop_listening() {
 }
 
 #[cfg(test)]
+pub(crate) fn serialize_interrupt_tests() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: Mutex<()> = Mutex::new(());
+    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
 mod tests {
     use sniffer_engine::service::Changes;
 
-    use super::{is_requested, listen, request, reset, stop_listening};
+    use super::{is_requested, listen, request, reset, serialize_interrupt_tests, stop_listening};
 
     #[test]
     fn keeps_an_interrupt_that_arrived_before_a_command_listens() {
+        let _keep_apart = serialize_interrupt_tests();
         reset();
         assert!(!is_requested());
         request();

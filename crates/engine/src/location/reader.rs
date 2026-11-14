@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipnetwork::IpNetwork;
@@ -47,26 +47,32 @@ impl fmt::Display for GeoIpError {
 
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
-    records: OnceLock<usize>,
+    records: usize,
     layout: MaxMindLayout,
+}
+
+fn built_in_reader(layout: MaxMindLayout) -> Option<Reader<Cow<'static, [u8]>>> {
+    let bytes = match layout {
+        MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
+        MaxMindLayout::Networks => BUILT_IN_NETWORKS,
+    };
+    Reader::from_source(Cow::Borrowed(bytes)).ok()
 }
 
 impl MaxMindDatabase {
     pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
-        let bytes = match layout {
-            MaxMindLayout::Countries => BUILT_IN_COUNTRIES,
-            MaxMindLayout::Networks => BUILT_IN_NETWORKS,
-        };
+        let reader = built_in_reader(layout)?;
+        let records = count(&reader).ok()?;
         Some(Self {
-            reader: Reader::from_source(Cow::Borrowed(bytes)).ok()?,
-            records: OnceLock::new(),
+            reader,
+            records,
             layout,
         })
     }
 
     pub(crate) fn open(download: Vec<u8>, layout: MaxMindLayout) -> Result<Self, GeoIpError> {
         let expected =
-            Self::built_in(layout).map(|database| database.reader.metadata().database_type.clone());
+            built_in_reader(layout).map(|reader| reader.metadata().database_type.clone());
         Self::opened(download, expected, layout)
     }
 
@@ -82,9 +88,10 @@ impl MaxMindDatabase {
         if found != expected {
             return Err(GeoIpError::WrongDatabase { found, expected });
         }
+        let records = count(&reader)?;
         Ok(Self {
             reader,
-            records: OnceLock::new(),
+            records,
             layout,
         })
     }
@@ -103,7 +110,7 @@ impl MaxMindDatabase {
     }
 
     pub(crate) fn records(&self) -> usize {
-        *self.records.get_or_init(|| count(&self.reader))
+        self.records
     }
 
     pub(super) fn country(&self, address: IpAddr) -> Option<Country> {
@@ -154,15 +161,30 @@ impl MaxMindDatabase {
     }
 }
 
-pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> usize {
-    reader
+pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+    let nodes = usize::try_from(reader.metadata().node_count)
+        .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
+    let limit = nodes.saturating_add(1);
+    let networks = reader
         .networks(WithinOptions::default())
-        .map_or(0, |networks| networks.flatten().count())
+        .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
+    let mut items = 0;
+    let mut records = 0;
+    for network in networks {
+        items += 1;
+        if items > limit {
+            return Err(GeoIpError::Unreadable("its search tree loops".to_owned()));
+        }
+        if network.is_ok() {
+            records += 1;
+        }
+    }
+    Ok(records)
 }
 
 pub(crate) struct Cities {
     reader: Arc<Reader<Vec<u8>>>,
-    records: OnceLock<usize>,
+    records: usize,
 }
 
 impl Cities {
@@ -176,9 +198,10 @@ impl Cities {
                 expected: CITIES.to_owned(),
             });
         }
+        let records = count(&reader)?;
         Ok(Self {
             reader: Arc::new(reader),
-            records: OnceLock::new(),
+            records,
         })
     }
 
@@ -192,7 +215,7 @@ impl Cities {
     }
 
     pub(crate) fn records(&self) -> usize {
-        *self.records.get_or_init(|| count(&self.reader))
+        self.records
     }
 
     pub(super) fn place(&self, address: IpAddr) -> Option<Place> {

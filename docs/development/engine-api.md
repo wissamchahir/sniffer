@@ -117,7 +117,7 @@ A capture that fails mid-run pauses the same way and keeps its peers, so a resum
 A console capture waits for an adapter that shares the same way, a chosen one for the same ID, and this PC's capture for whichever adapter now reaches the internet.
 Each resume starts a new run, so the feed sends `Paused(old)` and then `Resumed(new)`.
 While paused, the capture run is closed, so no packet is read or counted, and a packet during the pause is never seen later.
-The session model stops its clock on `Paused` and starts it again on `Resumed`, so a pause never makes a peer quiet or left and a resume never counts a rejoin.
+The session model stops its clock on `Paused` and starts it again on `Resumed`, so a pause never makes a peer quiet or left, and a rejoin still needs a packet stamped after the peer's last one.
 `Capturing::offer()` names a console adapter that appeared while the capture runs on this PC.
 
 ### Adapters
@@ -432,7 +432,7 @@ A front end that changes the target while a capture runs keeps the old one until
 ## Storage
 
 Storage keeps `Sniffer.sqlite` and `History.sqlite` in `%LOCALAPPDATA%\Sniffer`, through Windows' own `winsqlite3.dll`.
-The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once, and a later start finishes a move that stopped part way.
+The first run after an upgrade moves a notebook left in `%APPDATA%\Sniffer`, with its write-ahead log and shared-memory file, into the local folder once, and a later start finishes a move that stopped part way, unless the local notebook has a write-ahead log of its own, which stays.
 History records itself from the capture feed; a window only reads it.
 
 ### Reading its state
