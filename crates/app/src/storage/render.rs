@@ -163,32 +163,32 @@ fn times_of(times: PeerTimes) -> Vec<String> {
         [
             vec![
                 String::new(),
-                "This session".to_owned(),
+                "Last session".to_owned(),
                 "All time".to_owned(),
             ],
             vec![
                 "Rejoins".to_owned(),
-                count_text(times.session.map(|times| times.rejoins)),
+                count_text(times.last_session.map(|times| times.rejoins)),
                 count_text(times.all_time.map(|times| times.rejoins)),
             ],
             vec![
                 "First seen".to_owned(),
-                time_text(times.session.map(|times| times.first_seen)),
+                time_text(times.last_session.map(|times| times.first_seen)),
                 time_text(times.all_time.map(|times| times.first_seen)),
             ],
             vec![
                 "Last seen".to_owned(),
-                time_text(times.session.map(|times| times.last_seen)),
+                time_text(times.last_session.map(|times| times.last_seen)),
                 time_text(times.all_time.map(|times| times.last_seen)),
             ],
             vec![
                 "Last rejoin".to_owned(),
-                rejoin_text(times.session.and_then(|times| times.last_rejoin)),
+                rejoin_text(times.last_session.and_then(|times| times.last_rejoin)),
                 rejoin_text(times.all_time.and_then(|times| times.last_rejoin)),
             ],
             vec![
                 "Time stayed".to_owned(),
-                stay_text(times.session.map(|times| times.stayed)),
+                stay_text(times.last_session.map(|times| times.stayed)),
                 stay_text(times.all_time.map(|times| times.stayed)),
             ],
         ]

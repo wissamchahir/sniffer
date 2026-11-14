@@ -365,7 +365,10 @@ fn port_values<'names>(
         (first_name, Value::Integer(i64::from(trail.first))),
         (last_name, Value::Integer(i64::from(trail.last))),
         (between_name, Value::Text(between)),
-        (more_name, Value::Integer(i64::from(trail.more))),
+        (
+            more_name,
+            Value::Integer(i64::from(u8::from(trail.has_more))),
+        ),
         (changes_name, Value::Integer(i64::from(trail.changes))),
     ]
 }

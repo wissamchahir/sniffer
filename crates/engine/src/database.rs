@@ -94,6 +94,13 @@ impl DatabaseError {
         }
     }
 
+    pub(crate) fn corrupt(message: &str) -> Self {
+        Self {
+            code: CORRUPT,
+            message: message.to_owned(),
+        }
+    }
+
     pub(crate) fn is_busy(&self) -> bool {
         self.code & PRIMARY_RESULT_CODE_MASK == BUSY
     }

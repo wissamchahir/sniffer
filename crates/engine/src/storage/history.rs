@@ -1128,7 +1128,7 @@ pub(crate) mod tests {
         assert_eq!(
             PeerTimes::of_history(&found),
             PeerTimes {
-                session: Some(Times {
+                last_session: Some(Times {
                     rejoins: 0,
                     first_seen: wall(100),
                     last_seen: wall(110),

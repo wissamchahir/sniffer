@@ -296,6 +296,42 @@ mod tests {
     }
 
     #[test]
+    fn takes_the_last_packet_either_way_and_leaves_out_an_address_the_console_still_sends_to() {
+        let text = recording(&[
+            line(0, STARTED),
+            line(1000, "note joining"),
+            packet(1100, "sent", FIRST, 90),
+            packet(1200, "received", FIRST, 90),
+            packet(1300, "sent", FIRST, 90),
+            packet(1400, "sent", SECOND, 90),
+            packet(1500, "received", SECOND, 90),
+            packet(1600, "sent", LONE, 90),
+            packet(1700, "received", LONE, 90),
+            line(2000, "note playing"),
+            packet(2100, "sent", RELAY, 200),
+            packet(2200, "received", RELAY, 200),
+            packet(2500, "sent", LONE, 90),
+            line(3000, "closed 1"),
+        ]);
+        assert_eq!(
+            found(&text, Measurement::TogetherWithin),
+            Outcome::Measured {
+                value: MeasuredValue::Microseconds(800_000),
+                count: 2,
+                counted: "silent peers of 1 joins".to_owned()
+            }
+        );
+        assert_eq!(
+            found(&text, Measurement::TogetherCount),
+            Outcome::Measured {
+                value: MeasuredValue::Peers(2),
+                count: 1,
+                counted: "joins".to_owned()
+            }
+        );
+    }
+
+    #[test]
     fn names_the_recording_only_when_its_name_holds_no_address() {
         let mut named = facts(&evening());
         for (name, shown) in [
@@ -429,6 +465,32 @@ mod tests {
                 value: MeasuredValue::Microseconds(100_000),
                 count: 1,
                 counted: "gaps of 1 players".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn measures_going_silent_together_only_from_addresses_the_model_counts_as_players() {
+        let first = packet(4100, "sent", FIRST, 90);
+        let evening = evening().replace(
+            &first,
+            &format!("{}{first}", packet(4050, "received", SILENT, 60)),
+        );
+        assert!(evening.contains("7.7.7.7"));
+        assert_eq!(
+            found(&evening, Measurement::TogetherCount),
+            Outcome::Measured {
+                value: MeasuredValue::Peers(2),
+                count: 1,
+                counted: "joins".to_owned()
+            }
+        );
+        assert_eq!(
+            found(&evening, Measurement::TogetherWithin),
+            Outcome::Measured {
+                value: MeasuredValue::Microseconds(850_000),
+                count: 2,
+                counted: "silent peers of 1 joins".to_owned()
             }
         );
     }

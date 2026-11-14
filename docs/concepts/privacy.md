@@ -30,9 +30,9 @@ An address joins the peer list only once your console sends to it, so a stranger
 While the PC is offline, Sniffer looks nothing up, and asks again when it is back.
 A registry that sends Sniffer on to another registry shows that one the address too.
 
-Every download and RDAP request goes over HTTPS through Windows' own HTTP stack, with the proxy Windows uses, no cookies, and `Sniffer/` and its version as its user agent.
+Every download and RDAP request goes over HTTPS through Windows' own HTTP stack, with the proxy Windows uses, no cookies, no Windows logon, and `Sniffer/` and its version as its user agent.
 Like any website, each server sees your PC's public address.
-`sniffer lists --try LIST --from ADDRESS` fetches the HTTPS address you give it once, and refuses one that holds a public IPv4 address.
+`sniffer lists --try LIST --from ADDRESS` fetches the HTTPS address you give it once, and refuses one that holds a public IPv4 or IPv6 address.
 
 ## Sharing your files
 

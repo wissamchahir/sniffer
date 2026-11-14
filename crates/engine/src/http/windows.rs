@@ -4,8 +4,10 @@ use std::ptr;
 use std::time::{Duration, SystemTime};
 
 use windows::Win32::Networking::WinHttp::{
-    WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
+    WINHTTP_ACCESS_TYPE, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+    WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DECOMPRESSION_FLAG_DEFLATE,
     WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
+    WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_AUTOLOGON_POLICY,
     WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_OPTION_DECOMPRESSION,
     WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_REDIRECT_POLICY,
     WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_URL,
@@ -47,11 +49,15 @@ struct HttpSession(WinHttpHandle);
 
 impl HttpSession {
     fn open() -> Result<Self, String> {
+        Self::open_with(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY)
+    }
+
+    fn open_with(access: WINHTTP_ACCESS_TYPE) -> Result<Self, String> {
         let agent = wide(concat!("Sniffer/", env!("CARGO_PKG_VERSION")));
         let session = Self(WinHttpHandle::new(unsafe {
             WinHttpOpen(
                 PCWSTR(agent.as_ptr()),
-                WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+                access,
                 PCWSTR::null(),
                 PCWSTR::null(),
                 0,
@@ -98,6 +104,14 @@ struct HttpConnection(WinHttpHandle);
 
 impl HttpConnection {
     fn get(&self, address: &HttpsAddress) -> Result<ExchangeRequest, String> {
+        self.open(address, WINHTTP_FLAG_SECURE)
+    }
+
+    fn open(
+        &self,
+        address: &HttpsAddress,
+        flags: WINHTTP_OPEN_REQUEST_FLAGS,
+    ) -> Result<ExchangeRequest, String> {
         let object = wide(address.object());
         let request = ExchangeRequest(WinHttpHandle::new(unsafe {
             WinHttpOpenRequest(
@@ -107,16 +121,22 @@ impl HttpConnection {
                 PCWSTR::null(),
                 PCWSTR::null(),
                 ptr::null(),
-                WINHTTP_FLAG_SECURE,
+                flags,
             )
         })?);
         request.0.set_option(
             WINHTTP_OPTION_DISABLE_FEATURE,
             Some(&WINHTTP_DISABLE_COOKIES.to_ne_bytes()),
         )?;
-        request
-            .0
-            .set_option(WINHTTP_OPTION_CLIENT_CERT_CONTEXT, None)?;
+        request.0.set_option(
+            WINHTTP_OPTION_AUTOLOGON_POLICY,
+            Some(&WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH.to_ne_bytes()),
+        )?;
+        if flags.contains(WINHTTP_FLAG_SECURE) {
+            request
+                .0
+                .set_option(WINHTTP_OPTION_CLIENT_CERT_CONTEXT, None)?;
+        }
         Ok(request)
     }
 
@@ -307,30 +327,35 @@ fn milliseconds(budget: Duration) -> i32 {
 mod tests {
     use std::collections::BTreeSet;
     use std::ffi::c_void;
-    use std::io::Read;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
     use std::ptr;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Condvar, Mutex};
+    use std::thread;
     use std::time::Duration;
 
     use windows::Win32::Foundation::E_INVALIDARG;
+    use windows::core::PWSTR;
 
     use windows::Win32::Networking::WinHttp::{
-        WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING, WINHTTP_CALLBACK_STATUS_HANDLE_CREATED,
-        WINHTTP_OPTION_CONTEXT_VALUE, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REQUEST_STATS,
-        WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE,
-        WINHTTP_QUERY_USER_AGENT, WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS,
-        WinHttpQueryOption, WinHttpRequestHeadersSize, WinHttpRequestStatLast,
-        WinHttpResponseBodyCompressedSize, WinHttpResponseBodySize, WinHttpSetOption,
-        WinHttpSetStatusCallback,
+        WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
+        WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING,
+        WINHTTP_CALLBACK_STATUS_HANDLE_CREATED, WINHTTP_OPEN_REQUEST_FLAGS,
+        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CONTEXT_VALUE, WINHTTP_OPTION_PROXY,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+        WINHTTP_OPTION_REQUEST_STATS, WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT,
+        WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT,
+        WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS, WinHttpQueryOption,
+        WinHttpRequestHeadersSize, WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize,
+        WinHttpResponseBodySize, WinHttpSetOption, WinHttpSetStatusCallback,
     };
 
     use super::super::{
         Accept, Ceiling, Conditional, Exchange, FetchError, Fetched, Header, Http, HttpsAddress,
         Outgoing, Request, Validators,
     };
-    use super::{Body, WinHttp, milliseconds, text};
+    use super::{Body, WinHttp, milliseconds, text, wide};
 
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
     const REDIRECTING_PAGE: &str = "https://iana.org/";
@@ -407,6 +432,38 @@ mod tests {
             statistic(exchanged.request(), WinHttpRequestHeadersSize),
             exchanged.request().header(WINHTTP_QUERY_SET_COOKIE),
         )
+    }
+
+    fn treats_the_machine_as_intranet(session: &super::HttpSession, machine: &str) {
+        let proxy = wide("http://127.0.0.1:9");
+        let bypass = wide(machine);
+        let info = WINHTTP_PROXY_INFO {
+            dwAccessType: WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+            lpszProxy: PWSTR(proxy.as_ptr().cast_mut()),
+            lpszProxyBypass: PWSTR(bypass.as_ptr().cast_mut()),
+        };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                (&raw const info).cast::<u8>(),
+                size_of::<WINHTTP_PROXY_INFO>(),
+            )
+        };
+        session
+            .0
+            .set_option(WINHTTP_OPTION_PROXY, Some(bytes))
+            .expect("WinHTTP takes the test proxy");
+    }
+
+    fn read_request_head(stream: &mut TcpStream) -> Option<String> {
+        let mut head = Vec::new();
+        let mut byte = [0_u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            match stream.read(&mut byte) {
+                Ok(0) | Err(_) => return None,
+                Ok(_) => head.push(byte[0]),
+            }
+        }
+        Some(String::from_utf8_lossy(&head).into_owned())
     }
 
     #[test]
@@ -704,6 +761,79 @@ mod tests {
             request_headers_size_and_cookie(&http, &page).0,
             without_cookies,
             "the request grew after GitHub set a cookie"
+        );
+    }
+
+    #[test]
+    fn keeps_the_windows_logon_off_each_request() {
+        let http = WinHttp::open().expect("WinHTTP opens");
+        let page = address(BOOTSTRAP);
+        let connection = http.session.connect(&page).expect("WinHTTP connects");
+        let request = connection.get(&page).expect("WinHTTP opens a request");
+        let mut policy = 0;
+        let mut length = u32::try_from(size_of::<u32>()).expect("a small size");
+        unsafe {
+            WinHttpQueryOption(
+                request.handle(),
+                WINHTTP_OPTION_AUTOLOGON_POLICY,
+                Some((&raw mut policy).cast()),
+                &raw mut length,
+            )
+        }
+        .expect("WinHTTP reports its automatic logon policy");
+        assert_eq!(policy, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH);
+    }
+
+    #[test]
+    fn refuses_an_ntlm_challenge_without_the_windows_logon() {
+        let listener = TcpListener::bind("0.0.0.0:0").expect("the local test server listens");
+        let port = listener
+            .local_addr()
+            .expect("the local test server has an address")
+            .port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("the local test server accepts");
+            stream
+                .set_read_timeout(Some(PATIENCE))
+                .expect("the local test server sets a read timeout");
+            let mut requests = Vec::new();
+            while let Some(head) = read_request_head(&mut stream) {
+                let is_authorized = head.to_ascii_lowercase().contains("\r\nauthorization:");
+                requests.push(head);
+                stream
+                    .write_all(
+                        b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\n\r\n",
+                    )
+                    .expect("the local test server answers");
+                if is_authorized {
+                    break;
+                }
+            }
+            requests
+        });
+        let machine = std::env::var("COMPUTERNAME")
+            .expect("Windows names the PC")
+            .to_ascii_lowercase();
+        let http = WinHttp {
+            session: super::HttpSession::open_with(WINHTTP_ACCESS_TYPE_NO_PROXY)
+                .expect("WinHTTP opens"),
+        };
+        treats_the_machine_as_intranet(&http.session, &machine);
+        let page = address(&format!("https://{machine}:{port}/"));
+        let connection = http.session.connect(&page).expect("WinHTTP connects");
+        let request = connection
+            .open(&page, WINHTTP_OPEN_REQUEST_FLAGS(0))
+            .expect("WinHTTP opens a request");
+        request.send(&[]).expect("the local test server answers");
+        assert_eq!(request.status(), Some(401));
+        drop(request);
+        drop(connection);
+        drop(http);
+        let requests = server.join().expect("the local test server finishes");
+        assert_eq!(
+            requests.len(),
+            1,
+            "WinHTTP asked again with the Windows logon: {requests:?}"
         );
     }
 

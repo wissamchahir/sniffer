@@ -137,6 +137,7 @@ impl File {
             found,
             (!is_marked).then_some(self.application()),
         )?;
+        check_integrity(&database)?;
         Ok(database)
     }
 
@@ -253,10 +254,11 @@ impl File {
 static PARTS: AtomicU64 = AtomicU64::new(0);
 
 pub fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let folder = folder_of(path);
     let name = path
         .file_name()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no file name"))?;
+    let path = &std::path::absolute(path)?;
+    let folder = folder_of(path);
     let part = Part {
         path: folder.join(format!(
             "{}.part.{}-{}",
@@ -313,6 +315,18 @@ pub(crate) fn migrate(
     })
 }
 
+fn check_integrity(database: &Database) -> Result<(), DatabaseError> {
+    let mut statement = database.prepare("PRAGMA quick_check")?;
+    statement.rows(&[], |row| {
+        let found = row.required_text(0)?;
+        if found == "ok" {
+            Ok(())
+        } else {
+            Err(DatabaseError::corrupt(&found))
+        }
+    })
+}
+
 pub(crate) fn read_integer(database: &Database, sql: &str) -> Result<i64, DatabaseError> {
     let mut found = 0;
     database.prepare(sql)?.rows(&[], |row| {
@@ -328,6 +342,29 @@ mod tests {
     use std::path::Path;
 
     use super::{File, FileFailure, Unopened, folder_of, migrate, read_integer, write_atomically};
+
+    #[test]
+    fn review_writes_a_file_named_without_a_folder() {
+        let name = format!("sniffer-review-{}.csv", std::process::id());
+        let written = write_atomically(Path::new(&name), b"new");
+        let read = std::fs::read(&name).ok();
+        let _ = std::fs::remove_file(&name);
+        assert_eq!(written.map_err(|error| error.to_string()), Ok(()));
+        assert_eq!(read, Some(b"new".to_vec()));
+    }
+
+    #[test]
+    fn review_writes_a_file_named_with_forward_slashes() {
+        let folder = std::env::temp_dir();
+        let name = format!("sniffer-review-slash-{}.csv", std::process::id());
+        let path = format!("{}/{name}", folder.display().to_string().replace('\\', "/"));
+        let written = write_atomically(Path::new(&path), b"new");
+        let read = std::fs::read(&path).ok();
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(written.map_err(|error| error.to_string()), Ok(()));
+        assert_eq!(read, Some(b"new".to_vec()));
+    }
+
     use crate::database::Database;
     use crate::storage::{Problem, ProblemFailure};
     use crate::test_support::Scratch;

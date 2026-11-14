@@ -54,7 +54,7 @@ impl Save {
     }
 }
 
-fn sweep_parts(path: &Path) {
+pub(crate) fn sweep_parts(path: &Path) {
     let name = path.file_name().unwrap_or(path.as_os_str());
     let folder = path
         .parent()
@@ -63,12 +63,25 @@ fn sweep_parts(path: &Path) {
     let prefix = format!("{}.part.", name.to_string_lossy());
     for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
         let candidate = entry.file_name().to_string_lossy().into_owned();
-        if candidate.starts_with(&prefix)
+        if is_a_part(&candidate, &prefix)
             && File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok())
         {
             let _ = fs::remove_file(entry.path());
         }
     }
+}
+
+fn is_a_part(candidate: &str, prefix: &str) -> bool {
+    let Some(tail) = candidate.strip_prefix(prefix) else {
+        return false;
+    };
+    let Some((process, stage)) = tail.split_once('-') else {
+        return false;
+    };
+    !process.is_empty()
+        && !stage.is_empty()
+        && process.bytes().all(|byte| byte.is_ascii_digit())
+        && stage.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -156,6 +169,39 @@ mod tests {
         fs::write(&part, "half").expect("a leftover part");
         let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
         assert!(!part.exists());
+    }
+
+    #[test]
+    fn keeps_a_file_of_yours_whose_name_only_starts_like_a_part() {
+        let path = path("yours.csv");
+        let yours = path.with_file_name(format!(
+            "{}.part.two-of-my-own-notes.txt",
+            path.file_name().expect("a name").to_string_lossy()
+        ));
+        fs::write(&yours, "my own notes").expect("a file of the user's");
+        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
+        let is_kept = yours.exists();
+        let _ = fs::remove_file(&yours);
+        assert!(is_kept, "Sniffer deleted a file it never wrote");
+    }
+
+    #[test]
+    fn keeps_a_file_of_yours_that_is_not_a_part_number() {
+        let path = path("numbered.csv");
+        let name = path
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        let without_stage = path.with_file_name(format!("{name}.part"));
+        let without_process = path.with_file_name(format!("{name}.part.4242"));
+        fs::write(&without_stage, "my own notes").expect("a file of the user's");
+        fs::write(&without_process, "my own notes").expect("a file of the user's");
+        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
+        let is_kept = without_stage.exists() && without_process.exists();
+        let _ = fs::remove_file(&without_stage);
+        let _ = fs::remove_file(&without_process);
+        assert!(is_kept, "Sniffer deleted a file it never wrote");
     }
 
     #[test]

@@ -76,7 +76,7 @@ pub struct PortTrail {
     pub first: u16,
     pub last: u16,
     pub between: PortsBetween,
-    pub more: u32,
+    pub has_more: bool,
     pub changes: u32,
 }
 
@@ -87,7 +87,7 @@ impl PortTrail {
             first: port,
             last: port,
             between: PortsBetween::default(),
-            more: 0,
+            has_more: false,
             changes: 0,
         }
     }
@@ -104,7 +104,7 @@ impl PortTrail {
             return;
         }
         if self.between.is_full() {
-            self.more = self.more.saturating_add(1);
+            self.has_more = true;
         } else {
             self.between.push(previous);
         }
@@ -115,7 +115,7 @@ impl PortTrail {
         first: u16,
         last: u16,
         between: &[u16],
-        more: u32,
+        has_more: bool,
         changes: u32,
     ) -> Option<Self> {
         let between = PortsBetween::restored(between)?;
@@ -126,7 +126,7 @@ impl PortTrail {
             first,
             last,
             between,
-            more,
+            has_more,
             changes,
         })
     }
@@ -143,8 +143,8 @@ impl fmt::Display for PortTrail {
                 .collect::<Vec<_>>()
                 .join(" ")
         };
-        let more = if self.more > 0 {
-            format!(", {} more", self.more)
+        let more = if self.has_more {
+            ", and more".to_owned()
         } else {
             String::new()
         };
@@ -180,8 +180,13 @@ mod tests {
         trail.add(50_000);
         trail.add(50_000);
         assert_eq!(
-            (trail.first, trail.last, trail.between.count(), trail.more),
-            (50_000, 50_000, 0, 0)
+            (
+                trail.first,
+                trail.last,
+                trail.between.count(),
+                trail.has_more
+            ),
+            (50_000, 50_000, 0, false)
         );
         assert_eq!(trail.changes, 0);
         assert_eq!(
@@ -219,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_the_first_eight_ports_between_and_counts_the_rest() {
+    fn keeps_the_first_eight_ports_between_and_marks_the_rest() {
         let mut trail = PortTrail::of(1);
         for port in 2..=12 {
             trail.add(port);
@@ -227,10 +232,10 @@ mod tests {
         let between: Vec<u16> = trail.between.ports().collect();
         assert_eq!(between, [2, 3, 4, 5, 6, 7, 8, 9]);
         assert_eq!((trail.first, trail.last), (1, 12));
-        assert_eq!((trail.more, trail.changes), (2, 11));
+        assert_eq!((trail.has_more, trail.changes), (true, 11));
         assert_eq!(
             trail.to_string(),
-            "first 1, last 12, between 2 3 4 5 6 7 8 9, 2 more, 11 changes"
+            "first 1, last 12, between 2 3 4 5 6 7 8 9, and more, 11 changes"
         );
     }
 
@@ -248,7 +253,7 @@ mod tests {
     #[test]
     fn refuses_a_stored_trail_whose_ports_do_not_fit_together() {
         assert_eq!(
-            PortTrail::restored(3074, 61234, &[50_000, 50_001], 0, 3),
+            PortTrail::restored(3074, 61234, &[50_000, 50_001], false, 3),
             Some({
                 let mut trail = PortTrail::of(3074);
                 trail.add(50_000);
@@ -258,12 +263,32 @@ mod tests {
             })
         );
         assert_eq!(
-            PortTrail::restored(1, 12, &[2, 3, 4, 5, 6, 7, 8, 9, 10], 0, 9),
+            PortTrail::restored(1, 12, &[2, 3, 4, 5, 6, 7, 8, 9, 10], false, 9),
             None
         );
-        assert_eq!(PortTrail::restored(1, 2, &[1, 3], 0, 1), None);
-        assert_eq!(PortTrail::restored(1, 2, &[2, 3], 0, 1), None);
-        assert_eq!(PortTrail::restored(1, 4, &[2, 2], 0, 2), None);
+        assert_eq!(PortTrail::restored(1, 2, &[1, 3], false, 1), None);
+        assert_eq!(PortTrail::restored(1, 2, &[2, 3], false, 1), None);
+        assert_eq!(PortTrail::restored(1, 4, &[2, 2], false, 2), None);
+    }
+
+    #[test]
+    fn review_marks_more_however_often_ports_past_the_bound_alternate() {
+        let mut trail = PortTrail::of(1);
+        for port in 2..=10 {
+            trail.add(port);
+        }
+        for _ in 0..50 {
+            trail.add(11);
+            trail.add(10);
+        }
+        assert!(
+            trail.has_more,
+            "the side used ports 1 to 11: first 1, last 10, eight between, so it used more"
+        );
+        assert_eq!(
+            trail.to_string(),
+            "first 1, last 10, between 2 3 4 5 6 7 8 9, and more, 109 changes"
+        );
     }
 
     proptest! {

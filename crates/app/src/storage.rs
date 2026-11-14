@@ -1347,7 +1347,7 @@ mod tests {
     }
 
     #[test]
-    fn peer_prints_this_session_beside_all_time() {
+    fn peer_prints_last_session_beside_all_time() {
         let scratch = Scratch::new();
         let report = scratch.path().join("report.md");
         std::fs::write(&report, REPORT).expect("the report is written");
@@ -1395,7 +1395,7 @@ mod tests {
         let header = peer
             .output
             .lines()
-            .find(|line| line.contains("This session"))
+            .find(|line| line.contains("Last session"))
             .expect("a header");
         assert!(header.contains("All time"), "{header}");
         let rejoins = peer
@@ -1446,6 +1446,80 @@ mod tests {
             .expect("a Time stayed line");
         assert!(stayed.contains("10 seconds"), "{stayed}");
         assert!(stayed.contains("30 seconds"), "{stayed}");
+    }
+
+    #[test]
+    fn peer_prints_its_only_session_under_last_session_after_a_newer_sniff() {
+        let scratch = Scratch::new();
+        let address = "74.125.250.129";
+        let later = "203.0.113.9";
+        let base = SystemTime::UNIX_EPOCH + Duration::from_secs(1_762_524_985);
+        let event = |remote: &str, seconds: u64| {
+            CaptureEvent::Datagram(Datagram {
+                bytes: 48,
+                time: base + Duration::from_secs(seconds),
+                ..Datagram::sample(remote.parse().expect("an address"))
+            })
+        };
+        let watched = run_on(
+            &scratch,
+            &["watch", "--for", "1"],
+            vec![event(address, 0), event(address, 10)],
+        );
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        let watched = run_on(&scratch, &["watch", "--for", "1"], vec![event(later, 100)]);
+        assert_eq!(watched.code, 0, "{}{}", watched.output, watched.errors);
+        let newer = run(&scratch, &["peer", "--peer", later]);
+        assert_eq!(newer.code, 0, "{}", newer.errors);
+        assert!(
+            newer
+                .output
+                .lines()
+                .any(|line| line.starts_with("  Sniff 2,")),
+            "{}",
+            newer.output
+        );
+        let printed = run(&scratch, &["peer", "--peer", address]);
+        assert_eq!(printed.code, 0, "{}", printed.errors);
+        let header = printed
+            .output
+            .lines()
+            .find(|line| line.contains("Last session"))
+            .expect("a Last session header");
+        assert!(header.contains("All time"), "{header}");
+        let first_seen = printed
+            .output
+            .lines()
+            .find(|line| line.starts_with("First seen"))
+            .expect("a First seen line");
+        let at_base = format!("{}  {}", wording::utc(base), wording::utc(base));
+        assert!(first_seen.contains(&at_base), "{first_seen}");
+        let last_seen = printed
+            .output
+            .lines()
+            .find(|line| line.starts_with("Last seen"))
+            .expect("a Last seen line");
+        let at_last = base + Duration::from_secs(10);
+        let at_last = format!("{}  {}", wording::utc(at_last), wording::utc(at_last));
+        assert!(last_seen.contains(&at_last), "{last_seen}");
+        let rejoins = printed
+            .output
+            .lines()
+            .find(|line| line.starts_with("Rejoins"))
+            .expect("a Rejoins line");
+        assert_eq!(
+            rejoins.split_whitespace().collect::<Vec<_>>(),
+            ["Rejoins", "0", "0"]
+        );
+        assert!(
+            printed
+                .output
+                .lines()
+                .any(|line| line.starts_with("  Sniff 1,")),
+            "{}",
+            printed.output
+        );
+        assert!(!printed.output.contains("Sniff 2,"), "{}", printed.output);
     }
 
     const REPORT: &str = "## Session numbers\n\n\

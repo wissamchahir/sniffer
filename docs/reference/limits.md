@@ -30,7 +30,7 @@ A peer's time between packets covers its latest 64 received gaps, and a join wit
 At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
 The test now also fails above 1,208 bytes a peer: it held 1,208,976 bytes at 1,000 peers, 10,354,960 bytes at 10,000 and 20,709,904 bytes at 20,000.
 That test fails above 21,745,399 bytes, 5% over the measured value.
-Each peer keeps the first 8 ports it used between its first and last, and counts any more, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
+Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 With a device chosen, Sniffer instead counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 
 ## Snapshots
