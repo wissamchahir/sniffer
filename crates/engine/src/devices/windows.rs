@@ -7,7 +7,7 @@ use windows::Networking::NetworkOperators::{
     NetworkOperatorTetheringClient, NetworkOperatorTetheringManager, TetheringOperationalState,
 };
 use windows::Win32::Foundation::{
-    E_POINTER, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, RPC_E_CHANGED_MODE,
+    ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, RPC_E_CHANGED_MODE,
 };
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST,
@@ -18,6 +18,7 @@ use windows::Win32::Networking::WinSock::{
     AF_INET, AF_INET6, AF_UNSPEC, NL_NEIGHBOR_STATE, NlnsIncomplete, NlnsUnreachable, SOCKADDR_INET,
 };
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+use windows::core::Error;
 
 use crate::adapter::CaptureAdapter;
 use crate::message::Message;
@@ -202,11 +203,18 @@ fn hotspot() -> Hotspot {
     found
 }
 
+fn hotspot_of_profile_error(error: Error) -> Hotspot {
+    if error == Error::empty() {
+        Hotspot::NotRunning
+    } else {
+        Hotspot::Unreadable(Message::new(error.to_string()))
+    }
+}
+
 fn clients() -> Hotspot {
     let profile = match NetworkInformation::GetInternetConnectionProfile() {
         Ok(profile) => profile,
-        Err(error) if error.code() == E_POINTER => return Hotspot::NotRunning,
-        Err(error) => return Hotspot::Unreadable(Message::new(error.to_string())),
+        Err(error) => return hotspot_of_profile_error(error),
     };
     let manager = match NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile) {
         Ok(manager) => manager,
@@ -265,13 +273,15 @@ fn parse_hardware(text: &str) -> Option<[u8; 6]> {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddrV4, SocketAddrV6};
 
+    use windows::Win32::Foundation::E_POINTER;
     use windows::Win32::Networking::WinSock::{
         NlnsDelay, NlnsIncomplete, NlnsMaximum, NlnsPermanent, NlnsProbe, NlnsReachable, NlnsStale,
         NlnsUnreachable, SOCKADDR_INET,
     };
 
-    use super::{ip_address, parse_hardware, state_of};
+    use super::{hotspot_of_profile_error, ip_address, parse_hardware, state_of};
     use crate::adapter::{choose, internet_address, list};
+    use crate::devices::Hotspot;
     use crate::devices::NeighbourState;
     use crate::devices::Neighbours;
     use crate::devices::windows::WindowsNeighbours;
@@ -351,5 +361,20 @@ mod tests {
         ] {
             assert_eq!(parse_hardware(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn reads_a_missing_internet_profile_as_a_hotspot_that_is_not_running() {
+        assert_eq!(
+            hotspot_of_profile_error(windows::core::Error::empty()),
+            Hotspot::NotRunning
+        );
+        assert!(
+            matches!(
+                hotspot_of_profile_error(windows::core::Error::from_hresult(E_POINTER)),
+                Hotspot::Unreadable(_)
+            ),
+            "a real error stays unreadable"
+        );
     }
 }

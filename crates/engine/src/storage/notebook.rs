@@ -294,7 +294,7 @@ pub(crate) fn import(
                     imported.changes.push(Change::Note(change));
                     imported.report.labels.add();
                 }
-                Some(_) if is_replace => {
+                Some(current) if is_replace && current != *text => {
                     let change = notes::write_label(database, *peer, Some(text))?;
                     imported.changes.push(Change::Note(change));
                     imported.report.labels.replace();
@@ -309,7 +309,7 @@ pub(crate) fn import(
                     imported.changes.push(Change::Note(change));
                     imported.report.notes.add();
                 }
-                Some(_) if is_replace => {
+                Some(current) if is_replace && current != *text => {
                     let change = notes::write_note(database, *peer, Some(text))?;
                     imported.changes.push(Change::Note(change));
                     imported.report.notes.replace();
@@ -320,11 +320,7 @@ pub(crate) fn import(
         for (peer, lists) in &file.lists {
             for list in lists {
                 if is_on_list(database, list, *peer)? {
-                    if is_replace {
-                        imported.report.lists.replace();
-                    } else {
-                        imported.report.lists.keep();
-                    }
+                    imported.report.lists.keep();
                 } else {
                     let change = lists::add(database, list, *peer)?;
                     imported.changes.push(Change::List(change));

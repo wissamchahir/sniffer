@@ -337,6 +337,7 @@ impl AddressList {
             ReadProblem::Unreadable(error) => AddressListFailure::Unreadable(error),
         })?;
         let text = String::from_utf8(bytes).map_err(|_| AddressListFailure::NotText)?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
         let mut addresses = Vec::new();
         for (position, line) in text.lines().enumerate() {
             let number = position.saturating_add(1);
@@ -772,6 +773,12 @@ mod tests {
             AddressList::read(&b"203.0.113.7\n\xff"[..]),
             Err(AddressListFailure::NotText)
         );
+    }
+
+    #[test]
+    fn reads_a_list_that_starts_with_a_byte_order_mark() {
+        let list = AddressList::read(Cursor::new("\u{feff}203.0.113.7\n")).expect("the list reads");
+        assert_eq!(list.addresses(), [IpAddr::from(FRIEND)]);
     }
 
     #[test]

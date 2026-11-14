@@ -736,7 +736,7 @@ mod tests {
             said(&run(&scratch, &["import", path, "--replace"])),
             (
                 0,
-                "Labels: 0 added, 0 kept, 2 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 0 added, 0 kept, 2 replaced.\n",
+                "Labels: 0 added, 1 kept, 1 replaced.\nNotes: 0 added, 0 kept, 1 replaced.\nList entries: 0 added, 2 kept, 0 replaced.\n",
                 ""
             )
         );

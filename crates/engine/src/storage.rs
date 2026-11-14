@@ -663,8 +663,8 @@ mod tests {
             super::ImportReport {
                 labels: Counts {
                     added: 0,
-                    kept: 0,
-                    replaced: 2
+                    kept: 1,
+                    replaced: 1
                 },
                 notes: Counts {
                     added: 0,
@@ -673,8 +673,8 @@ mod tests {
                 },
                 lists: Counts {
                     added: 0,
-                    kept: 0,
-                    replaced: 2
+                    kept: 2,
+                    replaced: 0
                 },
             }
         );
@@ -691,6 +691,41 @@ mod tests {
             won.lists.get(&IpAddr::from(FRIEND)),
             Some(&BTreeSet::from(["Friends".to_owned(), "Watch".to_owned()]))
         );
+        assert!(storage.stop().is_ok());
+    }
+
+    #[test]
+    fn importing_one_file_twice_with_replace_reports_nothing_replaced() {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(folders(&scratch))).expect("the storage starts");
+        storage
+            .import(import_file("File"), true)
+            .expect("the first import adds");
+        let before = storage.export().expect("the notebook exports");
+        let again = storage
+            .import(import_file("File"), true)
+            .expect("the second import keeps");
+        assert_eq!(
+            again,
+            super::ImportReport {
+                labels: Counts {
+                    added: 0,
+                    kept: 2,
+                    replaced: 0
+                },
+                notes: Counts {
+                    added: 0,
+                    kept: 1,
+                    replaced: 0
+                },
+                lists: Counts {
+                    added: 0,
+                    kept: 2,
+                    replaced: 0
+                },
+            }
+        );
+        assert_eq!(storage.export().expect("the notebook exports"), before);
         assert!(storage.stop().is_ok());
     }
 

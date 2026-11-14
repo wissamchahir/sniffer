@@ -274,9 +274,9 @@ Labels: 1 added, 1 kept, 0 replaced.
 Notes: 0 added, 1 kept, 0 replaced.
 List entries: 1 added, 1 kept, 0 replaced.
 > sniffer import notebook.json --replace
-Labels: 0 added, 0 kept, 2 replaced.
+Labels: 0 added, 1 kept, 1 replaced.
 Notes: 0 added, 0 kept, 1 replaced.
-List entries: 0 added, 0 kept, 2 replaced.
+List entries: 0 added, 2 kept, 0 replaced.
 > sniffer list --add Friends --from addresses.txt
 Added to Friends: 2 added, 0 kept, 0 replaced.
 ```
@@ -284,7 +284,8 @@ Added to Friends: 2 added, 0 kept, 0 replaced.
 `sniffer export` creates `FILE` and refuses a file that already exists.
 The file is JSON, with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text; hide rules and the adapter choice stay out.
 `sniffer import` merges: an address with no label, note or list entry gets the file's own, and where both have one the PC's own stays and counts as kept.
-With `--replace` the file's own wins and counts as replaced; an import never removes an entry.
+With `--replace` the file's own wins where both hold one and they differ, and counts as replaced, while an identical label or note counts as kept.
+An import never removes an entry, and a list entry already present counts as kept.
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and a file at most 67,108,864 bytes.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
