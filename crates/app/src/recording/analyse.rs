@@ -14,6 +14,8 @@ use crate::export::sweep_parts;
 
 static STAGES: AtomicU64 = AtomicU64::new(0);
 
+const INVALID_FUNCTION: i32 = 1;
+
 pub(super) fn analyse(
     arguments: &[String],
     output: &mut dyn Write,
@@ -72,15 +74,22 @@ fn save_numbers(saved: &str, numbers: &str, host: &Host<'_>) -> io::Result<()> {
     sweep_parts(Path::new(saved));
     let part = Part::new(saved);
     let lock = write_part(&part.path, numbers, host)?;
-    let linked = fs::hard_link(&part.path, saved);
+    let linked = (host.link)(&part.path, saved);
     drop(lock);
-    linked.map_err(|error| {
-        if error.kind() == ErrorKind::AlreadyExists {
-            io::Error::new(ErrorKind::AlreadyExists, "the file already exists")
-        } else {
-            error
-        }
-    })
+    linked.map_err(save_failure)
+}
+
+fn save_failure(error: io::Error) -> io::Error {
+    let kind = error.kind();
+    let cannot_hold = kind == ErrorKind::Unsupported
+        || (cfg!(windows) && error.raw_os_error() == Some(INVALID_FUNCTION));
+    if cannot_hold {
+        io::Error::new(ErrorKind::Unsupported, "this drive cannot hold the save")
+    } else if kind == ErrorKind::AlreadyExists {
+        io::Error::new(ErrorKind::AlreadyExists, "the file already exists")
+    } else {
+        error
+    }
 }
 
 fn write_part(path: &str, numbers: &str, host: &Host<'_>) -> io::Result<File> {
@@ -102,7 +111,9 @@ mod tests {
     use sniffer_engine::recording::first_line;
 
     use super::super::Recording;
-    use crate::command::tests::{run_without_engine, run_without_engine_creating};
+    use crate::command::tests::{
+        run_without_engine, run_without_engine_creating, run_without_engine_linking,
+    };
 
     fn evening() -> String {
         format!(
@@ -312,6 +323,36 @@ mod tests {
         let is_kept = Path::new(&yours).exists();
         let _ = fs::remove_file(&yours);
         assert!(is_kept, "Sniffer deleted a file it never wrote");
+    }
+
+    fn cannot_link(_part: &str, _saved: &str) -> io::Result<()> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "the drive has no hard links",
+        ))
+    }
+
+    #[test]
+    fn says_when_a_drive_cannot_hold_the_save() {
+        let recording = Recording::new();
+        fs::write(&recording.0, evening()).expect("the recording is written");
+        let numbers = Recording::new();
+        let outcome = run_without_engine_linking(
+            &["analyse", recording.path(), "--save", numbers.path()],
+            cannot_link,
+        );
+        assert_eq!(
+            (outcome.code, outcome.errors),
+            (
+                1,
+                format!(
+                    "Sniffer couldn't save the numbers to {}: this drive cannot hold the save\n",
+                    numbers.path()
+                )
+            )
+        );
+        assert!(!Path::new(numbers.path()).exists());
+        assert_eq!(part_files(&numbers), Vec::<String>::new());
     }
 
     #[test]

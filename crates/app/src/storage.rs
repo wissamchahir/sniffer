@@ -1884,6 +1884,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let (started, is_started) = std::sync::mpsc::channel();
@@ -2013,6 +2014,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());

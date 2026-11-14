@@ -86,7 +86,7 @@ A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest li
 
 Sniffer flushes the first line as soon as it creates the file, then writes through a buffer it empties every second and at the end, so a kill after the start leaves at least the first line and at most the last second is lost, with no `ended` line.
 Ctrl+C goes through Sniffer's shutdown, so it writes every line it holds, then `ended`, and `closed` before it when a run had started.
-`sniffer record` creates a new file, and never overwrites one; a recording that cannot start removes its file, so the name stays free.
+`sniffer record` creates a new file, and never overwrites one; a recording whose recorder thread or capture feed cannot start removes its file, so the name stays free, while a capture that fails to open leaves a short recording with a `started`, a `closed` and an `ended` line.
 
 ## The session numbers file
 
@@ -112,6 +112,7 @@ This one comes from the real recording above, on this PC, where one number could
 Each line is `- NAME: VALUE, from COUNT WHAT, HOW`, or `- NAME: not measured, WHY`.
 A value is in `s`, with up to six decimals, or in `packets`, `peers`, `bytes` or `times`.
 `sniffer analyse FILE --save NEW` writes a uniquely named `NEW.part.*` file, then publishes it with a hard link, so an existing `NEW` is refused and keeps its bytes, and a failed save leaves no part and takes no name.
+A drive whose file system has no hard links, such as a FAT32 or exFAT stick, cannot hold the save, and Sniffer says `this drive cannot hold the save`.
 A save first removes the `NEW.part*` files a crashed run left, unless another Sniffer still holds one.
 `sniffer watch --numbers` refuses a file that misses a number, repeats one, names an unknown one, counts zero samples, or contradicts itself, such as a quiet time longer than the left time.
 The file names no address, and its recording's name becomes `the recording` when the name holds an address.

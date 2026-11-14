@@ -1664,6 +1664,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         assert_eq!(
@@ -1691,6 +1692,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_always_interrupted,
         };
         assert_eq!(
@@ -1743,6 +1745,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         assert_eq!(
@@ -1799,6 +1802,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_always_interrupted,
         };
         sniffer.doorbell().ring();
@@ -1867,6 +1871,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         assert_eq!(

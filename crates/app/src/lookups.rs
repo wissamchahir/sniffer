@@ -640,6 +640,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         assert_eq!(
@@ -663,6 +664,7 @@ mod tests {
             || TestCapture::with(vec![], Opening::Panics).parts(),
             "",
             crate::recording::create,
+            crate::recording::link,
             &is_always_interrupted,
         );
         assert_eq!(outcome.code, 1);
@@ -781,6 +783,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Vec::new();
@@ -807,6 +810,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         assert_eq!(
@@ -830,6 +834,7 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_interrupted,
         };
         sniffer.doorbell().ring();

@@ -58,6 +58,7 @@ Typing `pause` in `sniffer watch` or `sniffer record` closes the capture run the
 An adapter that comes back while you paused never resumes the capture.
 Packets that cross the adapter during your pause are not read or counted, so they never reach the table, the session or the recording.
 On your resume, the timers carry on from the silence each peer already showed, and the same peers, counts and history carry on.
+A reopen that Npcap refuses ends `sniffer watch` and `sniffer record` with the reason in the last frame's `Stopped, run N:` line, and the peers stay in history.
 
 ## Choosing the adapter yourself
 

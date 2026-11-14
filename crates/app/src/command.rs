@@ -42,6 +42,7 @@ pub(crate) struct Host<'host> {
     pub(crate) pacer: &'host dyn Pacer,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    pub(crate) link: &'host dyn Fn(&str, &str) -> io::Result<()>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
 }
 
@@ -408,7 +409,14 @@ pub(crate) mod tests {
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
     ) -> Outcome {
-        run_creating_with(arguments, parts, typed, create, &is_never_interrupted)
+        run_creating_with(
+            arguments,
+            parts,
+            typed,
+            create,
+            recording::link,
+            &is_never_interrupted,
+        )
     }
 
     fn is_never_interrupted() -> bool {
@@ -420,6 +428,7 @@ pub(crate) mod tests {
         parts: impl Fn() -> Parts + Send + 'static,
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+        link: fn(&str, &str) -> io::Result<()>,
         is_interrupted: &'static (dyn Fn() -> bool + Sync),
     ) -> Outcome {
         let arguments: Vec<String> = arguments
@@ -437,6 +446,7 @@ pub(crate) mod tests {
                 pacer,
                 typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
                 create: &create,
+                link: &link,
                 is_interrupted,
             };
             let code = run(&arguments, &mut output, &mut errors, &host);
@@ -461,6 +471,21 @@ pub(crate) mod tests {
     ) -> Outcome {
         let parts = || -> Parts { unreachable!("no engine") };
         run_creating(arguments, parts, "", create)
+    }
+
+    pub(crate) fn run_without_engine_linking(
+        arguments: &[&str],
+        link: fn(&str, &str) -> io::Result<()>,
+    ) -> Outcome {
+        let parts = || -> Parts { unreachable!("no engine") };
+        run_creating_with(
+            arguments,
+            parts,
+            "",
+            recording::create,
+            link,
+            &is_never_interrupted,
+        )
     }
 
     const HELP_LINE: &str = "  sniffer help";
@@ -539,6 +564,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &typed,
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let (mut output, mut errors) = (Vec::new(), Vec::new());
@@ -693,6 +719,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
@@ -780,6 +807,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Releasing {

@@ -288,7 +288,7 @@ mod tests {
     use crate::npcap::detect;
 
     #[test]
-    fn reads_the_real_neighbour_table_once() {
+    fn reads_the_real_neighbour_table_once_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let adapters = list(&loaded).expect("the system lists its adapters");
         let adapter = choose(&adapters, internet_address()).expect("an adapter to the internet");

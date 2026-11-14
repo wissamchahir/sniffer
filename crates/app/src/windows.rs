@@ -64,6 +64,7 @@ pub(crate) fn main() -> ExitCode {
             pacer: &command::REAL_PACER,
             typed: &Mutex::new(Some(Box::new(io::BufReader::new(io::stdin())))),
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &interrupt::is_requested,
         },
     );

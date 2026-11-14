@@ -393,6 +393,9 @@ pub(crate) fn follow(
             deadline.saturating_duration_since(host.pacer.now())
         });
         if until_deadline.is_zero() {
+            if duration == Some(Duration::ZERO) {
+                break Ok(());
+            }
             frame = sniffer.capture(Frame::of);
             show(
                 sniffer,
@@ -438,7 +441,7 @@ pub(crate) mod tests {
     use super::unsettled;
     use crate::test_support::UnpluggedLookups;
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
-    use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics};
+    use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics, Unopened};
     use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
@@ -1218,6 +1221,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Releasing {
@@ -1310,6 +1314,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Releasing {
@@ -1419,6 +1424,7 @@ pub(crate) mod tests {
             pacer: &pacer,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Delivering {
@@ -1446,6 +1452,58 @@ pub(crate) mod tests {
         assert_eq!(frames.len(), 2, "{text}");
         assert!(frames[0].contains("\n0 peers\n"), "{text}");
         assert!(frames[1].contains("\n1 peer\n"), "{text}");
+    }
+
+    #[test]
+    fn prints_one_frame_when_the_duration_is_zero_and_a_datagram_lands_after_the_first_frame() {
+        let (release, released) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let pacer = DeadlineAfterFirstFrame::default();
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &pacer,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            link: &crate::recording::link,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Delivering {
+            written: Vec::new(),
+            sniffer: &sniffer,
+            release: Some(release),
+            pacer: &pacer,
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::ZERO),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert!(followed.is_ok(), "{followed:?}");
+        let text =
+            String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+        drop(output);
+        assert!(sniffer.stop().is_ok());
+        let frames: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(frames.len(), 1, "{text}");
+        assert!(frames[0].contains("\n0 peers\n"), "{text}");
     }
 
     struct Timed {
@@ -1497,6 +1555,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Timed {
@@ -1544,6 +1603,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Vec::new();
@@ -1581,6 +1641,7 @@ pub(crate) mod tests {
             pacer: &pacer,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Vec::new();
@@ -1744,6 +1805,106 @@ pub(crate) mod tests {
             )),
             "{last}"
         );
+    }
+
+    struct RefusingOnFirstFrame<'a> {
+        written: Vec<u8>,
+        sniffer: &'a Sniffer,
+        computer: TestCapture,
+        release: Option<Sender<()>>,
+    }
+
+    impl Write for RefusingOnFirstFrame<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+                let waited = self.sniffer.wait_capture(
+                    Some(Instant::now() + PATIENCE),
+                    &is_never_interrupted,
+                    |capturing| (capturing.peers().count() == 1).then_some(()),
+                );
+                assert!(
+                    matches!(waited, sniffer_engine::service::Waited::Ready(())),
+                    "the peer is heard before the resume"
+                );
+                *self
+                    .computer
+                    .shared
+                    .refusal
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) =
+                    Some(Unopened::Thread(Message::new("the adapter refused Npcap")));
+            }
+            self.written.extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.written.flush()
+        }
+    }
+
+    #[test]
+    fn ends_watch_with_the_reason_when_npcap_refuses_a_reopen() {
+        let (release, released) = std::sync::mpsc::channel();
+        let computer = TestCapture::with(
+            vec![wi_fi()],
+            Opening::DeliversWhen(
+                Arc::new(Mutex::new(released)),
+                vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+            ),
+        );
+        let sniffer =
+            Sniffer::assemble(computer.clone().parts(), None).expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let typed =
+            Mutex::new(Some(Box::new(std::io::Cursor::new("pause\nresume\n"))
+                as Box<dyn std::io::BufRead + Send>));
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &crate::command::REAL_PACER,
+            typed: &typed,
+            create: &crate::recording::create,
+            link: &crate::recording::link,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = RefusingOnFirstFrame {
+            written: Vec::new(),
+            sniffer: &sniffer,
+            computer: computer.clone(),
+            release: Some(release),
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::from_secs(2)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert_eq!(followed, Err(CommandFailure::Reported));
+        let text =
+            String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+        assert!(text.contains("Capturing, run 1"), "{text}");
+        let last = last_frame(&text);
+        assert!(
+            last.contains(
+                "Stopped, run 2: Sniffer couldn't start the capture: the adapter refused Npcap\n"
+            ),
+            "{text}"
+        );
+        assert_eq!(sniffer.capture(|capturing| capturing.peers().count()), 1);
+        let document = include_str!("../../../docs/concepts/capture.md");
+        assert!(
+            document.contains(
+                "A reopen that Npcap refuses ends `sniffer watch` and `sniffer record` with the reason in the last frame's `Stopped, run N:` line, and the peers stay in history."
+            ),
+            "capture.md does not say what watch does on a refused reopen"
+        );
+        assert!(sniffer.stop().is_ok());
     }
 
     #[test]
@@ -1962,6 +2123,7 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_interrupted,
         };
         sniffer.doorbell().ring();
@@ -2189,6 +2351,7 @@ pub(crate) mod tests {
             pacer: &pacer,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_interrupted,
         };
         let mut output = Stopping {

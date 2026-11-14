@@ -5,14 +5,16 @@ use crate::datagram::Direction;
 use crate::session::Measurement;
 
 impl Series {
-    fn is_player(&self) -> bool {
+    fn is_player(&self, least_each_way: u64) -> bool {
         self.owner == Owner::Unlisted
             && [Direction::Sent, Direction::Received]
                 .iter()
                 .all(|direction| {
                     self.packets
                         .iter()
-                        .any(|packet| packet.direction == *direction)
+                        .filter(|packet| packet.direction == *direction)
+                        .count() as u64
+                        >= least_each_way
                 })
     }
 
@@ -93,7 +95,15 @@ impl Facts {
         });
         let stream_gap = self.stream_gap(&timeline);
         let stream_lasts = self.stream_lasts(&timeline, stream_gap.value);
-        let (within, together) = self.together(&timeline);
+        let packets_to_show = self.packets_to_show(&timeline);
+        let least_each_way = match &packets_to_show {
+            Outcome::Measured {
+                value: MeasuredValue::Packets(least),
+                ..
+            } => Some(*least),
+            Outcome::Measured { .. } | Outcome::NotMeasured(_) => None,
+        };
+        let (within, together) = self.together(&timeline, least_each_way);
         let voice = self.voice(&timeline);
         Measurement::ALL
             .into_iter()
@@ -105,7 +115,7 @@ impl Facts {
                     Measurement::LeftAfter => {
                         measured(&left, MeasuredValue::Microseconds, "gaps", "players")
                     }
-                    Measurement::PacketsToShow => self.packets_to_show(&timeline),
+                    Measurement::PacketsToShow => packets_to_show.clone(),
                     Measurement::StreamGap => measured(
                         &stream_gap,
                         MeasuredValue::Microseconds,
@@ -131,7 +141,7 @@ impl Facts {
 
     fn silences(&self, is_same: impl Fn(u64, u64) -> bool) -> Longest {
         let mut longest = Longest::new();
-        for series in self.series.iter().filter(|series| series.is_player()) {
+        for series in self.series.iter().filter(|series| series.is_player(1)) {
             let received: Vec<&Packet> = series
                 .packets
                 .iter()
@@ -265,10 +275,11 @@ impl Facts {
         timeline: &Timeline,
         window: &JoinWindow,
         relay_start: u64,
+        least_each_way: Option<u64>,
     ) -> Vec<u64> {
         self.series
             .iter()
-            .filter(|series| series.is_player())
+            .filter(|series| series.is_player(least_each_way.unwrap_or(1)))
             .filter_map(|series| {
                 let last = series
                     .packets
@@ -285,7 +296,7 @@ impl Facts {
             .collect()
     }
 
-    fn together(&self, timeline: &Timeline) -> (Longest, Outcome) {
+    fn together(&self, timeline: &Timeline, least_each_way: Option<u64>) -> (Longest, Outcome) {
         let mut within = Longest::new();
         let mut fewest: Option<u64> = None;
         let mut joins = 0;
@@ -293,7 +304,7 @@ impl Facts {
             let Some(at) = self.relay_start(timeline, window.playing) else {
                 continue;
             };
-            let distances = self.silent_players(timeline, &window, at);
+            let distances = self.silent_players(timeline, &window, at, least_each_way);
             if !distances.is_empty() {
                 joins += 1;
                 let count = distances.len() as u64;

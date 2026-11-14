@@ -52,16 +52,12 @@ impl Clock {
                 reference,
                 origin,
             } => {
-                let (origin, heard) = if at < started {
-                    let origin = origin.unwrap_or(at);
-                    (
-                        Some(origin),
-                        started
-                            .checked_add(at.duration_since(origin).unwrap_or_default())
-                            .unwrap_or(started),
-                    )
-                } else {
-                    (None, at)
+                let origin = origin.or((at < started).then_some(at));
+                let heard = match origin {
+                    Some(origin) => started
+                        .checked_add(at.duration_since(origin).unwrap_or_default())
+                        .unwrap_or(started),
+                    None => at,
                 };
                 let reading =
                     elapsed.saturating_add(heard.duration_since(started).unwrap_or_default());
@@ -262,17 +258,20 @@ mod tests {
         assert_eq!(clock.instant_at(at(99)), Some(start));
         clock.heard(at(90), start + Duration::from_secs(20));
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(105)));
-        clock.heard(at(110), start + Duration::from_secs(2));
-        assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(113)));
+        assert_eq!(
+            clock.heard(at(110), start + Duration::from_secs(2)),
+            Duration::from_secs(20)
+        );
+        assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(123)));
         assert_eq!(
             clock.instant_at(at(112)),
-            Some(start + Duration::from_secs(4))
+            Some(start + Duration::from_secs(2))
         );
         clock.freeze(Duration::from_secs(10));
-        assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(113)));
+        assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(123)));
         assert_eq!(
             clock.instant_at(at(112)),
-            Some(start + Duration::from_secs(4))
+            Some(start + Duration::from_secs(2))
         );
         clock.heard(at(200), start + Duration::from_secs(6));
         assert_eq!(clock.time_at(start + Duration::from_secs(7)), Some(at(201)));

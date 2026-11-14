@@ -53,7 +53,7 @@ mod tests {
     }
 
     #[test]
-    fn reports_internet_access_on_this_connected_pc_as_soon_as_it_starts() {
+    fn reports_internet_access_on_this_connected_pc_as_soon_as_it_starts_over_the_internet() {
         let (sender, receiver) = mpsc::channel();
         let watch = ConnectivityWatch::start(move |reach| {
             let _ = sender.send(reach);
