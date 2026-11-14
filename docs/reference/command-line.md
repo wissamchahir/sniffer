@@ -37,7 +37,7 @@ With no command, Sniffer prints the help.
 - An option is its name, a space, and its value, such as `--for 60`, and `--for=60` is refused.
 - A value can't start with `--`, and an option given twice is refused.
 - `--for N` takes whole seconds, `--for 0` stops after the first frame, and a number too long for Sniffer's clock is refused.
-- `--save FILE` takes a path ending in `.csv` or `.json`, in any case, and any other ending is refused before capturing.
+- `watch --save FILE` takes a path ending in `.csv` or `.json`, in any case, and any other ending is refused before capturing, while `analyse --save NEW` takes any new name.
 - `adapters`, `status`, `watch` and `record` stop with an error when the capture service doesn't start within 30 seconds.
 - Without `--for`, `watch` and `record` run until you press Ctrl+C.
 - Closing the console window stops `watch` and `record` through the same shutdown, so they save what they hold.

@@ -659,7 +659,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         is_built_in: false,
         every: WEEKLY,
         credit: Some(
-            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. Re-use with attribution permitted.",
+            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.",
         ),
     },
     CatalogueEntry {
@@ -1014,6 +1014,39 @@ mod tests {
             .and_then(|entry| entry.credit)
             .expect("brianhama's notice");
         assert!(brianhama.starts_with("MIT License\n\nCopyright (c) 2025 Brian Hamachek"));
+    }
+
+    #[test]
+    fn credits_match_their_rows_in_the_notices() {
+        const NOTICES: &str = include_str!("../../../../docs/reference/notices.md");
+        for entry in CATALOGUE.iter().filter(|entry| entry.credit.is_some()) {
+            let credit = entry.credit.expect("a credit");
+            let row = NOTICES
+                .lines()
+                .filter(|line| line.starts_with("| "))
+                .find(|line| {
+                    line.split('|')
+                        .nth(1)
+                        .is_some_and(|owner| owner.trim() == entry.owner)
+                })
+                .map(|line| line.split('|').nth(2).expect("a credit cell").trim())
+                .expect("a row for every credited owner")
+                .replace(['<', '>'], "");
+            if row.ends_with("below") {
+                let heading = format!("### {}'s ", entry.owner);
+                let below = NOTICES.split(&heading).nth(1).expect("the notice below");
+                let block = below.split("```text\n").nth(1).expect("a fenced notice");
+                let text = block.split("\n```").next().expect("a closed notice").trim();
+                assert_eq!(text, credit.trim(), "{}'s notice differs", entry.owner);
+            } else {
+                assert_eq!(
+                    row.trim_end_matches('.'),
+                    credit.trim_end_matches('.'),
+                    "{}'s credit differs from the notices",
+                    entry.owner
+                );
+            }
+        }
     }
 
     #[test]
