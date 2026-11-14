@@ -11,8 +11,10 @@ Sniffer's session model sorts every address the console talks to into one of fou
 | ----------- | ------------------------------------------------------------------------------ |
 | Unconfirmed | A public address outside every company list, with too few packets each way yet |
 | Player      | A public address outside every company list, talking both ways                 |
-| Relay       | A company server carrying a steady game stream                                 |
+| Relay       | A company server carrying a steady stream                                      |
 | Service     | Any other company server                                                       |
+
+A Sony or Microsoft party host with a steady stream counts as a relay too, because party chat is steady.
 
 An address becomes a player only after at least Packets to show packets go each way, so one stray probe never counts as a player.
 
@@ -39,6 +41,7 @@ A peer behind a relay also counts as left when its relay leaves.
 ## A peer's times
 
 A join is one stay, from a peer's first packet to its last.
+A stay behind a relay ends at its relay's last packet, so the time it spent behind the relay counts as stayed.
 A peer's time stayed is the sum of its stays, so the time it was away is left out.
 A stay still open ends at its last packet, not at now.
 `sniffer peer` shows the peer's newest session in your history beside every session, and `sniffer watch --numbers` shows the time stayed for the session it measures.

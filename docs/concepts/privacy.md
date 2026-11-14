@@ -25,10 +25,11 @@ While a capture runs, it sends one ICMP echo a second to your line's target, bel
 Your line's echo is one ICMP echo request with 32 bytes of zeroes, and it carries your PC's public address like any other packet.
 Sniffer never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and no command changes it yet.
 
-Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
+Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the addresses you give `sniffer details`, `sniffer type` and `sniffer peer`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.
 While the PC is offline, Sniffer looks nothing up, and asks again when it is back.
 A registry that sends Sniffer on to another registry shows that one the address too.
+The DNS servers Windows uses ask the name servers of the address's reverse zone, then of the zone that the returned name sits in, which the peer's network, or the peer, can run.
 
 Every download and RDAP request goes over HTTPS through Windows' own HTTP stack, with the proxy Windows uses, no cookies, no Windows logon, and `Sniffer/` and its version as its user agent.
 An RDAP request adds `Accept: application/rdap+json`, and a list request also returns the `ETag` or `Last-Modified` its server sent last time, in `If-None-Match` or `If-Modified-Since`, so those and the user agent are the only headers Sniffer sends.

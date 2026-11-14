@@ -1034,4 +1034,47 @@ mod tests {
             Some(unpacked)
         );
     }
+
+    #[test]
+    fn ip_data_names_every_list_a_capture_holds_back() {
+        const SENTENCE: &str = "- The eight lists a capture holds back are ";
+        let sentence = include_str!("../../../../docs/reference/ip-data.md")
+            .lines()
+            .find_map(|line| line.strip_prefix(SENTENCE))
+            .expect("ip-data.md names the lists a capture holds back");
+        let line = sentence
+            .strip_suffix('.')
+            .expect("the sentence ends with a period");
+        let with_commas = line.replace(" and ", ", ");
+        let mut named: Vec<&str> = with_commas.split(", ").collect();
+        named.sort_unstable();
+        let mut large: Vec<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.is_large())
+            .map(|entry| entry.key)
+            .collect();
+        large.sort_unstable();
+        assert_eq!(named, large);
+    }
+
+    #[test]
+    fn measurements_names_the_file_and_checksum_of_each_checksummed_list() {
+        for entry in CATALOGUE {
+            let ListSource::Checksummed { file, checksum } = &entry.source else {
+                continue;
+            };
+            assert_eq!(
+                crate::test_support::measurement(&format!("{} file", entry.key)),
+                Some(file.expected.measured.value()),
+                "{}",
+                entry.key
+            );
+            assert_eq!(
+                crate::test_support::measurement(&format!("{} checksum", entry.key)),
+                Some(checksum.expected.measured.value()),
+                "{}",
+                entry.key
+            );
+        }
+    }
 }

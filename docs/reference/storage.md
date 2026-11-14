@@ -31,7 +31,7 @@ A recording goes only where you name it.
 
 Sniffer opens both databases with SQLite's exclusive locking mode, so one Sniffer process holds them for as long as it runs.
 Another Sniffer, or any other tool, can't read or write them until it closes.
-While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose` and `unhide` say another Sniffer is using the storage.
+While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `types` and `unhide` say another Sniffer is using the storage.
 
 ## Cache
 
@@ -44,7 +44,7 @@ While `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `pe
 | `<key>`              | A list whose name carries no date                                     |
 | `<key>-<stamp>.mmdb` | A dated database, named with the day or month the ledger records      |
 
-`Cache\lookups\` holds one file per kept answer, named `registration-<first>-<last>` for a registry's range, `registration-<address>` for an address no registry lists, or `hostname-<address>`.
+`Cache\lookups\` holds one file per kept answer, named `registration-<address>` or `hostname-<address>`, with an IPv6 address written as 32 hexadecimal digits.
 Its first line is `until <seconds>`, the moment Sniffer stops using the answer, and its second is `kept <seconds>`, when the answer arrived.
 An older registration file without `kept` is dated by `until` minus its 24-hour lifetime, and an older hostname file is asked again rather than dated by a guess.
 

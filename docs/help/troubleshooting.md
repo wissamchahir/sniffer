@@ -38,7 +38,8 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 | `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried an inner packet from a native global address, which Sniffer couldn't name as a peer                       |
 | `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                             |
 | `Your line: no answer yet, 1 of 1 lost, to 1.1.1.1`                   | The target didn't answer the echo in a second, so this session has lost every echo so far                                       |
-| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                                            |
+| `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Windows couldn't start the capture thread, and REASON says why                                                                  |
+| `Stopped, run 1: REASON`                                              | Npcap couldn't open the adapter, and REASON is libpcap's own message                                                            |
 | `Sniffer's capture service didn't finish starting within 30 seconds.` | Npcap or the adapter didn't answer within Sniffer's startup limit                                                               |
 | `Sniffer's capturing service stopped: CAUSE`                          | A service thread ended by surprise, CAUSE says why, and the command stops                                                       |
 | `Sniffer couldn't start its capturing thread: REASON`                 | The capture thread ended while Sniffer started, or Windows couldn't start it, and REASON says which step failed                 |
