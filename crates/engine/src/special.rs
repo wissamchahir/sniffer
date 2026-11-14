@@ -2,7 +2,7 @@ use std::net::IpAddr;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::block::AddressBlock;
-use crate::lists::csv::records;
+use crate::lists::csv::rows;
 
 const BUILT_IN_REGISTRY: &str = include_str!("special/iana-ipv4-special-registry-1.csv");
 const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-registry-1.csv");
@@ -129,7 +129,7 @@ impl Registry {
 }
 
 fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
-    let mut rows = records(registry);
+    let mut rows = rows(registry);
     let header = rows.next()?.fields;
     let block_column = header.iter().position(|name| name == ADDRESS_BLOCK)?;
     let reachable_column = header.iter().position(|name| name == GLOBALLY_REACHABLE)?;

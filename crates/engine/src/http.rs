@@ -183,14 +183,20 @@ fn has_a_public_address(text: &str) -> bool {
             !character.is_ascii_hexdigit() && character != ':' && character != '.'
         })
         .any(|run| {
-            let trimmed_run = run.trim_matches('.');
-            let without_a_trailing_colon = trimmed_run.strip_suffix(':').unwrap_or(trimmed_run);
-            [run, trimmed_run, without_a_trailing_colon]
-                .into_iter()
-                .filter_map(|candidate| candidate.parse::<Ipv6Addr>().ok())
-                .any(special::is_public)
+            (0..run.len())
+                .filter_map(|start| run.get(start..))
+                .any(starts_with_a_public_ipv6_address)
         });
     has_a_public_ipv4_address || has_a_public_ipv6_address
+}
+
+fn starts_with_a_public_ipv6_address(run: &str) -> bool {
+    let trimmed_run = run.trim_matches('.');
+    let without_a_trailing_colon = trimmed_run.strip_suffix(':').unwrap_or(trimmed_run);
+    [run, trimmed_run, without_a_trailing_colon]
+        .into_iter()
+        .filter_map(|candidate| candidate.parse::<Ipv6Addr>().ok())
+        .any(special::is_public)
 }
 
 fn dotted_quad([first, second, third, fourth]: &[&str; 4]) -> Option<Ipv4Addr> {
@@ -1069,6 +1075,22 @@ mod tests {
         for text in [
             "https://lists.example/check?ip=2606:4700:4700::1111.json",
             "https://lists.example/ip/2001:4860:4860::8888:",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse_list(text),
+                Err(AddressError::CarriesAPublicAddress),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_list_address_that_holds_a_public_ipv6_address_glued_to_a_letter_or_a_colon() {
+        for text in [
+            "https://lists.example/abc2606:4700:4700::1111",
+            "https://lists.example/a:2606:4700:4700::1111",
+            "https://lists.example/check?ip=:2606:4700:4700::1111",
+            "https://lists.example/xyz2001:4860:4860::8888.json",
         ] {
             assert_eq!(
                 HttpsAddress::parse_list(text),

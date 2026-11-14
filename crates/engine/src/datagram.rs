@@ -636,6 +636,65 @@ pub(crate) mod tests {
         }
     }
 
+    fn hostile_frame_seeds() -> Vec<Vec<u8>> {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let player = teredo_address(SERVER, PLAYER, 40_000);
+        vec![
+            ipv6_udp(CONSOLE_V6, PLAYER_V6, (50_000, 6672), 24),
+            ipv6_udp(PLAYER_V6, CONSOLE_V6, (6672, 50_000), 24),
+            teredo(
+                CONSOLE,
+                SERVER,
+                (50_000, 3544),
+                &ipv6_packet(console, player, (6672, 6672), 16),
+            ),
+            teredo(
+                PLAYER,
+                CONSOLE,
+                (3544, 50_000),
+                &ipv6_packet(player, console, (6672, 6672), 16),
+            ),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(fixed(1024))]
+
+        #[test]
+        fn reads_arbitrary_bytes_as_either_link_without_panicking(
+            frame in prop::collection::vec(any::<u8>(), 0..2048),
+        ) {
+            let special = Registry::built_in();
+            for link in [LinkLayer::Ethernet, LinkLayer::Ip] {
+                let read = Datagram::read(&frame, link, network(), time(), &special);
+                prop_assert!(read.is_none_or(|datagram| special::is_public(datagram.remote)));
+                let _ = Unread::of(&frame, link, network());
+            }
+        }
+
+        #[test]
+        fn reads_a_mangled_ipv6_or_teredo_frame_without_panicking(
+            seed in 0_usize..4,
+            changes in prop::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
+            kept in proptest::option::of(any::<prop::sample::Index>()),
+            is_ethernet in any::<bool>(),
+        ) {
+            let mut frame = hostile_frame_seeds().swap_remove(seed);
+            for (place, byte) in changes {
+                let place = place.index(frame.len());
+                frame[place] = byte;
+            }
+            if let Some(kept) = kept {
+                frame.truncate(kept.index(frame.len() + 1));
+            }
+            let link = if is_ethernet { LinkLayer::Ethernet } else { LinkLayer::Ip };
+            let special = Registry::built_in();
+            let read = Datagram::read(&frame, link, network(), time(), &special);
+            prop_assert!(read.is_none_or(|datagram| special::is_public(datagram.remote)));
+            let _ = Unread::of(&frame, link, network());
+        }
+    }
+
     const CONSOLE: [u8; 4] = [192, 168, 137, 23];
     const PLAYER: [u8; 4] = [81, 12, 40, 7];
 

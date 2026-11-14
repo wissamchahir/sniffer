@@ -3,8 +3,9 @@ use super::{Observed, RuleBook, SortedPeers};
 impl RuleBook {
     #[must_use]
     pub fn sort(&self, peers: impl IntoIterator<Item = Observed>) -> SortedPeers<'_> {
+        let peers = peers.into_iter();
         let mut sorted = SortedPeers {
-            shown: Vec::new(),
+            shown: Vec::with_capacity(peers.size_hint().0),
             hidden: Vec::new(),
         };
         for peer in peers {

@@ -78,6 +78,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
 - The peer table shares its peers with a snapshot in chunks of 16, so a datagram that arrives while a reader holds a snapshot copies its peer's chunk and not the table.
+- The device list is shared with a snapshot whole, so only a device that sends for the first time while a reader holds a snapshot copies the list.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued and runs `end`, waiting up to 30 seconds for the thread to end; dropping a `Handle` only asks.
 - A `finish` that runs past its deadline answers `service::FinishError::StillRunning` with the thread's name, and does not join that thread.
@@ -92,7 +93,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 | `storage`        | `Sniffer::assemble`, `StorageOnly` | Saves labels, lists, notes, hide rules, the adapter choice and history                                      |
 | `lookups`        | `Sniffer::assemble`                | Asks RDAP and reverse DNS about each public peer, and keeps the answers                                     |
 | `lookups-fetch`  | `lookups`                          | Makes the RDAP requests, one at a time                                                                      |
-| `dns-timeout`    | `lookups`, once per query          | Cancels a DNS query Windows hasn't answered in 10 seconds                                                   |
+| `dns-timeout`    | `lookups`, while a query waits     | Cancels each DNS query Windows hasn't answered in 10 seconds, one thread for every waiting query            |
 | `lists`          | `Sniffer::assemble`                | Loads the lists, refreshes the ones that are due, and answers IP types                                      |
 | `lists-download` | `lists`, once per refresh          | Downloads and checks one list                                                                               |
 | `lists-trial`    | `lists`, once per trial            | Fetches one list once from another address, and keeps nothing                                               |

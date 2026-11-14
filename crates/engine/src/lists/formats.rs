@@ -165,6 +165,38 @@ mod tests {
     }
 
     #[test]
+    fn checks_the_members_of_ipverse_it_does_not_read() {
+        let networks = r#"[{"asn":1,"metadata":{"description":"a \"b\" é","category":"isp","tags":[{"category":"hosting"}]},"stats":{"asn":9,"metadata":{"category":"hosting"}}},{"stats":[1,[2]]},7,{"metadata":{"category":"hosting"},"asn":2}]"#;
+        let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");
+        assert_eq!(categories.records(), 2);
+        assert_eq!(categories.of(&AsNumber(1)).copied(), Some(Category::Isp));
+        assert_eq!(
+            categories.of(&AsNumber(2)).copied(),
+            Some(Category::Hosting)
+        );
+        assert_eq!(
+            super::categories(br#"[{"asn":1,"stats":{"a":}}]"#),
+            Err(ParseError::Json("not JSON at byte 23".to_owned()))
+        );
+        assert_eq!(
+            super::categories(br#"[{"asn":1,"stats":"\ud800"}]"#),
+            Err(ParseError::Json("not JSON at byte 19".to_owned()))
+        );
+        let deeper = format!(
+            "[{{\"stats\":{}{}}}]",
+            "[".repeat(DEEPEST_NESTING),
+            "]".repeat(DEEPEST_NESTING)
+        );
+        assert_eq!(
+            super::categories(deeper.as_bytes()),
+            Err(ParseError::Json(format!(
+                "nested deeper than {DEEPEST_NESTING} levels at byte {}",
+                DEEPEST_NESTING + 8
+            )))
+        );
+    }
+
+    #[test]
     fn keeps_hosting_when_a_network_is_listed_under_both_categories() {
         let networks = r#"[{"asn":7,"metadata":{"category":"isp"}},{"asn":7,"metadata":{"category":"hosting"}},{"asn":8,"metadata":{"category":"hosting"}},{"asn":8,"metadata":{"category":"isp"}}]"#;
         let categories = categories(networks.as_bytes()).expect("the sample is ipverse's list");

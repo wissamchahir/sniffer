@@ -1,6 +1,7 @@
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use crate::adapter::CaptureAdapter;
 use crate::datagram::Datagram;
@@ -19,9 +20,14 @@ pub struct Device {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Devices {
-    by_hardware: HashMap<[u8; 6], Device>,
-    arrival_order: Vec<[u8; 6]>,
+    known: Arc<Known>,
     left_out: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Known {
+    hardware: HashSet<[u8; 6]>,
+    arrival_order: Vec<Device>,
 }
 
 impl Devices {
@@ -32,27 +38,23 @@ impl Devices {
         let Some(hardware) = datagram.hardware else {
             return;
         };
-        if self.by_hardware.contains_key(&hardware) {
+        if self.known.hardware.contains(&hardware) {
             return;
         }
-        if self.arrival_order.len() >= PEER_LIMIT {
+        if self.known.arrival_order.len() >= PEER_LIMIT {
             self.left_out = self.left_out.saturating_add(1);
             return;
         }
-        self.arrival_order.push(hardware);
-        self.by_hardware.insert(
+        let known = Arc::make_mut(&mut self.known);
+        known.hardware.insert(hardware);
+        known.arrival_order.push(Device {
+            address: datagram.local,
             hardware,
-            Device {
-                address: datagram.local,
-                hardware,
-            },
-        );
+        });
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &Device> {
-        self.arrival_order
-            .iter()
-            .filter_map(|hardware| self.by_hardware.get(hardware))
+    pub fn iter(&self) -> std::slice::Iter<'_, Device> {
+        self.known.arrival_order.iter()
     }
 
     #[must_use]
@@ -62,13 +64,13 @@ impl Devices {
 
     #[must_use]
     pub fn count(&self) -> usize {
-        self.arrival_order.len()
+        self.known.arrival_order.len()
     }
 
     #[cfg(test)]
     #[must_use]
     pub(crate) fn is_empty(&self) -> bool {
-        self.arrival_order.is_empty()
+        self.known.arrival_order.is_empty()
     }
 }
 

@@ -1,14 +1,16 @@
+use std::ops::Deref;
+
 use super::super::AS_PREFIX;
-use super::super::csv::records;
+use super::super::csv::rows;
 use super::super::index::{Networks, Share, Shares};
 use super::{ParseError, text};
 use crate::location::AsNumber;
 
 pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> {
-    let mut rows = records(text(download)?);
+    let mut rows = rows(text(download)?);
     if rows
         .next()
-        .is_none_or(|header| header.fields.first().map(String::as_str) != Some("ASN"))
+        .is_none_or(|header| header.fields.first().map(Deref::deref) != Some("ASN"))
     {
         return Err(ParseError::NoColumn {
             list: "the list".to_owned(),
@@ -29,7 +31,7 @@ pub(crate) fn hosting_networks(download: &[u8]) -> Result<Networks, ParseError> 
 
 pub(crate) fn shares(download: &[u8]) -> Result<Shares, ParseError> {
     let report = String::from_utf8_lossy(download);
-    let mut rows = records(&report);
+    let mut rows = rows(&report);
     let (network_column, share_column) = rows
         .by_ref()
         .find_map(|row| {
