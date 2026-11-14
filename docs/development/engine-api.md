@@ -333,7 +333,7 @@ A device's line is not a peer row.
 ## Local devices
 
 `devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
-`Devices::count()` is how many it keeps, and `Sniffer::sightings()` sizes its peer and device lists from the two counts, so neither list grows while it fills.
+`Devices::count()` is how many it keeps, and a snapshot shares the devices, so a packet from a known device copies nothing.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
@@ -773,6 +773,7 @@ let sightings = sniffer.sightings();       // rows carry hidden_by: Option<Rule>
 ## One read of a peer
 
 `Sniffer::sightings()` reads the capture, lookups, lists and session once each, reads storage for the rules and then for the labels, and joins the snapshots into one `sightings::Sightings`.
+From the capture it keeps the peer table and the devices of that one read, shared and not copied, so every row's traffic comes from the same snapshot.
 The rules it sorts by come from the storage service's published notebook, so no caller builds a rule book.
 `Sightings` holds `rows: Vec<Sighting>`, `devices: Vec<DeviceSighting>`, `is_measured` and `problems`, and a `Sighting` carries everything a window shows about one peer.
 `Sighting` has `address`, `traffic: Option<TrafficSighting>` with `sent`, `received`, `sent_rates`, `received_rates`, `remote_ports`, `local_ports`, `received_gaps` and `last_packet`, `country`, `place`, `network`, `classification` and the list that matched, `organization` by the one rule the column and a hide rule use, `hostname`, `label`, `hidden_by: Option<Rule>` and `session: Option<SessionSighting>`, the live kind, state, rejoins and times.

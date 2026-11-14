@@ -40,9 +40,20 @@ Each peer keeps the first 8 ports it used between its first and last, shows `and
 A window reads the peer table without blocking the capture, and the read never makes the capture copy the whole table.
 The table keeps its peers in chunks of 16, in the order they joined, and a snapshot shares every chunk.
 So a packet that arrives while a window holds a snapshot copies only the 16 peers around its own, and a new peer copies the map of addresses once.
+The local devices are shared with a snapshot too: a packet from a known device copies nothing, and a new device copies the list of devices once, which `a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device` counts with the counting allocator in `crates/engine/tests/memory.rs`.
 On the PC on 2026-11-14, in five release runs, one snapshot of a full table of 20,000 peers took 37 to 58 µs, and one read that copies every peer into a list took 2.08 to 2.78 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
 In the same runs 200,000 packets took 11.95 to 15.17 ms alone, and 12.93 to 21.75 ms while a reader in a tight loop took 6 or 7 snapshots and copied every peer from each.
 Before the chunks, on 2026-11-11, one snapshot under a packet copied the whole table in 1.93 ms, and that read took 5.58 ms.
+One `Sniffer::sightings()` over 20,000 peers that were only sent to keeps the table of its capture read, shared, and copies no peer.
+On the PC on 2026-11-14 it allocated 45,921,824 bytes in 40,023 allocations, against 78,547,080 bytes in 80,039 before it shared the table, moved each place into its row and sized its sort, in a throwaway release probe that counts the calling thread's allocations.
+In five rounds interleaved with the old join it took 90.5 to 95.7 ms, median 92.7 ms, against 106.9 to 138.8 ms, median 119.4 ms.
+
+## Hostile packets
+
+No packet can make the packet reader panic, since it returns nothing for a frame it cannot read, and the tests and the fuzz target say so.
+The property tests in `crates/engine/src/datagram.rs` read 1,024 arbitrary byte strings of up to 2,048 bytes as Ethernet and as raw IP, and 256 generated IPv4 frames and 1,024 mangled IPv6 and Teredo frames with up to 8 changed bytes and a cut end, and a frame that reads always names a public peer.
+One 30-minute campaign of the `datagram` fuzz target ran 29,239,131 inputs at 16,234 a second on the Mac on 2026-11-14 at `94050849`, reached `cov: 1076` and `ft: 1390`, peaked at 433 MB, and found no crash, measured with `cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10 -print_final_stats=1` on a copy of the 22 committed seeds.
+The campaign proves only the packet reader; the fuzz targets for the other readers of a stranger's bytes are not built yet.
 
 ## Throughput and kernel drops
 

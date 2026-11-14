@@ -277,7 +277,7 @@ mod tests {
             "https://rdap.arin.net/registry/ip/2001:4860:4860::8888",
             Page::answering(
                 200,
-                br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]}]}"#,
+                br#"{"startAddress":"2001:4860::","endAddress":"2001:4860:ffff:ffff:ffff:ffff:ffff:ffff","name":"GOOGLE","entities":[{"roles":["registrant"],"vcardArray":["vcard",[["fn",{},"text","Google LLC"],["kind",{},"text","org"]]]},{"roles":["abuse"],"vcardArray":["vcard",[["fn",{},"text","Abuse"],["email",{},"text","network-abuse@google.com"]]]}]}"#,
             ),
         );
         pages
@@ -413,6 +413,33 @@ mod tests {
         ] {
             assert!(outcome.output.contains(line), "{line}\n{}", outcome.output);
         }
+    }
+
+    #[test]
+    fn details_prints_organization_block_abuse_contact_and_verified_hostname_together() {
+        let outcome = run_creating(
+            &["details", "2001:4860:4860::8888"],
+            || {
+                let mut parts = TestCapture::with(vec![], Opening::Panics).parts();
+                parts.lookups = Box::new(Names);
+                parts.network = Arc::new(Served);
+                parts
+            },
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(
+            outcome.output,
+            "2001:4860:4860::8888
+  Organization        Google LLC
+  Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOOGLE)
+  Registered country  Not listed
+  Region and city     Unknown
+  Abuse contact       network-abuse@google.com
+  Hostname            dns.google, verified
+"
+        );
     }
 
     #[test]

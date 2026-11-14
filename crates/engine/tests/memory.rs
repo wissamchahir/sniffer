@@ -1,20 +1,23 @@
-#![cfg(windows)]
-
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
+use sniffer_engine::devices::Devices;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
 struct Counting;
 
 static HELD: AtomicUsize = AtomicUsize::new(0);
 static MOST_HELD: AtomicUsize = AtomicUsize::new(0);
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static MEASURING: Mutex<()> = Mutex::new(());
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
         let held = HELD.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
         MOST_HELD.fetch_max(held, Ordering::Relaxed);
         unsafe { System.alloc(layout) }
@@ -29,40 +32,64 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
+fn datagram(host: u32, direction: Direction, millis: u64) -> Datagram {
+    let [_, second, third, fourth] = host.to_be_bytes();
+    Datagram {
+        ports: sniffer_engine::datagram::Ports {
+            local: 3074,
+            remote: 3074,
+        },
+        remote: Ipv4Addr::from(0x5100_0000 + host).into(),
+        reading: AddressReading::Ipv4Header,
+        local: Ipv4Addr::new(192, 168, 137, 23).into(),
+        hardware: Some([0x02, 0x00, 0x00, second, third, fourth]),
+        local_hardware: None,
+        direction,
+        bytes: 48,
+        time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
+    }
+}
+
 fn filled(count: u32) -> Peers {
     let mut peers = Peers::default();
     for host in 0..count {
-        let remote = Ipv4Addr::from(0x5100_0000 + host);
         for (direction, millis) in [
             (Direction::Sent, 0),
             (Direction::Received, 16),
             (Direction::Received, 32),
         ] {
-            peers.record(
-                Datagram {
-                    ports: sniffer_engine::datagram::Ports {
-                        local: 3074,
-                        remote: 3074,
-                    },
-                    remote: remote.into(),
-                    reading: AddressReading::Ipv4Header,
-                    local: Ipv4Addr::new(192, 168, 137, 23).into(),
-                    hardware: None,
-                    local_hardware: None,
-                    direction,
-                    bytes: 48,
-                    time: SystemTime::UNIX_EPOCH + Duration::from_millis(millis),
-                },
-                PEER_LIMIT,
-            );
+            peers.record(datagram(host, direction, millis), PEER_LIMIT);
         }
     }
     peers
 }
 
 #[test]
+fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
+    const DEVICES: u32 = 1_000;
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut devices = Devices::default();
+    for host in 0..DEVICES {
+        devices.record(datagram(host, Direction::Sent, 0));
+    }
+    let before = ALLOCATIONS.load(Ordering::Relaxed);
+    let snapshot = devices.clone();
+    devices.record(datagram(0, Direction::Sent, 16));
+    devices.record(datagram(DEVICES - 1, Direction::Sent, 16));
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, 0);
+    devices.record(datagram(DEVICES, Direction::Sent, 16));
+    let copied = ALLOCATIONS.load(Ordering::Relaxed) - before;
+    assert!(copied > 0);
+    devices.record(datagram(DEVICES + 1, Direction::Sent, 16));
+    assert_eq!(ALLOCATIONS.load(Ordering::Relaxed) - before, copied);
+    assert_eq!(snapshot.count(), 1_000);
+    assert_eq!(devices.count(), 1_002);
+}
+
+#[test]
 #[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
 fn measures_the_memory_each_peer_holds() {
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [
         1_000,
@@ -89,6 +116,7 @@ fn keeps_the_measured_memory_of_each_peer_and_a_full_table() {
     const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
     const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
     const CEILING_DIVISOR: usize = 20;
+    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
 
     for count in [1_000, u32::try_from(PEER_LIMIT).expect("the limit fits")] {
         let before = HELD.load(Ordering::Relaxed);

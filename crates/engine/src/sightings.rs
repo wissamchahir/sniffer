@@ -1,16 +1,17 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::analysis::Spread;
-use crate::devices::Device;
+use crate::devices::{Device, Devices};
 use crate::lists::Lists;
 use crate::lists::details::Located;
 use crate::lists::hiding::{Observed, Rule, RuleBook};
 use crate::lists::ip_types::Classification;
 use crate::location::{Country, NetworkName, Place};
 use crate::lookups::{AnswerSet, Lookup, Lookups, Registration, ResolvedHostname};
-use crate::peers::{Peer, Traffic};
+use crate::peers::{Peers, Traffic};
 use crate::ports::PortTrail;
 use crate::rates::Rates;
 use crate::session::{Kind, State};
@@ -85,32 +86,27 @@ impl Sniffer {
         let book = self
             .storage_handle()
             .read(|stored| stored.rules.book().clone());
-        let (peers, devices) = self.capture_handle().read(|capturing| {
-            let mut peers = Vec::with_capacity(capturing.peers().count());
-            peers.extend(capturing.peers().iter().cloned());
-            let mut devices = Vec::with_capacity(capturing.devices().count());
-            devices.extend(capturing.devices().iter().copied());
-            (peers, devices)
-        });
+        let (peers, devices) = self
+            .capture_handle()
+            .read(|capturing| (capturing.peers().clone(), capturing.devices().clone()));
         let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
-        let by_address = peers.into_iter().map(|peer| (peer.address, peer)).collect();
-        self.join(Some(&book), &addresses, &by_address, &devices)
+        self.join(Some(&book), &addresses, &peers, &devices)
     }
 
     #[must_use]
     pub fn sightings_of(&self, addresses: &[IpAddr]) -> Sightings {
-        self.join(None, addresses, &HashMap::new(), &[])
+        self.join(None, addresses, &Peers::default(), &Devices::default())
     }
 
     fn join(
         &self,
         book: Option<&RuleBook>,
         addresses: &[IpAddr],
-        peers: &HashMap<IpAddr, Peer>,
-        devices: &[Device],
+        peers: &Peers,
+        devices: &Devices,
     ) -> Sightings {
         let (answered, hostnames, registrations) = self.answers(addresses);
-        let (observed, located, devices) = self.listed(addresses, &answered, devices);
+        let (observed, mut located, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
         let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
@@ -120,21 +116,22 @@ impl Sniffer {
             }
             None => (observed, Vec::new()),
         };
-        let rows: Vec<(Observed, Option<&Rule>)> = shown
-            .into_iter()
-            .map(|observed| (observed, None))
-            .chain(
-                hidden
-                    .into_iter()
-                    .map(|(observed, rule)| (observed, Some(rule))),
-            )
-            .collect();
         Sightings {
-            rows: rows
+            rows: shown
                 .into_iter()
+                .map(|observed| (observed, None))
+                .chain(
+                    hidden
+                        .into_iter()
+                        .map(|(observed, rule)| (observed, Some(rule))),
+                )
                 .map(|(observed, hidden_by)| {
                     let address = observed.address;
-                    let placed = located.get(&address);
+                    let Located {
+                        country,
+                        place,
+                        network,
+                    } = located.take(address);
                     let registration = registrations.get(&address);
                     let hostname = hostnames.get(&address);
                     let classification_source =
@@ -142,7 +139,7 @@ impl Sniffer {
                     let (organization, organization_source) = organization_of(registration);
                     Sighting {
                         address,
-                        traffic: peers.get(&address).map(|peer| TrafficSighting {
+                        traffic: peers.get(address).map(|peer| TrafficSighting {
                             sent: peer.sent,
                             received: peer.received,
                             sent_rates: peer.sent_rates,
@@ -152,23 +149,12 @@ impl Sniffer {
                             received_gaps: peer.received_gaps.spread(),
                             last_packet: peer.last_packet,
                         }),
-                        country: placed.and_then(|placed| {
-                            placed.country.as_ref().map(|country| country.value.clone())
-                        }),
-                        country_source: placed.and_then(|placed| {
-                            placed.country.as_ref().map(|country| country.source)
-                        }),
-                        place: placed.and_then(|placed| {
-                            placed.place.as_ref().map(|place| place.value.clone())
-                        }),
-                        place_source: placed
-                            .and_then(|placed| placed.place.as_ref().map(|place| place.source)),
-                        network: placed.and_then(|placed| {
-                            placed.network.as_ref().map(|network| network.value.clone())
-                        }),
-                        network_source: placed.and_then(|placed| {
-                            placed.network.as_ref().map(|network| network.source)
-                        }),
+                        country_source: country.as_ref().map(|country| country.source),
+                        country: country.map(|country| country.value),
+                        place_source: place.as_ref().map(|place| place.source),
+                        place: place.map(|place| place.value),
+                        network_source: network.as_ref().map(|network| network.source),
+                        network: network.map(|network| network.value),
                         classification: observed.classification,
                         classification_source,
                         organization,
@@ -199,8 +185,8 @@ impl Sniffer {
         &self,
         addresses: &[IpAddr],
         answered: &AnswerSet,
-        devices: &[Device],
-    ) -> (Vec<Observed>, HashMap<IpAddr, Located>, Vec<DeviceSighting>) {
+        devices: &Devices,
+    ) -> (Vec<Observed>, Placings, Vec<DeviceSighting>) {
         self.lists_handle().read(|lists| {
             let observed: Vec<Observed> = addresses
                 .iter()
@@ -295,12 +281,32 @@ fn organization_of(
     )
 }
 
-fn located(lists: &Lists, addresses: &[IpAddr]) -> HashMap<IpAddr, Located> {
+struct Placings(HashMap<IpAddr, (usize, Located)>);
+
+impl Placings {
+    fn take(&mut self, address: IpAddr) -> Located {
+        let Entry::Occupied(mut entry) = self.0.entry(address) else {
+            return Located::default();
+        };
+        let (left, located) = entry.get_mut();
+        if *left > 1 {
+            *left -= 1;
+            return located.clone();
+        }
+        entry.remove().1
+    }
+}
+
+fn located(lists: &Lists, addresses: &[IpAddr]) -> Placings {
     let locations = lists.locations();
-    addresses
-        .iter()
-        .map(|address| (*address, lists.located_in(&locations, *address)))
-        .collect()
+    let mut placings = HashMap::with_capacity(addresses.len());
+    for address in addresses {
+        placings
+            .entry(*address)
+            .or_insert_with(|| (0, lists.located_in(&locations, *address)))
+            .0 += 1;
+    }
+    Placings(placings)
 }
 
 fn classification_source(
@@ -353,7 +359,7 @@ mod tests {
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
         ];
         let snapshot_count = lists.snapshot_count();
-        let located = located(&lists, &addresses);
+        let mut located = located(&lists, &addresses);
         assert_eq!(
             lists.snapshot_count() - snapshot_count,
             1,
@@ -364,19 +370,24 @@ mod tests {
             city: Some("Helsinki".to_owned()),
         };
         assert_eq!(
-            located
-                .get(&addresses[0])
-                .and_then(|located| located.place.as_ref())
-                .map(|place| place.value.clone()),
+            located.take(addresses[0]).place.map(|place| place.value),
             Some(helsinki.clone())
         );
         assert_eq!(
-            located
-                .get(&addresses[1])
-                .and_then(|located| located.place.as_ref())
-                .map(|place| place.value.clone()),
+            located.take(addresses[1]).place.map(|place| place.value),
             Some(helsinki)
         );
+    }
+
+    #[test]
+    fn places_every_row_of_an_address_named_twice() {
+        let lists = holding_at(&[("dbip-city-lite", CITIES)], Some(clock()));
+        let address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+        let mut located = located(&lists, &[address, address]);
+        let first = located.take(address);
+        assert!(first.place.is_some());
+        assert_eq!(located.take(address), first);
+        assert_eq!(located.take(address), Located::default());
     }
 
     #[test]
