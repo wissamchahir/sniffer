@@ -23,6 +23,67 @@ pub const AS_PREFIX: &str = "AS";
 pub const AS_PREFIX_LOWERCASE: &str = "as";
 pub const SHA_256_BYTES: usize = 32;
 
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_list(download: &[u8]) -> usize {
+    use crate::json::Part::{Any, Each, Key};
+
+    const CEILING: u64 = 8 * 1024 * 1024;
+    const PIA_PATHS: &[&[crate::json::Part<'_>]] =
+        &[&[Key("regions"), Each, Key("servers"), Any, Each, Key("ip")]];
+    const AZURE_PATHS: &[&[crate::json::Part<'_>]] = &[&[
+        Key("values"),
+        Each,
+        Key("properties"),
+        Key("addressPrefixes"),
+        Each,
+    ]];
+
+    let unpacked = refresh::unpack(download, CEILING);
+    let body = unpacked.as_deref().unwrap_or(download);
+    let pia = formats::AddressFormat::Json {
+        paths: PIA_PATHS,
+        after: formats::After::Signature,
+    };
+    let azure = formats::AddressFormat::Json {
+        paths: AZURE_PATHS,
+        after: formats::After::Nothing,
+    };
+    let mut records: usize = 0;
+    for format in [
+        &formats::AddressFormat::Lines,
+        &formats::AddressFormat::Geofeed,
+        &pia,
+        &azure,
+    ] {
+        if let Ok(blocks) = formats::addresses(format, body) {
+            records = records.saturating_add(blocks.records());
+        }
+    }
+    if let Ok(categories) = formats::categories(body) {
+        records = records.saturating_add(categories.records());
+    }
+    if let Ok(networks) = formats::hosting_networks(body) {
+        records = records.saturating_add(networks.records());
+    }
+    if let Ok(shares) = formats::shares(body) {
+        records = records.saturating_add(shares.records());
+    }
+    if let Ok(makers) = formats::makers(body) {
+        records = records.saturating_add(makers.records());
+    }
+    let _ = formats::checksum(body);
+    if let Ok(text) = formats::text(body) {
+        if formats::link(text, "https://download.microsoft.com/", ".json").is_ok() {
+            records = records.saturating_add(1);
+        }
+        if let Some(special) = crate::special::SpecialBlocks::parse(text) {
+            records = records.saturating_add(special.records());
+        }
+    }
+    records
+}
+
 #[cfg(windows)]
 pub use windows::WindowsLists;
 

@@ -428,6 +428,21 @@ impl<W: Write> Write for Capped<W> {
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 
+#[cfg(feature = "fuzzing")]
+pub(crate) fn unpack(download: &[u8], ceiling: u64) -> Option<Vec<u8>> {
+    if !download.starts_with(&GZIP_MAGIC) {
+        return None;
+    }
+    let mut unpacking = Unpacking::new(Vec::new(), ceiling);
+    if unpacking.write_all(download).is_err() {
+        return Some(Vec::new());
+    }
+    match unpacking.finish() {
+        Ok(bytes) => Some(bytes),
+        Err(_) => Some(Vec::new()),
+    }
+}
+
 struct Unpacking<W: Write> {
     capped: Option<Capped<W>>,
     decoder: Option<GzDecoder<Capped<W>>>,

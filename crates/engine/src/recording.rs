@@ -657,6 +657,18 @@ pub fn entries<R: BufRead>(input: R) -> Entries<R> {
     }
 }
 
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_bytes(bytes: &[u8]) -> usize {
+    let mut runs = Runs::new();
+    let mut count: usize = 0;
+    for entry in entries(bytes).flatten() {
+        let _ = runs.track(&entry);
+        count = count.saturating_add(1);
+    }
+    count
+}
+
 enum Line<'text> {
     Whole(Option<&'text str>),
     Cut,

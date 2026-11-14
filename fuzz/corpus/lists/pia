@@ -1,0 +1,4 @@
+{"groups":{"wg":[{"name":"wireguard","ports":[1337]}]},"regions":[{"id":"us_new_york_city","servers":{"ikev2":[{"ip":"158.173.25.39","cn":"newyork433"}],"wg":[{"ip":"158.173.25.24","cn":"newyork434"}]}}]}
+
+ZXdPoNfGmU
+tVwA4DdfWH4/N54iWHwaubEEIk5qiIQ+LSnkMQQgRyy94upupARIH0staNWp

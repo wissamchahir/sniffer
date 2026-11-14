@@ -59,6 +59,12 @@ impl Json {
     }
 }
 
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_bytes(bytes: &[u8]) -> bool {
+    parse(bytes).is_some()
+}
+
 #[must_use]
 pub(crate) fn parse(bytes: &[u8]) -> Option<Json> {
     let text = str::from_utf8(bytes).ok()?;

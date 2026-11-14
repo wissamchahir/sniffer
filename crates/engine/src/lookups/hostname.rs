@@ -413,6 +413,48 @@ fn seconds(found: Option<u32>) -> Duration {
     }
 }
 
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_answer(bytes: &[u8]) -> usize {
+    let lifetime = bytes
+        .get(..4)
+        .and_then(|first| <[u8; 4]>::try_from(first).ok())
+        .map_or(Duration::ZERO, |first| {
+            Duration::from_secs(u64::from(u32::from_be_bytes(first)))
+        });
+    let names: Vec<String> = bytes
+        .split(|byte| *byte == b'\n')
+        .take(32)
+        .filter_map(|line| hostname_text(&String::from_utf8_lossy(line)))
+        .collect();
+    let peer = IpAddr::V4(std::net::Ipv4Addr::new(192, 168, 137, 23));
+    let mut progress = match Resolution::pointer(peer) {
+        LookupProgress::Ask { resolution, .. } => {
+            resolution.advance(DnsReply::Names { names, lifetime })
+        }
+        progress => progress,
+    };
+    if let LookupProgress::Ask { resolution, .. } = progress {
+        let addresses: Vec<IpAddr> = bytes
+            .chunks(4)
+            .take(32)
+            .filter_map(|chunk| <[u8; 4]>::try_from(chunk).ok())
+            .map(|octets| IpAddr::V4(std::net::Ipv4Addr::from(octets)))
+            .collect();
+        progress = resolution.advance(DnsReply::Addresses {
+            addresses,
+            lifetime,
+        });
+    }
+    match progress {
+        LookupProgress::Done {
+            hostname: Some(_), ..
+        } => 2,
+        LookupProgress::Ask { .. } | LookupProgress::Done { hostname: None, .. } => 1,
+        LookupProgress::Failed { .. } => 0,
+    }
+}
+
 fn hostname_text(name: &str) -> Option<String> {
     let name = name.strip_suffix('.').unwrap_or(name);
     let is_hostname = name.len() <= LONGEST_NAME && name.split('.').all(is_label);

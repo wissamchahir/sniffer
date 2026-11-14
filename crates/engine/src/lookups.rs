@@ -23,6 +23,12 @@ use crate::special::PublicAddress;
 
 pub use bootstrap::Bootstrap;
 pub use hostname::{DnsReply, Family, HostnameFailure, Question, ResolvedHostname};
+
+#[cfg(feature = "fuzzing")]
+#[must_use]
+pub(crate) fn reads_dns_answer(bytes: &[u8]) -> usize {
+    hostname::reads_answer(bytes)
+}
 pub use registration::Registration;
 pub use registry::{Fetch, Job};
 pub use service::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
