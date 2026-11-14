@@ -292,9 +292,9 @@ A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and
 ## Recording
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
-Each frame of `watch` gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do.
+Each frame gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do; when a burst outruns the PC, the counts also name the packets Sniffer left behind.
 Type `pause` or `resume` and press Enter to pause or resume the capture, and the recording gets a paused or resumed line for it.
-Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop, with its paused, resumed, closed and ended lines.
+Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop except any the counts name as left behind, with its paused, resumed, closed and ended lines.
 
 `sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).

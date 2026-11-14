@@ -756,7 +756,7 @@ impl<R: BufRead> Iterator for Entries<R> {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
     use std::io::{self, Read};
@@ -767,8 +767,8 @@ mod tests {
     use proptest::test_runner::RngSeed;
 
     use super::{
-        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Layout, Note, Opening, ReadError, RunLifecycle,
-        RunStatistics, Runs, entries, first_line, parse, written,
+        Entry, Keyword, LONGEST_LINE, LONGEST_NOTE, Note, Opening, ReadError, RunLifecycle,
+        RunStatistics, Runs, entries, first_line,
     };
     use crate::adapter::{AdapterId, Origin, Sharing};
     use crate::block::AddressBlock;
@@ -1581,6 +1581,119 @@ mod tests {
         );
     }
 
+    fn an_address() -> impl Strategy<Value = IpAddr> {
+        prop_oneof![
+            any::<u32>().prop_map(|bits| IpAddr::V4(Ipv4Addr::from(bits))),
+            any::<u128>().prop_map(|bits| IpAddr::V6(Ipv6Addr::from(bits))),
+        ]
+    }
+
+    fn a_time() -> impl Strategy<Value = SystemTime> {
+        (1_700_000_000_000_000_u64..1_900_000_000_000_000).prop_map(at)
+    }
+
+    fn a_run() -> impl Strategy<Value = RunNumber> {
+        any::<u64>().prop_map(RunNumber::of)
+    }
+
+    fn an_origin() -> impl Strategy<Value = Origin> {
+        prop_oneof![
+            Just(Origin::ThisComputer),
+            Just(Origin::Console(Sharing::MobileHotspot)),
+            Just(Origin::Console(Sharing::InternetConnectionSharing)),
+            Just(Origin::Chosen),
+        ]
+    }
+
+    fn a_block() -> impl Strategy<Value = AddressBlock> {
+        prop_oneof![
+            (any::<u32>(), 0_u8..=32).prop_map(|(bits, prefix_length)| {
+                AddressBlock::new(Ipv4Addr::from(bits), prefix_length).expect("a block")
+            }),
+            (any::<u128>(), 0_u8..=128).prop_map(|(bits, prefix_length)| {
+                AddressBlock::new(Ipv6Addr::from(bits), prefix_length).expect("a block")
+            }),
+        ]
+    }
+
+    fn an_adapter() -> impl Strategy<Value = AdapterId> {
+        "[0-9A-Z{}_-]{1,40}".prop_map(|name| AdapterId::of(&name))
+    }
+
+    fn an_opening() -> impl Strategy<Value = Opening> {
+        (a_run(), an_origin(), a_block(), an_adapter()).prop_map(
+            |(run, origin, network, adapter)| Opening {
+                run,
+                origin,
+                network,
+                adapter,
+            },
+        )
+    }
+
+    fn a_note() -> impl Strategy<Value = Note> {
+        "[ -~]{1,64}".prop_filter_map("a note", |text| Note::new(&text))
+    }
+
+    fn a_datagram() -> impl Strategy<Value = Datagram> {
+        (
+            an_address(),
+            an_address(),
+            a_time(),
+            any::<u16>(),
+            any::<u16>(),
+            any::<u16>(),
+            prop_oneof![Just(Direction::Sent), Just(Direction::Received)],
+            proptest::option::of(any::<[u8; 6]>()),
+        )
+            .prop_map(
+                |(remote, local, time, local_port, remote_port, bytes, direction, hardware)| {
+                    Datagram {
+                        reading: if remote.is_ipv4() && local.is_ipv4() {
+                            AddressReading::Ipv4Header
+                        } else {
+                            AddressReading::Ipv6Header
+                        },
+                        local_hardware: match direction {
+                            Direction::Sent => hardware,
+                            Direction::Received => None,
+                        },
+                        remote,
+                        local,
+                        hardware,
+                        ports: Ports {
+                            local: local_port,
+                            remote: remote_port,
+                        },
+                        direction,
+                        bytes,
+                        time,
+                    }
+                },
+            )
+    }
+
+    fn an_entry() -> impl Strategy<Value = Entry> {
+        prop_oneof![
+            (a_time(), an_opening()).prop_map(|(time, opening)| Entry::Started { time, opening }),
+            (a_time(), an_opening()).prop_map(|(time, opening)| Entry::Resumed { time, opening }),
+            (a_time(), a_run()).prop_map(|(time, run)| Entry::Paused { time, run }),
+            (a_time(), a_run()).prop_map(|(time, run)| Entry::Closed { time, run }),
+            a_datagram().prop_map(Entry::Datagram),
+            (a_time(), a_note()).prop_map(|(time, note)| Entry::Note { time, note }),
+            (a_time(), a_run(), any::<u32>(), any::<u32>()).prop_map(
+                |(time, run, received, dropped)| Entry::Statistics {
+                    time,
+                    statistics: RunStatistics {
+                        run,
+                        statistics: Statistics { received, dropped },
+                    },
+                },
+            ),
+            a_time().prop_map(|time| Entry::Ended { time }),
+        ]
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig {
             cases: 256,
@@ -1590,9 +1703,25 @@ mod tests {
         })]
 
         #[test]
-        fn reads_back_every_line_it_accepts(line in any::<String>()) {
-            if let Some(entry) = parse(&line, Layout::NEWEST) {
-                prop_assert_eq!(written(&entry, Layout::NEWEST), line);
+        fn reads_back_every_entry_it_writes(entry in an_entry()) {
+            let text = format!("{}\n{entry}\n", first_line());
+            prop_assert_eq!(read(&text), [Ok(entry)], "{}", text);
+        }
+
+        #[test]
+        fn writes_back_the_line_it_accepts(entry in an_entry()) {
+            let line = entry.to_string();
+            for place in 0..line.len() {
+                let mut changed = line.clone().into_bytes();
+                changed[place] = b'0';
+                let mut text = format!("{}\n", first_line()).into_bytes();
+                text.extend_from_slice(&changed);
+                text.push(b'\n');
+                let read: Vec<_> = entries(text.as_slice()).collect();
+                if let [Ok(read)] = read.as_slice() {
+                    let changed = std::str::from_utf8(&changed).expect("a line the reader accepts");
+                    prop_assert_eq!(read.to_string(), changed, "byte {}", place);
+                }
             }
         }
     }

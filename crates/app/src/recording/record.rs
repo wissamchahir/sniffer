@@ -31,10 +31,11 @@ pub(super) fn record(
             host,
             &mut || {
                 let progress = recording.progress();
+                let left_behind = left_behind_suffix(recording.left_behind());
                 progress.failure.map_or_else(
                 || {
                     Ok(format!(
-                        "Recording to {path}: {}, {}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
+                        "Recording to {path}: {}, {}{left_behind}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
                         wording::counted(progress.datagrams, "packet", "packets"),
                         wording::counted(progress.notes, "note", "notes"),
                         MARKERS.join(", ")
@@ -48,13 +49,14 @@ pub(super) fn record(
             None,
             Some(&notes),
         );
+        let left_behind = left_behind_suffix(recording.left_behind());
         let finished = recording.finish();
         followed?;
         let progress =
             finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
         writeln!(
             output,
-            "\nSaved {} and {} to {path}.",
+            "\nSaved {} and {} to {path}{left_behind}.",
             wording::counted(progress.datagrams, "packet", "packets"),
             wording::counted(progress.notes, "note", "notes")
         )
@@ -62,21 +64,34 @@ pub(super) fn record(
     })
 }
 
+fn left_behind_suffix(left_behind: u64) -> String {
+    match left_behind {
+        0 => String::new(),
+        left_behind => format!(
+            ", leaving {} behind",
+            wording::counted(left_behind, "packet", "packets")
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::io::{self, Write};
-    use std::time::{Duration, SystemTime};
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+    use std::time::{Duration, Instant, SystemTime};
 
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
     use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
-    use sniffer_engine::test_support::INTERNET_PEER;
+    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, clock as now};
 
     use super::super::Recording;
     use crate::capture::tests::{IntoParts, Opening, Scratch, TestCapture, wi_fi};
     use crate::command::tests::{run_creating, run_without_engine};
+    use crate::command::{Host, REAL_PACER, run};
     use sniffer_engine::sniffer::Parts;
 
     fn datagram() -> Datagram {
@@ -349,6 +364,160 @@ mod tests {
             crate::wording::counted(0_u64, "note", "notes"),
             recording.path()
         )));
+    }
+
+    #[derive(Clone, Default)]
+    struct Shown(Arc<Mutex<Vec<u8>>>);
+
+    impl Write for Shown {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("the output").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Shown {
+        fn text(&self) -> String {
+            String::from_utf8(self.0.lock().expect("the output").clone()).expect("text")
+        }
+    }
+
+    struct Held {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        is_first_flush: bool,
+        flushed: mpsc::Sender<()>,
+        gate: mpsc::Receiver<()>,
+    }
+
+    impl Write for Held {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.bytes
+                .lock()
+                .expect("the recording")
+                .extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            if self.is_first_flush {
+                self.is_first_flush = false;
+                let _ = self.flushed.send(());
+                let _ = self.gate.recv_timeout(PATIENCE);
+            }
+            Ok(())
+        }
+    }
+
+    fn is_never_interrupted() -> bool {
+        false
+    }
+
+    const FLOOD: usize = 33_000;
+
+    #[test]
+    fn says_when_packets_were_left_behind() {
+        let (flushed, is_flushed) = mpsc::channel();
+        let (opener, gate) = mpsc::channel();
+        let (opened, is_opened) = mpsc::channel();
+        let computer = TestCapture {
+            opening_reporter: Some(Arc::new(Mutex::new(opened))),
+            ..TestCapture::with(vec![wi_fi()], Opening::Holds)
+        };
+        let feeding = computer.clone();
+        let shown = Shown::default();
+        let console = shown.clone();
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let recording = Recording::new();
+        let path = recording.path().to_owned();
+        let (ended, ending) = mpsc::channel();
+        let command = thread::spawn(move || {
+            let parts = move || feeding.clone().parts();
+            let gate = Mutex::new(Some(gate));
+            let flushed = Mutex::new(Some(flushed));
+            let create = move |_path: &str| -> io::Result<Box<dyn Write + Send>> {
+                Ok(Box::new(Held {
+                    bytes: Arc::clone(&bytes),
+                    is_first_flush: true,
+                    flushed: flushed
+                        .lock()
+                        .expect("the flush")
+                        .take()
+                        .expect("one flush"),
+                    gate: gate.lock().expect("the gate").take().expect("one gate"),
+                }))
+            };
+            let typed = Mutex::new(None);
+            let host = Host {
+                parts: &parts,
+                clock: &now,
+                pacer: &REAL_PACER,
+                typed: &typed,
+                create: &create,
+                is_interrupted: &is_never_interrupted,
+            };
+            let arguments = vec![
+                "record".to_owned(),
+                path,
+                "--for".to_owned(),
+                "3".to_owned(),
+            ];
+            let mut output = console;
+            let mut errors = Vec::new();
+            let code = run(&arguments, &mut output, &mut errors, &host);
+            let _ = ended.send((
+                code,
+                String::from_utf8(errors).expect("the errors are text"),
+            ));
+        });
+        assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
+        assert_eq!(is_opened.recv_timeout(PATIENCE), Ok(()));
+        let deadline = Instant::now() + PATIENCE;
+        while computer.open_count() == 0 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(computer.open_count(), 1);
+        for _ in 0..FLOOD {
+            assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+        }
+        thread::sleep(Duration::from_millis(50));
+        for _ in 0..FLOOD {
+            assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+        }
+        let patience = Instant::now() + Duration::from_secs(5);
+        while !shown.text().contains("leaving ") && Instant::now() < patience {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(opener.send(()).is_ok());
+        let (code, errors) = ending
+            .recv_timeout(PATIENCE)
+            .expect("the command ends in time");
+        assert_eq!((code, errors.as_str()), (0, ""));
+        command.join().expect("the command thread ends");
+        let text = shown.text();
+        let frames: Vec<&str> = text.split("\n\n").collect();
+        assert!(frames.len() > 1, "{text}");
+        assert!(
+            frames
+                .iter()
+                .skip(1)
+                .any(|frame| frame.contains("leaving ") && frame.contains(" behind.")),
+            "{text}"
+        );
+        let saved = text
+            .lines()
+            .find(|line| line.starts_with("Saved "))
+            .expect("a saved line");
+        let left_behind = saved
+            .split("leaving ")
+            .nth(1)
+            .and_then(|clause| clause.split(' ').next())
+            .and_then(|count| count.parse::<u64>().ok())
+            .expect("the saved line names the packets left behind");
+        assert!(left_behind > 0, "{saved}");
     }
 
     struct Panicking {
