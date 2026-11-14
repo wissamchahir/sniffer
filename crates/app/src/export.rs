@@ -205,6 +205,25 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_file_of_yours_that_only_ends_in_a_number() {
+        let path = path("ending.csv");
+        let name = path
+            .file_name()
+            .expect("a name")
+            .to_string_lossy()
+            .into_owned();
+        let worded = path.with_file_name(format!("{name}.part.notes-2"));
+        let without_process = path.with_file_name(format!("{name}.part.-5"));
+        fs::write(&worded, "my own notes").expect("a file of the user's");
+        fs::write(&without_process, "my own notes").expect("a file of the user's");
+        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
+        let is_kept = worded.exists() && without_process.exists();
+        let _ = fs::remove_file(&worded);
+        let _ = fs::remove_file(&without_process);
+        assert!(is_kept, "Sniffer deleted a file it never wrote");
+    }
+
+    #[test]
     fn keeps_a_part_another_writer_holds() {
         let path = path("held.csv");
         let part = part_of(&path);

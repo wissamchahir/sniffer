@@ -665,6 +665,64 @@ pub(super) mod tests {
     const CEILING_DATAGRAMS: u32 = 5_000_000;
     const CEILING_DEADLINE: Duration = Duration::from_secs(60);
 
+    struct Measurement {
+        shape: Shape,
+        handled: u64,
+        total: u64,
+        elapsed: Duration,
+        delivered: u64,
+        read_in: Option<Duration>,
+        dropped: u64,
+        waiting: u64,
+        largest_backlog: u64,
+        is_ended_on_deadline: bool,
+    }
+
+    impl Measurement {
+        fn rate(count: u64, elapsed: Duration) -> f64 {
+            (count as f64 / elapsed.as_secs_f64()).round()
+        }
+
+        fn line(&self) -> String {
+            let capture = match self.read_in {
+                Some(read_in) => format!(
+                    "capture thread read {} datagrams in {:.3} s, {} a second",
+                    self.total,
+                    read_in.as_secs_f64(),
+                    Self::rate(self.total, read_in)
+                ),
+                None if self.delivered == self.total => format!(
+                    "capture thread read {} datagrams in at most {:.3} s, at least {} a second",
+                    self.delivered,
+                    self.elapsed.as_secs_f64(),
+                    Self::rate(self.delivered, self.elapsed)
+                ),
+                None => format!("capture thread read {} datagrams", self.delivered),
+            };
+            let ending = if self.is_ended_on_deadline {
+                format!(
+                    "the {} second deadline ended the run before every datagram was handled",
+                    CEILING_DEADLINE.as_secs()
+                )
+            } else if self.handled < self.total {
+                "the service handled every datagram that reached it".to_owned()
+            } else {
+                "the service handled every datagram".to_owned()
+            };
+            format!(
+                "{:?} from memory: service handled {} of {} datagrams in {:.3} s, {} a second; {capture}; {} letters dropped at the queue ceiling, {} left waiting, largest queue backlog {}; {ending}",
+                self.shape,
+                self.handled,
+                self.total,
+                self.elapsed.as_secs_f64(),
+                Self::rate(self.handled, self.elapsed),
+                self.dropped,
+                self.waiting,
+                self.largest_backlog
+            )
+        }
+    }
+
     fn ceiling(shape: Shape) {
         let (sniffer, delivered) = capture_only(
             Load::Memory {
@@ -675,24 +733,120 @@ pub(super) mod tests {
         let start = Instant::now();
         let total = u64::from(CEILING_DATAGRAMS);
         let mut read_in = None;
-        let mut most_behind = 0;
-        while sniffer.capture_handle().read(handled) < total && start.elapsed() < CEILING_DEADLINE {
+        let mut largest_backlog = 0;
+        let mut handled_now;
+        let mut dropped;
+        let is_ended_on_deadline;
+        let mut has_looked = false;
+        loop {
+            handled_now = sniffer.capture_handle().read(handled);
+            dropped = sniffer.capture_handle().left_behind();
             let read = delivered.load(Ordering::Relaxed);
-            if read == total && read_in.is_none() {
+            largest_backlog = largest_backlog.max(sniffer.capture_handle().backlog());
+            if read == total && read_in.is_none() && has_looked {
                 read_in = Some(start.elapsed());
             }
-            most_behind =
-                most_behind.max(read.saturating_sub(sniffer.capture_handle().read(handled)));
+            has_looked = true;
+            let is_settled = read == total && handled_now.saturating_add(dropped) >= total;
+            if handled_now >= total || is_settled || start.elapsed() >= CEILING_DEADLINE {
+                is_ended_on_deadline = handled_now < total && !is_settled;
+                break;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let handled_in = start.elapsed();
-        let rate =
-            |elapsed: Duration| (f64::from(CEILING_DATAGRAMS) / elapsed.as_secs_f64()).round();
-        println!(
-            "{shape:?} from memory: {total} datagrams, capture thread {} a second, service {} a second, largest backlog seen every 10 ms {most_behind}",
-            read_in.map_or(0.0, rate),
-            rate(handled_in)
+        let elapsed = start.elapsed();
+        let waiting = sniffer.capture_handle().backlog();
+        let measurement = Measurement {
+            shape,
+            handled: handled_now,
+            total,
+            elapsed,
+            delivered: delivered.load(Ordering::Relaxed),
+            read_in,
+            dropped,
+            waiting,
+            largest_backlog,
+            is_ended_on_deadline,
+        };
+        println!("{}", measurement.line());
+    }
+
+    #[test]
+    fn reports_the_rate_the_service_handled_and_the_queue_counts() {
+        let kept_up = Measurement {
+            shape: Shape::Strangers,
+            handled: 5_000_000,
+            total: 5_000_000,
+            elapsed: Duration::from_secs(1),
+            delivered: 5_000_000,
+            read_in: None,
+            dropped: 0,
+            waiting: 0,
+            largest_backlog: 12,
+            is_ended_on_deadline: false,
+        };
+        let line = kept_up.line();
+        assert!(
+            line.contains(
+                "service handled 5000000 of 5000000 datagrams in 1.000 s, 5000000 a second"
+            ),
+            "{line}"
         );
+        assert!(line.contains("at least 5000000 a second"), "{line}");
+        assert!(!line.contains("capture thread 0 a second"), "{line}");
+        assert!(
+            line.contains("the service handled every datagram"),
+            "{line}"
+        );
+
+        let dropped = Measurement {
+            shape: Shape::KnownPeers,
+            handled: 1_000_000,
+            total: 5_000_000,
+            elapsed: Duration::from_secs(2),
+            delivered: 5_000_000,
+            read_in: Some(Duration::from_secs(1)),
+            dropped: 4_000_000,
+            waiting: 0,
+            largest_backlog: 32_760,
+            is_ended_on_deadline: false,
+        };
+        let line = dropped.line();
+        assert!(
+            line.contains(
+                "service handled 1000000 of 5000000 datagrams in 2.000 s, 500000 a second"
+            ),
+            "{line}"
+        );
+        assert!(
+            line.contains("4000000 letters dropped at the queue ceiling"),
+            "{line}"
+        );
+        assert!(
+            line.contains("the service handled every datagram that reached it"),
+            "{line}"
+        );
+        assert!(!line.contains("deadline"), "{line}");
+
+        let cut = Measurement {
+            shape: Shape::NewPeers,
+            handled: 1_000_000,
+            total: 5_000_000,
+            elapsed: Duration::from_secs(60),
+            delivered: 5_000_000,
+            read_in: Some(Duration::from_secs(1)),
+            dropped: 3_000_000,
+            waiting: 1_000_000,
+            largest_backlog: 32_760,
+            is_ended_on_deadline: true,
+        };
+        let line = cut.line();
+        assert!(line.contains("16667 a second"), "{line}");
+        assert!(
+            line.contains("the 60 second deadline ended the run"),
+            "{line}"
+        );
+        assert!(line.contains("1000000 left waiting"), "{line}");
     }
 
     #[test]

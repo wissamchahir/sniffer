@@ -18,7 +18,7 @@ A number comes from a real capture, a measurement or a published source, and the
 | How long a command waits for the capture service to start | 30 seconds                                               | Chosen, so a blocked Npcap call fails with a message instead of hanging                                                                                                                               |
 | How long a test waits for one step                        | 5 seconds, five statistics intervals                     | Chosen, so a slow machine still sees five ticks before a test gives up                                                                                                                                |
 | How long the flood test drains                            | 10 seconds after the blast                               | Chosen, so the backlog measured at the end has time to clear                                                                                                                                          |
-| The flood test's ceiling deadline                         | 60 seconds                                               | Chosen, above the 10-second blast and the measured handling rate                                                                                                                                      |
+| The load measurement's deadline                           | 60 seconds                                               | Chosen, above the 1.7 seconds the slowest measured shape took to handle what reached it, so a stuck run still ends                                                                                    |
 
 How fast the capture was measured to run is in [limits.md](limits.md).
 
@@ -162,3 +162,10 @@ DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-1
 The mobile rules of [ip-types.md](../concepts/ip-types.md) were checked by hand on a sample of carrier addresses before any capture, and the hosting caps on a sample of known networks.
 The sample and the check are not in this repository, so neither check can be re-run.
 Both get checked again on real captures.
+
+## Build
+
+| Number                                    | Value            | From                                                                                                                                                                                                      |
+| ----------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sniffer.exe`'s size in the release build | 12,795,904 bytes | Measured on the PC on 2026-11-14 with rustc 1.99.1, from a clean `cargo build --release --locked -p sniffer` under `lto = "fat"` and `codegen-units = 1`, against 13,271,552 bytes under Cargo's defaults |
+| A clean release build's time              | 101.3 seconds    | The same clean build, against 59.3 seconds under Cargo's defaults                                                                                                                                        |
