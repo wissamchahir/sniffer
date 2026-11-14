@@ -8,6 +8,7 @@ Who counts as a peer, and the states a peer goes through, are in [peers.md](peer
 Sniffer captures on the adapter the console joins, as set up in [console-sharing.md](../getting-started/console-sharing.md).
 With no console adapter, it captures this PC's own traffic instead.
 The capture only listens, and never sends, spoofs or redirects traffic; what Sniffer itself sends is in [privacy.md's table](privacy.md#what-leaves-the-pc).
+Sniffer opens that adapter with promiscuous mode off, so it sees only frames addressed to or sent by the PC's adapter, and a console on the same Wi-Fi that does not share through the PC shows nothing.
 
 | Kept                                                   | Dropped                                              |
 | ------------------------------------------------------ | ---------------------------------------------------- |

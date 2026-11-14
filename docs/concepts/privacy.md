@@ -5,7 +5,7 @@ What leaves the PC, to whom, and what never does.
 ## What never leaves the PC
 
 - Your labels, lists, notes, hide rules and history, kept in the files [storage.md](../reference/storage.md) lists.
-- What peers send: Sniffer keeps no packet's contents, and a recording holds each packet's time, direction, addresses, ports and size, the notes you type, each run's adapter and network, and Npcap's drop counts, in the file you name.
+- What peers send: Sniffer keeps no packet's contents, and a recording holds each packet's time, direction, addresses, ports, size and the sender's hardware address, the notes you type, each run's number, origin, adapter and network, and Npcap's processed and dropped counts, in the file you name.
 - Usernames: Sniffer never looks them up.
 
 Sniffer sends no HTTP request or DNS query to check the internet connection, since Windows tells it whether the PC is online.
@@ -23,7 +23,7 @@ While a capture runs, it sends one ICMP echo a second to your line's target, bel
 | Your line      | The target saved in `Sniffer.sqlite`, `1.1.1.1` by default         | No                                            | Once a second while a capture runs, and only then                                                         |
 
 Your line's echo is one ICMP echo request with 32 bytes of zeroes, and it carries your PC's public address like any other packet.
-Sniffer never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and changing it is the only way to change where the echo goes.
+Sniffer never echoes a peer, a player or any address from the peer table: the target is the one address saved in `Sniffer.sqlite`, and no command changes it yet.
 
 Sniffer looks up each public address your console sends to, during `sniffer watch`, `record` and `types`, and the one address you give `sniffer details`.
 An address joins the peer list only once your console sends to it, so a stranger's probe never triggers a lookup.
@@ -31,10 +31,11 @@ While the PC is offline, Sniffer looks nothing up, and asks again when it is bac
 A registry that sends Sniffer on to another registry shows that one the address too.
 
 Every download and RDAP request goes over HTTPS through Windows' own HTTP stack, with the proxy Windows uses, no cookies, no Windows logon, and `Sniffer/` and its version as its user agent.
+An RDAP request adds `Accept: application/rdap+json`, and a list request also returns the `ETag` or `Last-Modified` its server sent last time, in `If-None-Match` or `If-Modified-Since`, so those and the user agent are the only headers Sniffer sends.
 Like any website, each server sees your PC's public address.
 `sniffer lists --try LIST --from ADDRESS` fetches the HTTPS address you give it once, and refuses one that holds a public IPv4 or IPv6 address.
 
 ## Sharing your files
 
-A recording, a session numbers file and Sniffer's databases hold your peers' public addresses.
+A recording and Sniffer's databases hold your peers' public addresses, and a recording also holds your own devices' hardware addresses.
 `sniffer analyse FILE --save NEW` leaves out every address, and replaces the recording's name with `the recording` when the name holds an address.

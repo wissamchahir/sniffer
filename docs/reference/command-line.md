@@ -141,6 +141,7 @@ A chosen device counts in both directions, and a datagram with no hardware addre
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
 The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
+No command changes the target yet.
 Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
 It waits up to one second for the first echo before the first frame, and it appears only once an echo has run.
 Sizes count 1,000 bytes to a kilobyte, and a country, city or network with no match says `Unknown`.
