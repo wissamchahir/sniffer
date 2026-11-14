@@ -18,7 +18,12 @@ The capture only listens, and never sends, spoofs or redirects traffic; what Sni
 An IPv4 fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
 The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read.
 An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP between two addresses that are not link-local or unique-local is counted as a packet Sniffer can't read.
-A Teredo packet on UDP port 3544 shows the peer it carries when its inner IPv6 packet names a Teredo address that encodes a public IPv4 address: Sniffer reads the peer's IPv4 address and port from that address, and counts the rest as Teredo packets it can't read, since a received packet's origin indication names the relay that sent it to the server.
+A datagram on UDP port 3544 is read by its payload: when its payload, after the authentication and origin headers, is no IPv6 packet, Sniffer reads it by its IPv4 header like any other datagram.
+An inner packet with no Teredo address on the console's side, or whose remote is link-local or multicast, names no peer and is not counted.
+A Teredo packet shows the peer it carries when its inner IPv6 packet names a Teredo address that encodes a public IPv4 address: Sniffer reads the peer's IPv4 address and port from that address.
+A received packet's origin indication names the relay that sent it to the server, so an inner packet between the console's Teredo address and a native global address is counted as a Teredo packet Sniffer can't read.
+An inner Teredo address that encodes a private IPv4 address is dropped without a count.
+A received Teredo packet keeps the peer its inner source names only when its outer IPv4 sender is the console's Teredo server or the peer's mapped address, and Sniffer counts any other sender's packet as a Teredo packet it can't read.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.

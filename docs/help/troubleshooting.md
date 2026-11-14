@@ -35,7 +35,7 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 | `20000 peers, the most Sniffer keeps`                                 | The table is full, and Sniffer counts the packets to new addresses it leaves out                                                |
 | `N packets from M addresses before your console sent to them`         | They arrived before your console sent to them, so Sniffer counted them and left them out of the table                           |
 | `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter between two addresses that are not link-local or unique-local, and Sniffer can't name its peer yet |
-| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried a tunnel whose peer Sniffer couldn't read                                                                 |
+| `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried an inner packet from a native global address, which Sniffer couldn't name as a peer                       |
 | `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                             |
 | `Your line: no answer yet, 1 of 1 lost, to 1.1.1.1`                   | The target didn't answer the echo in a second, so this session has lost every echo so far                                       |
 | `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Npcap couldn't open the adapter, and REASON says why                                                                            |

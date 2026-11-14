@@ -133,8 +133,8 @@ impl ListsService {
         let capture = mailbox.sink(Event);
         subscribe(Sink::new(move |feed| match feed {
             Feed::Started(_) | Feed::Resumed(_) => capture.has_delivered(Happening::CaptureStarted),
-            Feed::Paused(_) | Feed::Closed(_) => capture.has_delivered(Happening::CaptureStopped),
-            Feed::Datagram(_) => true,
+            Feed::Closed(_) => capture.has_delivered(Happening::CaptureStopped),
+            Feed::Paused(_) | Feed::Datagram(_) => true,
         }));
         Self {
             lists,
@@ -252,9 +252,6 @@ impl Service for ListsService {
             Ok(mut place) => {
                 self.load(&mut place, now);
                 self.place = Some(place);
-                if is_unwatched {
-                    self.clear_retries();
-                }
                 self.pump(now);
             }
             Err(reason) => {
@@ -275,9 +272,9 @@ impl Service for ListsService {
         match happening {
             Happening::Finished { key, result } => self.accept(key, result, now),
             Happening::Link(link) => {
-                let is_up_before = self.link == Link::Up;
+                let was_down = self.link == Link::Down;
                 self.link = link;
-                if link == Link::Up && !is_up_before {
+                if link == Link::Up && was_down {
                     self.clear_retries();
                 }
                 self.pump(now);
