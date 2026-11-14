@@ -48,6 +48,33 @@ Anyone can run the same Clippy lints:
 cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-msvc -- -D warnings -W clippy::expect_used -W clippy::indexing_slicing -W clippy::panic -W clippy::string_slice -W clippy::unwrap_used
 ```
 
+## Fuzzing
+
+The packet reader has a fuzz target on the Mac, built with cargo-fuzz 0.13.2 and libFuzzer, which needs nightly and does not run on Windows.
+It lives in its own workspace at `fuzz/`, so neither `cargo test --workspace` nor a release build compiles it.
+Its seeds are frames built by `fuzz/src/bin/seeds.rs` from the same shapes the datagram tests use, with the test addresses only.
+
+Install the tool once:
+
+```text
+cargo install cargo-fuzz --version 0.13.2 --locked
+```
+
+Rebuild the seeds after a change to their frames:
+
+```text
+cargo run --manifest-path fuzz/Cargo.toml --bin seeds
+```
+
+Run one fixed campaign of thirty minutes:
+
+```text
+cargo +nightly fuzz run datagram --fuzz-dir fuzz -- -max_total_time=1800 -timeout=10
+```
+
+The run prints its executions and coverage as it goes and writes a crash to `fuzz/artifacts/datagram/`.
+Each crash becomes a test in `crates/engine/src/datagram.rs` and a fix, as the audit says.
+
 ## Mutation testing
 
 `Scripts/mutants` copies the worktree to the Windows PC and runs `cargo mutants --workspace` there by hand once per milestone, so Windows-only code counts too, and every mutant must fail a test.

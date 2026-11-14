@@ -8,6 +8,8 @@ mod hex;
 mod reader;
 
 pub use atlas::Locations;
+#[cfg(test)]
+use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
 
 #[cfg(test)]
@@ -75,19 +77,19 @@ impl fmt::Display for Place {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{Ipv4Addr, Ipv6Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
     use super::{
-        AsNumber, BUILT_IN_NETWORKS, Cities, Country, Location, Locations, MaxMindDatabase,
-        MaxMindLayout, NetworkName, Place,
+        AsNumber, BUILT_IN_NETWORKS, Cities, Country, GeoIpError, Location, Locations,
+        MaxMindDatabase, MaxMindLayout, NetworkName, Place,
     };
     use crate::block::AddressBlock;
     use crate::special::SpecialBlocks;
     use crate::test_support::INTERNET_PEER;
     use crate::test_support::fixtures::{
-        CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
+        CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6, looping,
     };
 
     fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
@@ -148,23 +150,35 @@ mod tests {
     }
 
     #[test]
-    fn review_counts_the_records_of_a_database_whose_tree_loops() {
-        let reader = maxminddb::Reader::from_source(NETWORKS_V6.to_vec()).expect("a database");
-        let nodes = usize::try_from(reader.metadata().node_count).expect("a count");
-        let record_bits = usize::from(reader.metadata().record_size);
-        let tree_bytes = nodes * record_bits * 2 / 8;
-        let mut looping = NETWORKS_V6.to_vec();
-        for byte in looping.iter_mut().take(tree_bytes) {
-            *byte = 0;
-        }
+    fn opens_a_database_whose_tree_loops_and_refuses_it_when_counted() {
         let (opened, open) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let _ = opened.send(MaxMindDatabase::open(looping, MaxMindLayout::Networks).is_err());
+            let networks = MaxMindDatabase::open(looping(NETWORKS_V6), MaxMindLayout::Networks)
+                .expect("the looping tree still opens");
+            let cities = Cities::open(looping(CITIES_V6)).expect("the looping tree still opens");
+            let address = IpAddr::from(Ipv6Addr::new(
+                0x2a00, 0x1450, 0x4001, 0x82f, 0, 0, 0, 0x200e,
+            ));
+            let _ = opened.send((
+                (networks.is_empty(), networks.records(), networks.walked()),
+                (cities.is_empty(), cities.records(), cities.walked()),
+                (networks.network(address), cities.place(address)),
+                (
+                    networks.network(IpAddr::from(INTERNET_PEER)),
+                    cities.place(IpAddr::from(INTERNET_PEER)),
+                ),
+            ));
         });
+        let loops = || Err(GeoIpError::Unreadable("its search tree loops".to_owned()));
         assert_eq!(
             open.recv_timeout(Duration::from_secs(20)),
-            Ok(true),
-            "the looping tree is refused"
+            Ok((
+                (true, 0, loops()),
+                (true, 0, loops()),
+                (None, None),
+                (None, None),
+            )),
+            "the looping tree answers nothing and is refused when counted"
         );
     }
 

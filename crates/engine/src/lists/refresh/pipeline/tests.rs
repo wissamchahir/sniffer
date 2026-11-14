@@ -1,5 +1,5 @@
 use std::io;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, UNIX_EPOCH};
@@ -22,7 +22,8 @@ use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::tests::published;
-use crate::test_support::fixtures::{CITIES, CLOUDFLARE, COUNTRIES, NETWORKS};
+use crate::location::Locations;
+use crate::test_support::fixtures::{CITIES, CITIES_V6, CLOUDFLARE, COUNTRIES, NETWORKS, looping};
 use crate::test_support::{NOW, Page, ServedPages};
 
 fn refusing_digest(_bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
@@ -559,6 +560,83 @@ fn keeps_a_city_file_that_arrived_already_unpacked() {
             .map(|index| index.records()),
         Some(1)
     );
+}
+
+fn is_mapped(index: &Index) -> bool {
+    matches!(index, Index::Cities(cities) if cities.is_mapped())
+}
+
+fn placed(index: &Index, address: impl Into<IpAddr>) -> Option<String> {
+    let mut locations = Locations::built_in();
+    index.install(&mut locations);
+    locations.place(address).and_then(|place| place.city)
+}
+
+#[test]
+fn maps_the_city_file_and_keeps_answering_while_it_is_replaced_and_removed() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let cities = entry("dbip-city-lite");
+    let helsinki = Ipv4Addr::new(1, 2, 3, 4);
+    let frankfurt = Ipv6Addr::new(0x2a00, 0x1450, 0x4001, 0x082f, 0, 0, 0, 0x200e);
+    let (mut http, _) = serving(vec![
+        ("2026-11", answer(404, b"")),
+        ("2026-10", answer(200, CITIES)),
+    ]);
+    let refreshed = refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf);
+    let (downloaded, _) = changed(refreshed).expect("last month's file is kept");
+    let launched = load(cities, &shelf, Some(&month("2026-10")))
+        .expect("the cache reads")
+        .expect("the file is there");
+    assert!(is_mapped(&downloaded), "a kept download is mapped");
+    assert!(is_mapped(&launched), "a saved file is mapped");
+    assert_eq!((downloaded.records(), launched.records()), (1, 1));
+    let october = FileName::new("dbip-city-lite-2026-10.mmdb").expect("a file name");
+    let mut staged = shelf.stage(&october).expect("the shelf stages");
+    io::Write::write_all(&mut staged, CITIES_V6).expect("the new file writes");
+    staged
+        .written()
+        .expect("the new file syncs")
+        .commit()
+        .expect("a mapped file is replaced under its own name");
+    let replaced = load(cities, &shelf, Some(&month("2026-10")))
+        .expect("the cache reads")
+        .expect("the file is there");
+    let last = month("2026-10");
+    let mut later = order(cities, 1, &stop, &validators);
+    later.held.stamp = Some(&last);
+    let (mut http, _) = serving(vec![("2026-11", answer(200, CITIES_V6))]);
+    let (november, _) =
+        changed(refresh(&later, &mut http, &shelf)).expect("this month's file is kept");
+    assert!(is_mapped(&november));
+    shelf
+        .remove(&october)
+        .expect("a mapped file is removed once the ledger names the new one");
+    assert_eq!(
+        shelf.names().expect("the shelf lists"),
+        [FileName::new("dbip-city-lite-2026-11.mmdb").expect("a file name")]
+    );
+    for old in [&downloaded, &launched] {
+        assert_eq!(placed(old, helsinki).as_deref(), Some("Helsinki"));
+        assert_eq!(placed(old, frankfurt), None);
+    }
+    for new in [&replaced, &november] {
+        assert_eq!(placed(new, frankfurt).as_deref(), Some("Frankfurt am Main"));
+        assert_eq!(placed(new, helsinki), None);
+    }
+}
+
+#[test]
+fn refuses_a_downloaded_city_file_whose_tree_loops_and_keeps_nothing() {
+    let (_scratch, shelf, stop, validators) = ready();
+    let cities = entry("dbip-city-lite");
+    let (mut http, _) = serving(vec![("2026-11", answer(200, &looping(CITIES_V6)))]);
+    assert_eq!(
+        refresh(&order(cities, 0, &stop, &validators), &mut http, &shelf).err(),
+        Some(Failure::Unparsed(ParseError::GeoIp(
+            "the file isn't a GeoIP database: its search tree loops".to_owned()
+        )))
+    );
+    assert_eq!(shelf.names().expect("the shelf lists"), Vec::new());
 }
 
 #[test]

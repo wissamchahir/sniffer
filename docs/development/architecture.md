@@ -77,6 +77,7 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A service asked to finish handles every command and event already queued, then runs `end`.
 - `Publisher::update` changes the state under a lock and rings `Changes`, `Publisher::update_if` rings only when the state would change, and a reader gets a shared snapshot, so reading never blocks a service.
+- The peer table shares its peers with a snapshot in chunks of 16, so a datagram that arrives while a reader holds a snapshot copies its peer's chunk and not the table.
 - Rings in a burst merge into one, so a reader wakes once for many changes.
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued and runs `end`, waiting up to 30 seconds for the thread to end; dropping a `Handle` only asks.
 - A `finish` that runs past its deadline answers `service::FinishError::StillRunning` with the thread's name, and does not join that thread.

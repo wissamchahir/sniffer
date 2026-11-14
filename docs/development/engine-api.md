@@ -226,7 +226,7 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 
 | Type                       | Fields                                                                                                                                                                                                                                                                                                         |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                                                                                                                                                       |
+| `peers::Peers` | `record(Datagram, limit) -> Admission`, `iter()`, which knows its length, `get(IpAddr)`, `count()`, `is_empty()`; a clone shares the peers in chunks of 16 until a packet changes one |
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                                                                                                                     |
 | `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                                                                                                   |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
@@ -332,6 +332,7 @@ A device's line is not a peer row.
 ## Local devices
 
 `devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
+`Devices::count()` is how many it keeps, and `Sniffer::sightings()` sizes its peer and device lists from the two counts, so neither list grows while it fills.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.

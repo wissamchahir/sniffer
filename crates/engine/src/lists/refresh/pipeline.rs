@@ -122,7 +122,11 @@ pub(crate) fn trial(
         &mut download,
     )
     .map_err(Failure::Fetch)?;
-    let index = entry.kind.parse(download).map_err(Failure::Unparsed)?;
+    let index = entry
+        .kind
+        .parse(download)
+        .and_then(Index::walked)
+        .map_err(Failure::Unparsed)?;
     admit(&index, held)?;
     Ok(index.records())
 }
@@ -379,13 +383,14 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             .entry
             .kind
             .parse(bytes)
+            .and_then(Index::walked)
             .map_err(Failure::Unparsed)?;
         admit(&index, &self.order.held)?;
         if self.order.stop.load(Ordering::Acquire) {
             return Err(Failure::Stopped);
         }
         self.commit(name, written, &index)?;
-        Ok(index)
+        Ok(index.settled(&self.shelf.path(name)))
     }
 }
 

@@ -86,10 +86,11 @@ impl Sniffer {
             .storage_handle()
             .read(|stored| stored.rules.book().clone());
         let (peers, devices) = self.capture_handle().read(|capturing| {
-            (
-                capturing.peers().iter().cloned().collect::<Vec<_>>(),
-                capturing.devices().iter().copied().collect::<Vec<_>>(),
-            )
+            let mut peers = Vec::with_capacity(capturing.peers().count());
+            peers.extend(capturing.peers().iter().cloned());
+            let mut devices = Vec::with_capacity(capturing.devices().count());
+            devices.extend(capturing.devices().iter().copied());
+            (peers, devices)
         });
         let addresses: Vec<IpAddr> = peers.iter().map(|peer| peer.address).collect();
         let by_address = peers.into_iter().map(|peer| (peer.address, peer)).collect();

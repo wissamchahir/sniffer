@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -33,6 +34,49 @@ impl Index {
             Self::Special(blocks) => blocks.records(),
             Self::Database(database) => database.records(),
             Self::Cities(cities) => cities.records(),
+        }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Database(database) => database.is_empty(),
+            Self::Cities(cities) => cities.is_empty(),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_) => self.records() == 0,
+        }
+    }
+
+    pub(crate) fn walked(self) -> Result<Self, ParseError> {
+        let walked = match &self {
+            Self::Database(database) => database.walked(),
+            Self::Cities(cities) => cities.walked(),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_) => return Ok(self),
+        };
+        match walked {
+            Ok(_) => Ok(self),
+            Err(error) => Err(ParseError::GeoIp(error.to_string())),
+        }
+    }
+
+    pub(crate) fn settled(self, path: &Path) -> Self {
+        match self {
+            Self::Cities(cities) => Self::Cities(cities.remapped(path).map_or(cities, Arc::new)),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_)
+            | Self::Database(_) => self,
         }
     }
 
@@ -196,17 +240,29 @@ pub(crate) fn load(
     let Some(name) = file_name(entry, stamp) else {
         return Ok(None);
     };
-    let Some(download) = shelf
-        .read(&name, entry.ceiling())
-        .map_err(|error| unreadable(entry, &error.to_string()))?
-    else {
-        return Ok(None);
+    let index = if matches!(entry.kind, ListKind::Cities) {
+        let Some(path) = shelf
+            .found(&name, entry.ceiling())
+            .map_err(|error| unreadable(entry, &error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        Cities::mapped(&path)
+            .map(|cities| Index::Cities(Arc::new(cities)))
+            .map_err(|error| unreadable(entry, &error.to_string()))?
+    } else {
+        let Some(download) = shelf
+            .read(&name, entry.ceiling())
+            .map_err(|error| unreadable(entry, &error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        entry
+            .kind
+            .parse(download)
+            .map_err(|error| unreadable(entry, &error.to_string()))?
     };
-    let index = entry
-        .kind
-        .parse(download)
-        .map_err(|error| unreadable(entry, &error.to_string()))?;
-    if index.records() == 0 {
+    if index.is_empty() {
         return Err(unreadable(entry, "it holds no records"));
     }
     Ok(Some(index))
