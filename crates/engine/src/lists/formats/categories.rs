@@ -1,7 +1,6 @@
-use super::super::catalogue::deepest_path;
 use super::super::index::{Categories, Category};
 use super::{ParseError, text};
-use crate::json::{Scalar, Step, visit};
+use crate::json::{DEEPEST_NESTING, Scalar, Step, visit};
 use crate::location::AsNumber;
 
 const ASN: &str = "asn";
@@ -30,7 +29,7 @@ pub(crate) fn field(path: &[Step<'_>]) -> Option<(usize, Field)> {
 pub(crate) fn categories(download: &[u8]) -> Result<Categories, ParseError> {
     let mut found = Vec::new();
     let mut entry: Option<(usize, Option<AsNumber>, Option<Category>)> = None;
-    visit(text(download)?, deepest_path(), &mut |path, scalar| {
+    visit(text(download)?, DEEPEST_NESTING, &mut |path, scalar| {
         let Some((element, field)) = field(path) else {
             return;
         };

@@ -139,15 +139,27 @@ mod tests {
 
     #[test]
     fn pings_cloudflares_public_resolver() {
-        let answered = WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT);
+        let answered = (0..3).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
         assert!(
             answered.is_some(),
-            "1.1.1.1 did not answer an echo within a second"
+            "1.1.1.1 did not answer an echo within a second, three times"
         );
     }
 
     #[test]
     fn reads_the_timeout_it_is_given() {
         assert_eq!(super::milliseconds(ECHO_TIMEOUT), 1_000);
+    }
+
+    #[test]
+    fn measurements_names_the_echo_payload_and_reply_space() {
+        assert_eq!(
+            crate::test_support::measurement("The echo's payload"),
+            Some(u64::try_from(super::REQUEST_BYTES).expect("the payload fits a u64"))
+        );
+        assert_eq!(
+            crate::test_support::measurement("The echo reply's spare room"),
+            Some(u64::try_from(super::TAIL_BYTES).expect("the spare room fits a u64"))
+        );
     }
 }

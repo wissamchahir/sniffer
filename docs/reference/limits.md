@@ -23,13 +23,14 @@ An IPv6 session between two public addresses shows none of its players, a Teredo
 ## Peers
 
 A capture keeps at most 20,000 peers, and counts the packets to new addresses it leaves out after that.
+Past 20,000 peers, a left-out address's replies are counted with the packets from before your console sent.
+A capture also keeps at most 20,000 devices, and counts the frames to new hardware addresses it leaves out after that.
 An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
 At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-The test now also fails above 1,208 bytes a peer: it held 1,208,976 bytes at 1,000 peers, 10,354,960 bytes at 10,000 and 20,709,904 bytes at 20,000.
-That test fails above 21,745,399 bytes, 5% over the measured value.
+`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 1,208 bytes a peer, and above 21,745,399 bytes at 20,000 peers, 5% over the measured value.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 With a device chosen, Sniffer instead counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 
@@ -100,8 +101,10 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - History keeps each join's ports from layout 7 on, and a join saved by an earlier Sniffer shows no ports.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.
 - Labels show in `watch` and `record`, and not in `types`.
-- The beta has no retention, size cap or backup.
+- The beta has no retention, size cap or backup for your notebook and history.
+- A cache file longer than the most its source can write is reported and left unread: a kept answer at most the RDAP answer's ceiling, a list file at most that list's size ceiling, and the ledger at most every list's ceiling together.
 - A notebook export or import file is at most 67,108,864 bytes, a label and a list name at most 256 bytes, a note at most 16,384 bytes, and a plain text list at most 20,000 addresses.
+- An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
 - An import merges and never removes, so a notebook entry the file doesn't hold stays on the PC, even with `--replace`.
 
 ## Everything else

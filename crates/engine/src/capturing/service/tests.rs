@@ -208,6 +208,33 @@ fn lists_no_adapter_while_npcap_is_missing() {
 }
 
 #[test]
+fn says_whether_the_adapters_were_listed_and_one_was_found() {
+    let missing = Bench::start(Machine {
+        detection: Some(Err(NpcapProblem::Missing)),
+        ..Machine::default()
+    });
+    assert!(missing.has_settled(|capturing| capturing.npcap().is_some()));
+    let unchecked = missing.handle.read(Capturing::source);
+    assert!(!unchecked.is_listed());
+    assert!(!unchecked.is_found());
+    missing.with(|machine| machine.detection = Some(Ok(npcap())));
+    assert!(missing.handle.has_sent(Command::CheckNpcap));
+    assert!(
+        missing
+            .has_settled(|capturing| { capturing.source() == Source::Absent(Absence::NoAdapter) })
+    );
+    let absent = missing.handle.read(Capturing::source);
+    assert!(absent.is_listed());
+    assert!(!absent.is_found());
+
+    let listed = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(listed.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
+    let found = listed.handle.read(Capturing::source);
+    assert!(found.is_listed());
+    assert!(found.is_found());
+}
+
+#[test]
 fn says_when_windows_refuses_to_report_address_changes() {
     let bench = Bench::start(Machine {
         is_watchable: false,
@@ -415,6 +442,7 @@ fn a_pause_by_you_cancels_the_capture_and_only_your_resume_opens_another() {
             statistics: None
         }))
     );
+    assert!(!bench.has_captured(0, datagram(Direction::Sent)));
     bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
     assert!(bench.has_settled(|capturing| matches!(
         capturing.state(),

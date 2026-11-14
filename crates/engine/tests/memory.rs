@@ -63,9 +63,6 @@ fn filled(count: u32) -> Peers {
 #[test]
 #[ignore = "a measurement, run by hand on the PC with --ignored --nocapture"]
 fn measures_the_memory_each_peer_holds() {
-    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 20_709_904;
-    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 1_208;
-    const CEILING_DIVISOR: usize = 20;
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [
         1_000,
@@ -81,9 +78,25 @@ fn measures_the_memory_each_peer_holds() {
         let with_snapshot = HELD.load(Ordering::Relaxed) - before;
         let per_peer = held / usize::try_from(count).expect("a count");
         println!("{count:>5}  {held:>10}  {per_peer:>14}  {most:>23}  {with_snapshot:>16}");
+        assert_eq!(snapshot.count(), usize::try_from(count).expect("a count"));
+    }
+}
+
+#[test]
+#[cfg(windows)]
+fn keeps_the_measured_memory_of_each_peer_and_a_full_table() {
+    const BYTES_AT_TWENTY_THOUSAND_PEERS_MEASURED_ON_PC: usize = 20_709_904;
+    const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 1_208;
+    const CEILING_DIVISOR: usize = 20;
+
+    for count in [1_000, u32::try_from(PEER_LIMIT).expect("the limit fits")] {
+        let before = HELD.load(Ordering::Relaxed);
+        let peers = filled(count);
+        let held = HELD.load(Ordering::Relaxed) - before;
         assert!(
-            per_peer <= BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC,
-            "{per_peer} at {count}"
+            held <= BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC
+                * usize::try_from(count).expect("a count"),
+            "{held} at {count}"
         );
         if count == u32::try_from(PEER_LIMIT).expect("the limit fits") {
             assert!(
@@ -92,6 +105,6 @@ fn measures_the_memory_each_peer_holds() {
                 "{held}"
             );
         }
-        assert_eq!(snapshot.count(), usize::try_from(count).expect("a count"));
+        assert_eq!(peers.count(), usize::try_from(count).expect("a count"));
     }
 }

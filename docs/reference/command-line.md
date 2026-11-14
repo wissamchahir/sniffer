@@ -290,6 +290,7 @@ With `--replace` the file's own wins where both hold one and they differ, and co
 An import never removes an entry, and a list entry already present counts as kept.
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and a file at most 67,108,864 bytes.
+An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
 
 ## Recording
@@ -378,3 +379,5 @@ The first run downloads every list, which takes about a minute.
 Beside a running `sniffer watch` or `sniffer record`, it downloads nothing and says the other Sniffer keeps the lists current.
 `--try LIST --from ADDRESS` fetches one list once from another HTTPS address, says how many records it read, and keeps nothing.
 A trial that can't start, or whose thread stops before it answers, says why instead of waiting.
+A trial that is refused, or that hadn't finished when Sniffer stopped waiting, exits with 1.
+A trial that read its records exits with 0.

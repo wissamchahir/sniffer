@@ -4,6 +4,7 @@ use std::io::Read;
 use std::net::IpAddr;
 
 use crate::json::{self, Json};
+use crate::peers::PEER_LIMIT;
 
 use super::files::FileFailure;
 use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words};
@@ -11,7 +12,7 @@ use super::notebook::{LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, has_words}
 pub(crate) const FORMAT: &str = "sniffer-notebook";
 pub(crate) const VERSION: u32 = 1;
 pub const LONGEST_FILE: usize = 67_108_864;
-pub(crate) const MOST_ADDRESSES: usize = 20_000;
+pub(crate) const MOST_ADDRESSES: usize = PEER_LIMIT;
 
 const LONGEST_ADDRESS_LINE: usize = 64;
 
@@ -807,6 +808,17 @@ mod tests {
     fn reads_a_list_that_starts_with_a_byte_order_mark() {
         let list = AddressList::read(Cursor::new("\u{feff}203.0.113.7\n")).expect("the list reads");
         assert_eq!(list.addresses(), [IpAddr::from(FRIEND)]);
+    }
+
+    #[test]
+    fn measurements_names_the_longest_address_line() {
+        assert_eq!(
+            crate::test_support::measurement("An address line in a plain text list"),
+            Some(
+                u64::try_from(super::LONGEST_ADDRESS_LINE)
+                    .expect("the longest address line fits a u64")
+            )
+        );
     }
 
     #[test]

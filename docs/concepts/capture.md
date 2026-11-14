@@ -30,6 +30,7 @@ Game relays live in those networks, and dropping them hides the players behind t
 
 An address joins the peer list only once a device on that adapter sends to it, so a flood of made-up addresses never fills the list.
 Sniffer counts the packets that arrive from an address before a device on that adapter sends to it, with the distinct addresses they came from, up to 20,000 addresses.
+Past 20,000 peers, a left-out address's replies are counted with the packets from before your console sent.
 By default any device on the adapter counts as the console, so a phone or second PC that shares the hotspot adds its own peers to the table.
 `sniffer devices` names those devices from Windows' neighbour table, the hotspot's client list and the packets a capture saw, without sending anything.
 Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leaves out.

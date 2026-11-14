@@ -6,8 +6,6 @@ mod networks;
 mod pages;
 mod registry;
 
-#[cfg(test)]
-use super::catalogue::deepest_path;
 pub(crate) use addresses::{AddressFormat, After, addresses};
 #[cfg(test)]
 pub(crate) use categories::{Field, field};
@@ -28,6 +26,7 @@ pub enum ParseError {
     NoAsShare { line: usize },
     NoAddressBlock { line: usize },
     NotAnAddress(String),
+    BlockTooWide { block: String, widest: u8 },
     NoChecksum,
     NoPageLink,
     NoPageFile { starts: String, ends: String },
@@ -57,6 +56,9 @@ impl fmt::Display for ParseError {
             Self::NotAnAddress(address) => {
                 write!(formatter, "{address} is no IP address or block")
             }
+            Self::BlockTooWide { block, widest } => {
+                write!(formatter, "{block} is wider than a /{widest} block")
+            }
             Self::NoChecksum => formatter.write_str("the checksum file holds no SHA-256"),
             Self::NoPageLink => formatter.write_str("the page link needs a start and an end"),
             Self::NoPageFile { starts, ends } => {
@@ -85,6 +87,7 @@ mod tests {
         AddressFormat, After, Field, ParseError, addresses, categories, checksum, field,
         hosting_networks, kept_categories, link, makers, shares, text,
     };
+    use crate::json::DEEPEST_NESTING;
     use crate::json::Part::{Any, Each, Key};
     use crate::json::Step;
     use crate::lists::csv;
@@ -199,6 +202,65 @@ mod tests {
         );
         assert_eq!(field(&[Step::Key("asn".into())]), None);
         assert_eq!(field(&[]), None);
+    }
+
+    #[test]
+    fn review_refuses_a_line_list_cut_inside_its_last_prefix() {
+        let whole = "173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22\n141.101.64.0/18\n108.162.192.0/18\n190.93.240.0/20\n188.114.96.0/20\n197.234.240.0/22\n198.41.128.0/17\n162.158.0.0/15\n104.16.0.0/13\n104.24.0.0/14\n172.64.0.0/13\n131.0.72.0/22";
+        let cut = whole.get(..whole.len() - 1).expect("one byte less");
+        assert_eq!(cut.lines().last(), Some("131.0.72.0/2"));
+        let outside = Ipv4Addr::new(190, 1, 2, 3);
+        assert!(
+            !addresses(&AddressFormat::Lines, whole.as_bytes())
+                .expect("the list")
+                .has_address(outside)
+        );
+        assert!(
+            !addresses(&AddressFormat::Lines, cut.as_bytes())
+                .is_ok_and(|blocks| blocks.has_address(outside)),
+            "a list one byte short puts 190.1.2.3 on Cloudflare's list"
+        );
+    }
+
+    #[test]
+    fn refuses_a_block_wider_than_a_registrys_widest_allocation() {
+        for (block, widest) in [("0.0.0.0/0", 8), ("::/0", 12)] {
+            let lists = [
+                (&AddressFormat::Lines, block.to_owned()),
+                (&AddressFormat::Geofeed, format!("{block},US")),
+                (
+                    &AZURE,
+                    format!(r#"{{"values":[{{"properties":{{"addressPrefixes":["{block}"]}}}}]}}"#),
+                ),
+            ];
+            for (format, list) in lists {
+                assert_eq!(
+                    addresses(format, list.as_bytes()),
+                    Err(ParseError::BlockTooWide {
+                        block: block.to_owned(),
+                        widest,
+                    }),
+                    "{list}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn keeps_a_block_as_wide_as_a_registrys_widest_allocation() {
+        let list = "10.0.0.0/8\n2400::/12";
+        let blocks = addresses(&AddressFormat::Lines, list.as_bytes()).expect("the widest blocks");
+        assert_eq!(blocks.records(), 2);
+        for (block, widest) in [("10.0.0.0/7", 8), ("2400::/11", 12)] {
+            assert_eq!(
+                addresses(&AddressFormat::Lines, block.as_bytes()),
+                Err(ParseError::BlockTooWide {
+                    block: block.to_owned(),
+                    widest,
+                }),
+                "{block}"
+            );
+        }
     }
 
     #[test]
@@ -369,18 +431,18 @@ mod tests {
     }
 
     #[test]
-    fn refuses_a_feed_nested_past_the_catalogues_deepest_path() {
-        let allowed = r#"{"regions":[{"servers":{"wg":[{"ip":"158.173.25.24"}]}}]}"#;
+    fn reads_a_pia_shaped_feed_with_an_object_off_its_path() {
+        let pia = r#"{"regions":[{"servers":{"wg":[{"ip":"158.173.25.24","meta":{"cn":"newyork434"}}]}}]}"#;
+        assert_eq!(holds(&PIA, pia, [158, 173, 25, 24], [158, 173, 25, 25]), 1);
+    }
+
+    #[test]
+    fn stops_a_wall_of_brackets_at_the_depth_bound() {
+        let brackets = "[".repeat(100_000);
         assert_eq!(
-            holds(&PIA, allowed, [158, 173, 25, 24], [158, 173, 25, 25]),
-            1
-        );
-        let deeper = r#"{"regions":[{"servers":{"wg":[{"meta":{"ip":"158.173.25.24"}}]}}]}"#;
-        let deepest = super::deepest_path();
-        assert_eq!(
-            addresses(&PIA, deeper.as_bytes()),
+            addresses(&PIA, brackets.as_bytes()),
             Err(ParseError::Json(format!(
-                "nested deeper than {deepest} levels at byte 38"
+                "nested deeper than {DEEPEST_NESTING} levels at byte {DEEPEST_NESTING}"
             )))
         );
     }
@@ -535,6 +597,13 @@ mod tests {
             (
                 ParseError::NotAnAddress("x".to_owned()),
                 "x is no IP address or block",
+            ),
+            (
+                ParseError::BlockTooWide {
+                    block: "0.0.0.0/0".to_owned(),
+                    widest: 8,
+                },
+                "0.0.0.0/0 is wider than a /8 block",
             ),
             (ParseError::NoChecksum, "the checksum file holds no SHA-256"),
             (

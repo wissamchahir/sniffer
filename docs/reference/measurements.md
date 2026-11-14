@@ -10,7 +10,7 @@ A number comes from a real capture, a measurement or a published source, and the
 | The oldest Npcap Sniffer runs on                          | 1.86                                                     | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                |
 | Peers a capture keeps                                     | 20,000                                                   | Chosen, from Session-Sniffer's limit of 20,000 disconnected players in its wiki                                                                                                                       |
 | Gaps a peer keeps                                         | 64                                                       | Chosen, so 20,000 peers stay within a few megabytes                                                                                                                                                   |
-| Memory of 20,000 peers                                    | 20,709,904 bytes, and 41,202,752 bytes with one snapshot | Measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, whose counting allocator fails above 21,745,399 bytes |
+| Memory of 20,000 peers                                    | 20,709,904 bytes, and 41,202,752 bytes with one snapshot | Measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`; `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 1,208 bytes a peer and above 21,745,399 bytes |
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
 | A first fragment                                          | Fragment offset 0                                        | RFC 791                                                                                                                                                                                               |
 | How often `watch` and the statistics refresh              | 1 second                                                 | Chosen                                                                                                                                                                                                |
@@ -36,15 +36,18 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | Memory one queued letter takes                   | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
 | How long a stop waits for one service            | 30 seconds     | Chosen, the same patience as a capture start, so a handler that never returns fails with a message instead of hanging                                                                                 |
 | How long a failed command waits for its services | 1 second       | Chosen, one statistics tick, so the failure prints promptly while each service still releases its files                                                                                               |
+| How often a draining service checks its queue    | 1 millisecond  | Chosen, so a drain waits a millisecond between checks while another thread still holds letters, and the wait costs almost nothing                                                                     |
 
 ## Your line
 
-| Number                                 | Value           | From                                                                                                  |
-| -------------------------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
-| The target of your line's echoes       | 1.1.1.1         | Chosen, Cloudflare's public resolver, so the address is public and answers ICMP without a name lookup |
-| How often `watch` and the line refresh | 1 second        | Chosen, the interval `watch` already refreshes at                                                     |
-| How long one echo waits for its answer | 1 second        | Chosen, the refresh interval, so echoes never overlap                                                 |
-| Results the line keeps                 | 3,600, one hour | Chosen, one result for each second of an hour                                                         |
+| Number                                 | Value              | From                                                                                                  |
+| -------------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------- |
+| The target of your line's echoes       | 1.1.1.1            | Chosen, Cloudflare's public resolver, so the address is public and answers ICMP without a name lookup |
+| How often `watch` and the line refresh | 1 second           | Chosen, the interval `watch` already refreshes at                                                     |
+| How long one echo waits for its answer | 1 second           | Chosen, the refresh interval, so echoes never overlap                                                 |
+| Results the line keeps                 | 3,600, one hour    | Chosen, one result for each second of an hour                                                         |
+| The echo's payload                     | 32 bytes of zeroes | Microsoft's `ping` page, whose default data size is 32 bytes                                          |
+| The echo reply's spare room            | 32 bytes           | Chosen, above the 8 bytes Microsoft's `IcmpSendEcho` page asks for beyond the payload                 |
 
 ## Session numbers
 
@@ -68,6 +71,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 | How often Sniffer checks for due lists | Every hour                                | Chosen                                                                          |
 | The largest download during a capture  | 5 MB                                      | Chosen, and a list whose size ceiling would pass it waits until no capture runs |
 | A list refused for shrinking           | Under half the records of the copy in use | Chosen                                                                          |
+| The widest block a list may hold       | /8 for IPv4 and /12 for IPv6              | IANA's widest allocation to one registry, in its IPv4 address space and IPv6 unicast address assignments registries |
 | Retries after a failed download        | 1 minute, doubling up to 6 hours          | Chosen, and the server's `Retry-After` on a refusal, from RFC 9110              |
 | A list counts as stale                 | After 3 missed refreshes                  | Chosen                                                                          |
 | Hosting networks' share of a country   | Under 1%, or up to 3% on brianhama's list | APNIC's counts, checked on 17 known networks                                    |
@@ -78,50 +82,53 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
 All were measured on 2026-11-09 except Starlink's and Google's VPN, measured again on 2026-11-13.
 A page entry has a size for its page and a size for the file behind it.
+DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-11-09.
 
-| List                 | Measured bytes |
-| -------------------- | -------------- |
-| iana                 | 2,445          |
-| steam                | 28,807         |
-| nordvpn              | 326,310        |
-| mullvad              | 294,007        |
-| pia                  | 183,075        |
-| ivpn                 | 73,754         |
-| windscribe           | 233,861        |
-| google-vpn           | 1,078,375      |
-| aws                  | 2,753,473      |
-| google-cloud         | 117,975        |
-| azure page           | 128,294        |
-| azure file           | 4,570,790      |
-| oracle               | 236,787        |
-| digitalocean         | 53,286         |
-| linode               | 192,744        |
-| vultr                | 21,039         |
-| cloudflare           | 230            |
-| cloudflare-v6        | 104            |
-| fastly               | 451            |
-| starlink             | 521,300        |
-| ipverse              | 70,098,296     |
-| brianhama            | 24,159         |
-| apnic                | 3,884,963      |
-| user-country page    | 7,844,864      |
-| user-country file    | 84             |
-| origin-asn page      | 10,604,740     |
-| origin-asn file      | 82             |
-| dbip-city-lite       | 60,125,343     |
-| ieee-oui             | 3,870,579      |
+| List                     | Measured bytes |
+| ------------------------ | -------------- |
+| iana                     | 2,445          |
+| steam                    | 28,807         |
+| nordvpn                  | 326,310        |
+| mullvad                  | 294,007        |
+| pia                      | 183,075        |
+| ivpn                     | 73,754         |
+| windscribe               | 233,861        |
+| google-vpn               | 1,078,375      |
+| aws                      | 2,753,473      |
+| google-cloud             | 117,975        |
+| azure page               | 128,294        |
+| azure file               | 4,570,790      |
+| oracle                   | 236,787        |
+| digitalocean             | 53,286         |
+| linode                   | 192,744        |
+| vultr                    | 21,039         |
+| cloudflare               | 230            |
+| cloudflare-v6            | 104            |
+| fastly                   | 451            |
+| starlink                 | 521,300        |
+| ipverse                  | 70,098,296     |
+| brianhama                | 24,159         |
+| apnic                    | 3,884,963      |
+| user-country page        | 7,844,864      |
+| user-country file        | 84             |
+| origin-asn page          | 10,604,740     |
+| origin-asn file          | 82             |
+| dbip-city-lite           | 60,125,343     |
+| dbip-city-lite unpacked  | 126,873,350    |
+| ieee-oui                 | 3,870,579      |
 
 ## Lookups
 
 | Number                                                           | Value                                                                            | From                                                                                                                                   |
 | ---------------------------------------------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| A JSON document's deepest nesting                                | 512                                                                              | Chosen: a real list, answer or notebook never nests near 512, so it bounds a hostile document without refusing a real one              |
 | The RDAP bootstrap file's ceiling                                | 22,516 bytes                                                                     | 4 times IANA's file, measured at 5,629 bytes                                                                                           |
 | The RDAP IPv6 bootstrap file's ceiling                           | 5,904 bytes                                                                      | 4 times IANA's IPv6 file, measured at 1,476 bytes                                                                                      |
 | An RDAP answer's ceiling                                         | 73,904 bytes                                                                     | 4 times the largest answer measured, 18,476 bytes from RIPE                                                                            |
 | Time between two LACNIC requests                                 | 6 seconds                                                                        | LACNIC's limit of 10 a minute, from its 2016 slides, which no current page confirms                                                    |
 | RIPE's pause after it answers 429                                | Until midnight UTC                                                               | RIPE's docs, since RIPE sends no `Retry-After`                                                                                         |
 | How long an RDAP answer is kept                                  | 24 hours                                                                         | Chosen: five registries sent no `Cache-Control`, checked on 2026-11-08                                                                 |
-| How long a hostname is kept                                      | Its DNS record's lifetime                                                        | RFC 2181                                                                                                                               |
+| How long a hostname is kept                                      | Its DNS record's lifetime, at most 24 hours                                      | RFC 2181 for the record's lifetime, and 24 hours chosen, the same as an RDAP answer                                                    |
 | Retries after a failed lookup                                    | 1 minute, doubling up to 6 hours                                                 | Chosen, and the registry's `Retry-After` on a refusal, from RFC 7480                                                                   |
 | A DNS query's timeout                                            | 10 seconds                                                                       | Windows' DNS client stops querying after 10 seconds, from Microsoft's DNS client resolution timeouts                                   |
 | How long one peer's hostname walk can hold another peer's        | 10 seconds, one DNS query's timeout                                              | A walk yields to the next peer after each forward query, and Windows' DNS client stops querying after 10 seconds                       |
@@ -135,10 +142,11 @@ A page entry has a size for its page and a size for the file behind it.
 | How often history is saved             | Within 5 seconds of a change                                                                                     | Chosen                                                                                                                         |
 | The longest line in a recording        | 16,384 bytes                                                                                                     | Chosen, so a note holds several pages of text while an endless line stays bounded, and a note is cut at 16,351 bytes           |
 | The longest cache file name            | 255 characters                                                                                                   | Microsoft's page on the maximum path length                                                                                    |
+| The longest cache file Sniffer reads   | A kept answer 73,904 bytes, a list file its own size ceiling, and the ledger every list's ceiling together       | The RDAP answer's ceiling, the list's size ceiling above, and one ledger line per list                                          |
 | An RDAP request's budget               | 30 seconds                                                                                                       | Microsoft's `WinHttpSetTimeouts` receive default, applied to the whole request, so a registry that trickles packets still ends |
 | An HTTP date's year window             | 1900 to 9999, and a two-digit year more than 50 years ahead reads as the most recent past year                   | RFC 9110 section 5.6.7 for the two-digit rule, and the year window chosen                                                      |
 | A list request's budget                | 1 hour                                                                                                           | Chosen, so the largest list at its 280,393,184-byte ceiling finishes at 0.63 Mbit/s                                            |
-| A Windows HTTP stage's patience        | 30 seconds, or the request's shorter budget                                                                      | Microsoft's `WinHttpSetTimeouts` page, whose receive default is 30 seconds, and the request's own budget when shorter          |
+| A Windows HTTP stage's patience        | 30 seconds, or the request's shorter budget                                                                      | Microsoft's `WinHttpSetTimeouts` page gives sending and receiving 30 seconds by default, and 30 seconds is chosen for resolving and connecting, where the page gives no limit for resolving and 60 seconds for connecting, and the request's own budget when shorter |
 | The wait for a whole response head     | 30 seconds, or the request's shorter budget                                                                      | The same patience as a Windows HTTP stage, applied to the head in place of Microsoft's 90-second receive-response default     |
 | Redirects one request follows          | 1                                                                                                                | Measured on 2026-11-14: the longest chain among the list addresses is one, on the ip-location-db GitHub release files          |
 | The periods a peer's seen counts cover | The last 24 hours, the last 7 days, the last 30 days, the last 365 days, and all time, rolled back from the read | Chosen by the maintainer on 2026-11-11, since a calendar week or month starts on a different day in each country               |
@@ -146,7 +154,9 @@ A page entry has a size for its page and a size for the file behind it.
 | A notebook list name's length          | 256 bytes                                                                                                        | Chosen, so a list name fits one peer's line while a hostile import stays small                                                 |
 | A notebook note's length               | 16,384 bytes                                                                                                     | The recording's longest line, which already holds a note cut at 16,351 bytes                                                   |
 | A notebook export or import file       | 67,108,864 bytes                                                                                                 | Chosen: 4,096 notes at the longest note, so a real notebook fits while a hostile file stays bounded                            |
+| A parsed notebook's values             | 2,097,152 values                                                                                                 | The notebook file limit of 67,108,864 bytes divided by the 32 bytes one `Json` value takes, so an import's tree takes no more memory than its file |
 | A plain text address list              | 20,000 addresses                                                                                                 | The peer limit a capture keeps                                                                                                 |
+| An address line in a plain text list   | 64 bytes                                                                                                         | Chosen: the longest IPv6 address in text is 45 characters, so 64 holds one address with room to spare                          |
 
 ## IP types
 

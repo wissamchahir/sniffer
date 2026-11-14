@@ -18,10 +18,9 @@ use windows::Win32::Networking::WinHttp::{
 };
 use windows::core::{PCWSTR, w};
 
-use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing};
+use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE};
 
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
-const PLATFORM_PATIENCE: Duration = Duration::from_secs(30);
 const REDIRECT_LIMIT: u32 = 1;
 
 struct WinHttpHandle(*mut c_void);
@@ -358,13 +357,13 @@ mod tests {
         WINHTTP_CALLBACK_STATUS_HANDLE_CREATED, WINHTTP_OPEN_REQUEST_FLAGS,
         WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_CONTEXT_VALUE,
         WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_PROXY,
-        WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
-        WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_REQUEST_STATS,
-        WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT, WINHTTP_QUERY_FLAG_REQUEST_HEADERS,
-        WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT, WINHTTP_REQUEST_STAT_ENTRY,
-        WINHTTP_REQUEST_STATS, WinHttpQueryOption, WinHttpRequestHeadersSize,
-        WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize, WinHttpResponseBodySize,
-        WinHttpSetOption, WinHttpSetStatusCallback,
+        WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_RECEIVE_TIMEOUT,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+        WINHTTP_OPTION_REQUEST_STATS, WINHTTP_PROXY_INFO, WINHTTP_QUERY_ACCEPT,
+        WINHTTP_QUERY_FLAG_REQUEST_HEADERS, WINHTTP_QUERY_SET_COOKIE, WINHTTP_QUERY_USER_AGENT,
+        WINHTTP_REQUEST_STAT_ENTRY, WINHTTP_REQUEST_STATS, WinHttpQueryOption,
+        WinHttpRequestHeadersSize, WinHttpRequestStatLast, WinHttpResponseBodyCompressedSize,
+        WinHttpResponseBodySize, WinHttpSetOption, WinHttpSetStatusCallback,
     };
 
     use super::super::{
@@ -543,15 +542,17 @@ mod tests {
         assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
         assert_eq!(milliseconds(Duration::ZERO), 1);
         let http = WinHttp::open().expect("WinHTTP opens");
-        for budget in [
-            Duration::ZERO,
-            Duration::from_secs(5),
-            Duration::from_hours(1),
-        ] {
-            http.session
-                .set_timeouts(milliseconds(budget))
-                .expect("WinHTTP takes the timeouts");
-        }
+        let exchanged = http
+            .send(&Outgoing {
+                address: &address(BOOTSTRAP),
+                headers: vec![],
+                budget: Duration::from_secs(5),
+            })
+            .expect("IANA answers");
+        assert_eq!(
+            queried(exchanged.request().handle(), WINHTTP_OPTION_RECEIVE_TIMEOUT),
+            5_000
+        );
     }
 
     #[test]

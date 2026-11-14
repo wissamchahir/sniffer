@@ -49,6 +49,8 @@ Its first line is `until <seconds>`, the moment Sniffer stops using the answer, 
 An older registration file without `kept` is dated by `until` minus its 24-hour lifetime, and an older hostname file is asked again rather than dated by a guess.
 
 Sniffer writes a cache file whole: it writes a `<name>.<process>-<stage>.partial` file first, then renames it over the name, so a reader sees the old file or the new one, never half of either.
+Sniffer reads a cache file only up to the longest its source can write: the RDAP answer's ceiling for a kept answer, the list's own size ceiling for a list file, and every list's ceiling together for the ledger.
+A cache file longer than its limit is reported and left unread, so a file something else made larger cannot stop a start.
 A start removes the `.partial` files a killed run left, unless another Sniffer is still writing one.
 The ledger and the list files it names are synced to the disk, so a power cut doesn't leave a list file the ledger dates but can't be read.
 An answer kept for a lookup is written whole but not synced, because Sniffer can look it up again.
@@ -63,6 +65,7 @@ An import merges and never removes: an address with no label, note or list entry
 An import reports an identical label or note, and a list entry already present, as kept rather than replaced.
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 An export or import file is at most 67,108,864 bytes, a label and a list name are at most 256 bytes, and a note is at most 16,384 bytes; the notebook refuses a longer one when you type it, and an import or export refuses a file that holds one.
+An import file also holds at most 2,097,152 values, so the tree it parses into takes no more memory than the file.
 `sniffer list --add LIST --from FILE` reads a plain text list, one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number; it holds at most 20,000 addresses.
 
 ## Format

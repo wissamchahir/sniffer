@@ -25,6 +25,7 @@ use crate::lists;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
+use crate::wording;
 
 pub(crate) const STOPPED: &str = "Sniffer's capture service stopped.";
 
@@ -313,7 +314,7 @@ fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
     let mut text = format!("Watching {chosen}");
     if let Some(maker) = sniffer.lists(|lists| lists.maker(hardware)) {
         text.push_str(", ");
-        text.push_str(&maker);
+        text.push_str(&wording::shown(&maker));
     }
     if !frame.snapshot.can_tell_devices_apart {
         text.push('\n');
@@ -1583,7 +1584,7 @@ pub(crate) mod tests {
             is_interrupted: &is_never_interrupted,
         };
         let mut output = Vec::new();
-        let started = Instant::now();
+        let started = pacer.now();
         let outcome = follow(
             &sniffer,
             None,
@@ -1595,7 +1596,10 @@ pub(crate) mod tests {
             None,
         );
         assert_eq!(outcome, Ok(()));
-        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            pacer.now().saturating_duration_since(started),
+            Duration::from_secs(2)
+        );
         assert!(sniffer.stop().is_ok());
     }
 

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use windows::Win32::Foundation::{DNS_REQUEST_PENDING, HANDLE, WIN32_ERROR};
 use windows::Win32::NetworkManagement::Dns::{
-    DNS_PROTOCOL_UDP, DNS_QUERY_RAW_CANCEL, DNS_QUERY_RAW_REQUEST, DNS_QUERY_RAW_REQUEST_VERSION1,
+    DNS_PROTOCOL_TCP, DNS_QUERY_RAW_CANCEL, DNS_QUERY_RAW_REQUEST, DNS_QUERY_RAW_REQUEST_VERSION1,
     DNS_QUERY_RAW_RESULT, DNS_QUERY_RAW_RESULTS_VERSION1, DnsCancelQueryRaw, DnsQueryRaw,
     DnsQueryRawResultFree,
 };
@@ -208,7 +208,7 @@ pub(crate) fn query(
         queryOptions: options,
         queryCompletionCallback: Some(answered),
         queryContext: context.cast_mut().cast(),
-        protocol: DNS_PROTOCOL_UDP,
+        protocol: DNS_PROTOCOL_TCP,
         ..DNS_QUERY_RAW_REQUEST::default()
     };
     let status = unsafe { DnsQueryRaw(&raw const request, &raw mut *cancel) };

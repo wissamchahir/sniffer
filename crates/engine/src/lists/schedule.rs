@@ -284,6 +284,11 @@ impl Service for ListsService {
         match happening {
             Happening::Finished { key, result } => self.accept(key, result, now),
             Happening::Link(link) => {
+                let link = if link == Link::Unsure {
+                    Link::Down
+                } else {
+                    link
+                };
                 let was_down = self.link == Link::Down;
                 self.link = link;
                 if link == Link::Up && was_down {

@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Row, Value};
 use crate::lists::hiding::{Rule, RuleId};
+use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
 
@@ -106,7 +107,7 @@ pub(crate) const TABLES: &[&str] = &["lists", "members", "peers", "rules", "sett
 pub(crate) const LAYOUTS: &[&str] = &[LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5];
 
 pub const LONGEST_LABEL: usize = 256;
-pub const LONGEST_NOTE: usize = 16_384;
+pub const LONGEST_NOTE: usize = LONGEST_LINE;
 pub const LONGEST_LIST_NAME: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

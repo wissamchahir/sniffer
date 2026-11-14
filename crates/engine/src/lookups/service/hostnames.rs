@@ -35,7 +35,13 @@ impl LookupService {
                 resolution,
                 question,
             } => {
-                if matches!(resolution, Resolution::Address { .. }) {
+                if matches!(
+                    resolution,
+                    Resolution::Address {
+                        fallback: Some(_),
+                        ..
+                    }
+                ) {
                     self.paused_walks.push_back(PausedWalk {
                         resolution,
                         question,
@@ -342,6 +348,53 @@ mod tests {
             == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
         assert!(running.has_settled(other, |answers| answers.hostname
             == Lookup::Found(ResolvedHostname::Verified("one.one.one.one".to_owned()))));
+    }
+
+    #[test]
+    fn a_peer_waits_at_most_one_query_behind_other_peers_walks() {
+        let floods: [(std::net::IpAddr, &str, &str); 3] = [
+            (ipv4([1, 1, 1, 1]), "1.1.1.1.in-addr.arpa", "a"),
+            (ipv4([1, 1, 1, 2]), "2.1.1.1.in-addr.arpa", "b"),
+            (ipv4([1, 1, 1, 3]), "3.1.1.1.in-addr.arpa", "c"),
+        ];
+        let mut replies = vec![
+            ("8.8.8.8.in-addr.arpa".to_owned(), names(&["dns.google"])),
+            ("dns.google".to_owned(), addresses(&[GOOGLE])),
+        ];
+        for (_, reverse, letter) in floods {
+            let flood: Vec<String> = (0..500)
+                .map(|number| format!("{letter}{number:03}.attacker.example"))
+                .collect();
+            let flood: Vec<&str> = flood.iter().map(String::as_str).collect();
+            replies.push((reverse.to_owned(), names(&flood)));
+        }
+        let replies: Vec<(&str, DnsReply)> = replies
+            .iter()
+            .map(|(name, reply)| (name.as_str(), reply.clone()))
+            .collect();
+        let fake = Fake::answering(&replies);
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
+        for (address, _, _) in floods {
+            assert!(running.handle.has_sent(Command::look_up(address)));
+        }
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.has_settled(GOOGLE, |answers| answers.hostname
+            == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned()))));
+        let asked = fake.asked();
+        let pointer = asked
+            .iter()
+            .position(|name| name == "8.8.8.8.in-addr.arpa")
+            .expect("the peer's pointer query");
+        let forward = asked
+            .iter()
+            .position(|name| name == "dns.google")
+            .expect("the peer's forward query");
+        let between = forward - pointer - 1;
+        assert!(
+            between <= 1,
+            "the peer's check waited behind {between} queries of other peers' walks, each up to 10 seconds"
+        );
     }
 
     #[test]

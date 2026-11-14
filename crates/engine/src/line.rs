@@ -2,6 +2,7 @@ use std::convert::Infallible;
 use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::Feed;
 use crate::service::{Moment, Publisher, Service};
 
@@ -12,8 +13,8 @@ mod windows;
 pub use windows::WindowsPinger;
 
 pub const DEFAULT_TARGET: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1));
-pub const ECHO_INTERVAL: Duration = Duration::from_secs(1);
-pub const ECHO_TIMEOUT: Duration = Duration::from_secs(1);
+pub const ECHO_INTERVAL: Duration = STATISTICS_INTERVAL;
+pub const ECHO_TIMEOUT: Duration = ECHO_INTERVAL;
 pub const LOG_LIMIT: usize = 3_600;
 
 pub trait Pinger: Send + 'static {

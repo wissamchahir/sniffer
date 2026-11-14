@@ -417,3 +417,29 @@ fn keeps_a_large_download_waiting_while_you_paused_the_capture() {
     assert!(capture.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }
+
+#[test]
+fn turns_idle_when_windows_reports_an_unknown_network() {
+    let computer = Computer {
+        reports: Some(Reach::Unknown),
+        ..Computer::new()
+    };
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(
+        &refresher.changes,
+        &refresher.handle,
+        Lists::is_loaded
+    ));
+    assert!(
+        settle(&refresher.changes, &refresher.handle, Lists::is_idle),
+        "the lists never turn idle, so sniffer lists waits with no end"
+    );
+    assert_eq!(computer.asked(), Vec::new());
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(until(&refresher.changes, PATIENCE, || computer
+        .asked()
+        .iter()
+        .any(|(address, _)| address.contains("ips-v4"))));
+    assert!(refresher.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
