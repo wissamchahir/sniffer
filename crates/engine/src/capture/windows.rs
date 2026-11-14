@@ -320,7 +320,11 @@ pub(super) mod tests {
             Some(IpAddr::V4(Ipv4Addr::LOCALHOST))
         }
 
-        fn watch_addresses(&self, _changes: crate::service::Sink<()>) -> Option<Box<dyn Send>> {
+        fn watch_addresses(
+            &self,
+            _changes: crate::service::Sink<()>,
+            _failures: crate::service::Sink<crate::message::Message>,
+        ) -> Option<Box<dyn Send>> {
             None
         }
 
@@ -734,27 +738,34 @@ pub(super) mod tests {
         let total = u64::from(CEILING_DATAGRAMS);
         let mut read_in = None;
         let mut largest_backlog = 0;
-        let mut handled_now;
-        let mut dropped;
         let is_ended_on_deadline;
         let mut has_looked = false;
         loop {
-            handled_now = sniffer.capture_handle().read(handled);
-            dropped = sniffer.capture_handle().left_behind();
             let read = delivered.load(Ordering::Relaxed);
-            largest_backlog = largest_backlog.max(sniffer.capture_handle().backlog());
+            let waiting_now = sniffer.capture_handle().backlog();
+            largest_backlog = largest_backlog.max(waiting_now);
             if read == total && read_in.is_none() && has_looked {
                 read_in = Some(start.elapsed());
             }
             has_looked = true;
-            let is_settled = read == total && handled_now.saturating_add(dropped) >= total;
-            if handled_now >= total || is_settled || start.elapsed() >= CEILING_DEADLINE {
-                is_ended_on_deadline = handled_now < total && !is_settled;
+            let is_settled = read == total && waiting_now == 0;
+            if is_settled || start.elapsed() >= CEILING_DEADLINE {
+                is_ended_on_deadline = !is_settled;
                 break;
             }
             std::thread::sleep(Duration::from_millis(10));
         }
         let elapsed = start.elapsed();
+        if !is_ended_on_deadline {
+            assert!(crate::test_support::until(
+                sniffer.changes_handle(),
+                PATIENCE,
+                || sniffer.capture_handle().read(handled) + sniffer.capture_handle().left_behind()
+                    >= total
+            ));
+        }
+        let handled_now = sniffer.capture_handle().read(handled);
+        let dropped = sniffer.capture_handle().left_behind();
         let waiting = sniffer.capture_handle().backlog();
         let measurement = Measurement {
             shape,

@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use crate::adapter::{
     Absence, Adapter, AdapterId, CaptureAdapter, Choice, ListFailure, Origin, choose, chosen, find,
 };
+use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +115,7 @@ impl Environment {
 pub(super) struct Discovery {
     environment: Environment,
     is_following_adapters: bool,
+    watch_failure: Option<Message>,
     choice: Choice,
 }
 
@@ -122,6 +124,7 @@ impl Default for Discovery {
         Self {
             environment: Environment::Unchecked,
             is_following_adapters: false,
+            watch_failure: None,
             choice: Choice::Automatic,
         }
     }
@@ -187,6 +190,14 @@ impl Discovery {
 
     pub(super) fn is_following_adapters(&self) -> bool {
         self.is_following_adapters
+    }
+
+    pub(super) fn watch_failure(&self) -> Option<&Message> {
+        self.watch_failure.as_ref()
+    }
+
+    pub(super) fn watch_failed(&mut self, cause: Message) {
+        self.watch_failure.get_or_insert(cause);
     }
 
     pub(super) fn choice(&self) -> &Choice {

@@ -1,11 +1,10 @@
 use std::ffi::OsStr;
-use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use sniffer_engine::export;
 use sniffer_engine::sightings::Sightings;
-use sniffer_engine::storage::write_atomically;
+use sniffer_engine::storage::{sweep_parts, write_atomically};
 
 use crate::command::{CommandFailure, SAVE_FLAG};
 
@@ -52,36 +51,6 @@ impl Save {
             ))
         })
     }
-}
-
-pub(crate) fn sweep_parts(path: &Path) {
-    let name = path.file_name().unwrap_or(path.as_os_str());
-    let folder = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let prefix = format!("{}.part.", name.to_string_lossy());
-    for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
-        let candidate = entry.file_name().to_string_lossy().into_owned();
-        if is_a_part(&candidate, &prefix)
-            && File::open(entry.path()).is_ok_and(|file| file.try_lock().is_ok())
-        {
-            let _ = fs::remove_file(entry.path());
-        }
-    }
-}
-
-fn is_a_part(candidate: &str, prefix: &str) -> bool {
-    let Some(tail) = candidate.strip_prefix(prefix) else {
-        return false;
-    };
-    let Some((process, stage)) = tail.split_once('-') else {
-        return false;
-    };
-    !process.is_empty()
-        && !stage.is_empty()
-        && process.bytes().all(|byte| byte.is_ascii_digit())
-        && stage.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 #[cfg(test)]
@@ -221,18 +190,5 @@ mod tests {
         let _ = fs::remove_file(&worded);
         let _ = fs::remove_file(&without_process);
         assert!(is_kept, "Sniffer deleted a file it never wrote");
-    }
-
-    #[test]
-    fn keeps_a_part_another_writer_holds() {
-        let path = path("held.csv");
-        let part = part_of(&path);
-        fs::write(&part, "half").expect("a part in flight");
-        let held = fs::File::open(&part).expect("the part");
-        held.try_lock().expect("the lock");
-        let _ = Save::new(&path.to_string_lossy()).expect("a CSV save");
-        assert!(part.exists());
-        drop(held);
-        let _ = fs::remove_file(&part);
     }
 }

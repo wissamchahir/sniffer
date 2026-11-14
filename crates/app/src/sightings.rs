@@ -449,6 +449,7 @@ mod tests {
                 })),
                 source: Source::Unchecked,
                 is_following_adapters: true,
+                address_watch_failure: None,
                 offer: None,
                 state: CaptureState::Stopped,
                 peer_count: 0,

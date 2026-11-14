@@ -85,6 +85,23 @@ impl Shelf {
         }
     }
 
+    pub(crate) fn path(&self, name: &FileName) -> PathBuf {
+        self.folder.join(name.text())
+    }
+
+    pub(crate) fn found(&self, name: &FileName, longest: u64) -> io::Result<Option<PathBuf>> {
+        if !self.is_built() {
+            return Ok(None);
+        }
+        let path = self.path(name);
+        match File::open(&path) {
+            Ok(file) if file.metadata()?.len() > longest => Err(too_long(longest)),
+            Ok(_) => Ok(Some(path)),
+            Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub(crate) fn names(&self) -> io::Result<Vec<FileName>> {
         if !self.is_built() {
             return Ok(Vec::new());
@@ -164,12 +181,16 @@ fn bounded(reader: impl Read, longest: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     reader.take(limit).read_to_end(&mut bytes)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > longest {
-        return Err(io::Error::new(
-            ErrorKind::InvalidData,
-            format!("the file is longer than {longest} bytes"),
-        ));
+        return Err(too_long(longest));
     }
     Ok(bytes)
+}
+
+fn too_long(longest: u64) -> io::Error {
+    io::Error::new(
+        ErrorKind::InvalidData,
+        format!("the file is longer than {longest} bytes"),
+    )
 }
 
 pub(crate) struct Held {
@@ -445,6 +466,34 @@ mod tests {
         assert_eq!(
             counted.bytes_read,
             usize::try_from(longest).expect("a length") + 1
+        );
+    }
+
+    #[test]
+    fn finds_a_saved_file_without_reading_it_and_refuses_one_past_its_ceiling() {
+        let scratch = Scratch::new();
+        let shelf = scratch.shelf("lists").expect("a plain test shelf name");
+        let cities = name("dbip-city-lite-2026-11.mmdb");
+        assert_eq!(shelf.found(&cities, LONGEST).expect("no shelf yet"), None);
+        save(&shelf, &name("mullvad.json"), b"relays");
+        assert_eq!(shelf.found(&cities, LONGEST).expect("no file yet"), None);
+        save(&shelf, &cities, b"cities");
+        assert_eq!(
+            shelf.found(&cities, 6).expect("a file at its ceiling"),
+            Some(scratch.shelf_folder("lists").join(cities.text()))
+        );
+        assert_eq!(
+            shelf.path(&cities),
+            scratch.shelf_folder("lists").join(cities.text())
+        );
+        assert_eq!(
+            shelf
+                .found(&cities, 5)
+                .map_err(|error| (error.kind(), error.to_string())),
+            Err((
+                ErrorKind::InvalidData,
+                "the file is longer than 5 bytes".to_owned()
+            ))
         );
     }
 

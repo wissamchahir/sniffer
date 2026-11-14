@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::panic::{self, AssertUnwindSafe};
@@ -18,6 +19,9 @@ use windows::Win32::NetworkManagement::IpHelper::{
 };
 use windows::Win32::Networking::WinSock::{AF_INET, NL_NETWORK_CONNECTIVITY_HINT};
 use windows::core::PWSTR;
+
+use crate::message::Message;
+use crate::service::{Cause, cause_of};
 
 pub(crate) const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -83,6 +87,13 @@ impl<Callback> Cancellation<Callback> {
     }
 }
 
+fn failure_of(payload: &(dyn Any + Send)) -> Message {
+    match cause_of(payload) {
+        Cause::Said(message) => message,
+        Cause::Unsaid => Message::new("it didn't say why"),
+    }
+}
+
 type AddressCallback = Box<dyn Fn() + Send + Sync>;
 
 pub(crate) struct AddressChanges {
@@ -90,8 +101,15 @@ pub(crate) struct AddressChanges {
 }
 
 impl AddressChanges {
-    pub(crate) fn start(on_change: impl Fn() + Send + Sync + 'static) -> Option<Self> {
-        let callback: AddressCallback = Box::new(on_change);
+    pub(crate) fn start(
+        on_change: impl Fn() + Send + Sync + 'static,
+        on_failure: impl Fn(Message) + Send + Sync + 'static,
+    ) -> Option<Self> {
+        let callback: AddressCallback = Box::new(move || {
+            if let Err(payload) = panic::catch_unwind(AssertUnwindSafe(&on_change)) {
+                on_failure(failure_of(payload.as_ref()));
+            }
+        });
         let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
                 AF_INET,
@@ -261,7 +279,8 @@ mod tests {
     use windows::Win32::Networking::WinSock::{ADDRESS_FAMILY, AF_APPLETALK};
 
     use super::{
-        AddressCallback, ToastOutcome, ToastQuery, ToastRegistration, address_changed, answered,
+        AddressCallback, AddressChanges, ToastOutcome, ToastQuery, ToastRegistration,
+        address_changed, answered,
     };
 
     unsafe extern "system" fn never_called(
@@ -307,6 +326,41 @@ mod tests {
         }
         assert_eq!(receiver.try_recv(), Ok(()));
         std::mem::forget(registration);
+    }
+
+    #[test]
+    fn reports_the_cause_of_an_address_change_that_panics_and_keeps_delivering() {
+        let (failures, failed) = mpsc::channel();
+        let failures = Mutex::new(failures);
+        let (changes, changed) = mpsc::channel();
+        let changes = Mutex::new(changes);
+        let watch = AddressChanges::start(
+            move || {
+                let _ = changes.lock().map(|changes| changes.send(()));
+                panic!("an address change that panics");
+            },
+            move |cause| {
+                let _ = failures.lock().map(|failures| failures.send(cause));
+            },
+        )
+        .expect("Windows accepts the address watch");
+        let cause = failed
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the failure is reported");
+        assert_eq!(cause.text(), "an address change that panics");
+        assert_eq!(changed.recv_timeout(Duration::from_secs(5)), Ok(()));
+        unsafe {
+            address_changed(
+                watch._registration.callback.cast(),
+                ptr::null(),
+                MIB_NOTIFICATION_TYPE(0),
+            );
+        }
+        let second = failed
+            .recv_timeout(Duration::from_secs(5))
+            .expect("a later failure is reported too");
+        assert_eq!(second.text(), "an address change that panics");
+        drop(watch);
     }
 
     #[test]

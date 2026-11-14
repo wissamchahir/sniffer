@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use crate::adapter::{Adapter, CaptureAdapter, Choice, ListFailure};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
+use crate::message::Message;
 use crate::npcap::{Npcap, NpcapProblem};
 use crate::peers::Admission;
 use crate::service::{Cancel, Commands, Handle, Mailbox, Moment, Publisher, Reply, Service, Sink};
@@ -56,6 +57,7 @@ impl Command {
 
 pub enum Event {
     AddressesChanged,
+    AddressWatchFailed(Message),
     Captured { run: RunNumber, event: CaptureEvent },
 }
 
@@ -66,7 +68,7 @@ pub trait CaptureSystem: Send + 'static {
 
     fn internet_address(&self) -> Option<IpAddr>;
 
-    fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>>;
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>>;
 
     fn open(
         &self,
@@ -126,9 +128,10 @@ impl CaptureService {
         self.capturing
             .update(|capturing| capturing.detected(detection));
         if detection.is_ok() && self.watch.is_none() {
-            self.watch = self
-                .system
-                .watch_addresses(self.mailbox.sink(|()| Event::AddressesChanged));
+            self.watch = self.system.watch_addresses(
+                self.mailbox.sink(|()| Event::AddressesChanged),
+                self.mailbox.sink(Event::AddressWatchFailed),
+            );
             let is_following = self.watch.is_some();
             self.capturing
                 .update(|capturing| capturing.follow_adapters(is_following));
@@ -369,6 +372,10 @@ impl Service for CaptureService {
     fn event(&mut self, event: Event, _now: Moment) {
         match event {
             Event::AddressesChanged => self.list_again(),
+            Event::AddressWatchFailed(cause) => {
+                self.capturing
+                    .update(|capturing| capturing.address_watch_failed(cause));
+            }
             Event::Captured {
                 run,
                 event: CaptureEvent::Ended(end),

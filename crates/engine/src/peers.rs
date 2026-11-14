@@ -1,7 +1,7 @@
-use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::net::IpAddr;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use crate::datagram::Datagram;
@@ -17,14 +17,14 @@ pub const PEER_LIMIT: usize = 20_000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PacketsBeforeConsoleSent {
     packets: u64,
-    addresses: HashSet<IpAddr>,
+    addresses: Arc<HashSet<IpAddr>>,
 }
 
 impl PacketsBeforeConsoleSent {
     fn record(&mut self, address: IpAddr) {
         self.packets = self.packets.saturating_add(1);
-        if self.addresses.len() < PEER_LIMIT {
-            self.addresses.insert(address);
+        if self.addresses.len() < PEER_LIMIT && !self.addresses.contains(&address) {
+            Arc::make_mut(&mut self.addresses).insert(address);
         }
     }
 
@@ -121,55 +121,114 @@ impl Peer {
     }
 }
 
+const CHUNK: usize = 16;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Peers {
-    by_address: HashMap<IpAddr, Peer>,
-    arrival_order: Vec<IpAddr>,
+    positions: Arc<HashMap<IpAddr, u32>>,
+    chunks: Vec<Arc<[Peer]>>,
+    newest: Vec<Peer>,
 }
 
 impl Peers {
     pub fn record(&mut self, datagram: Datagram, limit: usize) -> Admission {
         let remote = datagram.remote;
-        match self.by_address.entry(remote) {
-            Entry::Occupied(mut entry) => {
-                entry.get_mut().add(datagram);
-                Admission::Kept { is_new: false }
-            }
-            Entry::Vacant(entry) => {
-                if datagram.direction.is_received() {
-                    return Admission::Unanswered;
-                }
-                if self.arrival_order.len() >= limit {
-                    return Admission::LeftOut;
-                }
-                self.arrival_order.push(remote);
-                entry.insert(Peer::starting(datagram));
-                Admission::Kept { is_new: true }
-            }
+        let position = self.positions.get(&remote).copied();
+        if let Some(peer) = position.and_then(|position| self.peer_mut(position)) {
+            peer.add(datagram);
+            return Admission::Kept { is_new: false };
+        }
+        if datagram.direction.is_received() {
+            return Admission::Unanswered;
+        }
+        let count = self.count();
+        let Some(position) = u32::try_from(count).ok().filter(|_| count < limit) else {
+            return Admission::LeftOut;
+        };
+        Arc::make_mut(&mut self.positions).insert(remote, position);
+        self.newest.push(Peer::starting(datagram));
+        if self.newest.len() == CHUNK {
+            self.chunks
+                .push(Arc::from(std::mem::take(&mut self.newest)));
+        }
+        Admission::Kept { is_new: true }
+    }
+
+    fn peer_mut(&mut self, position: u32) -> Option<&mut Peer> {
+        let position = usize::try_from(position).ok()?;
+        match self.chunks.get_mut(position / CHUNK) {
+            Some(chunk) => Arc::make_mut(chunk).get_mut(position % CHUNK),
+            None => self.newest.get_mut(position % CHUNK),
         }
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &Peer> {
-        self.arrival_order
-            .iter()
-            .filter_map(|address| self.by_address.get(address))
+    #[must_use]
+    pub fn iter(&self) -> Iter<'_> {
+        Iter {
+            chunks: self.chunks.iter(),
+            current: [].iter(),
+            newest: self.newest.iter(),
+        }
     }
 
     #[must_use]
     pub fn get(&self, address: IpAddr) -> Option<&Peer> {
-        self.by_address.get(&address)
+        let position = usize::try_from(*self.positions.get(&address)?).ok()?;
+        match self.chunks.get(position / CHUNK) {
+            Some(chunk) => chunk.get(position % CHUNK),
+            None => self.newest.get(position % CHUNK),
+        }
     }
 
     #[must_use]
     pub fn count(&self) -> usize {
-        self.arrival_order.len()
+        self.chunks.len() * CHUNK + self.newest.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.arrival_order.is_empty()
+        self.chunks.is_empty() && self.newest.is_empty()
     }
 }
+
+impl<'a> IntoIterator for &'a Peers {
+    type Item = &'a Peer;
+    type IntoIter = Iter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Iter<'a> {
+    chunks: std::slice::Iter<'a, Arc<[Peer]>>,
+    current: std::slice::Iter<'a, Peer>,
+    newest: std::slice::Iter<'a, Peer>,
+}
+
+impl<'a> Iterator for Iter<'a> {
+    type Item = &'a Peer;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(peer) = self.current.next() {
+                return Some(peer);
+            }
+            match self.chunks.next() {
+                Some(chunk) => self.current = chunk.iter(),
+                None => return self.newest.next(),
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let left = self.current.len() + self.chunks.len() * CHUNK + self.newest.len();
+        (left, Some(left))
+    }
+}
+
+impl ExactSizeIterator for Iter<'_> {}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Admission {
@@ -245,9 +304,10 @@ impl Roster {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::Arc;
     use std::time::{Duration, SystemTime};
 
-    use super::{Admission, Roster, Traffic};
+    use super::{Admission, CHUNK, PEER_LIMIT, Peers, Roster, Traffic};
     use crate::analysis::Spread;
     use crate::datagram::{Datagram, Direction, Ports};
     use crate::sizes::Sizes;
@@ -671,5 +731,109 @@ mod tests {
         assert_eq!(written(26_583_120, 17), "26.5 MB, 17 packets");
         assert_eq!(written(1_000_000_000, 17), "1.0 GB, 17 packets");
         assert_eq!(written(4_512_000_000, 17), "4.5 GB, 17 packets");
+    }
+
+    fn host(number: usize) -> [u8; 4] {
+        (0x5100_0000 + u32::try_from(number).expect("the number fits")).to_be_bytes()
+    }
+
+    fn holding(count: usize) -> Peers {
+        let mut peers = Peers::default();
+        for number in 0..count {
+            assert_eq!(
+                peers.record(datagram(host(number), Direction::Sent, 48, 1), PEER_LIMIT),
+                Admission::Kept { is_new: true }
+            );
+        }
+        peers
+    }
+
+    fn packets_sent_to(peers: &Peers, number: usize) -> Option<u64> {
+        peers
+            .get(Ipv4Addr::from(host(number)).into())
+            .map(|peer| peer.sent.packets)
+    }
+
+    #[test]
+    fn a_packet_after_a_snapshot_copies_only_the_chunk_of_its_peer() {
+        let mut peers = holding(2 * CHUNK + 3);
+        let snapshot = peers.clone();
+        for number in [0, 2 * CHUNK] {
+            assert_eq!(
+                peers.record(datagram(host(number), Direction::Sent, 48, 2), PEER_LIMIT),
+                Admission::Kept { is_new: false }
+            );
+        }
+        for number in 0..2 * CHUNK + 3 {
+            let is_touched = number == 0 || number == 2 * CHUNK;
+            assert_eq!(packets_sent_to(&snapshot, number), Some(1), "{number}");
+            assert_eq!(
+                packets_sent_to(&peers, number),
+                Some(1 + u64::from(is_touched)),
+                "{number}"
+            );
+        }
+        let is_shared: Vec<bool> = peers
+            .chunks
+            .iter()
+            .zip(&snapshot.chunks)
+            .map(|(ours, theirs)| Arc::ptr_eq(ours, theirs))
+            .collect();
+        assert_eq!(is_shared, [false, true]);
+        assert!(Arc::ptr_eq(&peers.positions, &snapshot.positions));
+    }
+
+    #[test]
+    fn a_new_peer_after_a_snapshot_stays_out_of_the_snapshot() {
+        for count in [0, CHUNK - 1, CHUNK, 2 * CHUNK + 3] {
+            let mut peers = holding(count);
+            let snapshot = peers.clone();
+            assert_eq!(
+                peers.record(datagram(host(count), Direction::Sent, 48, 2), PEER_LIMIT),
+                Admission::Kept { is_new: true }
+            );
+            assert_eq!((snapshot.count(), peers.count()), (count, count + 1));
+            assert_eq!(snapshot.is_empty(), count == 0);
+            assert_eq!(packets_sent_to(&snapshot, count), None);
+            assert_eq!(packets_sent_to(&peers, count), Some(1));
+            assert_eq!(snapshot, holding(count));
+        }
+    }
+
+    #[test]
+    fn says_how_many_peers_are_left_to_list_across_every_chunk() {
+        for count in [0, 1, CHUNK - 1, CHUNK, CHUNK + 1, 3 * CHUNK + 5] {
+            let peers = holding(count);
+            let mut listing = peers.iter();
+            for seen in 0..count {
+                assert_eq!(listing.len(), count - seen);
+                assert_eq!(
+                    listing.next().map(|peer| peer.address),
+                    Some(IpAddr::from(host(seen)))
+                );
+            }
+            assert_eq!(listing.len(), 0);
+            assert_eq!(listing.next(), None);
+            assert_eq!((&peers).into_iter().count(), count);
+        }
+    }
+
+    #[test]
+    fn a_stranger_after_a_snapshot_copies_the_addresses_only_when_it_is_new() {
+        let mut roster = Roster::default();
+        roster.record(datagram([203, 0, 113, 9], Direction::Received, 80, 1));
+        let snapshot = roster.clone();
+        roster.record(datagram([203, 0, 113, 9], Direction::Received, 80, 2));
+        assert!(Arc::ptr_eq(
+            &roster.packets_before_console_sent().addresses,
+            &snapshot.packets_before_console_sent().addresses
+        ));
+        roster.record(datagram([203, 0, 113, 10], Direction::Received, 80, 3));
+        let (ours, theirs) = (
+            roster.packets_before_console_sent(),
+            snapshot.packets_before_console_sent(),
+        );
+        assert_eq!((ours.packets(), ours.addresses()), (3, 2));
+        assert_eq!((theirs.packets(), theirs.addresses()), (1, 1));
     }
 }

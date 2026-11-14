@@ -24,7 +24,7 @@ pub(crate) use query::{everyone, peer};
 pub use seen::SeenCounts;
 #[cfg(test)]
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
-pub(crate) use table::{LAYOUTS, TABLES};
+pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 

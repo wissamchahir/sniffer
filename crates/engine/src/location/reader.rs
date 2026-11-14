@@ -3,11 +3,12 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipnetwork::IpNetwork;
-use maxminddb::{Reader, WithinOptions, geoip2};
+use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
 use crate::location::{AsNumber, Country, NetworkName, Place};
 
@@ -210,15 +211,68 @@ fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
     Ok(records)
 }
 
+enum CityReader {
+    Loaded(Reader<Vec<u8>>),
+    Mapped(Reader<Mmap>),
+}
+
+impl CityReader {
+    fn metadata(&self) -> &Metadata {
+        match self {
+            Self::Loaded(reader) => reader.metadata(),
+            Self::Mapped(reader) => reader.metadata(),
+        }
+    }
+
+    fn count(&self) -> Result<usize, GeoIpError> {
+        match self {
+            Self::Loaded(reader) => count(reader),
+            Self::Mapped(reader) => count(reader),
+        }
+    }
+
+    fn has_a_record(&self) -> bool {
+        match self {
+            Self::Loaded(reader) => has_a_record(reader),
+            Self::Mapped(reader) => has_a_record(reader),
+        }
+    }
+
+    fn city(&self, address: IpAddr) -> Option<geoip2::City<'_>> {
+        match self {
+            Self::Loaded(reader) => city(reader, address),
+            Self::Mapped(reader) => city(reader, address),
+        }
+    }
+}
+
+fn city<S: AsRef<[u8]>>(reader: &Reader<S>, address: IpAddr) -> Option<geoip2::City<'_>> {
+    reader
+        .lookup(address)
+        .ok()?
+        .decode::<geoip2::City<'_>>()
+        .ok()?
+}
+
 pub(crate) struct Cities {
-    reader: Arc<Reader<Vec<u8>>>,
+    reader: Arc<CityReader>,
     records: Records,
 }
 
 impl Cities {
     pub(crate) fn open(download: Vec<u8>) -> Result<Self, GeoIpError> {
-        let reader = Reader::from_source(download)
-            .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
+        Reader::from_source(download)
+            .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+            .and_then(|reader| Self::checked(CityReader::Loaded(reader)))
+    }
+
+    pub(crate) fn mapped(path: &Path) -> Result<Self, GeoIpError> {
+        unsafe { Reader::open_mmap(path) }
+            .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+            .and_then(|reader| Self::checked(CityReader::Mapped(reader)))
+    }
+
+    fn checked(reader: CityReader) -> Result<Self, GeoIpError> {
         let found = &reader.metadata().database_type;
         if found != CITIES {
             return Err(GeoIpError::WrongDatabase {
@@ -232,6 +286,21 @@ impl Cities {
         })
     }
 
+    pub(crate) fn remapped(&self, path: &Path) -> Option<Self> {
+        Self::mapped(path)
+            .ok()
+            .filter(|mapped| mapped.reader.metadata() == self.reader.metadata())
+            .map(|mapped| Self {
+                reader: mapped.reader,
+                records: self.records.clone(),
+            })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_mapped(&self) -> bool {
+        matches!(*self.reader, CityReader::Mapped(_))
+    }
+
     pub(crate) fn built(&self) -> Option<SystemTime> {
         UNIX_EPOCH.checked_add(Duration::from_secs(self.reader.metadata().build_epoch))
     }
@@ -242,7 +311,7 @@ impl Cities {
     }
 
     pub(crate) fn walked(&self) -> Result<usize, GeoIpError> {
-        self.records.get_or_init(|| count(&self.reader)).clone()
+        self.records.get_or_init(|| self.reader.count()).clone()
     }
 
     pub(crate) fn records(&self) -> usize {
@@ -250,16 +319,11 @@ impl Cities {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        !has_a_record(&self.reader)
+        !self.reader.has_a_record()
     }
 
     pub(super) fn place(&self, address: IpAddr) -> Option<Place> {
-        let record = self
-            .reader
-            .lookup(address)
-            .ok()?
-            .decode::<geoip2::City<'_>>()
-            .ok()??;
+        let record = self.reader.city(address)?;
         let place = Place {
             region: record
                 .subdivisions
@@ -287,8 +351,83 @@ fn autonomous_system<'reader>(
 mod tests {
     use std::cell::Cell;
 
+    use std::fs;
+    use std::net::{IpAddr, Ipv4Addr};
+
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, WALKS};
-    use crate::test_support::fixtures::{CITIES, NETWORKS};
+    use crate::test_support::Scratch;
+    use crate::test_support::fixtures::{CITIES, CITIES_V6, NETWORKS};
+
+    const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+
+    #[test]
+    fn maps_a_city_file_and_answers_like_the_loaded_one() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("cities.mmdb");
+        fs::write(&path, CITIES).expect("the fixture writes");
+        WALKS.with(|walks| walks.set(0));
+        let mapped = Cities::mapped(&path).expect("the fixture maps");
+        let loaded = Cities::open(CITIES.to_vec()).expect("the fixture opens");
+        assert!(mapped.is_mapped());
+        assert!(!loaded.is_mapped());
+        assert_eq!(
+            mapped.place(HELSINKI).map(|place| place.city),
+            Some(Some("Helsinki".to_owned()))
+        );
+        assert_eq!(mapped.place(HELSINKI), loaded.place(HELSINKI));
+        assert_eq!(
+            (mapped.built(), mapped.nodes(), mapped.is_empty()),
+            (loaded.built(), loaded.nodes(), false)
+        );
+        assert_eq!(WALKS.with(Cell::get), 0, "mapping walks nothing");
+        assert_eq!((mapped.walked(), mapped.records()), (Ok(1), 1));
+    }
+
+    #[test]
+    fn refuses_to_map_what_is_not_a_city_database() {
+        let scratch = Scratch::new();
+        let path = scratch.path().join("cities.mmdb");
+        let is_unreadable = |mapped: Result<Cities, GeoIpError>| {
+            matches!(mapped.err(), Some(GeoIpError::Unreadable(_)))
+        };
+        assert!(is_unreadable(Cities::mapped(&path)), "a missing file");
+        fs::write(&path, b"").expect("the empty file writes");
+        assert!(is_unreadable(Cities::mapped(&path)), "an empty file");
+        fs::write(&path, b"not a database").expect("the broken file writes");
+        assert!(is_unreadable(Cities::mapped(&path)), "a broken file");
+        fs::write(&path, NETWORKS).expect("the fixture writes");
+        assert_eq!(
+            Cities::mapped(&path).err(),
+            Some(GeoIpError::WrongDatabase {
+                found: "ASN (compat=GeoLite2-ASN)".to_owned(),
+                expected: "DBIP-City-Lite".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn remaps_a_counted_city_file_only_onto_the_same_database() {
+        let scratch = Scratch::new();
+        let same = scratch.path().join("same.mmdb");
+        let other = scratch.path().join("other.mmdb");
+        fs::write(&same, CITIES).expect("the fixture writes");
+        fs::write(&other, CITIES_V6).expect("the fixture writes");
+        let loaded = Cities::open(CITIES.to_vec()).expect("the fixture opens");
+        assert_eq!(loaded.walked(), Ok(1));
+        WALKS.with(|walks| walks.set(0));
+        let remapped = loaded.remapped(&same).expect("the same database remaps");
+        assert!(remapped.is_mapped());
+        assert_eq!(remapped.records(), 1);
+        assert_eq!(WALKS.with(Cell::get), 0, "the count comes with the remap");
+        assert_eq!(remapped.place(HELSINKI), loaded.place(HELSINKI));
+        assert!(loaded.remapped(&other).is_none(), "another database");
+        assert!(
+            loaded
+                .remapped(&scratch.path().join("missing.mmdb"))
+                .is_none(),
+            "a missing file"
+        );
+    }
 
     #[test]
     fn opens_the_built_in_databases_without_walking_their_networks() {
@@ -322,6 +461,78 @@ mod tests {
             WALKS.with(Cell::get),
             2,
             "each database is walked once, when its count is asked for"
+        );
+    }
+
+    #[cfg(windows)]
+    fn working_set() -> usize {
+        use windows::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows::Win32::System::Threading::GetCurrentProcess;
+
+        let mut counters = PROCESS_MEMORY_COUNTERS::default();
+        let size = u32::try_from(size_of::<PROCESS_MEMORY_COUNTERS>()).expect("a small size");
+        unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &raw mut counters, size) }
+            .ok()
+            .expect("Windows reports the working set");
+        counters.WorkingSetSize
+    }
+
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "needs SNIFFER_GEOIP_FILE, and SNIFFER_GEOIP_OPEN as walked, loaded or mapped"]
+    fn measures_the_open_of_a_geoip_file() {
+        use std::time::Instant;
+
+        let path = std::path::PathBuf::from(
+            std::env::var("SNIFFER_GEOIP_FILE").expect("SNIFFER_GEOIP_FILE names the file"),
+        );
+        let way = std::env::var("SNIFFER_GEOIP_OPEN").expect("SNIFFER_GEOIP_OPEN names the way");
+        let layout = match std::env::var("SNIFFER_GEOIP_LAYOUT").as_deref() {
+            Ok("countries") => Some(MaxMindLayout::Countries),
+            Ok("networks") => Some(MaxMindLayout::Networks),
+            _ => None,
+        };
+        let started = Instant::now();
+        let bytes = (way != "mapped").then(|| fs::read(&path).expect("the file reads"));
+        let read = started.elapsed();
+        let opening = Instant::now();
+        if let Some(layout) = layout {
+            let database = MaxMindDatabase::open(bytes.expect("a daily file is loaded"), layout)
+                .expect("the file opens");
+            let records = (way == "walked").then(|| database.records());
+            println!(
+                "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={} records={records:?}",
+                read.as_secs_f64() * 1_000.0,
+                opening.elapsed().as_secs_f64() * 1_000.0,
+                working_set()
+            );
+            return;
+        }
+        let cities = match bytes {
+            Some(bytes) => Cities::open(bytes),
+            None => Cities::mapped(&path),
+        }
+        .expect("the file opens");
+        let records = (way == "walked").then(|| cities.records());
+        let open = opening.elapsed();
+        let after_open = working_set();
+        let looking = Instant::now();
+        let found = (0..100_000_u32)
+            .filter(|index| {
+                cities
+                    .place(IpAddr::V4(Ipv4Addr::from(index.wrapping_mul(42_949))))
+                    .is_some()
+            })
+            .count();
+        let looked = looking.elapsed();
+        println!(
+            "way={way} read_ms={:.4} open_ms={:.4} working_set_after_open={after_open} working_set_after_lookups={} found={found} lookups_per_second={:.0} records={records:?}",
+            read.as_secs_f64() * 1_000.0,
+            open.as_secs_f64() * 1_000.0,
+            working_set(),
+            100_000.0 / looked.as_secs_f64()
         );
     }
 

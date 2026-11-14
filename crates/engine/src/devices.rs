@@ -60,9 +60,8 @@ impl Devices {
         self.left_out
     }
 
-    #[cfg(test)]
     #[must_use]
-    pub(crate) fn count(&self) -> usize {
+    pub fn count(&self) -> usize {
         self.arrival_order.len()
     }
 

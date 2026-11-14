@@ -1,4 +1,5 @@
 use std::fs;
+use std::net::IpAddr;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::fixtures::{
@@ -6,11 +7,13 @@ use super::fixtures::{
 };
 use crate::connectivity::Reach;
 use crate::http::{EntityTag, FetchError, Header, HttpsAddress, Validators};
+use crate::lists::ip_types::Classification;
 use crate::lists::ledger;
 use crate::lists::upkeep::Memory;
 use crate::lists::{
     Age, Command as ListsCommand, Failure, Lists, ListsProblem, ParseError, Trial, TrialAnswer,
 };
+use crate::lookups::AnswerSet;
 use crate::service::Reply;
 use crate::test_support::fixtures::NETWORKS;
 use crate::test_support::{settle, until};
@@ -498,4 +501,143 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
     );
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
+}
+
+const PROBES: [&str; 6] = [
+    "173.245.48.1",
+    "45.142.26.2",
+    "10.1.2.3",
+    "8.8.8.8",
+    "1.1.1.1",
+    "2606:4700::1",
+];
+
+type Answers = Vec<(IpAddr, Classification<'static>, Option<u32>)>;
+type Records = Vec<(&'static str, Option<usize>, Age)>;
+type Seen = (Records, Answers);
+
+fn what_a_user_sees(refresher: &Refresher) -> Seen {
+    refresher.handle.read(|lists| {
+        let statuses = lists
+            .statuses()
+            .into_iter()
+            .map(|status| (status.key, status.records, status.age))
+            .collect();
+        let answers = PROBES
+            .iter()
+            .map(|probe| {
+                let address: IpAddr = probe.parse().expect("an address");
+                let (classification, _) = lists.classify_with_source(
+                    address,
+                    lists.network(address),
+                    &AnswerSet::default(),
+                );
+                (
+                    address,
+                    classification,
+                    lists.network(address).map(|number| number.0),
+                )
+            })
+            .collect();
+        (statuses, answers)
+    })
+}
+
+#[test]
+fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
+    let good = Computer::new();
+    let first = Refresher::start(&good, unsubscribed(), None);
+    assert!(settle(&first.changes, &first.handle, Lists::is_idle));
+    let before = what_a_user_sees(&first);
+    assert!(first.handle.stop().is_ok());
+    assert!(
+        before
+            .0
+            .iter()
+            .filter(|(_, records, _)| records.is_some())
+            .count()
+            >= 6,
+        "{:?}",
+        before.0
+    );
+    assert!(
+        before
+            .1
+            .iter()
+            .any(|(_, classification, _)| classification.typing().matched
+                != crate::lists::ip_types::Matched::Nothing),
+        "{:?}",
+        before.1
+    );
+    let ledger = good.shelf().join("ledger.tsv");
+    let aged: String = fs::read_to_string(&ledger)
+        .expect("the ledger is saved")
+        .lines()
+        .map(|line| {
+            let mut columns: Vec<&str> = line.split('\t').collect();
+            if let Some(updated) = columns.get_mut(1) {
+                *updated = "1700000000";
+            }
+            format!("{}\n", columns.join("\t"))
+        })
+        .collect();
+    let failures = [
+        (
+            "the download fails",
+            true,
+            Computer {
+                can_exchange: false,
+                ..good.clone()
+            },
+        ),
+        (
+            "the download is refused",
+            true,
+            Computer {
+                hashing: Hashing::Refuses,
+                ..good.clone()
+            },
+        ),
+        (
+            "the server says to wait",
+            false,
+            Computer {
+                retry_after: Some(("cloudflare".to_owned(), "3600".to_owned())),
+                ..good.clone()
+            },
+        ),
+    ];
+    for (name, is_stale, computer) in failures {
+        fs::write(&ledger, &aged).expect("every list is due again");
+        let again = Refresher::start(&computer, unsubscribed(), None);
+        assert!(settle(&again.changes, &again.handle, |lists| {
+            lists.is_idle() && lists.statuses().iter().any(|status| status.error.is_some())
+        }));
+        let after = what_a_user_sees(&again);
+        assert!(again.handle.stop().is_ok());
+        let answers = |seen: &Answers| {
+            seen.iter()
+                .map(|(address, classification, network)| {
+                    let typing = classification.typing();
+                    (*address, typing.ip_type, typing.matched, *network)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(answers(&after.1), answers(&before.1), "{name}");
+        assert_eq!(
+            after
+                .1
+                .iter()
+                .any(|(_, classification, _)| classification.typing().is_stale),
+            is_stale,
+            "{name}"
+        );
+        let records = |seen: &Records| {
+            seen.iter()
+                .map(|(key, records, _)| (*key, *records))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(records(&after.0), records(&before.0), "{name}");
+    }
+    let _ = fs::remove_dir_all(good.root.path());
 }

@@ -34,6 +34,7 @@ struct Machine {
     listings: u32,
     is_watchable: bool,
     watches: Vec<Sink<()>>,
+    watch_failures: Vec<Sink<Message>>,
     captures: Vec<(CaptureAdapter, Sink<CaptureEvent>)>,
     refusal: Option<Unopened>,
     reader: Option<View<Capturing>>,
@@ -75,9 +76,10 @@ impl CaptureSystem for Fake {
         Some(IpAddr::V4(Ipv4Addr::from(HOME)))
     }
 
-    fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+    fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Message>) -> Option<Box<dyn Send>> {
         let mut machine = self.machine();
         machine.watches.push(changes);
+        machine.watch_failures.push(failures);
         machine.is_watchable.then(|| Box::new(()) as Box<dyn Send>)
     }
 
@@ -183,6 +185,30 @@ fn checks_npcap_follows_the_adapters_and_lists_them_at_once() {
         bench.with(|machine| (machine.listings, machine.watches.len())),
         (2, 1)
     );
+}
+
+#[test]
+fn shows_a_failed_address_watch_with_its_cause_and_keeps_capturing() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    assert!(bench.has_settled(|capturing| matches!(capturing.source(), Source::Found(_))));
+    assert!(
+        bench
+            .handle
+            .read(|capturing| capturing.address_watch_failure().is_none())
+    );
+    assert!(bench.with(|machine| {
+        machine.watch_failures.first().is_some_and(|failures| {
+            failures.has_delivered(Message::new("an address change panicked"))
+        })
+    }));
+    assert!(bench.has_settled(|capturing| {
+        capturing.address_watch_failure() == Some(&Message::new("an address change panicked"))
+    }));
+    assert!(bench.handle.read(Capturing::is_following_adapters));
+    assert!(bench.handle.died().is_none());
+    bench.change_addresses(computer_adapters(HOME, SHARED, IDLE));
+    assert!(bench.handle.has_flushed());
+    assert!(bench.with(|machine| machine.listings >= 2));
 }
 
 #[test]

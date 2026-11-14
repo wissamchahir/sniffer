@@ -9,6 +9,7 @@ use crate::peers::Traffic;
 use crate::ports::PortTrail;
 use crate::rates::{Peak, Peaks};
 use crate::storage::columns::milliseconds;
+use crate::storage::files::read_integer;
 
 pub(crate) const LAYOUT_1: &str = "
     CREATE TABLE sniffs(number INTEGER PRIMARY KEY, started INTEGER NOT NULL) STRICT;
@@ -99,18 +100,31 @@ pub(crate) const LAYOUT_5: &str = "
     ALTER TABLE joins ADD COLUMN most_bytes_received_at INTEGER;
 ";
 
-pub(crate) const LAYOUT_6: &str = "
-    ALTER TABLE joins ADD COLUMN smallest_bytes_sent INTEGER;
-    ALTER TABLE joins ADD COLUMN largest_bytes_sent INTEGER;
-    ALTER TABLE joins ADD COLUMN smallest_bytes_received INTEGER;
-    ALTER TABLE joins ADD COLUMN largest_bytes_received INTEGER;
+macro_rules! gap_columns {
+    () => {
+        "
     ALTER TABLE joins ADD COLUMN gap_count INTEGER;
     ALTER TABLE joins ADD COLUMN gap_smallest INTEGER;
     ALTER TABLE joins ADD COLUMN gap_lower_quartile INTEGER;
     ALTER TABLE joins ADD COLUMN gap_median INTEGER;
     ALTER TABLE joins ADD COLUMN gap_upper_quartile INTEGER;
     ALTER TABLE joins ADD COLUMN gap_largest INTEGER;
-";
+"
+    };
+}
+
+pub(crate) const LAYOUT_6: &str = concat!(
+    "
+    ALTER TABLE joins ADD COLUMN smallest_bytes_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN largest_bytes_sent INTEGER;
+    ALTER TABLE joins ADD COLUMN smallest_bytes_received INTEGER;
+    ALTER TABLE joins ADD COLUMN largest_bytes_received INTEGER;",
+    gap_columns!()
+);
+
+const GAP_COLUMNS: &str = gap_columns!();
+const HAS_GAP_COLUMNS: &str =
+    "SELECT count(*) FROM pragma_table_info('joins') WHERE name = 'gap_count'";
 
 pub(crate) const LAYOUT_7: &str = "
     ALTER TABLE joins ADD COLUMN remote_first INTEGER;
@@ -129,6 +143,13 @@ pub(crate) const TABLES: &[&str] = &["joins", "peers", "sniffs"];
 pub(crate) const LAYOUTS: &[&str] = &[
     LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6, LAYOUT_7,
 ];
+
+pub(crate) fn add_missing_gap_columns(history: &Database) -> Result<(), DatabaseError> {
+    if read_integer(history, HAS_GAP_COLUMNS)? == 0 {
+        history.transaction(|history| history.execute(GAP_COLUMNS))?;
+    }
+    Ok(())
+}
 
 pub(super) struct WrittenRun {
     pub(super) number: SniffNumber,

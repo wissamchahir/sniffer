@@ -390,7 +390,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             return Err(Failure::Stopped);
         }
         self.commit(name, written, &index)?;
-        Ok(index)
+        Ok(index.settled(&self.shelf.path(name)))
     }
 }
 

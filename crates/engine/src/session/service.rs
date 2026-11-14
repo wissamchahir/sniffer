@@ -117,6 +117,7 @@ mod tests {
     use crate::capturing::{CaptureSystem, Closing, Command, Feed, Run, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::lookups::service::tests::ManualClock;
+    use crate::message::Message;
     use crate::npcap::{Npcap, NpcapProblem};
     use crate::service::Sink;
     use crate::service::{Changes, Handle, MAILBOX_CEILING, start};
@@ -180,7 +181,11 @@ mod tests {
             Some(IpAddr::V4(THIS_COMPUTER))
         }
 
-        fn watch_addresses(&self, changes: Sink<()>) -> Option<Box<dyn Send>> {
+        fn watch_addresses(
+            &self,
+            changes: Sink<()>,
+            _failures: Sink<Message>,
+        ) -> Option<Box<dyn Send>> {
             *self.changes.lock().unwrap_or_else(PoisonError::into_inner) = Some(changes);
             Some(Box::new(()))
         }
@@ -258,7 +263,11 @@ mod tests {
             Some(IpAddr::V4(THIS_COMPUTER))
         }
 
-        fn watch_addresses(&self, _changes: Sink<()>) -> Option<Box<dyn Send>> {
+        fn watch_addresses(
+            &self,
+            _changes: Sink<()>,
+            _failures: Sink<Message>,
+        ) -> Option<Box<dyn Send>> {
             None
         }
 

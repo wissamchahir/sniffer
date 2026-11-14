@@ -31,18 +31,18 @@ Sniffer counts the packets that arrive from an address before your console sends
 With a device chosen, Sniffer counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
-At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
-`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 1,208 bytes a peer, and above 21,745,399 bytes at 20,000 peers, 5% over the measured value.
+At 20,000 peers the table held 14,632,048 bytes, and 14,652,048 bytes with one snapshot, measured on the PC on 2026-11-14 with `cargo test --workspace --locked -p sniffer-engine --test memory -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
+`keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 742 bytes a peer, above 15,363,650 bytes at 20,000 peers, and above 21,000 bytes for one snapshot of them, 5% over the measured values.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
 
 ## Snapshots
 
-A window reads the peer table without blocking the capture, so a packet that arrives while the window holds the table copies the table once, and the packets after it change the new table in place.
-On the PC on 2026-11-11, in one release run, one copy of a full table of 20,000 peers took 1.93 ms, and one read that copies that table into a list took 5.58 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
-The recorder takes a snapshot once per statistics tick and `sniffer watch` once per frame, so while recording the copy costs about 2 ms a second.
-A reader in a tight loop took 3 snapshots during 19.47 ms of packet handling, which took 13.41 ms alone.
-A reader that held the table instead of copying it would make a packet wait for the read, 5.58 ms, longer than the copy.
-So the copy stays, and it is fine at the rate the shipped readers take snapshots.
+A window reads the peer table without blocking the capture, and the read never makes the capture copy the whole table.
+The table keeps its peers in chunks of 16, in the order they joined, and a snapshot shares every chunk.
+So a packet that arrives while a window holds a snapshot copies only the 16 peers around its own, and a new peer copies the map of addresses once.
+On the PC on 2026-11-14, in five release runs, one snapshot of a full table of 20,000 peers took 37 to 58 µs, and one read that copies every peer into a list took 2.08 to 2.78 ms, measured with `cargo test --workspace --locked --release -- --ignored --nocapture snapshot_benchmark`.
+In the same runs 200,000 packets took 11.95 to 15.17 ms alone, and 12.93 to 21.75 ms while a reader in a tight loop took 6 or 7 snapshots and copied every peer from each.
+Before the chunks, on 2026-11-11, one snapshot under a packet copied the whole table in 1.93 ms, and that read took 5.58 ms.
 
 ## Throughput and kernel drops
 

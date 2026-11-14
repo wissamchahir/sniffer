@@ -226,7 +226,7 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 
 | Type                       | Fields                                                                                                                                                                                                                                                                                                         |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `peers::Peers`             | `record(Datagram, limit) -> Admission`, `iter()`, `get(IpAddr)`, `count()`, `is_empty()`                                                                                                                                                                                                                       |
+| `peers::Peers` | `record(Datagram, limit) -> Admission`, `iter()`, which knows its length, `get(IpAddr)`, `count()`, `is_empty()`; a clone shares the peers in chunks of 16 until a packet changes one |
 | `peers::Admission`         | `Kept { is_new }`, `Unanswered`, `LeftOut`                                                                                                                                                                                                                                                                     |
 | `peers::Peer`              | `address: IpAddr`, `remote_ports: PortTrail`, `local_ports: PortTrail`, `sent: Traffic`, `received: Traffic`, `sent_rates: Rates`, `received_rates: Rates`, `received_gaps: Gaps`, `last_packet: SystemTime`                                                                                                   |
 | `peers::Traffic`           | `packets`, `bytes`, `sizes: Option<sizes::Sizes>`, the smallest and largest packet each way, `None` before a packet; `average_size()` reads the totals                                                                                                                                                         |
@@ -327,11 +327,13 @@ CSV follows RFC 4180 with CRLF line ends and a header row, and a field with a co
 A CSV field that starts with `=`, `+`, `-` or `@` gets a leading `'`, so a hostile hostname or label cannot run as a spreadsheet formula.
 JSON is one array of objects with the same names as keys, and every number is written with all its digits, never rounded.
 `storage::write_atomically(path, bytes)` writes a sibling `<name>.part.<process>-<stage>` file, flushes and syncs it, then replaces the path through the shared replace the cache uses, so a reader sees the old file or the new one, never half of either.
+It holds a lock on its part from creating it until the replace, and `storage::sweep_parts(path)` deletes only a part named that way whose lock it can take, holding that lock while it deletes, so a second `watch --save` on the same file never sweeps the first one's part in flight.
 A device's line is not a peer row.
 
 ## Local devices
 
 `devices::Devices`, from `Capturing::devices()`, keeps the device that sent each packet a capture kept, by its hardware address, in the order it first sent.
+`Devices::count()` is how many it keeps, and `Sniffer::sightings()` sizes its peer and device lists from the two counts, so neither list grows while it fills.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
@@ -570,6 +572,7 @@ let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to
 `PeerTimes::of_history(&PeerHistory)` puts the peer's newest sniff's times in `last_session` and every join's times in `all_time`, so a front end reads both sides from one value.
 A `StoredJoin`'s `sent` and `received` carry the packet sizes saved for that join, and `sizes` is `None` for a join saved before Sniffer kept them.
 A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that is `None` for a join with fewer than two received packets or one saved before this layout.
+A `History.sqlite` that a development build left at layout 6 or 7 without the gap columns gets them when it opens, and its earlier joins read `gaps` as `None`.
 
 ## Limits on the peer table
 
