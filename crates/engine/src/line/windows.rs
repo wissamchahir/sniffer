@@ -138,7 +138,7 @@ mod tests {
     use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger};
 
     #[test]
-    fn pings_cloudflares_public_resolver() {
+    fn pings_cloudflares_public_resolver_over_the_internet() {
         let answered = (0..3).find_map(|_| WindowsPinger.ping(DEFAULT_TARGET, ECHO_TIMEOUT));
         assert!(
             answered.is_some(),

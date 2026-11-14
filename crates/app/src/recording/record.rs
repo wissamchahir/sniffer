@@ -1,6 +1,9 @@
 use std::io::Write;
+use std::time::Duration;
 
+use sniffer_engine::adapter::Choice;
 use sniffer_engine::recording::MARKERS;
+use sniffer_engine::sniffer::Sniffer;
 
 use crate::capture::follow;
 use crate::command::{
@@ -19,20 +22,36 @@ pub(super) fn record(
     let duration = seconds(&options)?;
     let choice = adapter_choice(&options);
     with_engine(host, |sniffer| {
-        let recording = sniffer
-            .record(path, host.create)
-            .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
-        let notes = recording.note_commands();
-        let followed = follow(
-            sniffer,
-            choice.as_ref(),
-            duration,
-            output,
-            host,
-            &mut || {
-                let progress = recording.progress();
-                let left_behind = left_behind_suffix(recording.left_behind());
-                progress.failure.map_or_else(
+        record_to(sniffer, path, choice.as_ref(), duration, output, host)
+    })
+}
+
+fn record_to(
+    sniffer: &Sniffer,
+    path: &str,
+    choice: Option<&Choice>,
+    duration: Option<Duration>,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    let recording = sniffer
+        .record(path, host.create)
+        .map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+    let notes = recording.note_commands();
+    let followed = follow(
+        sniffer,
+        choice,
+        duration,
+        output,
+        host,
+        &mut || {
+            let progress = recording.progress();
+            let left_behind = left_behind_suffix(
+                recording
+                    .left_behind()
+                    .saturating_add(sniffer.left_behind()),
+            );
+            progress.failure.map_or_else(
                 || {
                     Ok(format!(
                         "Recording to {path}: {}, {}{left_behind}.\nType a note and press Enter, marking what you do with one of: {}. Type pause or resume and press Enter to pause or resume the capture.\n",
@@ -41,27 +60,28 @@ pub(super) fn record(
                         MARKERS.join(", ")
                     ))
                 },
-                |failure| {
-                    Err(CommandFailure::Unable(wording::recording_failure(&failure)))
-                },
+                |failure| Err(CommandFailure::Unable(wording::recording_failure(&failure))),
             )
-            },
-            None,
-            Some(&notes),
-        );
-        let left_behind = left_behind_suffix(recording.left_behind());
-        let finished = recording.finish();
-        followed?;
-        let progress =
-            finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
-        writeln!(
-            output,
-            "\nSaved {} and {} to {path}{left_behind}.",
-            wording::counted(progress.datagrams, "packet", "packets"),
-            wording::counted(progress.notes, "note", "notes")
-        )
-        .map_err(|error| unwritable(&error))
-    })
+        },
+        None,
+        Some(&notes),
+    );
+    let left_behind = left_behind_suffix(
+        recording
+            .left_behind()
+            .saturating_add(sniffer.left_behind()),
+    );
+    let finished = recording.finish();
+    followed?;
+    let progress =
+        finished.map_err(|error| CommandFailure::Unable(wording::recording_error(&error)))?;
+    writeln!(
+        output,
+        "\nSaved {} and {} to {path}{left_behind}.",
+        wording::counted(progress.datagrams, "packet", "packets"),
+        wording::counted(progress.notes, "note", "notes")
+    )
+    .map_err(|error| unwritable(&error))
 }
 
 fn left_behind_suffix(left_behind: u64) -> String {
@@ -78,21 +98,25 @@ fn left_behind_suffix(left_behind: u64) -> String {
 mod tests {
     use std::fs;
     use std::io::{self, Write};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant, SystemTime};
 
+    use sniffer_engine::adapter::Choice;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
-    use sniffer_engine::capturing::RunNumber;
+    use sniffer_engine::capturing::{Feed, RunNumber, StartAnswer, Subscription};
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
+    use sniffer_engine::service::{Sink, Waited};
     use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, clock as now};
 
     use super::super::Recording;
+    use super::record_to;
     use crate::capture::tests::{IntoParts, Opening, Scratch, TestCapture, wi_fi};
     use crate::command::tests::{run_creating, run_without_engine};
     use crate::command::{Host, REAL_PACER, run};
-    use sniffer_engine::sniffer::Parts;
+    use sniffer_engine::sniffer::{Parts, Sniffer};
 
     fn datagram() -> Datagram {
         Datagram {
@@ -419,6 +443,87 @@ mod tests {
     const FLOOD: usize = 33_000;
 
     #[test]
+    fn says_when_the_capture_service_left_packets_behind() {
+        let computer = TestCapture::with(vec![wi_fi()], Opening::Holds);
+        let sniffer =
+            Sniffer::assemble(computer.clone().parts(), None).expect("the Sniffer starts");
+        assert!(matches!(
+            sniffer.start_capture(Some(&Choice::Automatic), None, &is_never_interrupted),
+            Waited::Ready(StartAnswer::Started(_))
+        ));
+        let sent_before = sniffer.capture(|capturing| capturing.feeds_sent());
+        let (entered, is_entered) = mpsc::channel();
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(gate);
+        let is_first = Arc::new(AtomicBool::new(true));
+        let sink = Sink::new(move |_: Feed| {
+            if is_first.swap(false, Ordering::AcqRel) {
+                let _ = entered.send(());
+                let _ = gate.lock().expect("the gate").recv();
+            }
+            true
+        });
+        assert!(
+            sniffer
+                .capture_commands()
+                .has_subscribed(Subscription::Feed(sink))
+        );
+        is_entered
+            .recv()
+            .expect("the capture service reaches the subscriber");
+        let mut sent = 0_u64;
+        while sniffer.left_behind() == 0 {
+            assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
+            sent = sent.saturating_add(1);
+        }
+        let left_behind = sniffer.left_behind();
+        release.send(()).expect("the capture service is released");
+        let drained = sent.saturating_sub(1);
+        assert_eq!(
+            sniffer.wait_capture(None, &is_never_interrupted, |capturing| {
+                (capturing.feeds_sent() == sent_before.saturating_add(drained)).then_some(())
+            }),
+            Waited::Ready(())
+        );
+        let recording = Recording::new();
+        let path = recording.path().to_owned();
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let typed = Mutex::new(None);
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &REAL_PACER,
+            typed: &typed,
+            create: &crate::recording::create,
+            link: &crate::recording::link,
+            is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
+        };
+        let mut output = Vec::new();
+        record_to(
+            &sniffer,
+            &path,
+            Some(&Choice::Automatic),
+            Some(Duration::ZERO),
+            &mut output,
+            &host,
+        )
+        .expect("the recording finishes");
+        assert!(sniffer.stop().is_ok());
+        let text = String::from_utf8(output).expect("the output is text");
+        let expected = format!(
+            ", leaving {} behind",
+            crate::wording::counted(left_behind, "packet", "packets")
+        );
+        assert_eq!(text.matches(&expected).count(), 2, "{text}");
+        let saved = text
+            .lines()
+            .find(|line| line.starts_with("Saved "))
+            .expect("a saved line");
+        assert!(saved.contains(&expected), "{saved}");
+    }
+
+    #[test]
     fn says_when_packets_were_left_behind() {
         let (flushed, is_flushed) = mpsc::channel();
         let (opener, gate) = mpsc::channel();
@@ -457,7 +562,9 @@ mod tests {
                 pacer: &REAL_PACER,
                 typed: &typed,
                 create: &create,
+                link: &crate::recording::link,
                 is_interrupted: &is_never_interrupted,
+                pending_stop: Mutex::new(None),
             };
             let arguments = vec![
                 "record".to_owned(),

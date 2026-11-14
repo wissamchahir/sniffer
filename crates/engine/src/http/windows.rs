@@ -9,19 +9,18 @@ use windows::Win32::Networking::WinHttp::{
     WINHTTP_DECOMPRESSION_FLAG_GZIP, WINHTTP_DISABLE_COOKIES, WINHTTP_FLAG_SECURE,
     WINHTTP_OPEN_REQUEST_FLAGS, WINHTTP_OPTION_AUTOLOGON_POLICY,
     WINHTTP_OPTION_CLIENT_CERT_CONTEXT, WINHTTP_OPTION_DECOMPRESSION,
-    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
-    WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_OPTION_REDIRECT_POLICY,
-    WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP, WINHTTP_OPTION_URL,
-    WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE, WinHttpCloseHandle, WinHttpConnect,
-    WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpQueryOption, WinHttpReadData,
-    WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
+    WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT,
+    WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP,
+    WINHTTP_OPTION_URL, WINHTTP_QUERY_RAW_HEADERS_CRLF, WINHTTP_QUERY_STATUS_CODE,
+    WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders,
+    WinHttpQueryOption, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest,
+    WinHttpSetOption, WinHttpSetTimeouts,
 };
 use windows::core::{PCWSTR, w};
 
 use super::{Exchange, Header, Headers, HttpsAddress, Incoming, Outgoing, PLATFORM_PATIENCE};
 
 const EVERY_ENCODING: u32 = WINHTTP_DECOMPRESSION_FLAG_GZIP | WINHTTP_DECOMPRESSION_FLAG_DEFLATE;
-const REDIRECT_LIMIT: u32 = 1;
 
 struct WinHttpHandle(*mut c_void);
 
@@ -71,10 +70,6 @@ impl HttpSession {
         session.0.set_option(
             WINHTTP_OPTION_REDIRECT_POLICY,
             Some(&WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP.to_ne_bytes()),
-        )?;
-        session.0.set_option(
-            WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS,
-            Some(&REDIRECT_LIMIT.to_ne_bytes()),
         )?;
         Ok(session)
     }
@@ -375,6 +370,8 @@ mod tests {
     const BOOTSTRAP: &str = "https://data.iana.org/rdap/ipv4.json";
     const REDIRECTING_PAGE: &str = "https://iana.org/";
     const ITS_FINAL_ADDRESS: &str = "https://www.iana.org/";
+    const DELEGATED_REGISTRATION: &str = "https://rdap.arin.net/registry/ip/143.54.1.1";
+    const ITS_FINAL_REGISTRY: &str = "rdap.registro.br";
     const BYTES: &str = "https://httpbin.org/bytes/1024";
     const GITHUB_PAGE: &str = "https://github.com/ipverse/as-metadata";
     const STEAM_RELAYS: &str = "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730";
@@ -537,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn times_each_http_stage_within_the_request_budget() {
+    fn times_each_http_stage_within_the_request_budget_over_the_internet() {
         assert_eq!(milliseconds(Duration::from_millis(250)), 250);
         assert_eq!(milliseconds(Duration::from_hours(1)), 30_000);
         assert_eq!(milliseconds(Duration::ZERO), 1);
@@ -556,7 +553,7 @@ mod tests {
     }
 
     #[test]
-    fn bounds_the_wait_for_headers_and_the_redirects_of_a_request() {
+    fn bounds_the_wait_for_headers_and_reads_the_redirect_limit_over_the_internet() {
         let http = WinHttp::open().expect("WinHTTP opens");
         http.send(&Outgoing {
             address: &address(BOOTSTRAP),
@@ -576,7 +573,34 @@ mod tests {
                 http.session.handle(),
                 WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS
             ),
-            1
+            10
+        );
+    }
+
+    #[test]
+    fn settles_a_registration_after_two_redirects_over_the_internet() {
+        let mut http = Http::new(Box::new(WinHttp::open().expect("WinHTTP opens")));
+        let mut registration = Vec::new();
+        let (fetched, final_host) = http.fetch_and_host(
+            &Request {
+                address: &address(DELEGATED_REGISTRATION),
+                conditional: Conditional::Unconditional,
+                ceiling: WHILE_CAPTURING,
+                accept: Accept::RdapJson,
+                budget: Duration::from_secs(30),
+                stop: None,
+            },
+            &mut registration,
+        );
+        assert!(
+            matches!(fetched, Ok(Fetched::Changed { .. })),
+            "{fetched:?}"
+        );
+        assert!(registration.starts_with(b"{"));
+        assert_eq!(
+            final_host.map(|host| host.text().to_owned()),
+            Some(ITS_FINAL_REGISTRY.to_owned()),
+            "the registration no longer crosses two registries, so this test cannot prove two redirects were followed"
         );
     }
 

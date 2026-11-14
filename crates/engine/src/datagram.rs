@@ -926,7 +926,7 @@ pub(crate) mod tests {
             ))
         );
         let packet = ipv6_packet(player, console, (6672, 6672), 16);
-        let received = teredo(SERVER, CONSOLE, (3544, 50_001), &packet);
+        let received = teredo(PLAYER, CONSOLE, (3544, 50_001), &packet);
         assert_eq!(
             read(&received).map(|datagram| (
                 datagram.remote,
@@ -956,14 +956,37 @@ pub(crate) mod tests {
         let from_the_server = teredo(SERVER, CONSOLE, (3544, 50_000), &inner);
         assert_eq!(
             read(&from_the_server).map(|datagram| datagram.remote),
-            Some(IpAddr::V4(Ipv4Addr::from([9, 9, 9, 9]))),
-            "the console's own Teredo server relays a bubble from the address it names"
+            None,
+            "a packet the server relays names no endpoint, since Sniffer can't know the server"
+        );
+        assert_eq!(
+            Unread::of(&from_the_server, LinkLayer::Ethernet, network()),
+            Some(Unread::Teredo),
+            "the server's packet counts as one Sniffer can't read"
         );
         let from_a_stranger = teredo(PLAYER, CONSOLE, (3544, 50_000), &inner);
         assert_eq!(
             read(&from_a_stranger).map(|datagram| datagram.remote),
             None,
             "RFC 4380 5.2.3: 81.12.40.7 is neither the console's server 65.54.227.120 nor the mapped address 9.9.9.9"
+        );
+    }
+
+    #[test]
+    fn names_no_peer_when_a_stranger_writes_its_own_address_as_the_teredo_server() {
+        let stranger = teredo_address(PLAYER, CONSOLE, 50_000);
+        let victim = teredo_address(SERVER, [9, 9, 9, 9], 40_000);
+        let inner = ipv6_packet(victim, stranger, (6672, 6672), 16);
+        let frame = teredo(PLAYER, CONSOLE, (3544, 50_000), &inner);
+        assert_eq!(
+            read(&frame).map(|datagram| datagram.remote),
+            None,
+            "the inner destination's server bytes are the sender's own address"
+        );
+        assert_eq!(
+            Unread::of(&frame, LinkLayer::Ethernet, network()),
+            Some(Unread::Teredo),
+            "the packet counts as one Sniffer can't read"
         );
     }
 

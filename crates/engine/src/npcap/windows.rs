@@ -198,7 +198,7 @@ mod tests {
     }
 
     #[test]
-    fn detects_the_version_the_npcap_installer_registered() {
+    fn detects_the_version_the_npcap_installer_registered_with_npcap() {
         let registered = registry_query(&[
             "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\NpcapInst",
             "/v",
@@ -241,18 +241,22 @@ mod tests {
     }
 
     #[test]
-    fn binds_npcap_packet_library_from_npcap_folder() {
-        run_alone("npcap::windows::tests::alone::binds_npcap_packet_library_from_npcap_folder");
+    fn binds_npcap_packet_library_from_npcap_folder_with_npcap() {
+        run_alone(
+            "npcap::windows::tests::alone::binds_npcap_packet_library_from_npcap_folder_with_npcap",
+        );
     }
 
     #[test]
-    fn keeps_npcap_loaded_after_a_successful_detection() {
-        run_alone("npcap::windows::tests::alone::keeps_npcap_loaded_after_a_successful_detection");
+    fn keeps_npcap_loaded_after_a_successful_detection_with_npcap() {
+        run_alone(
+            "npcap::windows::tests::alone::keeps_npcap_loaded_after_a_successful_detection_with_npcap",
+        );
     }
 
     #[test]
-    fn unloads_the_npcap_library_it_drops() {
-        run_alone("npcap::windows::tests::alone::unloads_the_npcap_library_it_drops");
+    fn unloads_the_npcap_library_it_drops_with_npcap() {
+        run_alone("npcap::windows::tests::alone::unloads_the_npcap_library_it_drops_with_npcap");
     }
 
     mod alone {
@@ -262,7 +266,7 @@ mod tests {
 
         #[test]
         #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn binds_npcap_packet_library_from_npcap_folder() {
+        fn binds_npcap_packet_library_from_npcap_folder_with_npcap() {
             assert_eq!(loaded_module(w!("Packet.dll")), None);
             let library = Library::load().expect("Npcap's library loads");
             let packet = loaded_module(w!("Packet.dll")).expect("Packet.dll loaded with it");
@@ -280,7 +284,7 @@ mod tests {
 
         #[test]
         #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn keeps_npcap_loaded_after_a_successful_detection() {
+        fn keeps_npcap_loaded_after_a_successful_detection_with_npcap() {
             assert!(!is_loaded(&wpcap()));
             assert!(detect().is_ok());
             assert!(is_loaded(&wpcap()));
@@ -288,7 +292,7 @@ mod tests {
 
         #[test]
         #[ignore = "runs alone in a fresh process, started by the test of the same name"]
-        fn unloads_the_npcap_library_it_drops() {
+        fn unloads_the_npcap_library_it_drops_with_npcap() {
             let library = Library::load().expect("Npcap's library loads");
             assert!(is_loaded(&wpcap()));
             drop(library);

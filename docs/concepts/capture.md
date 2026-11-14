@@ -24,7 +24,7 @@ An inner packet with no Teredo address on the console's side, or whose remote is
 A Teredo packet shows the peer it carries when its inner IPv6 packet names a Teredo address that encodes a public IPv4 address: Sniffer reads the peer's IPv4 address and port from that address.
 A received packet's origin indication names the relay that sent it to the server, so an inner packet between the console's Teredo address and a native global address is counted as a Teredo packet Sniffer can't read.
 An inner Teredo address that encodes a private IPv4 address is dropped without a count.
-A received Teredo packet keeps the peer its inner source names only when its outer IPv4 sender is the console's Teredo server or the peer's mapped address, and Sniffer counts any other sender's packet as a Teredo packet it can't read.
+A received Teredo packet keeps the peer its inner source names only when its outer IPv4 sender is the peer's mapped address, and Sniffer counts any other sender's packet, the server included, as a Teredo packet it can't read.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.
@@ -58,6 +58,7 @@ Typing `pause` in `sniffer watch` or `sniffer record` closes the capture run the
 An adapter that comes back while you paused never resumes the capture.
 Packets that cross the adapter during your pause are not read or counted, so they never reach the table, the session or the recording.
 On your resume, the timers carry on from the silence each peer already showed, and the same peers, counts and history carry on.
+A reopen that Npcap refuses ends `sniffer watch` and `sniffer record` with the reason in the last frame's `Stopped, run N:` line, and the peers stay in history.
 
 ## Choosing the adapter yourself
 

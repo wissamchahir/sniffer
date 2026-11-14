@@ -160,7 +160,6 @@ The daily country and AS downloads add IPv6 answers.
 ### Checks before a list is used
 
 - HTTPS only, and a redirect must end on an HTTPS address with a domain name.
-- A download follows at most one redirect.
 - Each list has a size ceiling, and the download stops when it is reached.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
 - A list is refused when it holds a block wider than the widest IANA gives one registry, a /8 for IPv4 or a /12 for IPv6.

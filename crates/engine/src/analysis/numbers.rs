@@ -44,7 +44,10 @@ mod tests {
             packet(4100, "sent", PLAYER, 90),
             packet(4150, "sent", SECOND, 90),
             packet(4200, "received", FIRST, 90),
+            packet(4240, "sent", SECOND, 90),
+            packet(4240, "received", SECOND, 90),
             packet(4250, "received", SECOND, 90),
+            packet(4290, "sent", FIRST, 90),
             packet(4300, "received", FIRST, 90),
             packet(4400, "received", PLAYER, 90),
             packet(4900, "received", RELAY, 200),
@@ -153,7 +156,7 @@ mod tests {
     fn writes_the_section_the_session_model_reads() {
         let section = facts(&evening()).section();
         assert!(section.starts_with(
-            "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 28 packets\n- Quiet after: 0.500000 s, from 2 gaps of 1 players, the longest gap"
+            "## Session numbers\n\n- Recording: test.recording, 10.000000 s, 31 packets\n- Quiet after: 0.500000 s, from 2 gaps of 1 players, the longest gap"
         ), "{section}");
         assert!(section.contains("\n- Together count: 2 peers, from 1 joins, "));
         assert!(section.contains("\n- Voice smallest: 120 bytes, from 3 packets of party chat, "));
@@ -169,7 +172,7 @@ mod tests {
         }
         let numbers = Numbers::read(&section).expect("the session model reads the section");
         assert_eq!(numbers.recording().length, Duration::from_secs(10));
-        assert_eq!(numbers.recording().packets, 28);
+        assert_eq!(numbers.recording().packets, 31);
         for (number, measured, microseconds, samples) in [
             (Measurement::QuietAfter, numbers.quiet_after(), 500_000, 2),
             (Measurement::LeftAfter, numbers.left_after(), 1_500_000, 4),
@@ -272,8 +275,10 @@ mod tests {
             4000,
             "note joining",
             &format!(
-                "{}{}",
+                "{}{}{}{}",
+                packet(3890, "sent", SILENT, 90),
                 packet(3900, "sent", SILENT, 90),
+                packet(4390, "received", SILENT, 90),
                 packet(4400, "received", SILENT, 90)
             ),
         );
@@ -489,6 +494,55 @@ mod tests {
             found(&evening, Measurement::TogetherWithin),
             Outcome::Measured {
                 value: MeasuredValue::Microseconds(850_000),
+                count: 2,
+                counted: "silent peers of 1 joins".to_owned()
+            }
+        );
+    }
+
+    #[test]
+    fn counts_together_only_from_addresses_with_the_packets_to_show_each_way() {
+        let text = recording(&[
+            line(0, STARTED),
+            line(1000, "note home"),
+            packet(1100, "sent", FIRST, 60),
+            packet(1200, "received", FIRST, 60),
+            line(2000, "note joining"),
+            packet(2100, "sent", FIRST, 60),
+            packet(2110, "sent", SECOND, 60),
+            packet(2120, "sent", SILENT, 60),
+            packet(2200, "received", FIRST, 60),
+            packet(2210, "received", SECOND, 60),
+            packet(2220, "received", SILENT, 60),
+            packet(2300, "sent", FIRST, 60),
+            packet(2310, "sent", SECOND, 60),
+            packet(2400, "received", FIRST, 60),
+            packet(2410, "received", SECOND, 60),
+            line(3000, "note playing"),
+            packet(3100, "sent", RELAY, 200),
+            packet(3200, "received", RELAY, 200),
+            line(4000, "closed 1"),
+        ]);
+        assert_eq!(
+            found(&text, Measurement::PacketsToShow),
+            Outcome::Measured {
+                value: MeasuredValue::Packets(2),
+                count: 1,
+                counted: "unlisted addresses at home".to_owned()
+            }
+        );
+        assert_eq!(
+            found(&text, Measurement::TogetherCount),
+            Outcome::Measured {
+                value: MeasuredValue::Peers(2),
+                count: 1,
+                counted: "joins".to_owned()
+            }
+        );
+        assert_eq!(
+            found(&text, Measurement::TogetherWithin),
+            Outcome::Measured {
+                value: MeasuredValue::Microseconds(700_000),
                 count: 2,
                 counted: "silent peers of 1 joins".to_owned()
             }

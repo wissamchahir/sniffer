@@ -13,7 +13,7 @@ use crate::lists::{
 };
 use crate::service::Reply;
 use crate::test_support::fixtures::NETWORKS;
-use crate::test_support::settle;
+use crate::test_support::{settle, until};
 
 #[test]
 fn carries_on_when_a_download_thread_stops() {
@@ -463,5 +463,39 @@ fn keeps_the_wait_a_server_asked_for_across_a_launch() {
         "asked again within the hour the server told Sniffer to wait: {newest:?}"
     );
     assert!(again.handle.stop().is_ok());
+    let _ = fs::remove_dir_all(computer.root.path());
+}
+
+#[test]
+fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
+    let mut computer = Computer::new();
+    computer.retry_after = Some(("cloudflare".to_owned(), "0".to_owned()));
+    let refresher = Refresher::start(&computer, unsubscribed(), None);
+    assert!(settle(&refresher.changes, &refresher.handle, |lists| {
+        lists.is_idle()
+            && lists.statuses().iter().any(|status| {
+                status.key == "cloudflare"
+                    && matches!(
+                        status.error,
+                        Some(Failure::Fetch(FetchError::Status {
+                            code: 429,
+                            wait: Some(wait),
+                        })) if wait.is_zero()
+                    )
+            })
+    }));
+    let asked = computer.asked().len();
+    assert!(computer.has_rung(Reach::Offline));
+    assert!(computer.has_rung(Reach::Internet));
+    assert!(
+        until(&refresher.changes, PATIENCE, || {
+            computer.asked()[asked..]
+                .iter()
+                .any(|(address, _)| address.contains("ips-v4"))
+        }),
+        "the list kept the wait Sniffer made instead of the zero wait the server named: {:?}",
+        computer.asked()[asked..].to_vec()
+    );
+    assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
 }

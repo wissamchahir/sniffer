@@ -182,8 +182,14 @@ fn has_a_public_address(text: &str) -> bool {
         .split(|character: char| {
             !character.is_ascii_hexdigit() && character != ':' && character != '.'
         })
-        .filter_map(|run| run.parse::<Ipv6Addr>().ok())
-        .any(special::is_public);
+        .any(|run| {
+            let trimmed_run = run.trim_matches('.');
+            let without_a_trailing_colon = trimmed_run.strip_suffix(':').unwrap_or(trimmed_run);
+            [run, trimmed_run, without_a_trailing_colon]
+                .into_iter()
+                .filter_map(|candidate| candidate.parse::<Ipv6Addr>().ok())
+                .any(special::is_public)
+        });
     has_a_public_ipv4_address || has_a_public_ipv6_address
 }
 
@@ -1078,6 +1084,20 @@ mod tests {
         for text in [
             "https://lists.example/check?ip=2606:4700:4700::1111",
             "https://lists.example/ip/2001:4860:4860::8888",
+        ] {
+            assert_eq!(
+                HttpsAddress::parse_list(text),
+                Err(AddressError::CarriesAPublicAddress),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_list_address_that_holds_a_public_ipv6_address_followed_by_a_dot_or_a_colon() {
+        for text in [
+            "https://lists.example/check?ip=2606:4700:4700::1111.json",
+            "https://lists.example/ip/2001:4860:4860::8888:",
         ] {
             assert_eq!(
                 HttpsAddress::parse_list(text),

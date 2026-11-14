@@ -640,7 +640,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             request_within(&sniffer, &host, GOOGLE, Some(Instant::now())).err(),
@@ -663,6 +665,7 @@ mod tests {
             || TestCapture::with(vec![], Opening::Panics).parts(),
             "",
             crate::recording::create,
+            crate::recording::link,
             &is_always_interrupted,
         );
         assert_eq!(outcome.code, 1);
@@ -781,7 +784,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Vec::new();
         assert_eq!(
@@ -807,7 +812,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             wait_settled(&sniffer, &host, &[GOOGLE]).err(),
@@ -830,7 +837,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_interrupted,
+            pending_stop: Mutex::new(None),
         };
         sniffer.doorbell().ring();
         assert_eq!(

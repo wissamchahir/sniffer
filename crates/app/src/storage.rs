@@ -441,8 +441,8 @@ fn history(
 mod tests {
     use std::io::{self, ErrorKind, Write};
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, SystemTime};
 
     use proptest::prelude::*;
@@ -1884,7 +1884,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let (started, is_started) = std::sync::mpsc::channel();
         let outcome = with_engine(&host, |sniffer| {
@@ -1907,6 +1909,7 @@ mod tests {
             outcome,
             Err(CommandFailure::Unable("the work failed.".to_owned()))
         );
+        drop(host);
         let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
         assert!(second.stop().is_ok());
     }
@@ -2013,7 +2016,9 @@ mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &std::sync::Mutex::new(None),
             create: &crate::recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let (mut closed, mut errors): (&mut [u8], _) = (&mut [], Vec::new());
         let arguments = ["watch".to_owned(), "--for".to_owned(), "1".to_owned()];

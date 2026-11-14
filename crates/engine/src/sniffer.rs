@@ -398,6 +398,11 @@ impl Sniffer {
     }
 
     #[must_use]
+    pub fn left_behind(&self) -> u64 {
+        self.capture.left_behind()
+    }
+
+    #[must_use]
     pub fn neighbours(&self, adapter: &CaptureAdapter) -> Neighbourhood {
         let reading = self.neighbours.read(adapter);
         let captured: Vec<Device> = self

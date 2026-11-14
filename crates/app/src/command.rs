@@ -1,10 +1,9 @@
 use std::ffi::OsString;
 use std::io::{self, BufRead, Write};
-use std::sync::Mutex;
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
-use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
@@ -34,15 +33,35 @@ impl Pacer for RealPacer {
 
 pub(crate) const REAL_PACER: RealPacer = RealPacer;
 
-const FAILED_STOP_PATIENCE: Duration = STATISTICS_INTERVAL;
-
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
     pub(crate) clock: &'host dyn Fn() -> SystemTime,
     pub(crate) pacer: &'host dyn Pacer,
     pub(crate) typed: &'host Mutex<Option<Box<dyn BufRead + Send>>>,
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
+    pub(crate) link: &'host dyn Fn(&str, &str) -> io::Result<()>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
+    pub(crate) pending_stop: Mutex<Option<Sniffer>>,
+}
+
+impl Host<'_> {
+    fn stop_pending(&self) {
+        let mut pending = self
+            .pending_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(sniffer) = pending.take() {
+            let _ = sniffer.stop();
+            #[cfg(all(windows, not(test)))]
+            interrupt::stop_listening();
+        }
+    }
+}
+
+impl Drop for Host<'_> {
+    fn drop(&mut self) {
+        self.stop_pending();
+    }
 }
 
 pub(crate) type SubcommandRun =
@@ -160,12 +179,18 @@ pub(crate) fn with_session<T>(
         Err(CommandFailure::Usage(_) | CommandFailure::Unable(_))
     );
     let stopped = if is_failure_to_report {
-        sniffer.stop_within(FAILED_STOP_PATIENCE)
+        *host
+            .pending_stop
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(sniffer);
+        Ok(())
     } else {
         sniffer.stop()
     };
     #[cfg(all(windows, not(test)))]
-    interrupt::stop_listening();
+    if !is_failure_to_report {
+        interrupt::stop_listening();
+    }
     finished(outcome, stopped)
 }
 
@@ -221,7 +246,11 @@ pub(crate) fn run(
 ) -> u8 {
     match dispatch(arguments, output, host) {
         Ok(()) => 0,
-        Err(failure) => write_failure(&failure, errors),
+        Err(failure) => {
+            let code = write_failure(&failure, errors);
+            host.stop_pending();
+            code
+        }
     }
 }
 
@@ -380,14 +409,17 @@ pub(crate) mod tests {
     use sniffer_engine::test_support::approved;
 
     use sniffer_engine::message::Message;
-    use sniffer_engine::service::{StartError, StartFailure};
+    use sniffer_engine::service::{Sink, StartError, StartFailure};
+    use sniffer_engine::storage::{
+        Command as StorageCommand, PeerHistory, Problem, Query, StorageReply,
+    };
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
     use super::{
         ALL_FLAGS, CommandFailure, FLAG_PREFIX, FOR_FLAG, Host, commands, deadline_after, main,
-        options, positional, run, unable_to_start,
+        options, positional, run, unable_to_start, with_engine,
     };
     use crate::capture::tests::{Opening, Scratch, TestCapture, wi_fi};
     use crate::recording;
@@ -408,7 +440,14 @@ pub(crate) mod tests {
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
     ) -> Outcome {
-        run_creating_with(arguments, parts, typed, create, &is_never_interrupted)
+        run_creating_with(
+            arguments,
+            parts,
+            typed,
+            create,
+            recording::link,
+            &is_never_interrupted,
+        )
     }
 
     fn is_never_interrupted() -> bool {
@@ -420,6 +459,7 @@ pub(crate) mod tests {
         parts: impl Fn() -> Parts + Send + 'static,
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+        link: fn(&str, &str) -> io::Result<()>,
         is_interrupted: &'static (dyn Fn() -> bool + Sync),
     ) -> Outcome {
         let arguments: Vec<String> = arguments
@@ -437,7 +477,9 @@ pub(crate) mod tests {
                 pacer,
                 typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
                 create: &create,
+                link: &link,
                 is_interrupted,
+                pending_stop: Mutex::new(None),
             };
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
@@ -461,6 +503,21 @@ pub(crate) mod tests {
     ) -> Outcome {
         let parts = || -> Parts { unreachable!("no engine") };
         run_creating(arguments, parts, "", create)
+    }
+
+    pub(crate) fn run_without_engine_linking(
+        arguments: &[&str],
+        link: fn(&str, &str) -> io::Result<()>,
+    ) -> Outcome {
+        let parts = || -> Parts { unreachable!("no engine") };
+        run_creating_with(
+            arguments,
+            parts,
+            "",
+            recording::create,
+            link,
+            &is_never_interrupted,
+        )
     }
 
     const HELP_LINE: &str = "  sniffer help";
@@ -539,7 +596,9 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &typed,
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let (mut output, mut errors) = (Vec::new(), Vec::new());
         let code = main(arguments.iter().cloned(), &mut output, &mut errors, &host);
@@ -693,7 +752,9 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let code = run(&given(&["help"]), &mut closed, &mut errors, &host);
         assert_eq!(code, 1);
@@ -727,6 +788,32 @@ pub(crate) mod tests {
 
         fn flush(&mut self) -> io::Result<()> {
             self.written.flush()
+        }
+    }
+
+    struct ReportingErrors {
+        written: Arc<Mutex<Vec<u8>>>,
+        expected: &'static [u8],
+        reported: Option<mpsc::Sender<()>>,
+    }
+
+    impl Write for ReportingErrors {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let mut written = self
+                .written
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            written.extend_from_slice(bytes);
+            if written.ends_with(self.expected)
+                && let Some(reported) = self.reported.take()
+            {
+                let _ = reported.send(());
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
         }
     }
 
@@ -780,7 +867,9 @@ pub(crate) mod tests {
             pacer: &crate::command::REAL_PACER,
             typed: &Mutex::new(None),
             create: &recording::create,
+            link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Releasing {
             written: Vec::new(),
@@ -809,13 +898,74 @@ pub(crate) mod tests {
     fn a_failed_command_reports_before_a_blocked_service_can_stop() {
         let folder = Scratch::new();
         let folders = folder.folders();
+        let expected = "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS\n";
         let (release, gate) = mpsc::channel();
         let gate = Arc::new(Mutex::new(gate));
+        let written = Arc::new(Mutex::new(Vec::new()));
+        let (signalled, is_signalled) = mpsc::channel();
+        let written_in_thread = Arc::clone(&written);
+        let command = thread::spawn(move || {
+            let parts = move || Parts {
+                capture: Box::new(TestCapture {
+                    gate: Some(Arc::clone(&gate)),
+                    ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+                }),
+                folders: Ok(folders.clone()),
+                lookups: Box::new(crate::test_support::UnpluggedLookups),
+                neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
+                lists: Arc::new(crate::lists::tests::Served),
+                network: Arc::new(crate::lists::tests::Unplugged),
+                line: Box::new(crate::test_support::SteadyPinger),
+            };
+            let host = Host {
+                parts: &parts,
+                clock: &now,
+                pacer: &crate::command::REAL_PACER,
+                typed: &Mutex::new(None),
+                create: &recording::create,
+                link: &recording::link,
+                is_interrupted: &is_never_interrupted,
+                pending_stop: Mutex::new(None),
+            };
+            let mut output = Vec::new();
+            let mut errors = ReportingErrors {
+                written: written_in_thread,
+                expected: expected.as_bytes(),
+                reported: Some(signalled),
+            };
+            run(
+                &given(&["details", "192.168.1.1"]),
+                &mut output,
+                &mut errors,
+                &host,
+            )
+        });
+        is_signalled
+            .recv_timeout(PATIENCE)
+            .expect("the failure is written while the capture is held");
+        assert_eq!(
+            String::from_utf8(
+                written
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone()
+            )
+            .expect("the errors are text"),
+            expected
+        );
+        drop(release);
+        assert_eq!(command.join().expect("the command ends"), 2);
+    }
+
+    #[test]
+    fn a_failed_command_waits_for_a_last_save_that_takes_longer_than_a_second() {
+        let folder = Scratch::new();
+        let folders = folder.folders();
         let parts = move || Parts {
-            capture: Box::new(TestCapture {
-                gate: Some(Arc::clone(&gate)),
-                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
-            }),
+            capture: Box::new(TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(Vec::new()),
+            )),
             folders: Ok(folders.clone()),
             lookups: Box::new(crate::test_support::UnpluggedLookups),
             neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
@@ -823,13 +973,44 @@ pub(crate) mod tests {
             network: Arc::new(crate::lists::tests::Unplugged),
             line: Box::new(crate::test_support::SteadyPinger),
         };
-        let outcome = run_creating(&["details", "192.168.1.1"], parts, "", recording::create);
-        drop(release);
-        assert_eq!(outcome.code, 2);
+        let (started, is_started) = mpsc::channel();
+        let (finished, is_finished) = mpsc::channel();
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &crate::command::REAL_PACER,
+            typed: &Mutex::new(None),
+            create: &recording::create,
+            link: &recording::link,
+            is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
+        };
+        let outcome = with_engine(&host, |sniffer| {
+            let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
+                let _ = started.send(());
+                thread::sleep(Duration::from_secs(2));
+                let _ = finished.send(());
+                true
+            }));
+            sniffer
+                .storage_commands()
+                .has_sent(StorageCommand::History(Query::Everyone, busy));
+            is_started
+                .recv_timeout(PATIENCE)
+                .expect("the storage thread takes the query");
+            Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
+        });
         assert_eq!(
-            outcome.errors,
-            "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS\n"
+            outcome,
+            Err(CommandFailure::Unable("the work failed.".to_owned()))
         );
+        drop(host);
+        assert!(
+            is_finished.try_recv().is_ok(),
+            "the last save finished by the time the failed command's stop returned"
+        );
+        let second = Sniffer::assemble(parts(), None).expect("the storage was let go");
+        assert!(second.stop().is_ok());
     }
 
     #[test]

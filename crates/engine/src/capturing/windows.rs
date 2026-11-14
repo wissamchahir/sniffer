@@ -109,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn lists_the_adapters_npcap_gives() {
+    fn lists_the_adapters_npcap_gives_with_npcap() {
         let sniffer = listed();
         let loaded = crate::npcap::detect().expect("Npcap loads");
         let adapters = adapter::list(&loaded).expect("Npcap lists the adapters");

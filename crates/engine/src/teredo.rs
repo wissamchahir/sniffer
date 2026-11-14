@@ -44,9 +44,7 @@ pub(crate) fn read(payload: &[u8], outer: Ipv4Addr, direction: Direction) -> Tun
         return TunnelReading::NoPeer;
     }
     let endpoint = mapped(remote)
-        .filter(|(address, _)| {
-            !direction.is_received() || outer == server(local) || outer == *address
-        })
+        .filter(|(address, _)| !direction.is_received() || outer == *address)
         .map(|(address, port)| Endpoint {
             address,
             port,
@@ -82,11 +80,6 @@ fn is_remote(address: Ipv6Addr) -> bool {
         || address.is_multicast()
         || address.is_unicast_link_local()
         || address.is_unique_local())
-}
-
-fn server(address: Ipv6Addr) -> Ipv4Addr {
-    let [_, _, upper, lower, ..] = address.segments();
-    Ipv4Addr::from((u32::from(upper) << 16) | u32::from(lower))
 }
 
 fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
@@ -151,7 +144,11 @@ mod tests {
         );
         assert_eq!(
             peer(&packet(PLAYER, CONSOLE), SERVER, Direction::Received),
-            some(PLAYER.into())
+            Some(TeredoPeer {
+                address: PLAYER.into(),
+                endpoint: None,
+            }),
+            "a packet the server relays names no endpoint, since Sniffer can't know the server"
         );
         assert_eq!(
             peer(

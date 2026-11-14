@@ -1491,6 +1491,41 @@ mod tests {
     }
 
     #[test]
+    fn a_clock_set_back_during_a_pause_keeps_a_talking_peer_active_past_the_step() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        session.pause(at(10_000));
+        let resumed = 70_000;
+        session.resume(at(resumed), Instant::now());
+        for moment in (10_000..190_000).step_by(100) {
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Sent,
+                moment,
+                Owner::Unlisted,
+            );
+            packet(
+                &mut session,
+                PLAYERS[0],
+                Direction::Received,
+                moment,
+                Owner::Unlisted,
+            );
+            session.advance(at(resumed + moment - 10_000 + 50));
+        }
+        let peer = session
+            .peer(Ipv4Addr::from(PLAYERS[0]).into())
+            .expect("a peer");
+        assert_eq!((peer.state, peer.rejoins), (State::Active, 0));
+        assert!(peer.earlier.is_empty());
+        assert_eq!(
+            (peer.latest.sent.packets, peer.latest.received.packets),
+            (1_900, 1_900)
+        );
+    }
+
+    #[test]
     fn a_packet_stamped_at_or_before_a_left_peer_last_packet_leaves_it_left() {
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);

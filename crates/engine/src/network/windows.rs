@@ -70,7 +70,7 @@ mod tests {
     use crate::service::Sink;
 
     #[test]
-    fn opens_windows_http_and_hands_both_of_its_hears_every_reach() {
+    fn opens_windows_http_and_hands_both_of_its_hears_every_reach_over_the_internet() {
         let network = WindowsNetwork::open();
         assert!(network.exchange().is_ok());
         let (heard, hearing) = mpsc::channel();
