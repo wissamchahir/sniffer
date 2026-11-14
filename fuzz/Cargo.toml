@@ -1,0 +1,30 @@
+[package]
+name = "sniffer-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+etherparse = "=0.21.0"
+libfuzzer-sys = "=0.4.13"
+sniffer-engine = { path = "../crates/engine" }
+
+[[bin]]
+name = "datagram"
+path = "fuzz_targets/datagram.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "seeds"
+path = "src/bin/seeds.rs"
+test = false
+doc = false
+bench = false

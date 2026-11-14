@@ -36,6 +36,36 @@ impl Index {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        match self {
+            Self::Database(database) => database.is_empty(),
+            Self::Cities(cities) => cities.is_empty(),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_) => self.records() == 0,
+        }
+    }
+
+    pub(crate) fn walked(self) -> Result<Self, ParseError> {
+        let walked = match &self {
+            Self::Database(database) => database.walked(),
+            Self::Cities(cities) => cities.walked(),
+            Self::Blocks(_)
+            | Self::Categories(_)
+            | Self::Networks(_)
+            | Self::Shares(_)
+            | Self::Makers(_)
+            | Self::Special(_) => return Ok(self),
+        };
+        match walked {
+            Ok(_) => Ok(self),
+            Err(error) => Err(ParseError::GeoIp(error.to_string())),
+        }
+    }
+
     pub(crate) fn built(&self) -> Option<SystemTime> {
         match self {
             Self::Database(database) => database.built(),
@@ -206,7 +236,7 @@ pub(crate) fn load(
         .kind
         .parse(download)
         .map_err(|error| unreadable(entry, &error.to_string()))?;
-    if index.records() == 0 {
+    if index.is_empty() {
         return Err(unreadable(entry, "it holds no records"));
     }
     Ok(Some(index))

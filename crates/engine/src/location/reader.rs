@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use std::cell::Cell;
 use std::fmt;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ipnetwork::IpNetwork;
@@ -54,7 +54,7 @@ impl fmt::Display for GeoIpError {
 
 pub(crate) struct MaxMindDatabase {
     reader: Reader<Cow<'static, [u8]>>,
-    records: usize,
+    records: Records,
     layout: MaxMindLayout,
 }
 
@@ -70,7 +70,7 @@ impl MaxMindDatabase {
     pub(super) fn built_in(layout: MaxMindLayout) -> Option<Self> {
         Some(Self {
             reader: built_in_reader(layout)?,
-            records: 0,
+            records: OnceLock::from(Ok(0)),
             layout,
         })
     }
@@ -93,10 +93,9 @@ impl MaxMindDatabase {
         if found != expected {
             return Err(GeoIpError::WrongDatabase { found, expected });
         }
-        let records = count(&reader)?;
         Ok(Self {
             reader,
-            records,
+            records: OnceLock::new(),
             layout,
         })
     }
@@ -114,8 +113,16 @@ impl MaxMindDatabase {
         self.reader.metadata().node_count
     }
 
+    pub(crate) fn walked(&self) -> Result<usize, GeoIpError> {
+        self.records.get_or_init(|| count(&self.reader)).clone()
+    }
+
     pub(crate) fn records(&self) -> usize {
-        self.records
+        self.walked().unwrap_or(0)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        !has_a_record(&self.reader)
     }
 
     pub(super) fn country(&self, address: IpAddr) -> Option<Country> {
@@ -166,12 +173,26 @@ impl MaxMindDatabase {
     }
 }
 
-pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+type Records = OnceLock<Result<usize, GeoIpError>>;
+
+fn most_items<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
+    usize::try_from(reader.metadata().node_count)
+        .map(|nodes| nodes.saturating_add(1))
+        .map_err(|error| GeoIpError::Unreadable(error.to_string()))
+}
+
+fn has_a_record<S: AsRef<[u8]>>(reader: &Reader<S>) -> bool {
+    most_items(reader).is_ok_and(|limit| {
+        reader
+            .networks(WithinOptions::default())
+            .is_ok_and(|networks| networks.take(limit).any(|network| network.is_ok()))
+    })
+}
+
+fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpError> {
     #[cfg(test)]
     WALKS.with(|walks| walks.set(walks.get() + 1));
-    let nodes = usize::try_from(reader.metadata().node_count)
-        .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
-    let limit = nodes.saturating_add(1);
+    let limit = most_items(reader)?;
     let networks = reader
         .networks(WithinOptions::default())
         .map_err(|error| GeoIpError::Unreadable(error.to_string()))?;
@@ -191,7 +212,7 @@ pub(crate) fn count<S: AsRef<[u8]>>(reader: &Reader<S>) -> Result<usize, GeoIpEr
 
 pub(crate) struct Cities {
     reader: Arc<Reader<Vec<u8>>>,
-    records: usize,
+    records: Records,
 }
 
 impl Cities {
@@ -205,10 +226,9 @@ impl Cities {
                 expected: CITIES.to_owned(),
             });
         }
-        let records = count(&reader)?;
         Ok(Self {
             reader: Arc::new(reader),
-            records,
+            records: OnceLock::new(),
         })
     }
 
@@ -221,8 +241,16 @@ impl Cities {
         self.reader.metadata().node_count
     }
 
+    pub(crate) fn walked(&self) -> Result<usize, GeoIpError> {
+        self.records.get_or_init(|| count(&self.reader)).clone()
+    }
+
     pub(crate) fn records(&self) -> usize {
-        self.records
+        self.walked().unwrap_or(0)
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        !has_a_record(&self.reader)
     }
 
     pub(super) fn place(&self, address: IpAddr) -> Option<Place> {
@@ -259,7 +287,8 @@ fn autonomous_system<'reader>(
 mod tests {
     use std::cell::Cell;
 
-    use super::{GeoIpError, MaxMindDatabase, MaxMindLayout, WALKS};
+    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, WALKS};
+    use crate::test_support::fixtures::{CITIES, NETWORKS};
 
     #[test]
     fn opens_the_built_in_databases_without_walking_their_networks() {
@@ -271,6 +300,28 @@ mod tests {
             WALKS.with(Cell::get),
             0,
             "the built-in databases are not walked"
+        );
+    }
+
+    #[test]
+    fn opens_a_download_without_walking_it_and_counts_its_records_once_when_asked() {
+        WALKS.with(|walks| walks.set(0));
+        let networks = MaxMindDatabase::open(NETWORKS.to_vec(), MaxMindLayout::Networks)
+            .expect("the fixture opens");
+        let cities = Cities::open(CITIES.to_vec()).expect("the fixture opens");
+        assert!(!networks.is_empty());
+        assert!(!cities.is_empty());
+        assert_eq!(
+            WALKS.with(Cell::get),
+            0,
+            "opening and the empty check walk nothing"
+        );
+        assert_eq!((networks.records(), networks.walked()), (1, Ok(1)));
+        assert_eq!((cities.records(), cities.walked()), (1, Ok(1)));
+        assert_eq!(
+            WALKS.with(Cell::get),
+            2,
+            "each database is walked once, when its count is asked for"
         );
     }
 

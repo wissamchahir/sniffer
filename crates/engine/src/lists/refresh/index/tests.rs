@@ -7,7 +7,7 @@ use crate::lists::catalogue::ListKind;
 use crate::lists::failure::Failure;
 use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::message::Message;
-use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS};
+use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS, NETWORKS_V6, looping};
 
 #[test]
 fn says_when_a_saved_list_cannot_be_read() {
@@ -44,6 +44,26 @@ fn says_when_a_saved_list_cannot_be_read() {
         load(entry("cloudflare"), &shelf, None).err(),
         Some(Failure::Saved {
             list: "cloudflare".to_owned(),
+            reason: Message::new("it holds no records"),
+        })
+    );
+}
+
+#[test]
+fn refuses_a_saved_database_whose_tree_loops() {
+    let (_scratch, shelf, ..) = ready();
+    let name = FileName::new("origin-asn-20200101.mmdb").expect("a file name");
+    let mut staged = shelf.stage(&name).expect("the shelf stages");
+    io::Write::write_all(&mut staged, &looping(NETWORKS_V6)).expect("the looping file writes");
+    staged
+        .written()
+        .expect("the looping file syncs")
+        .commit()
+        .expect("the looping file commits");
+    assert_eq!(
+        load(entry("origin-asn"), &shelf, Some(&day("20200101"))).err(),
+        Some(Failure::Saved {
+            list: "origin-asn".to_owned(),
             reason: Message::new("it holds no records"),
         })
     );

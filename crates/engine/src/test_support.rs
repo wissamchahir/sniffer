@@ -298,6 +298,22 @@ pub const WI_FI_DESCRIPTION: &str = "Intel(R) Wi-Fi 6 AX201 160MHz";
 pub const NOW: u64 = 1_794_052_800;
 
 pub mod fixtures {
+    #[must_use]
+    pub fn looping(database: &[u8]) -> Vec<u8> {
+        let tree_bytes = maxminddb::Reader::from_source(database).map_or(0, |reader| {
+            let metadata = reader.metadata();
+            usize::try_from(metadata.node_count)
+                .unwrap_or(0)
+                .saturating_mul(usize::from(metadata.record_size))
+                / 4
+        });
+        database
+            .iter()
+            .enumerate()
+            .map(|(place, byte)| if place < tree_bytes { 0 } else { *byte })
+            .collect()
+    }
+
     pub const CLOUDFLARE: &[u8] =
         b"173.245.48.0/20\n103.21.244.0/22\n103.22.200.0/22\n103.31.4.0/22";
     pub const CLOUDFLARE_ONE_NETWORK: &[u8] = b"173.245.48.0/20\n";

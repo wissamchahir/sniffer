@@ -376,6 +376,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sniffer-benchmark"
+version = "0.1.0"
+dependencies = [
+ "sniffer-engine",
+]
+
+[[package]]
 name = "sniffer-engine"
 version = "0.1.0"
 dependencies = [

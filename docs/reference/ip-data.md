@@ -162,6 +162,8 @@ The daily country and AS downloads add IPv6 answers.
 - HTTPS only, and a redirect must end on an HTTPS address with a domain name.
 - Each list has a size ceiling, and the download stops when it is reached.
 - A list is parsed in full before it is saved, and refused when it has fewer than half the records of the last good copy.
+- A downloaded GeoIP file's networks are counted before it is saved, and one whose search tree loops is refused.
+- A saved GeoIP file is opened without counting its networks, refused when it holds none, and counted when `sniffer lists` or a refresh asks for its records.
 - A list is refused when it holds a block wider than the widest IANA gives one registry, a /8 for IPv4 or a /12 for IPv6.
 - ip-location-db files must match the SHA-256 published beside them.
 - A list is written to a temporary file in the same folder, then renamed over the old one.

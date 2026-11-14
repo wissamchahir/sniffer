@@ -67,7 +67,6 @@ enum ShelvedState {
     Empty(Upkeep),
     Held {
         index: Arc<Index>,
-        records: usize,
         built: Option<SystemTime>,
         upkeep: Upkeep,
     },
@@ -121,7 +120,7 @@ impl Shelved {
     pub(super) fn records(&self) -> Option<usize> {
         match &self.state {
             ShelvedState::Empty(_) => None,
-            ShelvedState::Held { records, .. } => Some(*records),
+            ShelvedState::Held { index, .. } => Some(index.records()),
         }
     }
 
@@ -164,12 +163,10 @@ impl Shelved {
     }
 
     pub(super) fn hold(&mut self, index: Arc<Index>) {
-        let records = index.records();
         let built = index.built();
         let upkeep = std::mem::take(self.upkeep_mut());
         self.state = ShelvedState::Held {
             index,
-            records,
             built,
             upkeep,
         };
