@@ -27,10 +27,19 @@ How the services run is in [architecture.md](architecture.md).
 `sniffer::Sniffer` starts one service per piece, keeps every handle private, and gives a front end one method per intent.
 
 ```rust
+use sniffer_engine::service::{StartError, StartFailure};
 use sniffer_engine::sniffer::{Parts, Sniffer};
 
-let sniffer = Sniffer::assemble(Parts::windows(), None)
-    .map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+fn word_start_error(error: StartError) -> String {
+    let failure = match error.failure {
+        StartFailure::Thread(message) => message.text().to_owned(),
+        StartFailure::StoppedBefore(step) => format!("stopped before {step:?}"),
+        StartFailure::FeedRefused => "the capture feed refused it".to_owned(),
+    };
+    format!("{}: {failure}", error.thread)
+}
+
+let sniffer = Sniffer::assemble(Parts::windows(), None).map_err(word_start_error)?;
 // ... run the window ...
 if let Err(why) = sniffer.stop() {
     // the last save failed, or a service thread had panicked
@@ -55,6 +64,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 
 `assemble` fails with `service::StartError { thread, failure }` when a thread can't start, or when a service stops before `assemble` joins its feeds; no engine error implements `std::error::Error`, so the examples map each one to a `String`.
 `StartFailure` is `Thread(Message)`, the text Windows gave when it couldn't start the thread, `StoppedBefore(Step)`, the step the service stopped before, or `FeedRefused`, when the capture feed refused a recorder's subscription.
+The app words each one in `wording::start_failure`, and `word_start_error` above is the same match.
 `Step` is `SessionFeed`, `HistoryFeed`, `SavedAdapterChoice`, `SavedDeviceChoice`, `LookupPeers`, `ListFeed` or `LineFeed`, the join or command that failed.
 `Sniffer::died` gives the first `Stopped` a service left, so a front end names the failure it shows.
 
@@ -73,6 +83,7 @@ loop {
 ```
 
 A `Sniffer` holds one wake channel, which can't be shared between threads, so a window on its own event loop calls `sniffer.wait(Duration::ZERO)` from its own timer, which returns at once.
+`Sniffer::doorbell()` gives a `service::Doorbell`, which a front end can move to another thread and ring with `Doorbell::ring()`; a ring wakes `sniffer.wait(..)` at once, as a service's own change does, so an interrupt handler can end a wait.
 
 ## The capture service
 
@@ -150,7 +161,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 | `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
 | `Sniffer::pause()`                                         | Closes the capture run and answers `Waited<PauseAnswer>`: paused with the run, already paused with the run, not capturing, or stopped                                                              |
 | `Sniffer::resume()`                                        | Opens a new run on the paused adapter and answers `Waited<ResumeAnswer>`: resumed with the new run, not paused, no adapter, or stopped                                                             |
-| `Sniffer::stop()`                                          | Stops every service; the peers stay until the next start                                                                                                                                           |
+| `Sniffer::stop()`                                          | Stops every service and consumes the Sniffer; no peer stays in memory, and the history it saves stays on disk                                                                                      |
 | `Sniffer::stop_within(longest)`                            | Stops every service, waiting at most `longest` for each one                                                                                                                                        |
 | `Recording::finish()`                                      | Stops the capture and waits for the close its stop caused to reach the recording                                                                                                                   |
 | `Sniffer::wait_capture(deadline, is_interrupted, look)`    | Waits for one capture state that satisfies `look`                                                                                                                                                  |
@@ -562,7 +573,7 @@ A saved join keeps the spread of its latest 64 received gaps in `gaps`, and that
 
 ## Limits on the peer table
 
-The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, the limit on disconnected players Session-Sniffer keeps, and 20,709,904 bytes measured at that size.
+The peer table admits an address only once a device on the captured adapter sends to it, and holds at most `peers::PEER_LIMIT`, 20,000, which is the largest value Session-Sniffer's setting for disconnected players takes, and 20,709,904 bytes measured at that size.
 
 | Call                                       | Meaning                                                                                                       |
 | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
@@ -624,7 +635,7 @@ let sniffer = Sniffer::assemble(
         owners: Box::new(EveryAddressUnlisted),
     }),
 )
-.map_err(|error| format!("{}: {}", error.thread, error.reason))?;
+.map_err(word_start_error)?;
 ```
 
 `Sniffer::has_seen_feeds(sent)` is true once the session model has recorded every feed item the capture had delivered, so a reader waits until a frame's feed has been seen before it reads the session.

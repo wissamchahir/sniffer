@@ -659,7 +659,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry<'static>] = &[
         is_built_in: false,
         every: WEEKLY,
         credit: Some(
-            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. Re-use with attribution permitted.",
+            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.",
         ),
     },
     CatalogueEntry {
@@ -1017,6 +1017,39 @@ mod tests {
     }
 
     #[test]
+    fn credits_match_their_rows_in_the_notices() {
+        const NOTICES: &str = include_str!("../../../../docs/reference/notices.md");
+        for entry in CATALOGUE.iter().filter(|entry| entry.credit.is_some()) {
+            let credit = entry.credit.expect("a credit");
+            let row = NOTICES
+                .lines()
+                .filter(|line| line.starts_with("| "))
+                .find(|line| {
+                    line.split('|')
+                        .nth(1)
+                        .is_some_and(|owner| owner.trim() == entry.owner)
+                })
+                .map(|line| line.split('|').nth(2).expect("a credit cell").trim())
+                .expect("a row for every credited owner")
+                .replace(['<', '>'], "");
+            if row.ends_with("below") {
+                let heading = format!("### {}'s ", entry.owner);
+                let below = NOTICES.split(&heading).nth(1).expect("the notice below");
+                let block = below.split("```text\n").nth(1).expect("a fenced notice");
+                let text = block.split("\n```").next().expect("a closed notice").trim();
+                assert_eq!(text, credit.trim(), "{}'s notice differs", entry.owner);
+            } else {
+                assert_eq!(
+                    row.trim_end_matches('.'),
+                    credit.trim_end_matches('.'),
+                    "{}'s credit differs from the notices",
+                    entry.owner
+                );
+            }
+        }
+    }
+
+    #[test]
     fn measurements_names_the_unpacked_city_list() {
         let unpacked = CATALOGUE
             .iter()
@@ -1033,5 +1066,48 @@ mod tests {
             crate::test_support::measurement("dbip-city-lite unpacked"),
             Some(unpacked)
         );
+    }
+
+    #[test]
+    fn ip_data_names_every_list_a_capture_holds_back() {
+        const SENTENCE: &str = "- The eight lists a capture holds back are ";
+        let sentence = include_str!("../../../../docs/reference/ip-data.md")
+            .lines()
+            .find_map(|line| line.strip_prefix(SENTENCE))
+            .expect("ip-data.md names the lists a capture holds back");
+        let line = sentence
+            .strip_suffix('.')
+            .expect("the sentence ends with a period");
+        let with_commas = line.replace(" and ", ", ");
+        let mut named: Vec<&str> = with_commas.split(", ").collect();
+        named.sort_unstable();
+        let mut large: Vec<&str> = CATALOGUE
+            .iter()
+            .filter(|entry| entry.is_large())
+            .map(|entry| entry.key)
+            .collect();
+        large.sort_unstable();
+        assert_eq!(named, large);
+    }
+
+    #[test]
+    fn measurements_names_the_file_and_checksum_of_each_checksummed_list() {
+        for entry in CATALOGUE {
+            let ListSource::Checksummed { file, checksum } = &entry.source else {
+                continue;
+            };
+            assert_eq!(
+                crate::test_support::measurement(&format!("{} file", entry.key)),
+                Some(file.expected.measured.value()),
+                "{}",
+                entry.key
+            );
+            assert_eq!(
+                crate::test_support::measurement(&format!("{} checksum", entry.key)),
+                Some(checksum.expected.measured.value()),
+                "{}",
+                entry.key
+            );
+        }
     }
 }

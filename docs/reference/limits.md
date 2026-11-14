@@ -27,13 +27,13 @@ A capture keeps at most 20,000 peers, and counts the packets to new addresses it
 Past 20,000 peers, a left-out address's replies are counted with the packets from before your console sent.
 A capture also keeps at most 20,000 devices, and counts the frames to new hardware addresses it leaves out after that.
 An address joins only once your console, or the one device you chose, sends to it, so strangers' packets never fill the table.
+Sniffer counts the packets that arrive from an address before your console sends to it, and the distinct addresses they came from, up to the same 20,000 addresses.
+With a device chosen, Sniffer counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 Each direction keeps its smallest and largest packet size and its byte total, so the average is that byte total divided by its packet count; a direction with no packet has no sizes.
-Sniffer counts those packets and the distinct addresses they came from, up to the same 20,000 addresses.
 A peer's time between packets covers its latest 64 received gaps, and a join with fewer than two received packets has none.
 At 20,000 peers the table held 20,709,904 bytes, and 41,202,752 bytes with one snapshot, measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`, which uses the counting allocator in `crates/engine/tests/memory.rs`.
 `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 1,208 bytes a peer, and above 21,745,399 bytes at 20,000 peers, 5% over the measured value.
 Each peer keeps the first 8 ports it used between its first and last, shows `and more` for any beyond them, so a stranger that sends from all 65,536 ports cannot grow one peer's memory past those 8.
-With a device chosen, Sniffer instead counts the packets from every other device as one number, and the frame shows that number when it isn't 0.
 
 ## Snapshots
 

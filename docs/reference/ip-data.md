@@ -55,7 +55,7 @@ Sniffer also matches networks registered to hosting companies, through these lis
 | ipverse   | [AS categories](https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json)                | Every 7 days |
 | brianhama | [Hosting networks](https://raw.githubusercontent.com/brianhama/bad-asn-list/master/bad-asn-list.csv) | Every 7 days |
 
-The ipverse file is about 70 MB, so it is fetched only outside a capture, and Sniffer keeps only its hosting and ISP networks.
+The ipverse file is about 70 MB, so it is one of the lists a capture holds back, and Sniffer keeps only its hosting and ISP networks.
 The Azure link is a download page, and Sniffer takes the dated file named in it, which changes every week.
 
 ### Mobile
@@ -138,6 +138,8 @@ The daily country and AS downloads add IPv6 answers.
 - A list asks the server whether it changed, with `If-None-Match` or `If-Modified-Since`, only where the server answers that correctly.
 - While a capture runs, Sniffer downloads only a list whose size ceiling stays under 5 MB, so a download never competes with the game.
 - A paused capture still counts as running.
+- The eight lists a capture holds back are aws, azure, apnic, ieee-oui, ipverse, user-country, origin-asn and dbip-city-lite.
+- `sniffer lists` fetches them when no capture runs.
 - When the network comes back, Sniffer runs every refresh that came due while it was offline.
 - A wait the server named with `Retry-After` is kept across a launch and a network return.
 - A second Sniffer that can't hold the ledger downloads nothing, and the Sniffer that holds it keeps the lists current.

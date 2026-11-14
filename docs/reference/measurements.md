@@ -8,7 +8,7 @@ A number comes from a real capture, a measurement or a published source, and the
 | Number                                                    | Value                                                    | From                                                                                                                                                                                                  |
 | --------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The oldest Npcap Sniffer runs on                          | 1.86                                                     | Npcap's changelog, since 1.84 and 1.85 can freeze in admin-only mode, which 1.86 fixed                                                                                                                |
-| Peers a capture keeps                                     | 20,000                                                   | Chosen, from Session-Sniffer's limit of 20,000 disconnected players in its wiki                                                                                                                       |
+| Peers a capture keeps                                     | 20,000                                                   | Chosen, from the largest value Session-Sniffer's setting for disconnected players takes in its wiki                                                                                                                       |
 | Gaps a peer keeps                                         | 64                                                       | Chosen, so 20,000 peers stay within a few megabytes                                                                                                                                                   |
 | Memory of 20,000 peers                                    | 20,709,904 bytes, and 41,202,752 bytes with one snapshot | Measured on the PC on 2026-11-11 with `cargo test --workspace --locked --release -- --ignored --nocapture measures_the_memory_each_peer_holds`; `keeps_the_measured_memory_of_each_peer_and_a_full_table` runs in every PC test run and fails above 1,208 bytes a peer and above 21,745,399 bytes |
 | Ports left out                                            | 53 and 123                                               | DNS and NTP                                                                                                                                                                                           |
@@ -82,6 +82,7 @@ PlayFab Party, the GDK's voice and networking service, hosts its relays on Azure
 Each size was measured from the address in `crates/engine/src/lists/catalogue.rs`, and the 4 times ceiling above uses it.
 All were measured on 2026-11-09 except Starlink's and Google's VPN, measured again on 2026-11-13.
 A page entry has a size for its page and a size for the file behind it.
+A checksummed entry has a size for its file and one for its checksum.
 DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-11-09.
 
 | List                     | Measured bytes |
@@ -109,10 +110,10 @@ DB-IP City Lite's unpacked size was measured by unpacking its download on 2026-1
 | ipverse                  | 70,098,296     |
 | brianhama                | 24,159         |
 | apnic                    | 3,884,963      |
-| user-country page        | 7,844,864      |
-| user-country file        | 84             |
-| origin-asn page          | 10,604,740     |
-| origin-asn file          | 82             |
+| user-country file        | 7,844,864      |
+| user-country checksum    | 84             |
+| origin-asn file          | 10,604,740     |
+| origin-asn checksum      | 82             |
 | dbip-city-lite           | 60,125,343     |
 | dbip-city-lite unpacked  | 126,873,350    |
 | ieee-oui                 | 3,870,579      |
