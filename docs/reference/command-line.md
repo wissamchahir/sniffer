@@ -274,9 +274,9 @@ Labels: 1 added, 1 kept, 0 replaced.
 Notes: 0 added, 1 kept, 0 replaced.
 List entries: 1 added, 1 kept, 0 replaced.
 > sniffer import notebook.json --replace
-Labels: 0 added, 0 kept, 2 replaced.
+Labels: 0 added, 1 kept, 1 replaced.
 Notes: 0 added, 0 kept, 1 replaced.
-List entries: 0 added, 0 kept, 2 replaced.
+List entries: 0 added, 2 kept, 0 replaced.
 > sniffer list --add Friends --from addresses.txt
 Added to Friends: 2 added, 0 kept, 0 replaced.
 ```
@@ -284,7 +284,8 @@ Added to Friends: 2 added, 0 kept, 0 replaced.
 `sniffer export` creates `FILE` and refuses a file that already exists.
 The file is JSON, with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text; hide rules and the adapter choice stay out.
 `sniffer import` merges: an address with no label, note or list entry gets the file's own, and where both have one the PC's own stays and counts as kept.
-With `--replace` the file's own wins and counts as replaced; an import never removes an entry.
+With `--replace` the file's own wins where both hold one and they differ, and counts as replaced, while an identical label or note counts as kept.
+An import never removes an entry, and a list entry already present counts as kept.
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and a file at most 67,108,864 bytes.
 `sniffer list --add LIST --from FILE` reads one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number.
@@ -292,9 +293,9 @@ A label and a list name hold at most 256 bytes, a note at most 16,384 bytes, and
 ## Recording
 
 `sniffer record FILE` creates `FILE`, and refuses a file that already exists.
-Each frame of `watch` gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do.
+Each frame gains two lines, `Recording to FILE:` and the packet and note counts, such as `Recording to FILE: 12 packets, 3 notes.`, and the six notes to mark what you do; when a burst outruns the PC, the counts also name the packets Sniffer left behind.
 Type `pause` or `resume` and press Enter to pause or resume the capture, and the recording gets a paused or resumed line for it.
-Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop, with its paused, resumed, closed and ended lines.
+Once capturing starts, it ends at its `--for` deadline or on Ctrl+C with `Saved` and the packet and note counts, such as `Saved 12 packets and 3 notes to FILE.`, and the file holds every packet and note up to that stop except any the counts name as left behind, with its paused, resumed, closed and ended lines.
 
 `sniffer analyse FILE` prints the report, and `--save NEW` saves its `## Session numbers` section alone to a new file, for `watch --numbers`.
 Both are in [recording.md](../guides/recording.md), and the file is in [recording-format.md](recording-format.md).

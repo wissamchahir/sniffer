@@ -323,6 +323,23 @@ fn rate(rates: Option<Rates>, now: SystemTime) -> String {
     rates.map_or_else(|| UNKNOWN.to_owned(), |rates| rates.at(now).to_string())
 }
 
+pub(crate) fn rates_at(sightings: &Sightings, now: SystemTime) -> String {
+    sightings
+        .rows
+        .iter()
+        .filter(|sighting| sighting.hidden_by.is_none())
+        .map(|sighting| {
+            let traffic = sighting.traffic;
+            format!(
+                "{} {}",
+                rate(traffic.map(|traffic| traffic.sent_rates), now),
+                rate(traffic.map(|traffic| traffic.received_rates), now)
+            )
+        })
+        .collect::<Vec<String>>()
+        .join("\n")
+}
+
 fn since(last_packet: Option<SystemTime>, now: SystemTime) -> String {
     last_packet.map_or_else(
         || UNKNOWN.to_owned(),

@@ -5,7 +5,7 @@ How Sniffer saves a console session to a file, so its peer rules can be measured
 ## What a recording saves
 
 `sniffer record FILE` captures exactly as `sniffer watch` does, with the same adapter and filter, and only listens.
-It saves every packet the capture keeps, one line each, and never a byte of its payload.
+It saves every packet the capture keeps, one line each, and never a byte of its payload; when the PC can't keep up with a burst, it leaves packets behind and the counts name how many.
 
 | Saved                    | Holds                                                                                                                               |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |

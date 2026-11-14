@@ -234,6 +234,11 @@ pub fn moment_at(wall: SystemTime) -> Moment {
     }
 }
 
+#[must_use]
+pub fn has_woken_within(changes: &Changes, longest: Duration) -> bool {
+    changes.has_woken_within(longest)
+}
+
 pub fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
     let deadline = Instant::now() + within;
     loop {

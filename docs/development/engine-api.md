@@ -501,7 +501,7 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 `StorageOnly::export()` gives every label, note and list as one `storage::NotebookFile`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
 A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
 The file is untrusted: `NotebookFile::read(reader)` bounds its size and every text and names the entry it refuses, and `NotebookFile::write()` prints it.
-An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one.
+An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
 `storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
 `storage::check_list_name(list)` answers the same `EditError` the notebook would, so a front end that builds a list name from its own input refuses it before a transaction.
 

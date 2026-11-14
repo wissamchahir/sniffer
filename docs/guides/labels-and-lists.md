@@ -66,7 +66,7 @@ List entries: 1 added, 1 kept, 0 replaced.
 `sniffer export` writes one new JSON file, and refuses a file that already exists.
 The file holds every label, note and list, keyed by address as text; hide rules and the adapter choice stay on the PC, since they belong to it.
 `sniffer import` merges the file into the PC you run it on: an address with no label, note or list entry gets the file's own, and where both have one your PC's own stays and counts as kept.
-`sniffer import FILE --replace` lets the file win where both have one, and counts those as replaced.
+`sniffer import FILE --replace` lets the file win where both hold one and they differ, and counts those as replaced, while an identical label or note and a list entry already present count as kept.
 An import never removes an entry, and a file with one invalid entry changes nothing and names the entry.
 A label and a list name hold at most 256 bytes, and a note at most 16,384 bytes.
 

@@ -7,6 +7,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::capture::STATISTICS_INTERVAL;
 use crate::message::Message;
 
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
@@ -390,6 +391,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                 service.wake(now);
             }
             let mut letter = letter.or_else(|| inbox.try_receive());
+            let batch_started = Instant::now();
             while let Some(next) = letter {
                 match next {
                     Letter::Event(event) => service.event(event, clock.now()),
@@ -402,9 +404,14 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
                 while let Ok(command) = inbox.commands.try_recv() {
                     service.command(command, clock.now());
                 }
+                let at = Instant::now();
+                let has_due_passed = due.is_some_and(|due| due > now.instant && at >= due);
+                let has_batch_ticked = due.is_none_or(|due| due <= now.instant)
+                    && at.saturating_duration_since(batch_started) >= STATISTICS_INTERVAL;
                 if lifecycle.is_stopping()
                     || lifecycle.is_ended()
-                    || due.is_some_and(|due| due > now.instant && Instant::now() >= due)
+                    || has_due_passed
+                    || has_batch_ticked
                 {
                     break;
                 }
@@ -841,7 +848,7 @@ pub(crate) mod tests {
         ServicePhase, Sink, StartError, StartFailure, View, cause_of, start, start_on,
     };
     use crate::message::Message;
-    use crate::test_support::settle;
+    use crate::test_support::{settle, settle_within};
 
     pub(crate) const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -1194,6 +1201,72 @@ pub(crate) mod tests {
         assert!(settle(&changes, &handle.view(), |log| {
             log.iter().filter(|word| *word == "event").count() == 3
         }));
+    }
+
+    struct Flood {
+        log: Publisher<Vec<String>>,
+        first_event: Option<Instant>,
+    }
+
+    impl Service for Flood {
+        type Command = ();
+        type Event = ();
+        type State = Vec<String>;
+
+        const THREAD: &str = "flood";
+
+        fn command(&mut self, (): (), _now: Moment) {}
+
+        fn event(&mut self, (): (), now: Moment) {
+            if self.first_event.is_none() {
+                self.first_event = Some(now.instant);
+            }
+            thread::sleep(Duration::from_millis(2));
+            self.log.update(|log| log.push("event".to_owned()));
+        }
+
+        fn due(&self, _now: Moment) -> Option<Instant> {
+            self.first_event
+                .and_then(|first| first.checked_add(Duration::from_millis(20)))
+        }
+
+        fn wake(&mut self, _now: Moment) {
+            self.log.update(|log| log.push("wake".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_flood_with_no_due_time_wakes_before_its_last_event() {
+        let changes = Changes::default();
+        let handle = start(Vec::new(), &changes, move |log, mailbox: Mailbox<Flood>| {
+            let sink = mailbox.sink(|_event: ()| ());
+            for _ in 0..2_000 {
+                assert!(sink.has_delivered(()));
+            }
+            Flood {
+                log,
+                first_event: None,
+            }
+        })
+        .expect("it starts");
+        assert!(settle_within(
+            &changes,
+            &handle.view(),
+            PATIENCE * 4,
+            |log| {
+                log.iter().filter(|word| *word == "event").count() == 2_000
+                    && log.iter().any(|word| *word == "wake")
+            }
+        ));
+        let log = handle.read(Clone::clone);
+        let first_wake = log.iter().position(|word| *word == "wake");
+        let last_event = log.iter().rposition(|word| *word == "event");
+        assert!(
+            first_wake
+                .zip(last_event)
+                .is_some_and(|(wake, event)| wake < event),
+            "wake at {first_wake:?}, last event at {last_event:?}"
+        );
     }
 
     struct Gated {

@@ -281,7 +281,8 @@ fn show(
         SightingsLayout::Watch,
         line,
         watching.as_deref(),
-    ) + &rest;
+    ) + &rest
+        + &sightings::rates_at(&sightings, now);
     if shown.as_ref() != Some(&key) {
         let text = sightings::render(
             frame,
@@ -417,7 +418,7 @@ pub(crate) mod tests {
     use std::sync::mpsc::{Receiver, Sender};
     use std::sync::{Arc, Mutex, PoisonError};
     use std::thread;
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
     use std::{env, fs, process};
 
     use proptest::prelude::*;
@@ -1246,6 +1247,82 @@ pub(crate) mod tests {
             "the second frame replaced the empty table: {saved}"
         );
         assert_eq!(saved.lines().count(), 2, "{saved}");
+    }
+
+    struct SteppingClock {
+        start: SystemTime,
+        steps: AtomicU64,
+    }
+
+    impl SteppingClock {
+        fn read(&self) -> SystemTime {
+            let step = self.steps.fetch_add(1, Ordering::Relaxed);
+            self.start + Duration::from_secs(step)
+        }
+    }
+
+    #[test]
+    fn prints_a_frame_when_a_peers_rate_falls_to_zero() {
+        let (release, released) = std::sync::mpsc::channel();
+        let base = now();
+        let packet = Datagram {
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            direction: Direction::Sent,
+            bytes: 384,
+            time: base,
+            ..Datagram::sample(INTERNET_PEER.into())
+        };
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![CaptureEvent::Datagram(packet)],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let clock = SteppingClock {
+            start: base,
+            steps: AtomicU64::new(0),
+        };
+        let read_clock = || clock.read();
+        let host = Host {
+            parts: &parts,
+            clock: &read_clock,
+            pacer: &crate::command::REAL_PACER,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Releasing {
+            written: Vec::new(),
+            release: Some(release),
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::from_secs(3)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert!(followed.is_ok(), "{followed:?}");
+        assert!(sniffer.stop().is_ok());
+        assert!(output.flush().is_ok());
+        let text = String::from_utf8(output.written).expect("the output is text");
+        let frames: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(frames.len(), 3, "{text}");
+        assert!(frames[1].contains("1 packet/s, 384 B/s"), "{text}");
+        assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
     }
 
     struct Timed {

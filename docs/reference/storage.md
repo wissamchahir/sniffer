@@ -60,6 +60,7 @@ A start also removes the kept answers whose `until` has passed.
 Its `format` is `sniffer-notebook` and its `version` is 1, then `labels`, `notes` and `lists` keyed by each address as text.
 Hide rules, the adapter choice and the device choice stay out, since they belong to one PC.
 An import merges and never removes: an address with no label, note or list entry gets the file's own, and where both exist the PC's own stays, while `--replace` lets the file win.
+An import reports an identical label or note, and a list entry already present, as kept rather than replaced.
 An import is one transaction, so a file with an invalid entry changes nothing and names the entry.
 An export or import file is at most 67,108,864 bytes, a label and a list name are at most 256 bytes, and a note is at most 16,384 bytes; the notebook refuses a longer one when you type it or import it.
 `sniffer list --add LIST --from FILE` reads a plain text list, one IPv4 or IPv6 address per line, skips blank lines, and refuses anything else with its line number; it holds at most 20,000 addresses.

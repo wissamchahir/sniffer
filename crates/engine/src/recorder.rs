@@ -145,6 +145,7 @@ pub struct Recorder {
     read_failure: Option<RecordingFailure>,
     capture: View<Capturing>,
     statistics: Option<RunStatistics>,
+    open_run: Option<RunNumber>,
     next_save: Option<Instant>,
     is_joined: Arc<AtomicBool>,
 }
@@ -295,6 +296,7 @@ impl Recorder {
             read_failure: None,
             capture: view,
             statistics: None,
+            open_run: None,
             next_save: None,
             is_joined: Arc::clone(is_joined),
         }
@@ -344,6 +346,7 @@ impl Recorder {
 
     fn record_statistics(&mut self, now: Moment, latest: Option<RunStatistics>) {
         if let Some(statistics) = latest
+            && Some(statistics.run) == self.open_run
             && self.statistics != latest
         {
             self.statistics = latest;
@@ -401,17 +404,24 @@ impl Service for Recorder {
         let time = now.wall;
         let should_publish = matches!(feed, Feed::Closed(_));
         let entry = match feed {
-            Feed::Started(run) => Entry::Started {
-                time,
-                opening: run.opening(),
-            },
-            Feed::Resumed(run) => Entry::Resumed {
-                time,
-                opening: run.opening(),
-            },
+            Feed::Started(run) => {
+                self.open_run = Some(run.number);
+                Entry::Started {
+                    time,
+                    opening: run.opening(),
+                }
+            }
+            Feed::Resumed(run) => {
+                self.open_run = Some(run.number);
+                Entry::Resumed {
+                    time,
+                    opening: run.opening(),
+                }
+            }
             Feed::Datagram(datagram) => Entry::Datagram(datagram),
             Feed::Paused(closing) => {
                 self.record_statistics(now, closing.run_statistics());
+                self.open_run = None;
                 Entry::Paused {
                     time,
                     run: closing.run,
@@ -419,6 +429,7 @@ impl Service for Recorder {
             }
             Feed::Closed(closing) => {
                 self.record_statistics(now, closing.run_statistics());
+                self.open_run = None;
                 Entry::Closed {
                     time,
                     run: closing.run,
@@ -462,14 +473,19 @@ mod tests {
     use std::time::{Duration, Instant, SystemTime};
 
     use super::{
-        Command, Output, Recording, RecordingError, RecordingFailure, attach, attach_on, start,
+        Command, Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written,
+        attach, attach_on, start,
     };
+    use crate::adapter::{CaptureAdapter, Origin};
+    use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL, Statistics};
-    use crate::capturing::{CaptureState, Command as CaptureCommand, RunNumber};
+    use crate::capturing::{
+        CaptureState, Capturing, Closing, Command as CaptureCommand, Feed, Run, RunNumber,
+    };
     use crate::datagram::{Datagram, Ports};
     use crate::message::Message;
-    use crate::recording::{Entry, Note, entries, first_line};
-    use crate::service::{Cause, Changes, StartFailure};
+    use crate::recording::{Entry, Note, RunStatistics, Runs, entries, first_line};
+    use crate::service::{Cause, Changes, Moment, Service, StartFailure, publishing};
     use crate::sniffer::Sniffer;
     use crate::test_support::until;
     use crate::test_support::{Scratch, TestCapture, TestEngine};
@@ -641,6 +657,18 @@ mod tests {
                     .expect("an address")
                     .into(),
             )
+        }
+    }
+
+    fn run(number: u64) -> Run {
+        Run {
+            number: RunNumber::of(number),
+            adapter: CaptureAdapter {
+                name: "\\Device\\NPF_{8EAF1B11-C398-4664-A300-6F4B82485CE5}".to_owned(),
+                description: "Wi-Fi".to_owned(),
+                network: AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+                origin: Origin::ThisComputer,
+            },
         }
     }
 
@@ -1037,6 +1065,88 @@ mod tests {
                 "{saved:?}"
             );
         }
+    }
+
+    #[test]
+    fn writes_no_statistics_of_a_run_its_file_has_not_opened_yet() {
+        let first = Statistics {
+            received: 32,
+            dropped: 0,
+        };
+        let second = Statistics {
+            received: 64,
+            dropped: 1,
+        };
+        let now = Moment {
+            instant: Instant::now(),
+            wall: SystemTime::UNIX_EPOCH + Duration::from_secs(1_794_000_000),
+        };
+        let changes = Changes::default();
+        let file = File::default();
+        let mut recorder = Recorder {
+            progress: publishing(Progress::default(), &changes),
+            written: Written::default(),
+            output: Output::new(scratch_file(), file.clone()),
+            read_failure: None,
+            capture: publishing(Capturing::default(), &changes).view(),
+            statistics: None,
+            open_run: None,
+            next_save: None,
+            is_joined: Arc::new(AtomicBool::new(true)),
+        };
+        recorder.begin(now);
+        recorder.event(Feed::Started(run(1)), now);
+        recorder.record_statistics(
+            now,
+            Some(RunStatistics {
+                run: RunNumber::of(2),
+                statistics: second,
+            }),
+        );
+        recorder.event(
+            Feed::Paused(Closing {
+                run: RunNumber::of(1),
+                statistics: Some(first),
+            }),
+            now,
+        );
+        recorder.event(Feed::Resumed(run(2)), now);
+        recorder.record_statistics(
+            now,
+            Some(RunStatistics {
+                run: RunNumber::of(2),
+                statistics: second,
+            }),
+        );
+        recorder.flush();
+        let saved = file.entries();
+        let mut runs = Runs::new();
+        for entry in &saved {
+            runs.track(entry).expect("the recording reads back");
+        }
+        let resumed = saved
+            .iter()
+            .position(|entry| {
+                matches!(
+                    entry,
+                    Entry::Resumed { opening, .. } if opening.run == RunNumber::of(2)
+                )
+            })
+            .expect("the file resumes run 2");
+        assert!(
+            saved.iter().take(resumed).all(|entry| !matches!(
+                entry,
+                Entry::Statistics { statistics, .. } if statistics.run == RunNumber::of(2)
+            )),
+            "{saved:?}"
+        );
+        assert!(
+            saved.iter().skip(resumed).any(|entry| matches!(
+                entry,
+                Entry::Statistics { statistics, .. } if statistics.run == RunNumber::of(2)
+            )),
+            "{saved:?}"
+        );
     }
 
     #[test]
