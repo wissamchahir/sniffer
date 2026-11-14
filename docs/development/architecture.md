@@ -83,6 +83,9 @@ The line service subscribes to a run's start, resume, pause and close alone, nev
 - `Handle::stop` asks the thread to stop at once and waits for it; `Handle::finish` drains what was already queued and runs `end`, waiting up to 30 seconds for the thread to end; dropping a `Handle` only asks.
 - A `finish` that runs past its deadline answers `service::FinishError::StillRunning` with the thread's name, and does not join that thread.
 - A service that panics still runs `end`, and when a service thread ends, even by a panic, it rings `Changes`, and `Handle::is_running` turns false.
+- Every worker thread is a `service::Worker`, which names the thread and gives the worker a `Stop`, and dropping it asks the worker to stop and joins it, so a service's workers end before its `finish` returns.
+- `Mailbox::spawn` starts a worker that delivers exactly one answer, or the `lost` answer it was given when the worker panics; `lookups-fetch` answers many jobs, so it sends one `Reply` per job instead.
+- A stopping lists service asks each `lists-trial` to stop and leaves it behind unjoined, since a trial keeps nothing and Windows can't cut short a synchronous WinHTTP read, which can take up to 30 seconds.
 
 ### Threads
 

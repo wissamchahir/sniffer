@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::io;
 use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
@@ -633,6 +634,21 @@ impl<S: Service> Mailbox<S> {
             }
         })
     }
+
+    pub fn spawn<T: Send + 'static>(
+        &self,
+        name: &str,
+        stack: Option<usize>,
+        wrap: impl Fn(T) -> S::Event + Send + Sync + 'static,
+        lost: T,
+        work: impl FnOnce(&Stop) -> T + Send + 'static,
+    ) -> io::Result<Worker> {
+        let sink = self.sink(wrap);
+        Worker::spawn(name, stack, move |stop| {
+            let reply = Reply::new(sink, lost);
+            reply.send(work(stop));
+        })
+    }
 }
 
 pub struct Sink<T>(Arc<dyn Fn(T) -> bool + Send + Sync>);
@@ -703,6 +719,57 @@ impl<T: Send + 'static> Drop for Reply<T> {
     fn drop(&mut self) {
         if let Some((sink, lost)) = self.answer.take() {
             sink.has_delivered(lost);
+        }
+    }
+}
+
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub(crate) fn flag(&self) -> &AtomicBool {
+        &self.0
+    }
+}
+
+pub struct Worker {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Worker {
+    pub(crate) fn spawn(
+        name: &str,
+        stack: Option<usize>,
+        work: impl FnOnce(&Stop) + Send + 'static,
+    ) -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let given = Stop(Arc::clone(&stop));
+        let thread = thread::Builder::new().name(name.to_owned());
+        let thread = match stack {
+            Some(size) => thread.stack_size(size),
+            None => thread,
+        };
+        thread.spawn(move || work(&given)).map(|thread| Self {
+            stop,
+            thread: Some(thread),
+        })
+    }
+
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Release);
+    }
+
+    pub fn detach(mut self) {
+        self.stop();
+        drop(self.thread.take());
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
         }
     }
 }
@@ -881,7 +948,7 @@ pub(crate) mod tests {
     use super::{
         Cause, Changes, Doorbell, FinishError, Lifecycle, MAILBOX_CEILING, Mailbox, Moment,
         Publisher, Reply, Service, ServicePhase, Sink, StartError, StartFailure, Stopped, View,
-        cause_of, start, start_on,
+        Worker, cause_of, start, start_on,
     };
     use crate::message::Message;
     use crate::test_support::{settle, settle_within, until};
@@ -1761,6 +1828,107 @@ pub(crate) mod tests {
         assert!(settle(&changes, &handle.view(), |tally| tally.added == 1));
         assert!(!reader.is_finished());
         assert_eq!(reader.join().ok(), Some(0));
+    }
+
+    enum Work {
+        Answer,
+        Panic,
+        Linger(Arc<AtomicBool>),
+        Unstartable,
+    }
+
+    struct Spawner {
+        log: Publisher<Vec<String>>,
+        mailbox: Mailbox<Self>,
+        workers: Vec<Worker>,
+    }
+
+    impl Service for Spawner {
+        type Command = Work;
+        type Event = String;
+        type State = Vec<String>;
+
+        const THREAD: &str = "spawner";
+
+        fn command(&mut self, work: Work, _now: Moment) {
+            let stack = matches!(work, Work::Unstartable).then_some(1 << 50);
+            let spawned = self.mailbox.spawn(
+                "spawner-worker",
+                stack,
+                |answer| answer,
+                "lost".to_owned(),
+                move |stop| match work {
+                    Work::Answer | Work::Unstartable => {
+                        thread::current().name().unwrap_or("unnamed").to_owned()
+                    }
+                    Work::Panic => panic!("the worker gives up"),
+                    Work::Linger(is_over) => {
+                        while !stop.flag().load(Ordering::Acquire) {
+                            thread::sleep(Duration::from_millis(1));
+                        }
+                        thread::sleep(Duration::from_millis(200));
+                        is_over.store(true, Ordering::Release);
+                        "stopped".to_owned()
+                    }
+                },
+            );
+            match spawned {
+                Ok(worker) => self.workers.push(worker),
+                Err(_) => self.log.update(|log| log.push("unstarted".to_owned())),
+            }
+        }
+
+        fn event(&mut self, answer: String, _now: Moment) {
+            self.log.update(|log| log.push(answer));
+        }
+    }
+
+    fn spawner() -> (Changes, super::Handle<Spawner>) {
+        let changes = Changes::default();
+        let handle = start(Vec::new(), &changes, |log, mailbox| Spawner {
+            log,
+            mailbox,
+            workers: Vec::new(),
+        })
+        .expect("it starts");
+        (changes, handle)
+    }
+
+    #[test]
+    fn a_spawned_worker_delivers_its_one_answer_from_its_named_thread() {
+        let (changes, handle) = spawner();
+        assert!(handle.has_sent(Work::Answer));
+        assert!(settle(&changes, &handle, |log| !log.is_empty()));
+        assert!(handle.has_flushed());
+        assert_eq!(handle.read(Clone::clone), vec!["spawner-worker".to_owned()]);
+    }
+
+    #[test]
+    fn a_spawned_worker_that_panics_delivers_lost_once() {
+        let (changes, handle) = spawner();
+        assert!(handle.has_sent(Work::Panic));
+        assert!(settle(&changes, &handle, |log| !log.is_empty()));
+        assert!(handle.has_flushed());
+        assert_eq!(handle.read(Clone::clone), vec!["lost".to_owned()]);
+    }
+
+    #[test]
+    fn a_worker_that_cannot_start_delivers_nothing() {
+        let (changes, handle) = spawner();
+        assert!(handle.has_sent(Work::Unstartable));
+        assert!(settle(&changes, &handle, |log| !log.is_empty()));
+        assert!(handle.has_flushed());
+        assert_eq!(handle.read(Clone::clone), vec!["unstarted".to_owned()]);
+    }
+
+    #[test]
+    fn finishing_a_service_stops_its_workers_and_joins_them() {
+        let (_changes, handle) = spawner();
+        let is_over = Arc::new(AtomicBool::new(false));
+        assert!(handle.has_sent(Work::Linger(Arc::clone(&is_over))));
+        assert!(handle.has_flushed());
+        assert_eq!(handle.finish(), Ok(()));
+        assert!(is_over.load(Ordering::Acquire));
     }
 
     #[test]

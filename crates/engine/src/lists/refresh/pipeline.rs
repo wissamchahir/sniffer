@@ -106,6 +106,7 @@ pub(crate) fn trial(
     entry: &CatalogueEntry<'_>,
     address: &HttpsAddress,
     held: &Existing<'_>,
+    stop: &AtomicBool,
     http: &mut Http,
 ) -> Result<usize, Failure> {
     let expected = match entry.source {
@@ -118,7 +119,7 @@ pub(crate) fn trial(
     let validators = Validators::default();
     let mut download = Vec::new();
     http.fetch(
-        &request(address, &validators, expected, None),
+        &request(address, &validators, expected, Some(stop)),
         &mut download,
     )
     .map_err(Failure::Fetch)?;

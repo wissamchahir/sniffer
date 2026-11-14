@@ -37,7 +37,7 @@ impl LookupService {
         let is_sent = self
             .courier
             .as_ref()
-            .is_ok_and(|courier| courier.send(job).is_ok());
+            .is_ok_and(|courier| courier.has_sent(job));
         if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight { host });

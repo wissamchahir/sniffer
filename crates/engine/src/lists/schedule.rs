@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use super::ListsSystem;
@@ -17,7 +16,7 @@ use crate::connectivity::Link;
 use crate::folders::{FolderError, Folders};
 use crate::http::HttpsAddress;
 use crate::network::Network;
-use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink};
+use crate::service::{Mailbox, Moment, Publisher, Reply, Service, Sink, Worker};
 use crate::special::Registry;
 
 const CHECK_EVERY: Duration = Duration::from_hours(1);
@@ -73,6 +72,7 @@ pub struct ListsService {
     pub(super) check_every: Duration,
     pub(super) stack: Option<usize>,
     pub(super) trial_replies: HashMap<u64, Reply<TrialAnswer>>,
+    pub(super) trials: HashMap<u64, Worker>,
     pub(super) next_trial: u64,
 }
 
@@ -154,6 +154,7 @@ impl ListsService {
             check_every: settings.check_every,
             stack: settings.stack,
             trial_replies: HashMap::new(),
+            trials: HashMap::new(),
             next_trial: 0,
         }
     }
@@ -307,6 +308,7 @@ impl Service for ListsService {
                 self.pump(now);
             }
             Happening::Tried(number, trial) => {
+                self.trials.remove(&number);
                 self.lists.update(|lists| lists.trial = Some(trial.clone()));
                 if let Some(reply) = self.trial_replies.remove(&number) {
                     reply.send(TrialAnswer::Tried(trial));
@@ -321,7 +323,7 @@ impl Service for ListsService {
                             .is_some_and(|shelved| shelved.entry().is_large())
                     })
                 {
-                    running.stop.store(true, Ordering::Release);
+                    running.worker.stop();
                 }
                 self.pump(now);
             }
@@ -359,8 +361,9 @@ impl Service for ListsService {
     }
 
     fn end(&mut self, _now: Moment) {
-        if let Some(running) = &self.running {
-            running.stop.store(true, Ordering::Release);
+        for (_, trial) in self.trials.drain() {
+            trial.detach();
         }
+        self.running = None;
     }
 }
