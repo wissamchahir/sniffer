@@ -393,10 +393,10 @@ pub(crate) fn follow(
             deadline.saturating_duration_since(host.pacer.now())
         });
         if until_deadline.is_zero() {
-            if duration == Some(Duration::ZERO) {
+            frame = sniffer.capture(Frame::of);
+            if duration == Some(Duration::ZERO) && !frame.is_over() {
                 break Ok(());
             }
-            frame = sniffer.capture(Frame::of);
             show(
                 sniffer,
                 &frame,
@@ -406,6 +406,9 @@ pub(crate) fn follow(
                 &mut shown,
                 save.as_deref_mut(),
             )?;
+            if frame.is_over() {
+                break Err(CommandFailure::Reported);
+            }
             break Ok(());
         }
         let wait = until_frame(shown_at, host.pacer.now()).min(until_deadline);
@@ -441,7 +444,7 @@ pub(crate) mod tests {
     use super::unsettled;
     use crate::test_support::UnpluggedLookups;
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
-    use sniffer_engine::capture::{CaptureEvent, CaptureFailure, Statistics, Unopened};
+    use sniffer_engine::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
     use sniffer_engine::capturing::{CaptureState, Capturing, Command as CaptureCommand, Source};
     use sniffer_engine::datagram::{Datagram, Direction, Ports, Unread};
     use sniffer_engine::message::Message;
@@ -1034,6 +1037,89 @@ pub(crate) mod tests {
         );
     }
 
+    struct FailureAfterTheFirstFrame<'a> {
+        written: Vec<u8>,
+        sniffer: &'a Sniffer,
+        release: Option<Sender<()>>,
+    }
+
+    impl Write for FailureAfterTheFirstFrame<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(bytes);
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+                let waited = self.sniffer.wait_capture(
+                    Some(Instant::now() + PATIENCE),
+                    &is_never_interrupted,
+                    |capturing| capturing.state().failure().is_some().then_some(()),
+                );
+                assert!(
+                    matches!(waited, sniffer_engine::service::Waited::Ready(())),
+                    "the failure is heard before the first frame is written"
+                );
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.written.flush()
+        }
+    }
+
+    #[test]
+    fn ends_the_watch_with_the_failure_that_lands_after_the_first_frame() {
+        let (release, released) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![CaptureEvent::Ended(CaptureEnd::Failed(
+                        CaptureFailure::Npcap(Message::new("The adapter refused Npcap")),
+                    ))],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &crate::command::REAL_PACER,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            link: &crate::recording::link,
+            is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
+        };
+        let mut output = FailureAfterTheFirstFrame {
+            written: Vec::new(),
+            sniffer: &sniffer,
+            release: Some(release),
+        };
+        let followed = follow(
+            &sniffer,
+            None,
+            Some(Duration::ZERO),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert_eq!(followed, Err(CommandFailure::Reported));
+        let text =
+            String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+        drop(output);
+        assert!(sniffer.stop().is_ok());
+        assert!(
+            last_frame(&text).contains("Stopped, run 1: The adapter refused Npcap"),
+            "{text}"
+        );
+    }
+
     #[test]
     fn waits_for_the_lines_first_echo_before_the_first_frame() {
         let outcome = run_creating(
@@ -1223,6 +1309,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Releasing {
             written: Vec::new(),
@@ -1316,6 +1403,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Releasing {
             written: Vec::new(),
@@ -1426,6 +1514,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Delivering {
             written: Vec::new(),
@@ -1479,6 +1568,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Delivering {
             written: Vec::new(),
@@ -1557,6 +1647,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Timed {
             frames: Vec::new(),
@@ -1605,6 +1696,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Vec::new();
         let outcome = follow(
@@ -1643,6 +1735,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Vec::new();
         let started = pacer.now();
@@ -1868,6 +1961,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = RefusingOnFirstFrame {
             written: Vec::new(),
@@ -2125,6 +2219,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_interrupted,
+            pending_stop: Mutex::new(None),
         };
         sniffer.doorbell().ring();
         let mut output = Vec::new();
@@ -2353,6 +2448,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Stopping {
             written: Vec::new(),

@@ -1666,6 +1666,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             wait(&sniffer, &host, Some(Instant::now()), |_| false),
@@ -1694,6 +1695,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_always_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             trial_within(
@@ -1747,6 +1749,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             trial_within(
@@ -1804,6 +1807,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_always_interrupted,
+            pending_stop: Mutex::new(None),
         };
         sniffer.doorbell().ring();
         assert_eq!(
@@ -1873,6 +1877,7 @@ pub(crate) mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             wait_loaded(&sniffer, &host),

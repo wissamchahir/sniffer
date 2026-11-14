@@ -24,7 +24,7 @@ An inner packet with no Teredo address on the console's side, or whose remote is
 A Teredo packet shows the peer it carries when its inner IPv6 packet names a Teredo address that encodes a public IPv4 address: Sniffer reads the peer's IPv4 address and port from that address.
 A received packet's origin indication names the relay that sent it to the server, so an inner packet between the console's Teredo address and a native global address is counted as a Teredo packet Sniffer can't read.
 An inner Teredo address that encodes a private IPv4 address is dropped without a count.
-A received Teredo packet keeps the peer its inner source names only when its outer IPv4 sender is the console's Teredo server or the peer's mapped address, and Sniffer counts any other sender's packet as a Teredo packet it can't read.
+A received Teredo packet keeps the peer its inner source names only when its outer IPv4 sender is the peer's mapped address, and Sniffer counts any other sender's packet, the server included, as a Teredo packet it can't read.
 
 Sniffer never drops a company's network in the capture filter.
 Game relays live in those networks, and dropping them hides the players behind them.

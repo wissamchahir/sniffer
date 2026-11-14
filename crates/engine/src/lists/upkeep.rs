@@ -303,10 +303,11 @@ pub(crate) fn retry(
     let ours = later(now, retry::delay(streak));
     let longest = later(now, every.interval());
     let theirs = told.map_or(ours, |delay| later(now, delay.min(every.interval())));
+    let kept = theirs.min(longest);
     Retry {
-        not_before: ours.max(theirs.min(longest)),
+        not_before: ours.max(kept),
         streak,
-        is_told: told.is_some(),
+        is_told: told.is_some() && kept >= ours,
     }
 }
 
@@ -423,16 +424,17 @@ mod tests {
                 is_told: false
             }
         );
-        for (told, not_before) in [
-            (Some(Duration::from_secs(2 * HOUR)), NOW + 2 * HOUR),
-            (Some(Duration::from_secs(365 * DAY)), NOW + DAY),
-            (Some(Duration::from_secs(3 * HOUR)), NOW + 3 * HOUR),
-            (Some(Duration::ZERO), NOW + 60),
-            (Some(Duration::MAX), NOW + DAY),
+        for (told, not_before, is_told) in [
+            (Some(Duration::from_secs(2 * HOUR)), NOW + 2 * HOUR, true),
+            (Some(Duration::from_secs(365 * DAY)), NOW + DAY, true),
+            (Some(Duration::from_secs(3 * HOUR)), NOW + 3 * HOUR, true),
+            (Some(Duration::from_secs(30)), NOW + 60, false),
+            (Some(Duration::ZERO), NOW + 60, false),
+            (Some(Duration::MAX), NOW + DAY, true),
         ] {
             let asked = retry(None, told, Every::Days(1), now);
             assert_eq!(asked.not_before, at(not_before), "{told:?}");
-            assert!(asked.is_told, "{told:?}");
+            assert_eq!(asked.is_told, is_told, "{told:?}");
         }
         let monthly = retry(None, Some(Duration::from_secs(90 * DAY)), Every::Month, now);
         assert_eq!(monthly.not_before, at(NOW + 31 * DAY));

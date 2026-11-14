@@ -642,6 +642,7 @@ mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             request_within(&sniffer, &host, GOOGLE, Some(Instant::now())).err(),
@@ -785,6 +786,7 @@ mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Vec::new();
         assert_eq!(
@@ -812,6 +814,7 @@ mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         assert_eq!(
             wait_settled(&sniffer, &host, &[GOOGLE]).err(),
@@ -836,6 +839,7 @@ mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_interrupted,
+            pending_stop: Mutex::new(None),
         };
         sniffer.doorbell().ring();
         assert_eq!(

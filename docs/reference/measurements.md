@@ -35,7 +35,6 @@ How fast the capture was measured to run is in [limits.md](limits.md).
 | A service's queue ceiling                        | 32,768 letters | Chosen: the next power of two above the largest backlog measured to drain, 13,662 packets at `b881449` in [limits.md](limits.md), and above the 20,000-peer limit, so one packet from every peer fits |
 | Memory one queued letter takes                   | 48 bytes       | Measured in the hardening flood at `8dd76e7`, the growth per datagram a service falls behind                                                                                                          |
 | How long a stop waits for one service            | 30 seconds     | Chosen, the same patience as a capture start, so a handler that never returns fails with a message instead of hanging                                                                                 |
-| How long a failed command waits for its services | 1 second       | Chosen, one statistics tick, so the failure prints promptly while each service still releases its files                                                                                               |
 | How often a draining service checks its queue    | 1 millisecond  | Chosen, so a drain waits a millisecond between checks while another thread still holds letters, and the wait costs almost nothing                                                                     |
 
 ## Your line

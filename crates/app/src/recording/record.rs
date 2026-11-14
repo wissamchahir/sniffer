@@ -497,6 +497,7 @@ mod tests {
             create: &crate::recording::create,
             link: &crate::recording::link,
             is_interrupted: &is_never_interrupted,
+            pending_stop: Mutex::new(None),
         };
         let mut output = Vec::new();
         record_to(
@@ -563,6 +564,7 @@ mod tests {
                 create: &create,
                 link: &crate::recording::link,
                 is_interrupted: &is_never_interrupted,
+                pending_stop: Mutex::new(None),
             };
             let arguments = vec![
                 "record".to_owned(),

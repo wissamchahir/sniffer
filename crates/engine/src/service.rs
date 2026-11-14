@@ -230,7 +230,7 @@ pub struct Commands<S: Service> {
 
 impl<S: Service> Commands<S> {
     pub fn has_sent(&self, command: S::Command) -> bool {
-        self.pending.fetch_add(1, Ordering::Relaxed);
+        self.pending.fetch_add(1, Ordering::SeqCst);
         let is_sent = self.lifecycle.is_accepting_letters()
             && self.outbox.send(command).is_ok()
             && !matches!(
@@ -465,8 +465,8 @@ fn drain<S: Service>(service: &mut S, inbox: &Inbox<S>, clock: &Clock) {
             Some(_) => continue,
             None => {}
         }
-        let is_quiet = inbox.pending.load(Ordering::Acquire) == 0
-            && inbox.backlog.load(Ordering::Acquire) == 0;
+        let is_quiet =
+            inbox.pending.load(Ordering::SeqCst) == 0 && inbox.backlog.load(Ordering::SeqCst) == 0;
         if is_quiet {
             return;
         }
@@ -609,23 +609,25 @@ impl<S: Service> Mailbox<S> {
         let backlog = Arc::clone(&self.backlog);
         let left_behind = Arc::clone(&self.left_behind);
         Sink::new(move |item| {
+            backlog.fetch_add(1, Ordering::SeqCst);
             if !lifecycle.is_accepting_letters() {
+                backlog.fetch_sub(1, Ordering::SeqCst);
                 return false;
             }
-            if !is_run_letter(&item) && backlog.load(Ordering::Relaxed) >= DATAGRAM_CEILING {
+            if !is_run_letter(&item) && backlog.load(Ordering::SeqCst) > DATAGRAM_CEILING {
                 left_behind.fetch_add(1, Ordering::Relaxed);
+                backlog.fetch_sub(1, Ordering::SeqCst);
                 return true;
             }
-            backlog.fetch_add(1, Ordering::Relaxed);
             match letters.try_send(Letter::Event(wrap(item))) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_)) => {
                     left_behind.fetch_add(1, Ordering::Relaxed);
-                    backlog.fetch_sub(1, Ordering::Relaxed);
+                    backlog.fetch_sub(1, Ordering::SeqCst);
                     true
                 }
                 Err(TrySendError::Disconnected(_)) => {
-                    backlog.fetch_sub(1, Ordering::Relaxed);
+                    backlog.fetch_sub(1, Ordering::SeqCst);
                     false
                 }
             }
@@ -870,7 +872,7 @@ fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::cell::Cell;
-    use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{Arc, RwLock};
     use std::thread;
@@ -1871,6 +1873,46 @@ pub(crate) mod tests {
         );
         assert_eq!(backlog.load(Ordering::Relaxed), 0);
         assert_eq!(left_behind.load(Ordering::Relaxed), 0);
+    }
+
+    #[test]
+    fn a_letter_the_sink_accepts_is_seen_by_a_drain_check() {
+        let (letters, inbox) = mpsc::sync_channel(1);
+        let lifecycle = Arc::new(Lifecycle {
+            phase: AtomicU8::new(ServicePhase::Running as u8),
+            deaths: Arc::new(AtomicU64::new(0)),
+            death: RwLock::new(None),
+        });
+        let backlog = Arc::new(AtomicU64::new(0));
+        let pending = Arc::new(AtomicU64::new(0));
+        let left_behind = Arc::new(AtomicU64::new(0));
+        let mailbox: Mailbox<Counter> = Mailbox {
+            letters,
+            lifecycle: Arc::clone(&lifecycle),
+            backlog: Arc::clone(&backlog),
+            left_behind: Arc::clone(&left_behind),
+        };
+        let has_seen = Arc::new(AtomicBool::new(false));
+        let sink = mailbox.sink_reserving_room(|word: String| word, {
+            let has_seen = Arc::clone(&has_seen);
+            move |_| {
+                lifecycle
+                    .phase
+                    .store(ServicePhase::Draining as u8, Ordering::Release);
+                has_seen.store(
+                    pending.load(Ordering::SeqCst) != 0 || backlog.load(Ordering::SeqCst) != 0,
+                    Ordering::SeqCst,
+                );
+                true
+            }
+        });
+        let is_accepted = sink.has_delivered("word".to_owned());
+        assert!(
+            !is_accepted || has_seen.load(Ordering::SeqCst),
+            "the sink accepted a letter a drain could not see"
+        );
+        assert_eq!(left_behind.load(Ordering::SeqCst), 0);
+        drop(inbox);
     }
 
     #[test]
