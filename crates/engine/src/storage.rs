@@ -898,6 +898,60 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_local_label_in_its_own_log_when_the_roaming_folder_holds_a_stale_log() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let stale = scratch.path().join("Stale");
+        let old = File::Notebook.open(&stale).expect("an old notebook");
+        super::notebook::apply(&old, &label("Old")).expect("an old label");
+        std::fs::create_dir_all(folders.roaming()).expect("the roaming folder");
+        std::fs::copy(
+            stale.join("Sniffer.sqlite-wal"),
+            folders.roaming().join("Sniffer.sqlite-wal"),
+        )
+        .expect("a stale roaming log");
+        drop(old);
+        let live = scratch.path().join("Live");
+        let current = File::Notebook.open(&live).expect("the local notebook");
+        super::notebook::apply(&current, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.local().join(name))
+                .expect("a killed run's files");
+        }
+        drop(current);
+        let opened = sniffer(Ok(folders), TestCapture::opened());
+        let (kept, problem) = opened.storage_handle().read(|stored| {
+            (
+                stored.label(FRIEND.into()).cloned(),
+                stored.notebook_problem.clone(),
+            )
+        });
+        assert_eq!(problem, None);
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
+    fn control_keeps_a_local_label_in_its_own_log() {
+        let scratch = Scratch::new();
+        let folders = folders(&scratch);
+        let live = scratch.path().join("Live");
+        let current = File::Notebook.open(&live).expect("the local notebook");
+        super::notebook::apply(&current, &label("Friend")).expect("a stored label");
+        std::fs::create_dir_all(folders.local()).expect("the local folder");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), folders.local().join(name))
+                .expect("a killed run's files");
+        }
+        drop(current);
+        let opened = sniffer(Ok(folders), TestCapture::opened());
+        let kept = opened
+            .storage_handle()
+            .read(|stored| stored.label(FRIEND.into()).cloned());
+        assert_eq!(kept.map(|label| label.text), Some("Friend".to_owned()));
+    }
+
+    #[test]
     fn sets_aside_a_notebook_whose_tables_are_corrupt_and_starts_a_new_one() {
         let scratch = Scratch::new();
         let folders = folders(&scratch);

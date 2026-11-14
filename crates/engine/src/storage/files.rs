@@ -224,6 +224,16 @@ impl File {
         if !source.exists() && !is_arrived {
             return Ok(());
         }
+        if is_arrived
+            && into
+                .join(format!("{}{WRITE_AHEAD_LOG}", self.name()))
+                .exists()
+        {
+            return Ok(());
+        }
+        if source.exists() {
+            refuse_a_held_notebook(&source)?;
+        }
         for suffix in [WRITE_AHEAD_LOG, SHARED_MEMORY] {
             self.move_one(folder, into, suffix)?;
         }
@@ -245,9 +255,23 @@ impl File {
         if fs::rename(&source, &target).is_ok() {
             return Ok(());
         }
-        fs::copy(&source, &target).map_err(|error| Unopened::File(error.into()))?;
+        let part = into.join(format!("{}{suffix}.part", self.name()));
+        fs::copy(&source, &part).map_err(|error| Unopened::File(error.into()))?;
+        fs::rename(&part, &target).map_err(|error| Unopened::File(error.into()))?;
         let _ = fs::remove_file(&source);
         Ok(())
+    }
+}
+
+fn refuse_a_held_notebook(source: &Path) -> Result<(), Unopened> {
+    let read = Database::open_read_only(source).and_then(|database| {
+        database
+            .execute("PRAGMA locking_mode = EXCLUSIVE;")
+            .and_then(|()| read_integer(&database, "PRAGMA user_version"))
+    });
+    match read {
+        Err(error) if error.is_busy() => Err(error.into()),
+        _ => Ok(()),
     }
 }
 
@@ -563,27 +587,39 @@ mod tests {
     #[test]
     fn moves_an_older_notebook_with_its_write_ahead_log_and_shared_memory() {
         let scratch = Scratch::new();
+        let live = scratch.path().join("Live");
         let old = scratch.path().join("Roaming");
         let new = scratch.path().join("Local");
+        let notebook = File::Notebook.open(&live).expect("the old notebook");
+        notebook
+            .execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend');")
+            .expect("a stored label");
         std::fs::create_dir_all(&old).expect("the old folder");
-        let names = ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"];
-        for name in names {
-            std::fs::write(old.join(name), name).expect("an old file");
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal"] {
+            std::fs::copy(live.join(name), old.join(name)).expect("a killed run's files");
         }
+        std::fs::write(old.join("Sniffer.sqlite-shm"), "shared memory")
+            .expect("a shared memory file");
+        drop(notebook);
         File::Notebook
             .move_from(&old, &new)
             .expect("the notebook moves");
-        for name in names {
-            assert_eq!(
-                std::fs::read(new.join(name)).ok(),
-                Some(name.as_bytes().to_vec())
-            );
-            assert!(!old.join(name).exists());
+        for name in ["Sniffer.sqlite", "Sniffer.sqlite-wal", "Sniffer.sqlite-shm"] {
+            assert!(!old.join(name).exists(), "{name} stays roaming");
+            assert!(new.join(name).is_file(), "{name} arrives");
         }
+        let moved = File::Notebook.open(&new).expect("the moved notebook opens");
+        assert_eq!(
+            text(
+                &moved,
+                "SELECT label FROM peers WHERE address = '203.0.113.7'"
+            ),
+            Some("Friend".to_owned())
+        );
     }
 
     #[test]
-    fn replaces_a_local_log_with_the_roaming_one_after_the_main_file_arrived() {
+    fn keeps_the_local_log_after_the_main_file_arrived() {
         let scratch = Scratch::new();
         let old = scratch.path().join("Roaming");
         let new = scratch.path().join("Local");
@@ -591,13 +627,13 @@ mod tests {
         std::fs::create_dir_all(&new).expect("the new folder");
         std::fs::write(old.join("Sniffer.sqlite-wal"), "the roaming log").expect("the real log");
         std::fs::write(new.join("Sniffer.sqlite"), "notebook").expect("the arrived notebook");
-        std::fs::write(new.join("Sniffer.sqlite-wal"), "a stray log").expect("a stray log");
-        File::Notebook.move_from(&old, &new).expect("the log moves");
+        std::fs::write(new.join("Sniffer.sqlite-wal"), "a local log").expect("a local log");
+        File::Notebook.move_from(&old, &new).expect("the log stays");
         assert_eq!(
             std::fs::read(new.join("Sniffer.sqlite-wal")).ok(),
-            Some(b"the roaming log".to_vec())
+            Some(b"a local log".to_vec())
         );
-        assert!(!old.join("Sniffer.sqlite-wal").exists());
+        assert!(old.join("Sniffer.sqlite-wal").is_file());
     }
 
     #[cfg(unix)]
@@ -642,6 +678,37 @@ mod tests {
             moved,
             Err(Unopened::File(reason)) if !reason.to_string().is_empty()
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn keeps_a_stopped_copy_from_looking_like_an_arrived_notebook() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let scratch = Scratch::new();
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        std::fs::create_dir_all(&old).expect("the old folder");
+        std::fs::create_dir_all(&new).expect("the new folder");
+        std::fs::write(old.join("Sniffer.sqlite"), "notebook").expect("an old notebook");
+        std::fs::create_dir(new.join("Sniffer.sqlite.part")).expect("a stopped copy");
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o555))
+            .expect("a folder without writes");
+        let stopped = File::Notebook.move_from(&old, &new);
+        std::fs::set_permissions(&old, std::fs::Permissions::from_mode(0o755))
+            .expect("writes again");
+        assert!(stopped.is_err());
+        assert!(!new.join("Sniffer.sqlite").exists());
+        assert!(old.join("Sniffer.sqlite").is_file());
+        std::fs::remove_dir(new.join("Sniffer.sqlite.part")).expect("the part again");
+        File::Notebook
+            .move_from(&old, &new)
+            .expect("the next start moves it");
+        assert_eq!(
+            std::fs::read(new.join("Sniffer.sqlite")).ok(),
+            Some(b"notebook".to_vec())
+        );
+        assert!(!old.join("Sniffer.sqlite").exists());
     }
 
     #[test]
@@ -796,6 +863,24 @@ mod tests {
             Some(b"not a database".to_vec())
         );
         assert!(folder.join("Sniffer.sqlite.corrupt-wal").is_file());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn refuses_to_move_a_notebook_an_older_sniffer_still_holds() {
+        let scratch = Scratch::new();
+        let old = scratch.path().join("Roaming");
+        let new = scratch.path().join("Local");
+        let held = File::Notebook
+            .open(&old)
+            .expect("the older Sniffer's notebook");
+        held.execute("INSERT INTO peers(address, label) VALUES ('203.0.113.7', 'Friend');")
+            .expect("a stored label");
+        let moved = File::Notebook.move_from(&old, &new);
+        let copied = new.join("Sniffer.sqlite").exists();
+        let stayed = old.join("Sniffer.sqlite").exists();
+        drop(held);
+        assert_eq!((moved.is_err(), copied, stayed), (true, false, true));
     }
 
     #[test]

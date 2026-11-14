@@ -255,7 +255,7 @@ impl Track {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
         }
-        let is_after_last = now > self.since;
+        let is_after_last = datagram.time > self.latest.last_packet;
         let is_join_start = self.presence.is_left() && is_after_last;
         if is_join_start {
             let ended = std::mem::replace(&mut self.latest, Join::starting(datagram));
@@ -1513,6 +1513,30 @@ mod tests {
                 "{moment}"
             );
         }
+    }
+
+    #[test]
+    fn a_packet_stamped_before_the_resume_of_its_run_revives_a_left_peer() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
+        session.advance(at(9_900) + Duration::from_millis(31_500) + TICK);
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Left, 0, 1))
+        );
+        session.pause();
+        session.resume(at(10_200), Instant::now());
+        packet(
+            &mut session,
+            PLAYERS[0],
+            Direction::Sent,
+            10_100,
+            Owner::Unlisted,
+        );
+        assert_eq!(
+            state(&session, PLAYERS[0]),
+            Some((Kind::Player, State::Active, 1, 2))
+        );
     }
 
     fn wave(players: &[[u8; 4]], relay_from: u64) -> Session {

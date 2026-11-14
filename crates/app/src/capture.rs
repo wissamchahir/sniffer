@@ -900,6 +900,27 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_refused_report_cannot_send_an_escape_sequence_to_the_terminal() {
+        let path = report(
+            "hostile.md",
+            &format!(
+                "{REPORT}- Owned\u{1b}[2J\u{1b}]0;owned\u{7}: 1 s, from 1 gap, of a test, x\n"
+            ),
+        );
+        let outcome = watch(&["--numbers", &path.to_string_lossy()], || unreachable!());
+        fs::remove_file(&path).expect("the report is removed");
+        assert_eq!(outcome.code, 1);
+        assert!(
+            !outcome
+                .errors
+                .chars()
+                .any(|character| character == '\u{1b}' || character == '\u{7}'),
+            "{:?}",
+            outcome.errors
+        );
+    }
+
+    #[test]
     fn reads_back_the_numbers_analyse_writes_for_a_recording_with_no_time() {
         let recording = env::temp_dir().join(format!("sniffer-{}-zero.recording", process::id()));
         let numbers = env::temp_dir().join(format!("sniffer-{}-zero.numbers", process::id()));

@@ -25,6 +25,7 @@ const TEXT_TYPE: c_int = 3;
 const NULL_TYPE: c_int = 5;
 const UTF8: u8 = 1;
 const TRANSIENT: isize = -1;
+const READ_ONLY: c_int = 0x1;
 const READ_WRITE: c_int = 0x2;
 const CREATE: c_int = 0x4;
 const OPEN_FLAGS: c_int = READ_WRITE | CREATE;
@@ -140,13 +141,21 @@ unsafe impl Send for Database {}
 
 impl Database {
     pub(crate) fn open(path: &Path) -> Result<Self, DatabaseError> {
+        Self::open_with(path, OPEN_FLAGS)
+    }
+
+    pub(crate) fn open_read_only(path: &Path) -> Result<Self, DatabaseError> {
+        Self::open_with(path, READ_ONLY)
+    }
+
+    fn open_with(path: &Path, flags: c_int) -> Result<Self, DatabaseError> {
         let file = path
             .to_str()
             .and_then(|file| CString::new(file).ok())
             .ok_or_else(|| DatabaseError::refused("SQLite takes only a Unicode path"))?;
         let mut connection = ptr::null_mut();
         let code =
-            unsafe { sqlite3_open_v2(file.as_ptr(), &raw mut connection, OPEN_FLAGS, ptr::null()) };
+            unsafe { sqlite3_open_v2(file.as_ptr(), &raw mut connection, flags, ptr::null()) };
         let database = NonNull::new(connection)
             .map(|connection| Self {
                 connection,

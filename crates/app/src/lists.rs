@@ -305,6 +305,7 @@ fn approve(
     locations: &Locations,
 ) -> Result<(), CommandFailure> {
     let mut confirmed = confirmed;
+    let mut accepted = Vec::new();
     for approval in approvals {
         let approved = match RuleBook::propose(approval.target.clone(), locations) {
             Proposal::Clear(approved) => approved,
@@ -338,28 +339,33 @@ fn approve(
                 )));
             }
         };
-        match crate::storage::rules(sniffer)?
-            .iter()
-            .find(|kept| kept.target == approval.target)
-        {
-            Some(kept) if kept.is_on => {}
-            Some(kept) => {
-                sniffer
-                    .turn_rule_on(kept.id)
-                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
-            }
-            None => {
-                sniffer
-                    .add_rule(approved)
-                    .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
-            }
-        }
+        accepted.push((approval, approved));
     }
     match confirmed.first() {
         Some(stray) => Err(CommandFailure::Usage(format!(
             "{CONFIRM_FLAG} {stray} confirms no rule that warns."
         ))),
-        None => Ok(()),
+        None => {
+            for (approval, approved) in accepted {
+                match crate::storage::rules(sniffer)?
+                    .iter()
+                    .find(|kept| kept.target == approval.target)
+                {
+                    Some(kept) if kept.is_on => {}
+                    Some(kept) => {
+                        sniffer
+                            .turn_rule_on(kept.id)
+                            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                    }
+                    None => {
+                        sniffer
+                            .add_rule(approved)
+                            .map_err(|problem| CommandFailure::Unable(problem.to_string()))?;
+                    }
+                }
+            }
+            Ok(())
+        }
     }
 }
 
@@ -1132,6 +1138,56 @@ pub(crate) mod tests {
                 outcome.output
             );
         }
+    }
+
+    #[test]
+    fn a_refused_types_command_keeps_no_hide_rule() {
+        let root = fresh();
+        let run = |arguments: &[&str]| {
+            run_creating(
+                arguments,
+                kept(root.clone(), Vec::new(), Vec::new()),
+                "",
+                crate::recording::create,
+            )
+        };
+        let refused = run(&[
+            "types",
+            "--for",
+            "0",
+            "--hide-address",
+            "9.9.9.9",
+            "--hide-network",
+            "AS46555",
+        ]);
+        assert_eq!(refused.code, 2, "{}", refused.errors);
+        assert!(
+            refused.errors.contains("add network:AS46555 to --confirm."),
+            "{}",
+            refused.errors
+        );
+        let unhidden = run(&["unhide", "address", "9.9.9.9"]);
+        assert_eq!(
+            unhidden.errors, "No kept hide rule hides address 9.9.9.9.\n",
+            "the refused command kept its first rule: {}",
+            unhidden.output
+        );
+        let stray = run(&[
+            "types",
+            "--for",
+            "0",
+            "--hide-address",
+            "1.1.1.1",
+            "--confirm",
+            "address:1.1.1.1",
+        ]);
+        assert_eq!(stray.code, 2, "{}", stray.errors);
+        let unhidden = run(&["unhide", "address", "1.1.1.1"]);
+        assert_eq!(
+            unhidden.errors, "No kept hide rule hides address 1.1.1.1.\n",
+            "the refused command kept its rule: {}",
+            unhidden.output
+        );
     }
 
     #[test]

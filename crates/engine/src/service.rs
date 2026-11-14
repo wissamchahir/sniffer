@@ -390,7 +390,7 @@ fn drive<S: Service>(mut service: S, inbox: &Inbox<S>, lifecycle: &Lifecycle, cl
             let mut letter = letter.or_else(|| inbox.try_receive());
             while let Some(next) = letter {
                 match next {
-                    Letter::Event(event) => service.event(event, now),
+                    Letter::Event(event) => service.event(event, clock.now()),
                     #[cfg(test)]
                     Letter::Barrier(answered) => {
                         let _ = answered.send(());
