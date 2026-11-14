@@ -164,7 +164,7 @@ impl fmt::Display for Contradiction {
                 formatter.write_str("Relaying above must be more than 1 time the median")
             }
             Self::SwitchAfterLeft => formatter.write_str(
-                "Stream lasts plus Together within must be shorter than Left after, or a relay switch is seen only after its players count as left",
+                "Stream lasts plus Together within plus Stream gap must be shorter than Left after, or a relay switch is seen only after its players count as left",
             ),
         }
     }
@@ -418,7 +418,8 @@ impl Numbers {
         let switch = self
             .stream_lasts
             .amount
-            .saturating_add(self.together_within.amount);
+            .saturating_add(self.together_within.amount)
+            .saturating_add(self.stream_gap.amount);
         [
             zero.map(Contradiction::Zero),
             (self.quiet_after.amount >= left_after).then_some(Contradiction::QuietNotBeforeLeft),
@@ -829,7 +830,7 @@ Prose the model skips.
         assert!(
             Numbers::read(&report_with(
                 "Stream lasts",
-                Some("29.64 s, from 2 bursts, how")
+                Some("29.22 s, from 2 bursts, how")
             ))
             .is_ok()
         );
@@ -860,7 +861,21 @@ Prose the model skips.
             messages[0],
             "Quiet after is zero, which no measurement gives"
         );
-        assert!(messages[6].starts_with("Stream lasts plus Together within"));
+        assert!(messages[6].starts_with("Stream lasts plus Together within plus Stream gap"));
+    }
+
+    #[test]
+    fn refuses_a_relay_switch_that_would_be_seen_after_its_players_leave() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        )
+        .replace("- Stream lasts: 5 s, ", "- Stream lasts: 29.4 s, ");
+        assert!(report.contains("- Stream lasts: 29.4 s, "));
+        assert_eq!(
+            Numbers::read(&report),
+            Err(Refusal::Contradicts(Contradiction::SwitchAfterLeft))
+        );
     }
 
     #[test]

@@ -12,8 +12,8 @@ use crate::capturing::{self, CaptureService, Capturing, Feed, RunNumber, Subscri
 use crate::message::Message;
 use crate::recording::{Entry, Note, RunStatistics, first_line};
 use crate::service::{
-    self, Changes, Commands, Handle, Mailbox, Moment, Publisher, Service, Sink, StartError,
-    StartFailure, Stopped, View,
+    self, Changes, Commands, FinishError, Handle, Mailbox, Moment, Publisher, Service, Sink,
+    StartError, StartFailure, Stopped, View,
 };
 use crate::sniffer::Sniffer;
 
@@ -58,7 +58,17 @@ pub enum RecordingError {
     Create { path: String, reason: Message },
     Start(StartError),
     Stopped(Stopped),
+    StillRunning(String),
     Failed(RecordingFailure),
+}
+
+impl From<FinishError> for RecordingError {
+    fn from(error: FinishError) -> Self {
+        match error {
+            FinishError::Stopped(stopped) => Self::Stopped(stopped),
+            FinishError::StillRunning(thread) => Self::StillRunning(thread),
+        }
+    }
 }
 
 pub enum Command {
@@ -266,7 +276,7 @@ impl Recording {
         let view = self.recorder.view();
         let finished = self.recorder.finish();
         let progress = view.read(Progress::clone);
-        finished.map_err(RecordingError::Stopped)?;
+        finished.map_err(RecordingError::from)?;
         match progress.failure {
             Some(failure) => Err(RecordingError::Failed(failure)),
             None => Ok(progress),
@@ -485,7 +495,9 @@ mod tests {
     use crate::datagram::{Datagram, Ports};
     use crate::message::Message;
     use crate::recording::{Entry, Note, RunStatistics, Runs, entries, first_line};
-    use crate::service::{Cause, Changes, Moment, Service, StartFailure, publishing};
+    use crate::service::{
+        Cause, Changes, FinishError, Moment, Service, StartFailure, Stopped, publishing,
+    };
     use crate::sniffer::Sniffer;
     use crate::test_support::until;
     use crate::test_support::{Scratch, TestCapture, TestEngine};
@@ -1303,6 +1315,23 @@ mod tests {
                 if message.text() == "the disk is full"
         ));
         assert_eq!(full.file.text(), header);
+    }
+
+    #[test]
+    fn a_finish_that_fell_short_becomes_a_recording_error() {
+        let stopped = Stopped {
+            thread: "recorder".to_owned(),
+            cause: Cause::Said(Message::new("the disk gave up")),
+            order: 0,
+        };
+        assert_eq!(
+            RecordingError::from(FinishError::Stopped(stopped.clone())),
+            RecordingError::Stopped(stopped)
+        );
+        assert_eq!(
+            RecordingError::from(FinishError::StillRunning("recorder".to_owned())),
+            RecordingError::StillRunning("recorder".to_owned())
+        );
     }
 
     #[test]

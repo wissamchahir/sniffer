@@ -362,7 +362,7 @@ impl Session {
         match lifecycle {
             RunLifecycle::Started => self.start(),
             RunLifecycle::Resumed => self.resume(at, instant),
-            RunLifecycle::Paused => self.pause(),
+            RunLifecycle::Paused => self.pause(at),
             RunLifecycle::Closed => self.close(),
         }
     }
@@ -383,11 +383,11 @@ impl Session {
         self.clock.heard(at, instant);
     }
 
-    fn pause(&mut self) {
+    fn pause(&mut self, at: SystemTime) {
         if self.phase == Phase::Live {
-            let frozen = self.clock.freeze();
+            let reading = self.clock.reading(at).max(self.seen);
+            let frozen = self.clock.freeze(reading);
             self.settle(frozen);
-            self.seen = frozen;
             self.phase = Phase::Paused;
         }
     }
@@ -958,8 +958,8 @@ mod tests {
             state(&session, PLAYERS[1]).map(|peer| peer.1),
             Some(State::Quiet)
         );
-        session.pause();
-        session.pause();
+        session.pause(at(46_000));
+        session.pause(at(46_000));
         assert_eq!(session.phase(), Phase::Paused);
         assert_eq!(
             state(&session, PLAYERS[0]).map(|peer| peer.1),
@@ -983,7 +983,7 @@ mod tests {
         session.resume(at(900_000), Instant::now());
         assert_eq!(
             session.next_change(),
-            Some(at(931_500) + Duration::from_micros(1))
+            Some(at(925_900) + Duration::from_micros(1))
         );
         assert_eq!(
             state(&session, PLAYERS[1]).map(|peer| peer.1),
@@ -996,7 +996,7 @@ mod tests {
             900_000,
             Owner::Unlisted,
         );
-        let left_at = at(900_000) + Duration::from_millis(31_500) + Duration::from_micros(1);
+        let left_at = at(900_000) + Duration::from_millis(25_900) + Duration::from_micros(1);
         assert_eq!(
             session.next_change(),
             Some(at(900_000) + Duration::from_millis(4_218) + Duration::from_micros(1))
@@ -1138,7 +1138,7 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.pause();
+        session.pause(left_at);
         assert_eq!(
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
@@ -1361,7 +1361,7 @@ mod tests {
             state(&session, PLAYERS[0]).map(|peer| peer.1),
             Some(State::Left)
         );
-        session.pause();
+        session.pause(at(5_000) + left + TICK);
         assert_eq!(session.next_change(), None);
         session.resume(at(500_000), Instant::now());
         assert_eq!(session.next_change(), None);
@@ -1464,7 +1464,7 @@ mod tests {
     fn a_clock_set_back_during_a_pause_never_shows_a_talking_peer_as_left() {
         let mut session = session();
         play(&mut session, PLAYERS[0], 0..10_000, Owner::Unlisted);
-        session.pause();
+        session.pause(at(10_000));
         let resumed = 3_610_000;
         session.resume(at(resumed), Instant::now());
         for moment in (10_000..60_000).step_by(100) {
@@ -1524,7 +1524,7 @@ mod tests {
             state(&session, PLAYERS[0]),
             Some((Kind::Player, State::Left, 0, 1))
         );
-        session.pause();
+        session.pause(at(9_900) + Duration::from_millis(31_500) + TICK);
         session.resume(at(10_200), Instant::now());
         packet(
             &mut session,
@@ -1537,6 +1537,56 @@ mod tests {
             state(&session, PLAYERS[0]),
             Some((Kind::Player, State::Active, 1, 2))
         );
+    }
+
+    #[test]
+    fn a_pause_keeps_the_silence_a_peer_had_before_it() {
+        let mut session = session();
+        play(&mut session, PLAYERS[0], 0..1_000, Owner::Unlisted);
+        session.advance(at(30_900));
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Quiet)
+        );
+        session.pause(at(30_900));
+        session.resume(at(30_900), Instant::now());
+        session.advance(at(32_400) + Duration::from_micros(1));
+        assert_eq!(
+            state(&session, PLAYERS[0]).map(|peer| peer.1),
+            Some(State::Left)
+        );
+    }
+
+    #[test]
+    fn a_relay_switch_the_numbers_allow_is_seen_before_its_players_leave() {
+        let report = report_with(
+            "Together count",
+            Some("3 peers, from 1 relay switch, the fewest seen"),
+        )
+        .replace("- Stream lasts: 5 s, ", "- Stream lasts: 29.22 s, ");
+        assert!(report.contains("- Stream lasts: 29.22 s, "));
+        let mut session = Session::new(Numbers::read(&report).expect("the report reads"));
+        session.start();
+        for player in PLAYERS {
+            play(&mut session, player, 0..10_000, Owner::Unlisted);
+        }
+        for moment in (11_750..60_000).step_by(412) {
+            packet(&mut session, RELAY, Direction::Sent, moment, Owner::Company);
+            packet(
+                &mut session,
+                RELAY,
+                Direction::Received,
+                moment,
+                Owner::Company,
+            );
+        }
+        assert_eq!(state(&session, RELAY).map(|peer| peer.0), Some(Kind::Relay));
+        for player in PLAYERS {
+            assert_eq!(
+                state(&session, player).map(|peer| peer.1),
+                Some(State::BehindRelay(Ipv4Addr::from(RELAY).into()))
+            );
+        }
     }
 
     fn wave(players: &[[u8; 4]], relay_from: u64) -> Session {

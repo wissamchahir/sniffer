@@ -392,6 +392,16 @@ pub(crate) fn follow(
             deadline.saturating_duration_since(host.pacer.now())
         });
         if until_deadline.is_zero() {
+            frame = sniffer.capture(Frame::of);
+            show(
+                sniffer,
+                &frame,
+                output,
+                host,
+                extra,
+                &mut shown,
+                save.as_deref_mut(),
+            )?;
             break Ok(());
         }
         let wait = until_frame(shown_at, host.pacer.now()).min(until_deadline);
@@ -1323,6 +1333,118 @@ pub(crate) mod tests {
         assert_eq!(frames.len(), 3, "{text}");
         assert!(frames[1].contains("1 packet/s, 384 B/s"), "{text}");
         assert!(frames[2].contains("0 packets/s, 0 B/s"), "{text}");
+    }
+
+    struct DeadlineAfterFirstFrame {
+        now: Mutex<Instant>,
+        is_past: AtomicBool,
+    }
+
+    impl Default for DeadlineAfterFirstFrame {
+        fn default() -> Self {
+            Self {
+                now: Mutex::new(Instant::now()),
+                is_past: AtomicBool::new(false),
+            }
+        }
+    }
+
+    impl Pacer for DeadlineAfterFirstFrame {
+        fn now(&self) -> Instant {
+            let now = *self.now.lock().unwrap_or_else(PoisonError::into_inner);
+            if self.is_past.load(Ordering::Acquire) {
+                now + Duration::from_secs(2)
+            } else {
+                now
+            }
+        }
+
+        fn wait(&self, _sniffer: &Sniffer, duration: Duration) {
+            *self.now.lock().unwrap_or_else(PoisonError::into_inner) += duration;
+        }
+    }
+
+    struct Delivering<'a> {
+        written: Vec<u8>,
+        sniffer: &'a Sniffer,
+        release: Option<Sender<()>>,
+        pacer: &'a DeadlineAfterFirstFrame,
+    }
+
+    impl Write for Delivering<'_> {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.written.extend_from_slice(bytes);
+            if let Some(release) = self.release.take() {
+                let _ = release.send(());
+                let waited = self.sniffer.wait_capture(
+                    Some(Instant::now() + PATIENCE),
+                    &is_never_interrupted,
+                    |capturing| (capturing.peers().count() == 1).then_some(()),
+                );
+                assert!(
+                    matches!(waited, sniffer_engine::service::Waited::Ready(())),
+                    "the packet is heard before the frame is written"
+                );
+                self.pacer.is_past.store(true, Ordering::Release);
+            }
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.written.flush()
+        }
+    }
+
+    #[test]
+    fn prints_a_change_that_lands_after_its_only_frame_and_before_the_deadline() {
+        let (release, released) = std::sync::mpsc::channel();
+        let sniffer = Sniffer::assemble(
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::DeliversWhen(
+                    Arc::new(Mutex::new(released)),
+                    vec![datagram(INTERNET_PEER, Direction::Sent, 384)],
+                ),
+            )
+            .parts(),
+            None,
+        )
+        .expect("the Sniffer starts");
+        let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };
+        let pacer = DeadlineAfterFirstFrame::default();
+        let host = Host {
+            parts: &parts,
+            clock: &now,
+            pacer: &pacer,
+            typed: &Mutex::new(None),
+            create: &crate::recording::create,
+            is_interrupted: &is_never_interrupted,
+        };
+        let mut output = Delivering {
+            written: Vec::new(),
+            sniffer: &sniffer,
+            release: Some(release),
+            pacer: &pacer,
+        };
+        let followed = follow(
+            &sniffer,
+            Some(&Choice::Automatic),
+            Some(Duration::from_secs(1)),
+            &mut output,
+            &host,
+            &mut || Ok(String::new()),
+            None,
+            None,
+        );
+        assert!(followed.is_ok(), "{followed:?}");
+        let text =
+            String::from_utf8(std::mem::take(&mut output.written)).expect("the output is text");
+        drop(output);
+        assert!(sniffer.stop().is_ok());
+        let frames: Vec<&str> = text.split("\n\n").collect();
+        assert_eq!(frames.len(), 2, "{text}");
+        assert!(frames[0].contains("\n0 peers\n"), "{text}");
+        assert!(frames[1].contains("\n1 peer\n"), "{text}");
     }
 
     struct Timed {

@@ -4,6 +4,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::service::StartError;
 use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOnly};
 
@@ -32,6 +33,8 @@ impl Pacer for RealPacer {
 }
 
 pub(crate) const REAL_PACER: RealPacer = RealPacer;
+
+const FAILED_STOP_PATIENCE: Duration = STATISTICS_INTERVAL;
 
 pub(crate) struct Host<'host> {
     pub(crate) parts: &'host dyn Fn() -> Parts,
@@ -152,7 +155,15 @@ pub(crate) fn with_session<T>(
     #[cfg(all(windows, not(test)))]
     interrupt::listen(&sniffer.doorbell());
     let outcome = work(&mut sniffer);
-    let stopped = sniffer.stop();
+    let is_failure_to_report = matches!(
+        &outcome,
+        Err(CommandFailure::Usage(_) | CommandFailure::Unable(_))
+    );
+    let stopped = if is_failure_to_report {
+        sniffer.stop_within(FAILED_STOP_PATIENCE)
+    } else {
+        sniffer.stop()
+    };
     #[cfg(all(windows, not(test)))]
     interrupt::stop_listening();
     finished(outcome, stopped)
@@ -791,6 +802,33 @@ pub(crate) mod tests {
         assert_eq!(
             String::from_utf8(errors).expect("the errors are text"),
             "Sniffer's capturing service stopped: this PC's Npcap check fails\n"
+        );
+    }
+
+    #[test]
+    fn a_failed_command_reports_before_a_blocked_service_can_stop() {
+        let folder = Scratch::new();
+        let folders = folder.folders();
+        let (release, gate) = mpsc::channel();
+        let gate = Arc::new(Mutex::new(gate));
+        let parts = move || Parts {
+            capture: Box::new(TestCapture {
+                gate: Some(Arc::clone(&gate)),
+                ..TestCapture::with(vec![wi_fi()], Opening::Panics)
+            }),
+            folders: Ok(folders.clone()),
+            lookups: Box::new(crate::test_support::UnpluggedLookups),
+            neighbours: Box::new(sniffer_engine::devices::NoNeighbours),
+            lists: Arc::new(crate::lists::tests::Served),
+            network: Arc::new(crate::lists::tests::Unplugged),
+            line: Box::new(crate::test_support::SteadyPinger),
+        };
+        let outcome = run_creating(&["details", "192.168.1.1"], parts, "", recording::create);
+        drop(release);
+        assert_eq!(outcome.code, 2);
+        assert_eq!(
+            outcome.errors,
+            "192.168.1.1 is not a public IP address.\nUsage: sniffer details ADDRESS\n"
         );
     }
 

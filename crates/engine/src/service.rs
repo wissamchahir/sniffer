@@ -2,8 +2,8 @@ use std::any::Any;
 use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -13,6 +13,7 @@ use crate::message::Message;
 pub(crate) const MAILBOX_CEILING: usize = 32_768;
 const RUN_LETTER_RESERVE: usize = 8;
 const DATAGRAM_CEILING: u64 = (MAILBOX_CEILING - RUN_LETTER_RESERVE) as u64;
+pub(crate) const FINISH_PATIENCE: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Moment {
@@ -137,6 +138,12 @@ pub struct Stopped {
     pub thread: String,
     pub cause: Cause,
     pub(crate) order: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum FinishError {
+    Stopped(Stopped),
+    StillRunning(String),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -274,6 +281,7 @@ impl<S: Service> Clone for Commands<S> {
 struct Running {
     lifecycle: Arc<Lifecycle>,
     doorbell: Doorbell,
+    ended: SyncSender<()>,
 }
 
 impl Drop for Running {
@@ -282,6 +290,7 @@ impl Drop for Running {
             .phase
             .store(ServicePhase::Ended as u8, Ordering::Release);
         self.doorbell.ring();
+        let _ = self.ended.try_send(());
     }
 }
 
@@ -312,6 +321,7 @@ pub(crate) fn start_on<S: Service>(
     });
     let (letters, letters_inbox) = mpsc::sync_channel(MAILBOX_CEILING);
     let (commands, commands_inbox) = mpsc::channel();
+    let (ended, ending) = mpsc::sync_channel(1);
     let backlog = Arc::new(AtomicU64::new(0));
     let left_behind = Arc::new(AtomicU64::new(0));
     let pending = Arc::new(AtomicU64::new(0));
@@ -349,6 +359,7 @@ pub(crate) fn start_on<S: Service>(
     let running = Running {
         lifecycle: Arc::clone(&lifecycle),
         doorbell: doorbell.clone(),
+        ended,
     };
     let clock = changes.clock();
     thread
@@ -357,6 +368,7 @@ pub(crate) fn start_on<S: Service>(
             commands,
             view,
             thread: Some(thread),
+            ending: Mutex::new(ending),
             backlog,
             left_behind,
         })
@@ -465,6 +477,7 @@ pub struct Handle<S: Service> {
     commands: Commands<S>,
     view: View<S::State>,
     thread: Option<JoinHandle<()>>,
+    ending: Mutex<Receiver<()>>,
     backlog: Arc<AtomicU64>,
     left_behind: Arc<AtomicU64>,
 }
@@ -536,9 +549,22 @@ impl<S: Service> Handle<S> {
         self.joined()
     }
 
-    pub fn finish(mut self) -> Result<(), Stopped> {
+    pub fn finish(self) -> Result<(), FinishError> {
+        self.finish_within(FINISH_PATIENCE)
+    }
+
+    pub fn finish_within(mut self, longest: Duration) -> Result<(), FinishError> {
         self.commands.finish();
-        self.joined()
+        let ending = self
+            .ending
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        match ending.recv_timeout(longest) {
+            Err(RecvTimeoutError::Timeout) => Err(FinishError::StillRunning(S::THREAD.to_owned())),
+            Ok(()) | Err(RecvTimeoutError::Disconnected) => {
+                self.joined().map_err(FinishError::Stopped)
+            }
+        }
     }
 
     fn joined(&mut self) -> Result<(), Stopped> {
@@ -844,8 +870,9 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use super::{
-        Cause, Changes, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service,
-        ServicePhase, Sink, StartError, StartFailure, View, cause_of, start, start_on,
+        Cause, Changes, FinishError, Lifecycle, MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply,
+        Service, ServicePhase, Sink, StartError, StartFailure, Stopped, View, cause_of, start,
+        start_on,
     };
     use crate::message::Message;
     use crate::test_support::{settle, settle_within};
@@ -1572,11 +1599,13 @@ pub(crate) mod tests {
         let (heard, numbers) = mpsc::channel();
         let handle = start((), &changes, move |_, _| Dying { heard }).expect("it starts");
         assert!(handle.has_sent(()));
-        let stopped = handle.finish().expect_err("the service panicked");
-        assert_eq!(stopped.thread, "dying");
         assert_eq!(
-            stopped.cause,
-            Cause::Said(Message::new("the service gives up"))
+            handle.finish(),
+            Err(FinishError::Stopped(Stopped {
+                thread: "dying".to_owned(),
+                cause: Cause::Said(Message::new("the service gives up")),
+                order: 0,
+            }))
         );
         assert_eq!(numbers.recv_timeout(PATIENCE), Ok(u32::MAX));
     }
@@ -1593,9 +1622,14 @@ pub(crate) mod tests {
         let sink = sink.recv().expect("a sink");
         assert!(sink.has_delivered(()));
         assert!(handle.has_sent(()));
-        let stopped = handle.finish().expect_err("the end panicked");
-        assert_eq!(stopped.thread, "dying-end");
-        assert_eq!(stopped.cause, Cause::Said(Message::new("the end gives up")));
+        assert_eq!(
+            handle.finish(),
+            Err(FinishError::Stopped(Stopped {
+                thread: "dying-end".to_owned(),
+                cause: Cause::Said(Message::new("the end gives up")),
+                order: 0,
+            }))
+        );
     }
 
     #[test]
@@ -1611,13 +1645,13 @@ pub(crate) mod tests {
         assert!(sink.has_delivered(()));
         assert!(handle.has_sent(()));
         let view = handle.view();
-        let stopped = handle
-            .finish()
-            .expect_err("the service panicked as it dropped");
-        assert_eq!(stopped.thread, "dying-drop");
         assert_eq!(
-            stopped.cause,
-            Cause::Said(Message::new("the service gives up as it drops"))
+            handle.finish(),
+            Err(FinishError::Stopped(Stopped {
+                thread: "dying-drop".to_owned(),
+                cause: Cause::Said(Message::new("the service gives up as it drops")),
+                order: 0,
+            }))
         );
         assert_eq!(
             view.died(),
@@ -1976,5 +2010,53 @@ pub(crate) mod tests {
         doorbell.ring();
         assert!(changes.has_woken_within(Duration::ZERO));
         assert!(!changes.has_woken_within(Duration::ZERO));
+    }
+
+    struct Held {
+        started: Sender<()>,
+        gate: Receiver<()>,
+    }
+
+    impl Service for Held {
+        type Command = ();
+        type Event = ();
+        type State = ();
+
+        const THREAD: &str = "held";
+
+        fn command(&mut self, (): (), _now: Moment) {
+            let _ = self.started.send(());
+            let _ = self.gate.recv();
+        }
+
+        fn event(&mut self, (): (), _now: Moment) {}
+    }
+
+    #[test]
+    fn finish_names_a_thread_that_is_still_running_at_its_deadline() {
+        let changes = Changes::default();
+        let (started, is_started) = mpsc::channel();
+        let (gate, is_open) = mpsc::channel();
+        let handle = start((), &changes, move |_, _| Held {
+            started,
+            gate: is_open,
+        })
+        .expect("it starts");
+        let view = handle.view();
+        assert!(handle.has_sent(()));
+        is_started
+            .recv_timeout(PATIENCE)
+            .expect("the command starts");
+        let began = Instant::now();
+        assert_eq!(
+            handle.finish_within(Duration::from_millis(50)),
+            Err(FinishError::StillRunning("held".to_owned()))
+        );
+        assert!(
+            began.elapsed() < PATIENCE,
+            "finish waited past its deadline"
+        );
+        drop(gate);
+        assert!(has_ended(&changes, &view, PATIENCE));
     }
 }

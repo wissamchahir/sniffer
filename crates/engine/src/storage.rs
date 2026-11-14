@@ -23,7 +23,7 @@ pub use notebook::{
 };
 pub use notebook_file::{
     AddressList, AddressListFailure, Counts, EntryProblem, ImportFailure, ImportReport,
-    NotebookFile, Section,
+    LONGEST_FILE, NotebookFile, Section,
 };
 pub use reply::{Problem, ProblemFailure, StorageReply, ask};
 pub use service::{Command, Event, Query, StorageService};

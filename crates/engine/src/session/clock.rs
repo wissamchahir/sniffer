@@ -97,8 +97,8 @@ impl Clock {
         }
     }
 
-    pub(super) fn freeze(&mut self) -> Duration {
-        let elapsed = self.elapsed_at_last();
+    pub(super) fn freeze(&mut self, reading: Duration) -> Duration {
+        let elapsed = self.elapsed_at_last().max(reading);
         let reference = self.reference();
         *self = Self::Stopped { elapsed, reference };
         elapsed
@@ -175,7 +175,10 @@ mod tests {
         clock.heard(at(110), start + Duration::from_secs(1));
         clock.heard(at(105), start + Duration::from_secs(2));
         assert_eq!(clock.reading(at(112)), Duration::from_secs(12));
-        assert_eq!(clock.freeze(), Duration::from_secs(10));
+        assert_eq!(
+            clock.freeze(Duration::from_secs(10)),
+            Duration::from_secs(10)
+        );
         assert_eq!(clock.reading(at(500)), Duration::from_secs(10));
         assert_eq!(clock.moment(Duration::from_secs(12)), None);
         clock.heard(at(9_000), start + Duration::from_secs(3));
@@ -183,8 +186,8 @@ mod tests {
         assert_eq!(clock.reading(at(8_000)), Duration::from_secs(10));
         assert_eq!(clock.moment(Duration::from_secs(20)), Some(at(9_010)));
         assert_eq!(clock.moment(Duration::from_secs(3)), Some(at(9_000)));
-        clock.freeze();
-        clock.freeze();
+        clock.freeze(Duration::from_secs(10));
+        clock.freeze(Duration::from_secs(10));
         assert_eq!(clock.reading(at(9_999)), Duration::from_secs(10));
     }
 
@@ -207,7 +210,10 @@ mod tests {
         ));
         clock.heard(at(110), start + Duration::from_secs(1));
         clock.heard(at(105), start + Duration::from_secs(2));
-        assert_eq!(clock.freeze(), Duration::from_secs(10));
+        assert_eq!(
+            clock.freeze(Duration::from_secs(10)),
+            Duration::from_secs(10)
+        );
         assert_eq!(
             clock,
             Clock::Stopped {
@@ -231,7 +237,10 @@ mod tests {
         ));
         clock.heard(at(9_005), start + Duration::from_secs(4));
         clock.heard(at(8_999), start + Duration::from_secs(5));
-        assert_eq!(clock.freeze(), Duration::from_secs(15));
+        assert_eq!(
+            clock.freeze(Duration::from_secs(15)),
+            Duration::from_secs(15)
+        );
     }
 
     #[test]
@@ -259,7 +268,7 @@ mod tests {
             clock.instant_at(at(112)),
             Some(start + Duration::from_secs(4))
         );
-        clock.freeze();
+        clock.freeze(Duration::from_secs(10));
         assert_eq!(clock.time_at(start + Duration::from_secs(5)), Some(at(113)));
         assert_eq!(
             clock.instant_at(at(112)),

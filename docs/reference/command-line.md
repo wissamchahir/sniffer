@@ -105,6 +105,7 @@ Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can cap
 
 Prints the frame when something changed, with a blank line between frames.
 Sniffer checks the frame at most once a second, so a change shows in the next frame, at most a second later.
+At its `--for` deadline it takes one last snapshot, and prints that frame when the text changed.
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 
@@ -177,9 +178,9 @@ The header names every column the engine holds for a row, and [engine-api.md](..
 From a test capture of two peers:
 
 ```text
-address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
-81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,0,0,,,0,0,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,,,,,,,,
-198.51.100.7,,,,100,1,100,100,0,0,0,0,,,0,0,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,,,,,,,,,,,
+address,country,country_source,country_source_date,sent_bytes,sent_packets,sent_smallest_packet,sent_largest_packet,sent_rate_packets,sent_rate_bytes,sent_packets_peak,sent_packets_peak_bytes,sent_packets_peak_at,sent_bytes_peak_packets,sent_bytes_peak,sent_bytes_peak_at,received_bytes,received_packets,received_smallest_packet,received_largest_packet,received_rate_packets,received_rate_bytes,received_packets_peak,received_packets_peak_bytes,received_packets_peak_at,received_bytes_peak_packets,received_bytes_peak,received_bytes_peak_at,remote_ports_first,remote_ports_last,remote_ports_between,remote_ports_has_more,remote_ports_changes,local_ports_first,local_ports_last,local_ports_between,local_ports_has_more,local_ports_changes,received_gap_count,received_gap_smallest,received_gap_lower_quartile,received_gap_median,received_gap_upper_quartile,received_gap_largest,last_packet,region,city,place_source,place_source_date,network_number,network_name,network_source,network_source_date,type,matched_kind,matched_name,matched_network,is_type_stale,is_provisional,classification_source,classification_source_date,organization,organization_source,organization_source_date,hostname,is_hostname_verified,hostname_source,hostname_source_date,label,session_kind,session_state,session_relay,session_rejoins,session_first_seen,session_last_seen,session_last_rejoin,session_stayed_seconds
+81.2.69.160,GB,ip-location-db user-country,2026-11-11T00:00:00Z,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,20712,Andrews & Arnold Ltd,ip-location-db origin-asn,2026-11-11T00:00:00Z,unknown,nothing,,,false,true,,,,,,,,,,,,,,,,,,
+198.51.100.7,,,,100,1,100,100,0,0,1,100,2026-11-07T11:58:00Z,1,100,2026-11-07T11:58:00Z,0,0,,,0,0,,,,,,,6672,6672,,false,0,6672,6672,,false,0,,,,,,,2026-11-07T11:58:00Z,,,,,,,,,local,list,IANA,,false,false,IANA iana,2026-11-11T00:00:00Z,,,,,,,,,,,,,,,,
 ```
 
 ## Your labels, lists and notes
@@ -282,6 +283,7 @@ Added to Friends: 2 added, 0 kept, 0 replaced.
 ```
 
 `sniffer export` creates `FILE` and refuses a file that already exists.
+It refuses a notebook that is larger than 67,108,864 bytes or holds a label, note or list name past its limit, since `sniffer import` would refuse that file.
 The file is JSON, with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text; hide rules and the adapter choice stay out.
 `sniffer import` merges: an address with no label, note or list entry gets the file's own, and where both have one the PC's own stays and counts as kept.
 With `--replace` the file's own wins where both hold one and they differ, and counts as replaced, while an identical label or note counts as kept.

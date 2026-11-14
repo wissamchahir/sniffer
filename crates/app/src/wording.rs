@@ -169,6 +169,7 @@ pub(crate) fn recording_error(error: &RecordingError) -> String {
             )
         }
         RecordingError::Stopped(stopped) => stopped_text(stopped),
+        RecordingError::StillRunning(thread) => still_running(thread),
         RecordingError::Failed(failure) => recording_failure(failure),
     }
 }
@@ -192,7 +193,12 @@ pub(crate) fn stop_error(error: &StopError) -> String {
     match error {
         StopError::Save(problem) => problem.to_string(),
         StopError::Service(stopped) => stopped_text(stopped),
+        StopError::StillRunning(thread) => still_running(thread),
     }
+}
+
+fn still_running(thread: &str) -> String {
+    format!("Sniffer's {thread} service didn't stop in time")
 }
 
 pub(crate) fn recording_failure(failure: &RecordingFailure) -> String {
@@ -563,6 +569,10 @@ mod tests {
             "Sniffer couldn't start its recorder thread: the capture feed refused it"
         );
         assert_eq!(
+            recording_error(&RecordingError::StillRunning("recorder".to_owned())),
+            "Sniffer's recorder service didn't stop in time"
+        );
+        assert_eq!(
             recording_error(&RecordingError::Failed(RecordingFailure::Read(
                 Message::new("the console is gone")
             ))),
@@ -733,6 +743,10 @@ mod tests {
                 "disk I/O error".to_owned()
             )))),
             "Sniffer couldn't use its storage: disk I/O error"
+        );
+        assert_eq!(
+            stop_error(&StopError::StillRunning("capturing".to_owned())),
+            "Sniffer's capturing service didn't stop in time"
         );
     }
 
