@@ -893,3 +893,44 @@ if shown != Some(view.revision) {
     shown = Some(view.revision); // render the view
 }
 ```
+
+## The setup check
+
+`Sniffer::check()` reads the capture's snapshot, the adapter list and, once a capture ran, the sightings and the devices on the adapter's network, and answers `check::Check`: the problems in the setup, and whether players show, from real state only.
+It changes nothing, so no adapter, hotspot or sharing setting moves.
+A front end starts the capture it wants checked first, as `sniffer check --for N` does with `Need::Started`, and waits through `Need::Notebook` and `Need::Lists`, since the check reads the hide rules and the lists.
+`Check::findings` lists each problem in the order Sniffer reads the setup: Npcap, the adapter list, console sharing, the adapter you chose, the capture, the console, then the peers.
+An empty list means Sniffer found nothing wrong.
+The engine words no finding: `wording::check` in the program does, and gives each its Windows setting and its fix.
+
+```rust
+use sniffer_engine::check::{Finding, Players};
+
+let check = sniffer.check();
+for finding in &check.findings {
+    match finding {
+        Finding::Npcap(problem) => { /* Missing, Broken or Outdated(version) */ }
+        Finding::SharingOff { has_internet } => { /* no Mobile Hotspot or Internet Connection Sharing adapter */ }
+        Finding::OnlyServers(servers) => { /* servers.types counts each server type, servers.hidden the peers a rule hides */ }
+        _ => {}
+    }
+}
+let players = check.players;               // NotCaptured, Shown(count) or NoneShown
+```
+
+| Type                   | Values                                                                                                                                                                                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check::Check`         | `findings: Vec<Finding>`, `players: Players`                                                                                                                                                                                                         |
+| `check::Players`       | `NotCaptured`, no capture ran; `Shown(count)`, the shown peers that aren't settled servers; `NoneShown`, the list is empty, hidden or only servers                                                                                                   |
+| `check::Finding`       | `Npcap(NpcapProblem)`; `AdaptersUnlisted(ListFailure)`; `SharingOff { has_internet }`; `WrongAdapter(WrongAdapter)`; `AdapterWentAway(CaptureAdapter)`; `CaptureFailed(CaptureFailure)`; `NoConsoleSeen(NoConsole)`; `UnreadTraffic`; `DeviceFilter`; `EveryPeerHidden(Vec<HidingRule>)`; `OnlyServers(Servers)` |
+| `check::WrongAdapter`  | `Unknown(AdapterId)`, `NoAddress(AdapterId)`, or `NotConsole { chosen, console }`, when you chose an adapter and another is the one the console joins                                                                                                  |
+| `check::NoConsole`     | `adapter`, `has_captured`, `connected: Vec<Neighbour>` Windows names on its network, the `problems` reading them, and `packets_before_console_sent`                                                                                                   |
+| `check::UnreadTraffic` | `teredo` and `ipv6`, the packets Sniffer counts but can't name a peer for                                                                                                                                                                            |
+| `check::DeviceFilter`  | `hardware`, the one device you chose, `other_packets` left out, and `can_tell_devices_apart`                                                                                                                                                         |
+| `check::HidingRule`    | `rule: Rule` and `peers`, how many peers it hides                                                                                                                                                                                                    |
+| `check::Servers`       | `types: Vec<(IpType, usize)>`, the shown peers by settled type, and `hidden`, the peers a rule hides                                                                                                                                                 |
+
+Console sharing is off when no adapter holds Mobile Hotspot's or Internet Connection Sharing's address, and `has_internet` is false when no adapter reaches the internet either.
+The console is missing without a capture when Windows names no device on a console adapter, and with a capture when no peer was kept, no device sent, and no unread, other-device or hardware-less packet crossed.
+A peer is a server when its IP type is `GameServer`, `Relay` or `Hosting` and the type is `Classification::Known`, so a provisional type never counts.
+The traffic, device, hidden and server problems are looked for only when `players` is `NoneShown`.

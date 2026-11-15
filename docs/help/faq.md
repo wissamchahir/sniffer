@@ -32,6 +32,11 @@ No. Your labels, lists, notes and history stay on the PC, and only the list down
 Any console that can use the PC's internet, through Mobile Hotspot over Wi-Fi or Internet Connection Sharing over a cable, since Sniffer captures the adapter the console joins, whatever the console.
 How to set that up is in [console-sharing.md](../getting-started/console-sharing.md).
 
+## Why does Sniffer show no players?
+
+Run `sniffer check --for 30`: it captures for 30 seconds and names what is wrong, from Npcap and the adapter to console sharing, the console, the packets Sniffer can't read, your hide rules and servers, with what to do about each.
+It is in [command-line.md](../reference/command-line.md#sniffer-check).
+
 ## Why does every peer say Unmeasured?
 
 A peer's kind and state rest on times and counts that only a recording of a real console session can measure, and none is measured yet, as [limits.md](../reference/limits.md) says.

@@ -134,7 +134,7 @@ fn classify(
     write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
-fn collect(
+pub(crate) fn collect(
     sniffer: &Sniffer,
     choice: &Choice,
     longest: Duration,
@@ -441,11 +441,11 @@ pub(crate) mod tests {
         pages
     }
 
-    fn fresh() -> Scratch {
+    pub(crate) fn fresh() -> Scratch {
         Scratch::new()
     }
 
-    fn kept(
+    pub(crate) fn kept(
         root: Scratch,
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,

@@ -92,6 +92,12 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 - The capture counts every feed item it sends, and every run letter among them; the session counts the items it handled, and the line the run letters, after the echo a start or a resume asks for; the capture counts as settled once each count, plus the letters its queue left behind, reaches the capture's.
 - The answer is one `sniffer::Readiness`: ready, stopped with why, late with the need still unmet, or interrupted, and the app words it in one place, `waiting::answer` in `crates/app/src/waiting.rs`.
 
+### The setup check
+
+`Sniffer::check` in `crates/engine/src/check.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
+Each finding is a value, and the program words it, with the Windows setting that fixes it, in `crates/app/src/wording/check.rs`.
+The check changes nothing: it reads state the services already hold.
+
 ### The service model
 
 `crates/engine/src/service.rs` holds the model every service follows.

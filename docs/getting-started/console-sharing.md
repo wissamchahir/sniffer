@@ -9,6 +9,7 @@ Windows can share the PC's internet with the console in two ways.
 | Internet Connection Sharing | Ethernet cable      | Network Connections, the adapter with internet, Properties, Sharing |
 
 You turn it on in Windows, and Sniffer never changes it.
+`sniffer check` says whether Windows reports a Mobile Hotspot or Internet Connection Sharing adapter, and names the Windows setting to open when it doesn't.
 Sniffer captures on the adapter the console joins.
 
 ## Limits
