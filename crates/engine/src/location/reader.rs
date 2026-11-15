@@ -309,7 +309,7 @@ impl Cities {
         !self.reader.has_a_record()
     }
 
-    pub(super) fn place(&self, address: IpAddr) -> Option<Place> {
+    pub(crate) fn place(&self, address: IpAddr) -> Option<Placed> {
         let record = self.reader.city(address)?;
         let place = Place {
             region: record
@@ -319,8 +319,19 @@ impl Cities {
                 .map(str::to_owned),
             city: record.city.names.english.map(str::to_owned),
         };
-        (place.region.is_some() || place.city.is_some()).then_some(place)
+        (place.region.is_some() || place.city.is_some()).then(|| Placed {
+            country: record.country.iso_code.map(|code| Country {
+                code: code.to_owned(),
+            }),
+            place,
+        })
     }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Placed {
+    pub(crate) country: Option<Country>,
+    pub(crate) place: Place,
 }
 
 fn autonomous_system<'reader>(
@@ -341,9 +352,12 @@ mod tests {
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
 
-    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
+    use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, Placed, WALKS};
+    use crate::location::{Country, Place};
     use crate::test_support::Scratch;
-    use crate::test_support::fixtures::{CITIES, CITIES_V6, NETWORKS};
+    use crate::test_support::fixtures::{
+        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, NETWORKS,
+    };
 
     const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
 
@@ -358,7 +372,7 @@ mod tests {
         assert!(mapped.is_mapped());
         assert!(!loaded.is_mapped());
         assert_eq!(
-            mapped.place(HELSINKI).map(|place| place.city),
+            mapped.place(HELSINKI).map(|placed| placed.place.city),
             Some(Some("Helsinki".to_owned()))
         );
         assert_eq!(mapped.place(HELSINKI), loaded.place(HELSINKI));
@@ -368,6 +382,25 @@ mod tests {
         );
         assert_eq!(WALKS.with(Cell::get), 0, "mapping walks nothing");
         assert_eq!((mapped.walked(), mapped.records()), (Ok(1), 1));
+    }
+
+    #[test]
+    fn reads_the_country_of_a_city_and_a_place_with_only_a_city() {
+        let city_only = Cities::open(CITIES_CITY_ONLY.to_vec()).expect("the fixture opens");
+        assert_eq!(
+            city_only.place(HELSINKI),
+            Some(Placed {
+                country: Some(Country {
+                    code: "SG".to_owned(),
+                }),
+                place: Place {
+                    region: None,
+                    city: Some("Singapore (Bishan)".to_owned()),
+                },
+            })
+        );
+        let nameless = Cities::open(CITIES_NAMELESS.to_vec()).expect("the fixture opens");
+        assert_eq!(nameless.place(HELSINKI), None);
     }
 
     #[test]

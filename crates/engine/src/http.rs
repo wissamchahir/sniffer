@@ -1033,7 +1033,7 @@ mod tests {
             "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
             "https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json",
             "https://www.digitalocean.com/geo/google.csv",
-            "https://geoip.linode.com/",
+            "https://ipgeo.akamai.com/linode-geofeed.csv",
             "https://geofeed.constant.com/",
             "https://www.cloudflare.com/ips-v4",
             "https://api.fastly.com/public-ip-list",

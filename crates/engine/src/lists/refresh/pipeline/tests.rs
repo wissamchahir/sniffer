@@ -22,7 +22,7 @@ use crate::lists::failure::Failure;
 use crate::lists::formats::ParseError;
 use crate::lists::index::Blocks;
 use crate::lists::tests::published;
-use crate::location::{GeoIpError, Locations};
+use crate::location::GeoIpError;
 use crate::test_support::fixtures::{CITIES, CITIES_V6, CLOUDFLARE, COUNTRIES, NETWORKS, looping};
 use crate::test_support::{NOW, Page, ServedPages};
 
@@ -564,9 +564,12 @@ fn is_mapped(index: &Index) -> bool {
 }
 
 fn placed(index: &Index, address: impl Into<IpAddr>) -> Option<String> {
-    let mut locations = Locations::built_in();
-    index.install(&mut locations);
-    locations.place(address).and_then(|place| place.city)
+    let Index::Cities(cities) = index else {
+        return None;
+    };
+    cities
+        .place(address.into())
+        .and_then(|placed| placed.place.city)
 }
 
 #[test]

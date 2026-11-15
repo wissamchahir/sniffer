@@ -89,7 +89,8 @@ mod tests {
     use crate::special::SpecialBlocks;
     use crate::test_support::INTERNET_PEER;
     use crate::test_support::fixtures::{
-        CITIES, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6, looping,
+        CITIES, CITIES_CITY_ONLY, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
+        looping,
     };
 
     fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
@@ -314,6 +315,10 @@ mod tests {
     #[test]
     fn places_an_address_in_its_region_and_city() {
         let mut locations = Locations::built_in();
+        locations.set_countries(Arc::new(
+            MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
+                .expect("the fixture is a country database"),
+        ));
         locations.set_cities(Arc::new(
             Cities::open(CITIES.to_vec()).expect("the fixture is a city database"),
         ));
@@ -329,7 +334,24 @@ mod tests {
     }
 
     #[test]
-    fn locates_the_country_network_and_city_of_an_ipv6_address() {
+    fn shows_a_city_only_when_its_country_is_the_country_shown() {
+        let mut locations = Locations::built_in();
+        locations.set_countries(Arc::new(
+            MaxMindDatabase::open(COUNTRIES.to_vec(), MaxMindLayout::Countries)
+                .expect("the fixture is a country database"),
+        ));
+        let singapore = Arc::new(
+            Cities::open(CITIES_CITY_ONLY.to_vec()).expect("the fixture is a city database"),
+        );
+        locations.set_cities(Arc::clone(&singapore));
+        assert_eq!(locations.place(Ipv4Addr::new(1, 2, 3, 4)), None);
+        let mut uncountried = Locations::default();
+        uncountried.set_cities(singapore);
+        assert_eq!(uncountried.place(Ipv4Addr::new(1, 2, 3, 4)), None);
+    }
+
+    #[test]
+    fn locates_an_ipv6_address_and_hides_its_city_in_another_country() {
         let mut locations = Locations::built_in();
         locations.set_countries(Arc::new(
             MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
@@ -355,13 +377,7 @@ mod tests {
                 }),
             }
         );
-        assert_eq!(
-            locations.place(address),
-            Some(Place {
-                region: Some("Hesse".to_owned()),
-                city: Some("Frankfurt am Main".to_owned()),
-            })
-        );
+        assert_eq!(locations.place(address), None);
         assert_eq!(locations.network_number(address), Some(AsNumber(15_169)));
         assert_eq!(
             locations.locate(Ipv4Addr::new(1, 2, 3, 4)),

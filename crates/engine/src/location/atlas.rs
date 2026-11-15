@@ -63,7 +63,10 @@ impl Locations {
 
     #[must_use]
     pub fn place(&self, address: impl Into<IpAddr>) -> Option<Place> {
-        self.cities.as_ref()?.place(address.into())
+        let address = address.into();
+        let placed = self.cities.as_ref()?.place(address)?;
+        let shown = self.countries.as_ref()?.country(address)?;
+        (placed.country == Some(shown)).then_some(placed.place)
     }
 
     #[must_use]

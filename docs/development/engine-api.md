@@ -412,7 +412,7 @@ A hardware address whose multicast bit is set, the broadcast address, the all-ze
 `location::Locations` owns the countries, networks and cities databases and the IANA special blocks.
 `Locations::built_in()` reads the ip-location-db and IANA data built into the .exe, no network involved.
 A published `lists::Lists` answers from the `Locations` built from the lists it holds, so one snapshot gives one answer.
-`location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database, and `Locations::is_public` reads its special blocks, for either family.
+`location::Locations::locate(impl Into<IpAddr>) -> Location` reads that snapshot, `Locations::place` reads its city database and answers only when the city's country is the one its countries database gives, and `Locations::is_public` reads its special blocks, for either family.
 
 | Type                    | Fields                                                            |
 | ----------------------- | ----------------------------------------------------------------- |

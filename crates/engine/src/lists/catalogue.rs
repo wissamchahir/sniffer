@@ -567,7 +567,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             format: AddressFormat::Geofeed,
         },
         source: ListSource::Feed(Remote {
-            address: "https://geoip.linode.com/",
+            address: "https://ipgeo.akamai.com/linode-geofeed.csv",
             expected: Expected {
                 measured: Bytes::of(192_744),
                 conditional: IfChanged,

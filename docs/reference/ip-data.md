@@ -45,6 +45,8 @@ Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are l
 | Windscribe              | [Server list](https://assets.windscribe.com/serverlist/desktop/1/1)                                                 | Daily         |
 | Google                  | [VPN by Google feed](https://www.gstatic.com/vpn/geofeed)                                                           | Daily         |
 
+Sniffer also matches the VPN companies' own networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
+
 ### Hosting
 
 | Owner        | Source                                                                                               | Refreshed     |
@@ -54,10 +56,12 @@ Apple's list is about 12 MB and the Cloudflare geofeed about 6 MB, so both are l
 | Azure        | [Address list](https://www.microsoft.com/en-us/download/details.aspx?id=56519)                       | Every 7 days  |
 | Oracle Cloud | [Address list](https://docs.oracle.com/en-us/iaas/tools/public_ip_ranges.json)                       | Every 7 days  |
 | DigitalOcean | [Address list](https://www.digitalocean.com/geo/google.csv)                                          | Daily         |
-| Linode       | [Address list](https://geoip.linode.com/)                                                            | Daily         |
+| Linode       | [Address list](https://ipgeo.akamai.com/linode-geofeed.csv)                                          | Daily         |
 | Vultr        | [Address list](https://geofeed.constant.com/)                                                        | Daily         |
 | Cloudflare   | [Address list](https://www.cloudflare.com/ips-v4) and [IPv6 list](https://www.cloudflare.com/ips-v6) | Every 30 days |
 | Fastly       | [Address list](https://api.fastly.com/public-ip-list)                                                | Every 30 days |
+
+Sniffer also matches the hosting companies' networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
 
 Sniffer also matches networks registered to hosting companies, through these lists.
 
@@ -83,6 +87,7 @@ The Azure link is a download page, and Sniffer takes the dated file named in it,
 | Starlink | [Address feed](https://geoip.starlinkisp.net/feed.csv)   | Daily     |
 
 Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/ip-types.md), through ip-location-db `origin-asn`.
+On 2026-11-15, 8,521 of the feed's 13,103 rows sat in prefixes Cloudflare's AS13335 announces, and Sniffer skips a feed row whose `origin-asn` network is AS13335.
 
 ### ISP
 
@@ -107,6 +112,8 @@ Sniffer also matches the satellite networks listed in [ip-types.md](../concepts/
 
 `sniffer watch` shows a peer's city and region in its City column, and `sniffer details` shows them on its Region and city line.
 The City Lite file answers for IPv4 and IPv6 addresses.
+Sniffer shows a city and region only when City Lite's country for the address is the country `user-country` gives, so a city never contradicts the country next to it.
+For 104.28.88.130, City Lite says Algiers in Algeria while `user-country` says Spain, so Sniffer shows no city there.
 
 ### Device maker
 

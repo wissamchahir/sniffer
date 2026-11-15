@@ -384,12 +384,22 @@ pub(crate) mod tests {
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::CONFIRM_FLAG;
     use crate::command::tests::{now, run_creating, run_without_engine};
-    use sniffer_engine::test_support::{Page, Scratch, ServedPages, fixtures::CLOUDFLARE};
+    use sniffer_engine::test_support::{
+        Page, Scratch, ServedPages,
+        fixtures::{CLOUDFLARE, COUNTRIES},
+    };
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
+    const COUNTRIES_CHECKSUM: &[u8] =
+        b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
+    const COUNTRIES_DIGEST: [u8; SHA_256_BYTES] = [
+        0x96, 0xf6, 0x0d, 0xfb, 0xe4, 0x97, 0xb0, 0x46, 0x91, 0x50, 0x3e, 0x35, 0x44, 0x43, 0x1c,
+        0x36, 0x8e, 0xbd, 0xbc, 0xac, 0x30, 0xf3, 0xd9, 0x0e, 0xe3, 0x82, 0xbd, 0xab, 0x3b, 0xe3,
+        0xe8, 0x98,
+    ];
     const ORIGIN_ASN_CHECKSUM: &[u8] =
         b"9eaee397bad5d2b3aac15bd3b9699d4d412a907ff30e259b1c50ed0b86c94acc  origin-asn.mmdb\n";
     const BOOTSTRAP: &[u8] =
@@ -465,8 +475,8 @@ pub(crate) mod tests {
     pub(crate) struct Served;
 
     impl ListsSystem for Served {
-        fn sha256(&self, _bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
-            None
+        fn sha256(&self, bytes: &[u8]) -> Option<[u8; SHA_256_BYTES]> {
+            (bytes == COUNTRIES).then_some(COUNTRIES_DIGEST)
         }
     }
 
@@ -488,6 +498,14 @@ pub(crate) mod tests {
         pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
         pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
         pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/checksum/user-country.mmdb.sha256",
+            Page::answering(200, COUNTRIES_CHECKSUM),
+        );
+        pages.serve(
+            "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
+            Page::answering(200, COUNTRIES),
+        );
         pages.serve(
             "https://github.com/sapics/ip-location-db/releases/download/checksum/origin-asn.mmdb.sha256",
             Page::answering(200, ORIGIN_ASN_CHECKSUM),
