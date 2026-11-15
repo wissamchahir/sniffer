@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::catalogue::{CATALOGUE, CatalogueEntry};
 use super::failure::{Failure, FailureKind};
-use super::upkeep::{Memory, Retry, Stamp};
+use super::upkeep::{Memory, Retry, Stamp, Trouble};
 use crate::cache::{Durability, FileName, Held, Shelf};
 use crate::http::{EntityTag, LastModified, Validators};
 use crate::message::Message;
@@ -34,12 +34,17 @@ pub(super) enum Claim {
     Failed(Message),
 }
 
+enum Standing {
+    Unclaimed,
+    Held(#[expect(dead_code, reason = "held until the ledger lets go of it")] Held),
+    HeldElsewhere,
+    Refused(UnreadLedger),
+}
+
 pub(crate) struct Ledger {
     name: FileName,
     lock: FileName,
-    held: Option<Held>,
-    is_held_elsewhere: bool,
-    refusal: Option<UnreadLedger>,
+    standing: Standing,
 }
 
 impl Ledger {
@@ -47,9 +52,7 @@ impl Ledger {
         Self {
             name: FileName::known(NAME),
             lock: FileName::known(LOCK),
-            held: None,
-            is_held_elsewhere: false,
-            refusal: None,
+            standing: Standing::Unclaimed,
         }
     }
 
@@ -58,11 +61,11 @@ impl Ledger {
     }
 
     pub(crate) fn is_holding(&self) -> bool {
-        self.held.is_some()
+        matches!(self.standing, Standing::Held(_))
     }
 
     pub(crate) fn is_held_elsewhere(&self) -> bool {
-        self.is_held_elsewhere
+        matches!(self.standing, Standing::HeldElsewhere)
     }
 
     pub(crate) fn load(&mut self, cache: &Shelf) -> Result<Vec<(String, Memory)>, LedgerProblem> {
@@ -72,16 +75,10 @@ impl Ledger {
             Ok(None) => Ok(Vec::new()),
             Err(error) => Err(UnreadLedger::File(Message::new(error.to_string()))),
         };
-        match memories {
-            Ok(memories) => {
-                self.refusal = None;
-                Ok(memories)
-            }
-            Err(reason) => {
-                self.refusal = Some(reason.clone());
-                Err(LedgerProblem::Read(reason))
-            }
-        }
+        memories.map_err(|reason| {
+            self.standing = Standing::Refused(reason.clone());
+            LedgerProblem::Read(reason)
+        })
     }
 
     pub(crate) fn save(
@@ -89,8 +86,8 @@ impl Ledger {
         cache: &Shelf,
         memories: &[(&str, Memory)],
     ) -> Result<(), LedgerProblem> {
-        if let Some(refusal) = &self.refusal {
-            return Err(LedgerProblem::Unreadable(refusal.clone()));
+        if let Standing::Refused(reason) = &self.standing {
+            return Err(LedgerProblem::Unreadable(reason.clone()));
         }
         match self.claim(cache) {
             Ok(()) => {}
@@ -104,21 +101,20 @@ impl Ledger {
     }
 
     pub(super) fn claim(&mut self, cache: &Shelf) -> Result<(), Claim> {
-        if self.held.is_some() {
+        if self.is_holding() {
             return Ok(());
         }
         match cache.hold(&self.lock) {
             Ok(held) => {
-                self.held = Some(held);
-                self.is_held_elsewhere = false;
+                self.standing = Standing::Held(held);
                 Ok(())
             }
             Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                self.is_held_elsewhere = true;
+                self.standing = Standing::HeldElsewhere;
                 Err(Claim::Held)
             }
             Err(error) => {
-                self.is_held_elsewhere = false;
+                self.standing = Standing::Unclaimed;
                 Err(Claim::Failed(Message::new(error.to_string())))
             }
         }
@@ -239,8 +235,7 @@ fn memory(line: &str, is_escaped: bool, kind: fn(&str) -> FailureKind) -> Option
         Memory::new(
             confirmed,
             Validators::parse(entity_tag, last_modified),
-            retry(streak, not_before, is_told),
-            error,
+            error.map(|error| Trouble::new(error, retry(streak, not_before, is_told))),
             stamp,
         ),
     ))
@@ -316,11 +311,11 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Ledger, LedgerProblem, UnreadLedger, decode, encode, escape, longest};
-    use crate::cache::{FileName, Shelf};
+    use super::{Ledger, LedgerProblem, NAME, UnreadLedger, decode, encode, escape, longest};
+    use crate::cache::{Durability, FileName, Shelf};
     use crate::http::{EntityTag, FetchError, LastModified, Validators};
     use crate::lists::month::Month;
-    use crate::lists::upkeep::{Memory, Retry, Stamp};
+    use crate::lists::upkeep::{Memory, Retry, Stamp, Trouble};
     use crate::lists::{Failure, FailureKind};
     use crate::test_support::NOW;
     use crate::test_support::Scratch;
@@ -391,14 +386,16 @@ mod tests {
                             last_modified: has_last_modified
                                 .then(|| LastModified::of(last_modified)),
                         },
-                        has_retry.then(|| {
-                            Retry::new(
-                                UNIX_EPOCH + Duration::from_secs(not_before),
-                                streak,
-                                is_told,
-                            )
-                        }),
-                        Some(Failure::Recorded(error)),
+                        Some(Trouble::new(
+                            Failure::Recorded(error),
+                            has_retry.then(|| {
+                                Retry::new(
+                                    UNIX_EPOCH + Duration::from_secs(not_before),
+                                    streak,
+                                    is_told,
+                                )
+                            }),
+                        )),
                         stamp,
                     )
                 },
@@ -416,8 +413,10 @@ mod tests {
                 Some("\"6aedb464-9668\"".to_owned()),
                 Some("Fri, 06 Nov 2026 11:05:08 GMT".to_owned()),
             ),
-            Some(Retry::new(at(NOW + 60), 1, true)),
-            Some(Failure::Recorded(FailureKind::Status)),
+            Some(Trouble::new(
+                Failure::Recorded(FailureKind::Status),
+                Some(Retry::new(at(NOW + 60), 1, true)),
+            )),
             Some(Stamp::Day("20261107".to_owned())),
         )
     }
@@ -446,11 +445,13 @@ mod tests {
         let memory = Memory::new(
             None,
             Validators::default(),
-            None,
-            Some(Failure::Fetch(FetchError::Status {
-                code: 503,
-                wait: None,
-            })),
+            Some(Trouble::new(
+                Failure::Fetch(FetchError::Status {
+                    code: 503,
+                    wait: None,
+                }),
+                None,
+            )),
             None,
         );
         assert_eq!(
@@ -562,8 +563,10 @@ mod tests {
                 Some("\"a\tb\\c\"".to_owned()),
                 Some("Fri,\t06 Nov 2026".to_owned()),
             ),
-            Some(Retry::new(at(NOW + 60), 1, false)),
-            Some(Failure::Recorded(FailureKind::Unfinished)),
+            Some(Trouble::new(
+                Failure::Recorded(FailureKind::Unfinished),
+                Some(Retry::new(at(NOW + 60), 1, false)),
+            )),
             Some(Stamp::Day("20261107".to_owned())),
         );
         let [(key, decoded)] = <[(String, Memory); 1]>::try_from(
@@ -619,8 +622,12 @@ mod tests {
         let memory = Memory::new(
             remembered.confirmed(),
             remembered.validators().clone(),
-            Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2, true)),
-            remembered.error().cloned(),
+            remembered.error().cloned().map(|error| {
+                Trouble::new(
+                    error,
+                    Some(Retry::new(UNIX_EPOCH - Duration::from_secs(1), 2, true)),
+                )
+            }),
             remembered.stamp().cloned(),
         );
         let decoded = decode(&encode([("mullvad", &memory)])).expect("a ledger");
@@ -632,13 +639,24 @@ mod tests {
     }
 
     #[test]
+    fn forgets_a_wait_that_no_failure_explains() {
+        let ledger = b"ledger 3\naws\t1794052800\t\t\t2\t1794052860\t\t\ttold\n";
+        let [(key, memory)] =
+            <[(String, Memory); 1]>::try_from(decode(ledger).expect("a ledger")).expect("one list");
+        assert_eq!(key, "aws");
+        assert_eq!(memory.retry(), None);
+        assert_eq!(memory.error(), None);
+        assert_eq!(memory.confirmed(), Some(at(NOW)));
+    }
+
+    #[test]
     fn forgets_only_the_lines_with_no_key() {
         let ledger = b"\t1794052800\t\t\t\t\t\t\naws\t1794052800\t\t\t\t\t\t\n";
         assert_eq!(
             decode(ledger).expect("a ledger"),
             [(
                 "aws".to_owned(),
-                Memory::new(Some(at(NOW)), Validators::default(), None, None, None)
+                Memory::new(Some(at(NOW)), Validators::default(), None, None)
             )]
         );
     }
@@ -673,6 +691,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["nordvpn"]
         );
+    }
+
+    #[test]
+    fn leaves_the_lock_to_another_sniffer_while_it_refuses_the_ledger() {
+        let (_scratch, shelf) = scratch();
+        shelf
+            .put(&FileName::known(NAME), b"ledger 9\n", Durability::Synced)
+            .expect("a ledger from a newer Sniffer");
+        let mut first = Ledger::new();
+        assert_eq!(
+            first.load(&shelf).err(),
+            Some(LedgerProblem::Read(UnreadLedger::UnknownVersion(9)))
+        );
+        assert_eq!(
+            first.save(&shelf, &[("mullvad", remembered())]).err(),
+            Some(LedgerProblem::Unreadable(UnreadLedger::UnknownVersion(9)))
+        );
+        assert!(!first.is_holding());
+        let mut second = Ledger::new();
+        assert!(matches!(second.claim(&shelf), Ok(())));
+        assert!(second.is_holding());
     }
 
     #[test]

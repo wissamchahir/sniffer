@@ -271,8 +271,8 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
     ) -> Result<Option<Refreshed>, Failure> {
         let stamp = Stamp::Month(month);
         let name = dated(self.order.entry, &stamp)?;
-        let staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
-        let mut unpacking = Unpacking::new(staged, unpacked.value().saturating_mul(GROWTH));
+        let mut staged = self.shelf.stage(&name).map_err(|error| unsaved(&error))?;
+        let mut unpacking = Unpacking::new(&mut staged, unpacked.value().saturating_mul(GROWTH));
         let fetched = self.fetch(
             &address(&format!("{prefix}{}{suffix}", month.name()))?,
             packed,
@@ -286,7 +286,7 @@ impl<'refresh, 'order> Refresh<'refresh, 'order> {
             Err(failure) => return Err(failure),
             Ok(_) => {}
         }
-        let staged = unpacking
+        unpacking
             .finish()
             .map_err(|error| Failure::Unpacked(Message::new(error.to_string())))?;
         let mut written = staged.written().map_err(|error| unsaved(&error))?;
@@ -430,94 +430,74 @@ pub(crate) fn unpack(download: &[u8], ceiling: u64) -> Option<Vec<u8>> {
     if !download.starts_with(&GZIP_MAGIC) {
         return None;
     }
-    let mut unpacking = Unpacking::new(Vec::new(), ceiling);
-    if unpacking.write_all(download).is_err() {
-        return Some(Vec::new());
-    }
-    match unpacking.finish() {
-        Ok(bytes) => Some(bytes),
+    let mut unpacked = Vec::new();
+    let mut unpacking = Unpacking::new(&mut unpacked, ceiling);
+    let unpacked_whole = unpacking
+        .write_all(download)
+        .and_then(|()| unpacking.finish());
+    match unpacked_whole {
+        Ok(()) => Some(unpacked),
         Err(_) => Some(Vec::new()),
     }
 }
 
-struct Unpacking<W: Write> {
-    capped: Option<Capped<W>>,
-    decoder: Option<GzDecoder<Capped<W>>>,
-    head: Vec<u8>,
-    is_deciding: bool,
+enum Form {
+    Deciding(Vec<u8>),
+    Plain,
+    Gzip,
 }
 
-impl<W: Write> Unpacking<W> {
-    fn new(inner: W, left: u64) -> Self {
+struct Unpacking<'file, W: Write> {
+    decoder: GzDecoder<Capped<&'file mut W>>,
+    form: Form,
+}
+
+impl<'file, W: Write> Unpacking<'file, W> {
+    fn new(inner: &'file mut W, left: u64) -> Self {
         Self {
-            capped: Some(Capped { inner, left }),
-            decoder: None,
-            head: Vec::with_capacity(GZIP_MAGIC.len()),
-            is_deciding: true,
+            decoder: GzDecoder::new(Capped { inner, left }),
+            form: Form::Deciding(Vec::with_capacity(GZIP_MAGIC.len())),
         }
     }
 
-    fn finish(&mut self) -> io::Result<W> {
-        if let Some(mut capped) = self.capped.take() {
-            capped.write_all(&std::mem::take(&mut self.head))?;
-            return Ok(capped.inner);
-        }
-        let decoder = self
-            .decoder
-            .take()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::Other))?;
-        Ok(decoder.finish()?.inner)
-    }
-
-    fn forward(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if let Some(decoder) = &mut self.decoder {
-            return decoder.write(bytes);
-        }
-        match self.capped.as_mut() {
-            Some(capped) => capped.write(bytes),
-            None => Err(io::Error::from(io::ErrorKind::Other)),
+    fn finish(self) -> io::Result<()> {
+        let mut decoder = self.decoder;
+        match self.form {
+            Form::Deciding(head) => decoder.get_mut().write_all(&head),
+            Form::Plain => decoder.get_mut().flush(),
+            Form::Gzip => decoder.finish().map(drop),
         }
     }
 }
 
-impl<W: Write> Write for Unpacking<W> {
+impl<W: Write> Write for Unpacking<'_, W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if !self.is_deciding {
-            return self.forward(bytes);
-        }
-        let take = GZIP_MAGIC
-            .len()
-            .saturating_sub(self.head.len())
-            .min(bytes.len());
-        self.head
-            .extend_from_slice(bytes.get(..take).unwrap_or_default());
-        if self.head.len() < GZIP_MAGIC.len() {
+        let head = match &mut self.form {
+            Form::Plain => return self.decoder.get_mut().write(bytes),
+            Form::Gzip => return self.decoder.write(bytes),
+            Form::Deciding(head) => head,
+        };
+        let take = GZIP_MAGIC.len().saturating_sub(head.len()).min(bytes.len());
+        head.extend_from_slice(bytes.get(..take).unwrap_or_default());
+        if head.len() < GZIP_MAGIC.len() {
             return Ok(take);
         }
-        let is_packed = self.head == GZIP_MAGIC;
-        let head = std::mem::take(&mut self.head);
-        let capped = self
-            .capped
-            .take()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::Other))?;
-        self.is_deciding = false;
-        if is_packed {
-            let mut decoder = GzDecoder::new(capped);
-            decoder.write_all(&head)?;
-            self.decoder = Some(decoder);
+        let head = std::mem::take(head);
+        if head == GZIP_MAGIC {
+            self.form = Form::Gzip;
+            self.decoder.write_all(&head)?;
         } else {
-            let mut capped = capped;
-            capped.write_all(&head)?;
-            self.capped = Some(capped);
+            self.form = Form::Plain;
+            self.decoder.get_mut().write_all(&head)?;
         }
         Ok(take)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        if let Some(decoder) = &mut self.decoder {
-            return decoder.flush();
+        match self.form {
+            Form::Gzip => self.decoder.flush(),
+            Form::Deciding(_) | Form::Plain => self.decoder.get_mut().flush(),
         }
-        self.capped.as_mut().map_or(Ok(()), Write::flush)
     }
 }
 

@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::super::hostname::Family;
 use super::super::registry::{Fetch, Job, spacing};
 use super::super::{Host, LookupFailure, Pending, Registration, Settled};
-use super::LookupService;
+use super::{Fetching, LookupService};
 use crate::http::{FetchError, HostName, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::lookups::Bootstrap;
@@ -12,7 +12,7 @@ use crate::service::Moment;
 
 impl LookupService {
     pub(super) fn fetch_next(&mut self, now: Moment) {
-        if !self.link.can_download() || self.is_fetching {
+        if !self.link.can_download() || self.fetching != Fetching::Idle {
             return;
         }
         let missing = self.registrations.each().find_map(|waiting| {
@@ -44,9 +44,10 @@ impl LookupService {
             });
         }
         if is_sent {
-            self.has_link_changed_since_fetch = false;
+            self.fetching = Fetching::Sent {
+                has_link_changed: false,
+            };
         }
-        self.is_fetching = is_sent;
     }
 
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
@@ -74,9 +75,11 @@ impl LookupService {
     }
 
     pub(super) fn fetched(&mut self, fetch: Fetch, now: Moment) {
-        self.is_fetching = false;
-        let has_link_changed = self.has_link_changed_since_fetch;
-        self.has_link_changed_since_fetch = false;
+        let has_link_changed = self.fetching
+            == Fetching::Sent {
+                has_link_changed: true,
+            };
+        self.fetching = Fetching::Idle;
         match &fetch.job {
             Job::Bootstrap { family, .. } => {
                 self.bootstrap_fetched(*family, fetch.outcome, now, has_link_changed);
@@ -295,14 +298,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::super::tests::{
-        ARIN, Fake, GOOGLE, IANA, IANA_V6, addresses, bootstrap, ipv4, ipv6, names, organization,
-        run,
+        ARIN, Fake, GOOGLE, IANA, IANA_V6, bootstrap, ipv4, ipv6, organization, run,
     };
     use crate::connectivity::Reach;
     use crate::http::AddressError;
     use crate::lookups::registry::LACNIC_SPACING;
     use crate::lookups::{
-        Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname,
+        Answers, Command, Host, Lookup, LookupFailure, Pending, ResolvedHostname, ScriptedLookups,
     };
     use crate::message::Message;
     use crate::test_support::ManualClock;
@@ -909,10 +911,11 @@ mod tests {
         let scratch = Scratch::new();
         let first = Fake {
             shelf_root: Some(scratch.path().to_path_buf()),
-            ..Fake::answering(&[
-                ("8.8.8.8.in-addr.arpa", names(&["dns.google"])),
-                ("dns.google", addresses(&[GOOGLE])),
-            ])
+            ..Fake::resolving(
+                ScriptedLookups::default()
+                    .pointing(GOOGLE, &["dns.google"])
+                    .addressing("dns.google", &[GOOGLE]),
+            )
         };
         bootstrap(&first);
         first.serve(ARIN, 404, b"");
@@ -936,7 +939,7 @@ mod tests {
                 && answers.hostname
                     == Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())))
         );
-        assert_eq!(again.asked(), Vec::<String>::new());
+        assert_eq!(again.lookups.asked(), Vec::<String>::new());
         assert_eq!(again.fetched(), Vec::<String>::new());
     }
 }

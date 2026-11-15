@@ -14,16 +14,24 @@ use crate::watching::{DeviceChoice, DeviceMatch};
 
 use super::discovery::{Discovery, Listing, Source, StartRefusal};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
-struct Generation(u64);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Runs {
+    last: u64,
+    list_start: Option<RunNumber>,
+}
 
-impl Generation {
-    fn next(self) -> Self {
-        Self(self.0.saturating_add(1))
+impl Runs {
+    fn next(&mut self, is_new_list: bool) -> RunNumber {
+        self.last = self.last.saturating_add(1);
+        let number = RunNumber(self.last);
+        if is_new_list {
+            self.list_start = Some(number);
+        }
+        number
     }
 
-    fn run(self) -> RunNumber {
-        RunNumber(self.0)
+    fn began_list(&self, number: RunNumber) -> bool {
+        self.list_start == Some(number)
     }
 }
 
@@ -239,8 +247,7 @@ pub struct Capturing {
     can_tell_devices_apart: bool,
     unread_ipv6: u64,
     unread_teredo: u64,
-    last_run: Generation,
-    list_start: Option<RunNumber>,
+    runs: Runs,
     feeds_sent: u64,
     runs_sent: u64,
 }
@@ -256,8 +263,7 @@ impl Default for Capturing {
             can_tell_devices_apart: true,
             unread_ipv6: 0,
             unread_teredo: 0,
-            last_run: Generation::default(),
-            list_start: None,
+            runs: Runs::default(),
             feeds_sent: 0,
             runs_sent: 0,
         }
@@ -283,7 +289,36 @@ pub struct Snapshot {
     pub unread_teredo: u64,
 }
 
+impl Snapshot {
+    #[must_use]
+    pub fn is_npcap_ready(&self) -> bool {
+        is_npcap_ready(self.npcap.as_ref())
+    }
+
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        has_ended(&self.state, self.npcap.as_ref(), &self.source)
+    }
+}
+
+fn is_npcap_ready(npcap: Option<&Result<Npcap, NpcapProblem>>) -> bool {
+    matches!(npcap, Some(Ok(_)))
+}
+
+fn has_ended(
+    state: &CaptureState,
+    npcap: Option<&Result<Npcap, NpcapProblem>>,
+    source: &Source,
+) -> bool {
+    state.is_over() && (state.failure().is_some() || !is_npcap_ready(npcap) || !source.is_found())
+}
+
 impl Capturing {
+    #[must_use]
+    pub fn has_ended(&self) -> bool {
+        has_ended(&self.state, self.npcap().as_ref(), &self.source())
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
@@ -461,17 +496,13 @@ impl Capturing {
         self.discovery.detected(detection);
     }
 
-    fn began_list(&self, number: RunNumber) -> bool {
-        self.list_start == Some(number)
-    }
-
     fn closing(&self) -> Option<Closing> {
         match &self.state {
             CaptureState::Stopped => None,
             CaptureState::Failed {
                 run,
                 reason: CaptureFailure::Unopened(_),
-            } if self.began_list(run.number) => None,
+            } if self.runs.began_list(run.number) => None,
             CaptureState::Capturing { run, statistics } => Some(Closing {
                 run: run.number,
                 statistics: *statistics,
@@ -505,8 +536,7 @@ impl Capturing {
         self.can_tell_devices_apart = true;
         self.unread_ipv6 = 0;
         self.unread_teredo = 0;
-        let run = self.next_run(adapter);
-        self.list_start = Some(run.number);
+        let run = self.next_run(adapter, true);
         self.state = CaptureState::Capturing {
             run: run.clone(),
             statistics: None,
@@ -572,7 +602,7 @@ impl Capturing {
             },
             Some(Err(_)) | None => held.adapter.clone(),
         };
-        let next = self.next_run(adapter);
+        let next = self.next_run(adapter, false);
         self.state = CaptureState::Capturing {
             run: next.clone(),
             statistics: None,
@@ -599,7 +629,7 @@ impl Capturing {
                 };
                 let held = run.clone();
                 if let Some(adapter) = listing.find(&held.adapter) {
-                    let next = self.next_run(adapter);
+                    let next = self.next_run(adapter, false);
                     self.state = CaptureState::Capturing {
                         run: next.clone(),
                         statistics: None,
@@ -619,14 +649,11 @@ impl Capturing {
             }
             CaptureState::Failed { run, reason } if !listing.is_holding(&run.adapter) => {
                 let held = run.clone();
-                let is_new_list =
-                    matches!(reason, CaptureFailure::Unopened(_)) && self.began_list(held.number);
+                let is_new_list = matches!(reason, CaptureFailure::Unopened(_))
+                    && self.runs.began_list(held.number);
                 match listing.find(&held.adapter) {
                     Some(adapter) => {
-                        let next = self.next_run(adapter);
-                        if is_new_list {
-                            self.list_start = Some(next.number);
-                        }
+                        let next = self.next_run(adapter, is_new_list);
                         self.state = CaptureState::Capturing {
                             run: next.clone(),
                             statistics: None,
@@ -650,7 +677,7 @@ impl Capturing {
                 if *reason == PauseReason::Adapter
                     && let Some(adapter) = listing.find(&held.adapter)
                 {
-                    let next = self.next_run(adapter);
+                    let next = self.next_run(adapter, false);
                     self.state = CaptureState::Capturing {
                         run: next.clone(),
                         statistics: None,
@@ -719,9 +746,10 @@ impl Capturing {
             return Vec::new();
         }
         let (reason, is_closed) = match end {
-            CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => {
-                (CaptureFailure::Unopened(reason), self.began_list(number))
-            }
+            CaptureEnd::Failed(CaptureFailure::Unopened(reason)) => (
+                CaptureFailure::Unopened(reason),
+                self.runs.began_list(number),
+            ),
             CaptureEnd::Failed(failure) => (failure, false),
             CaptureEnd::Finished | CaptureEnd::Stopped => (CaptureFailure::EndedOnItsOwn, false),
         };
@@ -744,10 +772,9 @@ impl Capturing {
         transitions
     }
 
-    fn next_run(&mut self, adapter: CaptureAdapter) -> Run {
-        self.last_run = self.last_run.next();
+    fn next_run(&mut self, adapter: CaptureAdapter, is_new_list: bool) -> Run {
         Run {
-            number: self.last_run.run(),
+            number: self.runs.next(is_new_list),
             adapter,
         }
     }

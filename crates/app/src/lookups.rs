@@ -89,18 +89,18 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::{IpAddr, Ipv4Addr};
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::location::Place;
     use sniffer_engine::lookups::{
-        Answers, DnsReply, Host as LookupHost, HostnameFailure, Lookup, LookupFailure,
-        LookupSystem, Pending, Question, Registration, ResolvedHostname,
+        Answers, Host as LookupHost, HostnameFailure, Lookup, LookupFailure, Pending, Registration,
+        ResolvedHostname, ScriptedLookups,
     };
     use sniffer_engine::message::Message;
     use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
-    use sniffer_engine::service::{Cause, Sink};
+    use sniffer_engine::service::Cause;
     use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
 
     use super::{look_up, render};
@@ -111,24 +111,12 @@ mod tests {
 
     const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 
-    struct Names;
+    const GOOGLE_V6: IpAddr = IpAddr::V6(Ipv6Addr::new(0x2001, 0x4860, 0x4860, 0, 0, 0, 0, 0x8888));
 
-    impl LookupSystem for Names {
-        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-            let answer = match question {
-                Question::Pointer(_) => DnsReply::Names {
-                    names: vec!["dns.google".to_owned()],
-                    lifetime: Duration::from_secs(72_883),
-                },
-                Question::Address { .. } => DnsReply::Addresses {
-                    addresses: vec![IpAddr::V6(
-                        "2001:4860:4860::8888".parse().expect("an address"),
-                    )],
-                    lifetime: Duration::from_secs(59),
-                },
-            };
-            reply.has_delivered(answer);
-        }
+    fn names() -> ScriptedLookups {
+        ScriptedLookups::default()
+            .pointing(GOOGLE_V6, &["dns.google"])
+            .addressing("dns.google", &[GOOGLE_V6])
     }
 
     fn pages() -> ServedPages {
@@ -149,15 +137,6 @@ mod tests {
             ),
         );
         pages
-    }
-
-    #[derive(Clone)]
-    struct Dying;
-
-    impl LookupSystem for Dying {
-        fn resolve(&self, _question: &Question, _reply: Sink<DnsReply>) {
-            panic!("{GIVES_UP}");
-        }
     }
 
     const GIVES_UP: &str = "the lookups service gives up";
@@ -228,7 +207,7 @@ mod tests {
             &["details", "2001:4860:4860::8888"],
             || {
                 crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                    .resolving(Names)
+                    .resolving(names())
                     .watching(ScriptedNetwork::serving(pages()))
                     .parts()
             },
@@ -252,7 +231,7 @@ mod tests {
             &["details", "2001:4860:4860::8888"],
             || {
                 crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                    .resolving(Names)
+                    .resolving(names())
                     .watching(ScriptedNetwork::serving(pages()))
                     .parts()
             },
@@ -429,7 +408,7 @@ mod tests {
             &["details", "8.8.8.8"],
             move || {
                 crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                    .resolving(Dying)
+                    .resolving(ScriptedLookups::dying(GIVES_UP))
                     .watching(
                         ScriptedNetwork::refusing(GIVES_UP).dying_in_watch("lookups", GIVES_UP),
                     )
@@ -452,7 +431,7 @@ mod tests {
             &["details", "8.8.8.8"],
             move || {
                 crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                    .resolving(Dying)
+                    .resolving(ScriptedLookups::dying(GIVES_UP))
                     .watching(ScriptedNetwork::refusing(GIVES_UP))
                     .parts()
             },
@@ -472,7 +451,7 @@ mod tests {
         let (hold, _entered, release) = Hold::new();
         let sniffer = Sniffer::assemble(
             crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                .resolving(Dying)
+                .resolving(ScriptedLookups::dying(GIVES_UP))
                 .watching(ScriptedNetwork::refusing(GIVES_UP).holding("lookups", hold))
                 .parts(),
             None,
@@ -520,7 +499,7 @@ mod tests {
             &["details", "8.8.8.8"],
             || {
                 crate::test_support::engine(TestCapture::with(vec![], Opening::Panics))
-                    .resolving(crate::test_support::UnpluggedLookups)
+                    .resolving(ScriptedLookups::default())
                     .watching(ScriptedNetwork::refusing("the fake has no HTTP"))
                     .with_folders(Err(FolderError::Windows(
                         sniffer_engine::message::Message::new("Windows named no folder"),

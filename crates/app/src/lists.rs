@@ -5,6 +5,7 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::capturing::{Capturing, Snapshot};
 use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
 use sniffer_engine::lists::Lists;
@@ -16,7 +17,6 @@ use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
     TRY_FLAG, adapter_choice, deadline_at, options, seconds, unwritable, with_engine,
 };
-use crate::frame::Frame;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
 use crate::wording;
@@ -133,7 +133,7 @@ fn collect(
     choice: &Choice,
     longest: Duration,
     host: &Host<'_>,
-) -> Result<Frame, CommandFailure> {
+) -> Result<Snapshot, CommandFailure> {
     waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
     if !sniffer.capture(|capturing| capturing.state().is_over()) {
         let deadline = Some(deadline_at(sniffer.now().instant, longest)?);
@@ -143,18 +143,18 @@ fn collect(
         }
     }
     stopped(sniffer)?;
-    Ok(sniffer.capture(Frame::of))
+    Ok(sniffer.capture(Capturing::snapshot))
 }
 
 fn report(
     sniffer: &Sniffer,
-    frame: &Frame,
+    capture: &Snapshot,
     locations: &Locations,
     output: &mut dyn Write,
 ) -> Result<(), CommandFailure> {
     let sightings = sniffer.sightings();
     let text = sightings::render(
-        frame,
+        capture,
         &sightings,
         sniffer.now().wall,
         locations,
@@ -182,9 +182,9 @@ fn capture_types(
         waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
         let locations = sniffer.lists(Lists::locations);
         hide(sniffer, &approvals, &confirmations)?;
-        let frame = collect(sniffer, &choice, longest, host)?;
-        report(sniffer, &frame, &locations, output)?;
-        if frame.snapshot.state.is_over() {
+        let capture = collect(sniffer, &choice, longest, host)?;
+        report(sniffer, &capture, &locations, output)?;
+        if capture.state.is_over() {
             Err(CommandFailure::Reported)
         } else {
             Ok(())
@@ -343,7 +343,6 @@ pub(crate) mod tests {
     use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::Duration;
 
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
@@ -354,10 +353,10 @@ pub(crate) mod tests {
     use sniffer_engine::lists::KnownDigests;
     use sniffer_engine::lists::ip_types::IpType;
     use sniffer_engine::location::AsNumber;
-    use sniffer_engine::lookups::{DnsReply, LookupSystem, Question};
+    use sniffer_engine::lookups::ScriptedLookups;
     use sniffer_engine::message::Message;
     use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
-    use sniffer_engine::service::{Cause, Sink};
+    use sniffer_engine::service::Cause;
     use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
     use sniffer_engine::storage::refuse_rule;
 
@@ -427,44 +426,25 @@ pub(crate) mod tests {
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
     ) -> impl Fn() -> Parts + Send + 'static {
-        kept_with(root, adapters, events, || {
-            crate::test_support::UnpluggedLookups
-        })
+        kept_with(root, adapters, events, ScriptedLookups::default())
     }
 
-    fn kept_with<L: LookupSystem + 'static>(
+    fn kept_with(
         root: Scratch,
         adapters: Vec<Adapter>,
         events: Vec<CaptureEvent>,
-        lookups: impl Fn() -> L + Send + 'static,
+        lookups: ScriptedLookups,
     ) -> impl Fn() -> Parts + Send + 'static {
         move || {
             crate::test_support::stepped()
                 .keeping(&root)
                 .watching(served_network())
-                .resolving(lookups())
+                .resolving(lookups.clone())
                 .capturing(TestCapture::with(
                     adapters.clone(),
                     Opening::Delivers(events.clone()),
                 ))
                 .parts()
-        }
-    }
-
-    struct Mobile;
-
-    impl LookupSystem for Mobile {
-        fn resolve(&self, question: &Question, reply: Sink<DnsReply>) {
-            reply.has_delivered(match question {
-                Question::Pointer(_) => DnsReply::Names {
-                    names: vec![MOBILE_NAME.to_owned()],
-                    lifetime: Duration::from_mins(1),
-                },
-                Question::Address { .. } => DnsReply::Addresses {
-                    addresses: vec![IpAddr::V4(MOBILE_ADDRESS)],
-                    lifetime: Duration::from_mins(1),
-                },
-            });
         }
     }
 
@@ -731,7 +711,14 @@ pub(crate) mod tests {
         );
         let outcome = run_creating(
             &["type", "81.2.69.160"],
-            kept_with(root, Vec::new(), Vec::new(), || Mobile),
+            kept_with(
+                root,
+                Vec::new(),
+                Vec::new(),
+                ScriptedLookups::default()
+                    .pointing(IpAddr::V4(MOBILE_ADDRESS), &[MOBILE_NAME])
+                    .addressing(MOBILE_NAME, &[IpAddr::V4(MOBILE_ADDRESS)]),
+            ),
             "",
             crate::recording::create,
         );

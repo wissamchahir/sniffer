@@ -112,10 +112,15 @@ impl Environment {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum AdapterWatch {
+    Unwatched,
+    Watching { failure: Option<Cause> },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Discovery {
     environment: Environment,
-    is_following_adapters: bool,
-    watch_failure: Option<Cause>,
+    watch: AdapterWatch,
     choice: Choice,
 }
 
@@ -123,8 +128,7 @@ impl Default for Discovery {
     fn default() -> Self {
         Self {
             environment: Environment::Unchecked,
-            is_following_adapters: false,
-            watch_failure: None,
+            watch: AdapterWatch::Unwatched,
             choice: Choice::Automatic,
         }
     }
@@ -189,15 +193,20 @@ impl Discovery {
     }
 
     pub(super) fn is_following_adapters(&self) -> bool {
-        self.is_following_adapters
+        matches!(self.watch, AdapterWatch::Watching { .. })
     }
 
     pub(super) fn watch_failure(&self) -> Option<&Cause> {
-        self.watch_failure.as_ref()
+        match &self.watch {
+            AdapterWatch::Unwatched => None,
+            AdapterWatch::Watching { failure } => failure.as_ref(),
+        }
     }
 
     pub(super) fn watch_failed(&mut self, cause: Cause) {
-        self.watch_failure.get_or_insert(cause);
+        if let AdapterWatch::Watching { failure } = &mut self.watch {
+            failure.get_or_insert(cause);
+        }
     }
 
     pub(super) fn choice(&self) -> &Choice {
@@ -209,7 +218,11 @@ impl Discovery {
     }
 
     pub(super) fn follow_adapters(&mut self, is_following: bool) {
-        self.is_following_adapters = is_following;
+        if !is_following {
+            self.watch = AdapterWatch::Unwatched;
+        } else if !self.is_following_adapters() {
+            self.watch = AdapterWatch::Watching { failure: None };
+        }
     }
 
     pub(super) fn detected(&mut self, detection: Result<Npcap, NpcapProblem>) {

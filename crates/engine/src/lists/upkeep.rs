@@ -41,12 +41,23 @@ impl Retry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Trouble {
+    error: Failure,
+    retry: Option<Retry>,
+}
+
+impl Trouble {
+    pub(crate) fn new(error: Failure, retry: Option<Retry>) -> Self {
+        Self { error, retry }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Memory {
     confirmed: Option<SystemTime>,
     validators: Validators,
-    retry: Option<Retry>,
-    error: Option<Failure>,
+    trouble: Option<Trouble>,
     stamp: Option<Stamp>,
 }
 
@@ -105,15 +116,13 @@ impl Memory {
     pub(crate) fn new(
         confirmed: Option<SystemTime>,
         validators: Validators,
-        retry: Option<Retry>,
-        error: Option<Failure>,
+        trouble: Option<Trouble>,
         stamp: Option<Stamp>,
     ) -> Self {
         Self {
             confirmed,
             validators,
-            retry,
-            error,
+            trouble,
             stamp,
         }
     }
@@ -127,11 +136,11 @@ impl Memory {
     }
 
     pub(crate) fn retry(&self) -> Option<Retry> {
-        self.retry
+        self.trouble.as_ref().and_then(|trouble| trouble.retry)
     }
 
     pub(crate) fn error(&self) -> Option<&Failure> {
-        self.error.as_ref()
+        self.trouble.as_ref().map(|trouble| &trouble.error)
     }
 
     pub(crate) fn stamp(&self) -> Option<&Stamp> {
@@ -140,8 +149,7 @@ impl Memory {
 
     pub(crate) fn without_index(&self) -> Self {
         Self {
-            retry: self.retry,
-            error: self.error.clone(),
+            trouble: self.trouble.clone(),
             ..Self::default()
         }
     }
@@ -155,8 +163,11 @@ impl Memory {
     }
 
     #[cfg(test)]
-    fn with_retry(mut self, retry: Retry) -> Self {
-        self.retry = Some(retry);
+    fn failed_until(mut self, retry: Retry) -> Self {
+        self.trouble = Some(Trouble::new(
+            Failure::Recorded(super::failure::FailureKind::Status),
+            Some(retry),
+        ));
         self
     }
 
@@ -167,7 +178,7 @@ impl Memory {
     }
 
     pub(crate) fn with_error(mut self, error: Failure) -> Self {
-        self.error = Some(error);
+        self.trouble = Some(Trouble::new(error, self.retry()));
         self
     }
 
@@ -184,8 +195,7 @@ impl Memory {
 
     pub(crate) fn succeeded(&mut self, now: SystemTime) {
         self.confirmed = Some(now);
-        self.retry = None;
-        self.error = None;
+        self.trouble = None;
     }
 
     pub(crate) fn failed(&mut self, failure: &Failure, every: Every, now: SystemTime) {
@@ -193,16 +203,18 @@ impl Memory {
             Failure::Fetch(FetchError::Status { wait, .. }) => *wait,
             _ => None,
         };
-        self.retry = Some(retry(self.retry, told, every, now));
-        self.error = Some(failure.clone());
+        let retry = retry(self.retry(), told, every, now);
+        self.trouble = Some(Trouble::new(failure.clone(), Some(retry)));
     }
 
     pub(crate) fn stopped(&mut self) {
-        self.error = Some(Failure::Stopped);
+        self.trouble = Some(Trouble::new(Failure::Stopped, self.retry()));
     }
 
     pub(crate) fn network_returned(&mut self) {
-        self.retry = self.retry.filter(|retry| retry.is_told);
+        if let Some(trouble) = &mut self.trouble {
+            trouble.retry = trouble.retry.filter(|retry| retry.is_told);
+        }
     }
 
     fn month(&self) -> Option<Month> {
@@ -212,7 +224,7 @@ impl Memory {
 
 impl Every {
     pub(crate) fn is_due(self, memory: &Memory, now: SystemTime) -> bool {
-        let is_waiting = memory.retry.is_some_and(|retry| {
+        let is_waiting = memory.retry().is_some_and(|retry| {
             retry
                 .not_before
                 .duration_since(now)
@@ -285,7 +297,7 @@ pub(crate) fn next_wake<'list, 'memory>(
 ) -> Option<SystemTime> {
     lists
         .filter(|(entry, _)| state.can_start(entry))
-        .filter_map(|(_, memory)| memory.retry)
+        .filter_map(|(_, memory)| memory.retry())
         .map(|retry| retry.not_before)
         .filter(|not_before| *not_before >= now)
         .min()
@@ -329,7 +341,7 @@ mod tests {
     use crate::lists::catalogue::{
         Bytes, CATALOGUE, CatalogueEntry, Every, Expected, Freshness, ListKind, ListSource, Remote,
     };
-    use crate::lists::failure::{Failure, FailureKind};
+    use crate::lists::failure::Failure;
     use crate::lists::month::Month;
     use crate::message::Message;
     use crate::retry as retry_policy;
@@ -444,13 +456,11 @@ mod tests {
 
     #[test]
     fn a_success_confirms_the_list_and_clears_its_wait_and_error() {
-        let mut memory = Memory::default()
-            .with_retry(waiting(NOW + 60))
-            .with_error(Failure::Recorded(FailureKind::Status));
+        let mut memory = Memory::default().failed_until(waiting(NOW + 60));
         memory.succeeded(at(NOW));
         assert_eq!(memory.confirmed, Some(at(NOW)));
-        assert_eq!(memory.retry, None);
-        assert_eq!(memory.error, None);
+        assert_eq!(memory.retry(), None);
+        assert_eq!(memory.error(), None);
     }
 
     #[test]
@@ -460,16 +470,16 @@ mod tests {
             "0x80072EE7",
         ))));
         memory.failed(&unreachable, Every::Days(1), at(NOW));
-        assert_eq!(memory.retry, Some(waiting(NOW + 60)));
+        assert_eq!(memory.retry(), Some(waiting(NOW + 60)));
         assert_eq!(
-            memory.error.as_ref(),
+            memory.error(),
             Some(&Failure::Fetch(FetchError::Unreachable(Unreached::Said(
                 Message::new("0x80072EE7")
             ))))
         );
         memory.failed(&unreachable, Every::Days(1), at(NOW + 60));
         assert_eq!(
-            memory.retry,
+            memory.retry(),
             Some(Retry {
                 not_before: at(NOW + 60 + 120),
                 streak: 2,
@@ -486,7 +496,7 @@ mod tests {
             at(NOW),
         );
         assert_eq!(
-            told.retry,
+            told.retry(),
             Some(Retry {
                 not_before: at(NOW + 3 * HOUR),
                 streak: 1,
@@ -497,20 +507,20 @@ mod tests {
 
     #[test]
     fn a_stopped_download_keeps_its_wait_and_says_why_it_stopped() {
-        let mut memory = Memory::default().with_retry(waiting(NOW + 60));
+        let mut memory = Memory::default().failed_until(waiting(NOW + 60));
         memory.stopped();
-        assert_eq!(memory.error.as_ref(), Some(&Failure::Stopped));
-        assert_eq!(memory.retry, Some(waiting(NOW + 60)));
+        assert_eq!(memory.error(), Some(&Failure::Stopped));
+        assert_eq!(memory.retry(), Some(waiting(NOW + 60)));
     }
 
     #[test]
     fn a_returned_network_clears_a_backoff_wait_and_keeps_the_wait_a_server_asked_for() {
-        let mut memory = Memory::default().with_retry(waiting(NOW + 60));
+        let mut memory = Memory::default().failed_until(waiting(NOW + 60));
         memory.network_returned();
-        assert_eq!(memory.retry, None);
-        let mut asked = Memory::default().with_retry(told(NOW + 3 * HOUR));
+        assert_eq!(memory.retry(), None);
+        let mut asked = Memory::default().failed_until(told(NOW + 3 * HOUR));
         asked.network_returned();
-        assert_eq!(asked.retry, Some(told(NOW + 3 * HOUR)));
+        assert_eq!(asked.retry(), Some(told(NOW + 3 * HOUR)));
     }
 
     #[test]
@@ -521,10 +531,10 @@ mod tests {
         assert!(!daily.is_due(&confirmed(NOW - 23 * HOUR), now));
         assert!(daily.is_due(&confirmed(NOW - DAY), now));
         assert!(daily.is_due(&confirmed(NOW + HOUR), now));
-        let waiting = Memory::confirmed_at(at(NOW - 2 * DAY)).with_retry(waiting(NOW + 60));
+        let waiting = Memory::confirmed_at(at(NOW - 2 * DAY)).failed_until(waiting(NOW + 60));
         assert!(!daily.is_due(&waiting, now));
         assert!(daily.is_due(&waiting, at(NOW + 60)));
-        let ahead = Memory::confirmed_at(at(NOW - 2 * DAY)).with_retry(retry(
+        let ahead = Memory::confirmed_at(at(NOW - 2 * DAY)).failed_until(retry(
             None,
             None,
             daily,
@@ -676,7 +686,7 @@ mod tests {
         assert_eq!(
             start(
                 entry("cloudflare"),
-                &Memory::default().with_retry(waiting(NOW + 60)),
+                &Memory::default().failed_until(waiting(NOW + 60)),
                 DownloadState::Ready
             ),
             None
@@ -700,9 +710,9 @@ mod tests {
                 .position(|entry| entry.key == key)
                 .expect("a list")
         };
-        lists[position("ipverse")].1 = Memory::default().with_retry(waiting(NOW + 60));
-        lists[position("nordvpn")].1 = Memory::default().with_retry(waiting(NOW + 120));
-        lists[position("mullvad")].1 = Memory::default().with_retry(waiting(NOW - 1));
+        lists[position("ipverse")].1 = Memory::default().failed_until(waiting(NOW + 60));
+        lists[position("nordvpn")].1 = Memory::default().failed_until(waiting(NOW + 120));
+        lists[position("mullvad")].1 = Memory::default().failed_until(waiting(NOW - 1));
         let lists = || lists.iter().map(|(entry, memory)| (*entry, memory));
         assert_eq!(
             next_wake(lists(), DownloadState::Ready, now),

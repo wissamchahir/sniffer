@@ -14,6 +14,7 @@ How the services run is in [architecture.md](architecture.md).
  sniffer.capture(..)        ◄─ one read of the published capture state
  sniffer.start_capture(..)  ─► command, handled in order
  sniffer.sightings(..)      ◄─ every service joined into one row per peer
+ watcher.look(&sniffer, ..) ◄─ the watch view, with a revision that moves on change
 ```
 
 - Each service publishes one state value; a window reads one through the Sniffer's method for it, such as `sniffer.capture(..)` or `sniffer.lists(..)`, and never blocks a service.
@@ -146,6 +147,8 @@ sniffer.capture(|capturing| {
 ```
 
 `Capturing::snapshot()` gathers the frame's values from one read, so the frame never copies the capture state through the getters.
+`Snapshot::is_npcap_ready()` says Npcap was found fit to capture.
+`Snapshot::has_ended()`, and `Capturing::has_ended()` from the same rule, says the capture is over for good: it stopped and it failed, Npcap isn't ready, or no adapter is left to capture on, so a watch ends rather than waits.
 
 | Type                      | Values                                                                                                                                                                                                                                                                                  |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -643,7 +646,7 @@ Its published state is `recorder::Progress { datagrams, notes, closed, failure }
 It publishes that state on the statistics tick, on a note, on a failure, when a run closes and when the recording ends.
 `Progress::failure` is a `recorder::RecordingFailure`: `Write(Message)`, the file could not be written, or `Read(Message)`, a note could not be read.
 `Recording::take_notes(reader)` reads one note per line of `reader`; `Note::new(text)` takes any non-empty line, folded to one line; the analyser reads notes that use the words in `recording::MARKERS`, `home`, `joining`, `playing`, `idle`, `party on` and `party off`, to mark what was happening.
-`Recording::note_commands()` gives the recorder's command handle, so a front end that reads typed lines sends `recorder::Command::Note` for each note itself.
+`Recording::note(text)` takes one note a front end read itself, as `Note::new` folds it, and says whether the recorder took it: an empty line or a finished recording takes none.
 A read error ends the notes and publishes `Read(Message)`, whose message is the reader's own text.
 `Recording::finish(self)` stops the capture, waits for the capture to deliver every close, finishes the recorder, and returns the last `Progress` or a `recorder::RecordingError`.
 `RecordingError` is `Create { path, reason: Message }`, `Start(StartError)`, `Stopped(Stopped)`, `StillRunning(thread)` or `Failed(RecordingFailure)`.
@@ -846,5 +849,21 @@ let sightings = sniffer.sightings();
 for row in &sightings.rows {
     let state = row.session.map(|session| session.state);   // None when the model hasn't seen the peer
     let hidden = row.hidden_by.as_ref().map(|rule| rule.id); // Some when a kept rule hides the peer
+}
+```
+
+## The watch view
+
+`watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.
+The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, and each rate at the view's `now`.
+A peer's last packet is a time, so `now` moving on alone, which changes only how long ago it reads, keeps the revision; until Npcap is ready, only Npcap's state, the watched device and the recording count, as nothing else shows.
+Each `Watcher` counts its own revisions, so two front ends that watch at once each keep their own.
+
+```rust
+let mut watcher = Watcher::default();
+let view = watcher.look(&sniffer, None);
+if shown != Some(view.revision) {
+    shown = Some(view.revision); // render the view
 }
 ```

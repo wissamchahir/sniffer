@@ -1,16 +1,14 @@
 use std::io::{BufRead, Write};
 use std::sync::PoisonError;
 use std::sync::mpsc::{self, Receiver};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::capturing::Capturing;
-use sniffer_engine::lists::Lists;
-use sniffer_engine::recorder::{self, Recorder};
-use sniffer_engine::recording::Note;
-use sniffer_engine::service::Commands;
+use sniffer_engine::recorder::Recording;
 use sniffer_engine::sniffer::{Need, Sniffer};
+use sniffer_engine::watch::{Revision, WatchView, Watcher};
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
@@ -19,7 +17,6 @@ use crate::command::{
 };
 use crate::display;
 use crate::export::Save;
-use crate::frame::Frame;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
@@ -84,17 +81,17 @@ fn adapters(
     options(arguments, &[])?;
     with_engine(host, |sniffer| {
         waiting::ready(sniffer, host, &[Need::Settled(None)])?;
-        let (frame, listing) = sniffer.capture(|capturing| {
+        let (snapshot, listing) = sniffer.capture(|capturing| {
             (
-                Frame::of(capturing),
+                capturing.snapshot(),
                 display::adapters(capturing.adapters(), capturing.automatic().as_ref()),
             )
         });
-        let is_listed = frame.snapshot.source.is_listed();
+        let is_listed = snapshot.source.is_listed();
         let text = if is_listed {
             listing
         } else {
-            frame.render(frame.peer_count())
+            display::capture(&snapshot, snapshot.peer_count)
         };
         write!(output, "{text}").map_err(|error| unwritable(&error))?;
         if is_listed {
@@ -118,9 +115,13 @@ fn status(
         }
         let choice = asked.unwrap_or_else(|| sniffer.choice());
         waiting::ready(sniffer, host, &[Need::Settled(Some(choice))])?;
-        let frame = sniffer.capture(Frame::of);
-        write!(output, "{}", frame.render(frame.peer_count()))
-            .map_err(|error| unwritable(&error))?;
+        let snapshot = sniffer.capture(Capturing::snapshot);
+        write!(
+            output,
+            "{}",
+            display::capture(&snapshot, snapshot.peer_count)
+        )
+        .map_err(|error| unwritable(&error))?;
         if sniffer.capture(Capturing::can_start) {
             Ok(())
         } else {
@@ -152,96 +153,94 @@ fn watch(
             duration,
             output,
             host,
-            &mut || Ok(String::new()),
             save.as_mut(),
             None,
         )
     })
 }
 
-fn show(
-    sniffer: &Sniffer,
-    frame: &Frame,
-    output: &mut dyn Write,
-    host: &Host<'_>,
-    extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
-    shown: &mut Option<String>,
-    save: Option<&mut Save>,
-) -> Result<(), CommandFailure> {
-    waiting::ready(sniffer, host, &[Need::Settled(None)])?;
-    let sightings = sniffer.sightings();
-    let locations = sniffer.lists(Lists::locations);
-    let rest = extra()?;
-    let state = sniffer.line(Clone::clone);
-    let line = (state.sent > 0).then_some(&state);
-    let watching = watching(sniffer, frame);
-    let now = sniffer.now().wall;
-    let key = sightings::render(
-        frame,
-        &sightings,
-        SystemTime::UNIX_EPOCH,
-        &locations,
-        SightingsLayout::Watch,
-        line,
-        watching.as_deref(),
-    ) + &rest
-        + &sightings::rates_at(&sightings, now);
-    if shown.as_ref() != Some(&key) {
-        let text = sightings::render(
-            frame,
-            &sightings,
-            now,
-            &locations,
-            SightingsLayout::Watch,
-            line,
-            watching.as_deref(),
-        ) + &rest;
-        if let Some(save) = save {
-            save.save(&sightings, now)?;
-        }
-        let separator = if shown.is_some() { "\n" } else { "" };
-        if let Some(error) = write!(output, "{separator}{text}").err() {
-            return Err(unwritable(&error));
-        }
-        *shown = Some(key);
-    }
-    Ok(())
+pub(crate) struct Recorded<'recording> {
+    pub(crate) path: &'recording str,
+    pub(crate) recording: &'recording Recording,
 }
 
-fn watching(sniffer: &Sniffer, frame: &Frame) -> Option<String> {
-    let chosen = frame.snapshot.device_choice;
-    let DeviceChoice::Device(hardware) = chosen else {
+fn show(
+    sniffer: &Sniffer,
+    watcher: &mut Watcher,
+    output: &mut dyn Write,
+    host: &Host<'_>,
+    recorded: Option<&Recorded<'_>>,
+    shown: Option<Revision>,
+    save: Option<&mut Save>,
+) -> Result<Revision, CommandFailure> {
+    waiting::ready(sniffer, host, &[Need::Settled(None)])?;
+    let view = watcher.look(sniffer, recorded.map(|recorded| recorded.recording));
+    if let Some(failure) = view
+        .recording
+        .as_ref()
+        .and_then(|recording| recording.progress.failure.as_ref())
+    {
+        return Err(CommandFailure::Unable(wording::recording_failure(failure)));
+    }
+    if shown == Some(view.revision) {
+        return Ok(view.revision);
+    }
+    let recording =
+        recorded
+            .zip(view.recording.as_ref())
+            .map_or_else(String::new, |(recorded, recording)| {
+                wording::recording_to(
+                    recorded.path,
+                    recording.progress.datagrams,
+                    recording.progress.notes,
+                    recording.left_behind,
+                )
+            });
+    let text = sightings::render(
+        &view.capture,
+        &view.sightings,
+        view.now,
+        &view.locations,
+        SightingsLayout::Watch,
+        view.line.as_ref(),
+        watching(&view).as_deref(),
+    ) + &recording;
+    if let Some(save) = save {
+        save.save(&view.sightings, view.now)?;
+    }
+    let separator = if shown.is_some() { "\n" } else { "" };
+    write!(output, "{separator}{text}").map_err(|error| unwritable(&error))?;
+    Ok(view.revision)
+}
+
+fn watching(view: &WatchView) -> Option<String> {
+    let chosen = view.capture.device_choice;
+    let DeviceChoice::Device(_) = chosen else {
         return None;
     };
-    let maker = sniffer.lists(|lists| lists.maker(hardware));
-    let mut text = wording::watching(chosen, maker.as_deref());
-    if !frame.snapshot.can_tell_devices_apart {
+    let mut text = wording::watching(chosen, view.maker.as_deref());
+    if !view.capture.can_tell_devices_apart {
         text.push('\n');
         text.push_str(wording::NO_HARDWARE_ADDRESS);
     }
     Some(text)
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the console follow carries its frame's output, host, extra text, save and notes"
-)]
 pub(crate) fn follow(
     sniffer: &Sniffer,
     choice: Option<&Choice>,
     duration: Option<Duration>,
     output: &mut dyn Write,
     host: &Host<'_>,
-    extra: &mut dyn FnMut() -> Result<String, CommandFailure>,
     mut save: Option<&mut Save>,
-    notes: Option<&Commands<Recorder>>,
+    recorded: Option<&Recorded<'_>>,
 ) -> Result<(), CommandFailure> {
     waiting::ready(
         sniffer,
         host,
         &[Need::Started(choice.cloned()), Need::Notebook, Need::Lists],
     )?;
-    let mut frame = sniffer.capture(Frame::of);
+    let mut has_ended = sniffer.capture(Capturing::has_ended);
     let typed = host
         .typed
         .lock()
@@ -251,24 +250,24 @@ pub(crate) fn follow(
     let deadline = duration
         .map(|duration| deadline_at(sniffer.now().instant, duration))
         .transpose()?;
-    let mut shown: Option<String> = None;
-    let mut shown_at: Option<Instant> = None;
+    let mut watcher = Watcher::default();
+    let mut shown: Option<(Revision, Instant)> = None;
     loop {
-        let is_due = until_frame(shown_at, sniffer.now().instant).is_zero();
-        if is_due || frame.is_over() || sniffer.died().is_some() {
-            show(
+        let is_due = until_frame(shown, sniffer.now().instant).is_zero();
+        if is_due || has_ended || sniffer.died().is_some() {
+            let revision = show(
                 sniffer,
-                &frame,
+                &mut watcher,
                 output,
                 host,
-                extra,
-                &mut shown,
+                recorded,
+                shown.map(|(revision, _)| revision),
                 save.as_deref_mut(),
             )?;
-            shown_at = Some(sniffer.now().instant);
+            shown = Some((revision, sniffer.now().instant));
         }
         stopped(sniffer)?;
-        if frame.is_over() {
+        if has_ended {
             break Err(CommandFailure::Reported);
         }
         if let Some(typed) = &typed {
@@ -281,10 +280,8 @@ pub(crate) fn follow(
                         let _ = sniffer.resume();
                     }
                     Typed::Note(text) => {
-                        if let Some(notes) = notes
-                            && let Some(note) = Note::new(&text)
-                        {
-                            notes.has_sent(recorder::Command::Note(note));
+                        if let Some(recorded) = recorded {
+                            let _ = recorded.recording.note(&text);
                         }
                     }
                 }
@@ -294,36 +291,36 @@ pub(crate) fn follow(
             deadline.saturating_duration_since(sniffer.now().instant)
         });
         if until_deadline.is_zero() {
-            frame = sniffer.capture(Frame::of);
-            if duration == Some(Duration::ZERO) && !frame.is_over() {
+            has_ended = sniffer.capture(Capturing::has_ended);
+            if duration == Some(Duration::ZERO) && !has_ended {
                 break Ok(());
             }
             show(
                 sniffer,
-                &frame,
+                &mut watcher,
                 output,
                 host,
-                extra,
-                &mut shown,
+                recorded,
+                shown.map(|(revision, _)| revision),
                 save.as_deref_mut(),
             )?;
-            if frame.is_over() {
+            if has_ended {
                 break Err(CommandFailure::Reported);
             }
             break Ok(());
         }
-        let wait = until_frame(shown_at, sniffer.now().instant).min(until_deadline);
+        let wait = until_frame(shown, sniffer.now().instant).min(until_deadline);
         sniffer.wait(wait);
         if (host.is_interrupted)() {
             break Ok(());
         }
-        frame = sniffer.capture(Frame::of);
+        has_ended = sniffer.capture(Capturing::has_ended);
     }
 }
 
-fn until_frame(shown_at: Option<Instant>, now: Instant) -> Duration {
-    shown_at.map_or(Duration::ZERO, |shown_at| {
-        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(shown_at))
+fn until_frame(shown: Option<(Revision, Instant)>, now: Instant) -> Duration {
+    shown.map_or(Duration::ZERO, |(_, looked_at)| {
+        STATISTICS_INTERVAL.saturating_sub(now.saturating_duration_since(looked_at))
     })
 }
 
@@ -350,7 +347,7 @@ pub(crate) mod tests {
     use sniffer_engine::session::{EveryAddressUnlisted, Numbers, Owner, Owners};
     use sniffer_engine::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer, Why};
 
-    use super::{Frame, STATISTICS_INTERVAL, follow, show, stopped};
+    use super::{STATISTICS_INTERVAL, Watcher, follow, show, stopped};
     use crate::command::CommandFailure;
     use crate::command::tests::{
         Outcome, now, run_creating, run_creating_with, run_without_engine,
@@ -1004,7 +1001,6 @@ pub(crate) mod tests {
             Some(Duration::ZERO),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1223,7 +1219,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(2)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             Some(&mut save),
             None,
         );
@@ -1291,7 +1286,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(3)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1359,7 +1353,6 @@ pub(crate) mod tests {
             Some(STATISTICS_INTERVAL / 2),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1401,7 +1394,6 @@ pub(crate) mod tests {
             Some(Duration::ZERO),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1475,7 +1467,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(2)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1513,7 +1504,6 @@ pub(crate) mod tests {
             Some(Duration::ZERO),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1548,7 +1538,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(2)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -1765,7 +1754,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(2)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );
@@ -2024,26 +2012,24 @@ pub(crate) mod tests {
         owner_reached
             .recv_timeout(PATIENCE)
             .expect("the session records the datagram");
-        let frame = sniffer.capture(Frame::of);
         let is_interrupted = || true;
-        let mut extra = || Ok(String::new());
         let host = crate::test_support::host().interrupted_by(&is_interrupted);
         sniffer.doorbell().ring();
         let mut output = Vec::new();
-        let mut shown = None;
         assert_eq!(
             show(
                 &sniffer,
-                &frame,
+                &mut Watcher::default(),
                 &mut output,
                 &host,
-                &mut extra,
-                &mut shown,
+                None,
+                None,
                 None,
             )
             .err(),
             Some(CommandFailure::Reported)
         );
+        assert!(output.is_empty());
         owner_release.send(()).expect("the session records");
         assert!(sniffer.stop().is_ok());
     }
@@ -2095,7 +2081,7 @@ pub(crate) mod tests {
             "the start was waiting when the second Npcap check was released"
         );
         assert!(matches!(
-            sniffer.capture(Frame::of).snapshot.state,
+            sniffer.capture(|capturing| capturing.state().clone()),
             CaptureState::Capturing { .. }
         ));
         assert!(sniffer.stop().is_ok());
@@ -2149,7 +2135,6 @@ pub(crate) mod tests {
             Some(Duration::from_secs(10)),
             &mut output,
             &host,
-            &mut || Ok(String::new()),
             None,
             None,
         );

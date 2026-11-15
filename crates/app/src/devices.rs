@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 use std::io::Write;
 use std::net::IpAddr;
 
-use sniffer_engine::capturing::Source;
+use sniffer_engine::capturing::{Capturing, Snapshot, Source};
 use sniffer_engine::devices::{Neighbour, Neighbourhood};
 use sniffer_engine::lists::Lists;
 use sniffer_engine::sniffer::Need;
@@ -11,7 +11,7 @@ use crate::command::{
     ADAPTER_FLAG, CommandFailure, Host, Subcommand, adapter_choice, options, unwritable,
     with_engine,
 };
-use crate::frame::Frame;
+use crate::display;
 use crate::table;
 use crate::wording::{self, UNKNOWN};
 
@@ -35,10 +35,14 @@ fn devices(
         }
         let choice = asked.unwrap_or_else(|| sniffer.choice());
         crate::waiting::ready(sniffer, host, &[Need::Settled(Some(choice)), Need::Lists])?;
-        let frame = sniffer.capture(Frame::of);
-        let Some(adapter) = shown_adapter(&frame) else {
-            write!(output, "{}", frame.render(frame.peer_count()))
-                .map_err(|error| unwritable(&error))?;
+        let snapshot = sniffer.capture(Capturing::snapshot);
+        let Some(adapter) = shown_adapter(&snapshot) else {
+            write!(
+                output,
+                "{}",
+                display::capture(&snapshot, snapshot.peer_count)
+            )
+            .map_err(|error| unwritable(&error))?;
             return Err(CommandFailure::Reported);
         };
         let lists = sniffer.lists(Clone::clone);
@@ -48,8 +52,8 @@ fn devices(
     })
 }
 
-fn shown_adapter(frame: &Frame) -> Option<sniffer_engine::adapter::CaptureAdapter> {
-    match &frame.snapshot.source {
+fn shown_adapter(snapshot: &Snapshot) -> Option<sniffer_engine::adapter::CaptureAdapter> {
+    match &snapshot.source {
         Source::Found(adapter) => Some(adapter.clone()),
         Source::Unchecked | Source::Absent(_) | Source::Unlisted(_) => None,
     }

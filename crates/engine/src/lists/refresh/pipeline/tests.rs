@@ -651,22 +651,26 @@ fn unpacks_a_city_file_that_arrives_one_byte_at_a_time() {
     io::Write::write_all(&mut encoder, CITIES).expect("the fixture packs");
     let packed = encoder.finish().expect("the fixture packs");
     for body in [CITIES, packed.as_slice()] {
-        let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
+        let mut unpacked = Vec::new();
+        let mut unpacking = Unpacking::new(&mut unpacked, u64::MAX);
         for byte in body {
             io::Write::write_all(&mut unpacking, std::slice::from_ref(byte))
                 .expect("each byte writes");
+            io::Write::flush(&mut unpacking).expect("each byte flushes");
         }
-        assert_eq!(unpacking.finish().expect("the body unpacks"), CITIES);
+        unpacking.finish().expect("the body unpacks");
+        assert_eq!(unpacked, CITIES);
     }
 }
 
 #[test]
-fn refuses_to_write_after_the_unpacking_hands_its_file_back() {
-    let mut unpacking = Unpacking::new(Vec::new(), u64::MAX);
-    io::Write::write_all(&mut unpacking, b"[]").expect("the body writes");
-    unpacking.finish().expect("the body hands its file back");
-    assert!(io::Write::write(&mut unpacking, b"x").is_err());
-    assert!(io::Write::flush(&mut unpacking).is_ok());
+fn keeps_a_body_too_short_to_tell_whether_it_is_packed() {
+    let mut unpacked = Vec::new();
+    let mut unpacking = Unpacking::new(&mut unpacked, u64::MAX);
+    io::Write::write_all(&mut unpacking, &[0x1f]).expect("the byte writes");
+    io::Write::flush(&mut unpacking).expect("the byte flushes");
+    unpacking.finish().expect("the body is kept");
+    assert_eq!(unpacked, [0x1f]);
 }
 
 #[test]
