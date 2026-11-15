@@ -216,6 +216,15 @@ pub(crate) fn is_never_interrupted() -> bool {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the host's notifier answers with a Result"
+)]
+pub(crate) fn accepts_notice(_: &crate::toast::Notice) -> Result<(), crate::toast::Refusal> {
+    Ok(())
+}
+
+#[cfg(test)]
 pub(crate) fn host() -> crate::command::Host<'static> {
     crate::command::Host {
         parts: &no_engine,
@@ -223,6 +232,7 @@ pub(crate) fn host() -> crate::command::Host<'static> {
         create: &crate::recording::create,
         link: &crate::recording::link,
         is_interrupted: &is_never_interrupted,
+        notify: &accepts_notice,
         pending_stop: std::sync::Mutex::new(None),
     }
 }
@@ -263,6 +273,14 @@ impl<'host> crate::command::Host<'host> {
         is_interrupted: &'host (dyn Fn() -> bool + Sync),
     ) -> Self {
         self.is_interrupted = is_interrupted;
+        self
+    }
+
+    pub(crate) fn notifying(
+        mut self,
+        notify: &'host (dyn Fn(&crate::toast::Notice) -> Result<(), crate::toast::Refusal> + Sync),
+    ) -> Self {
+        self.notify = notify;
         self
     }
 }

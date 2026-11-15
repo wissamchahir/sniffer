@@ -3,6 +3,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
 use sniffer_engine::adapter::Choice;
+use sniffer_engine::alerts::Alert;
 use sniffer_engine::capture::STATISTICS_INTERVAL;
 use sniffer_engine::lock::Recovered;
 use sniffer_engine::recorder::Recording;
@@ -19,6 +20,7 @@ use crate::display;
 use crate::export::Save;
 use crate::session;
 use crate::sightings::{self, SightingsLayout};
+use crate::toast;
 use crate::waiting;
 use crate::wording;
 
@@ -215,13 +217,37 @@ fn show(
             .arp_warnings
             .iter()
             .map(|warning| wording::arp_warning(warning) + "\n")
-            .collect::<String>();
+            .collect::<String>()
+        + &view
+            .alerts
+            .iter()
+            .map(|alert| wording::alert(alert) + "\n")
+            .collect::<String>()
+        + &notified(host, &view.alerts);
     if let Some(save) = save {
         save.save(&view.sightings, view.now)?;
     }
     let separator = if shown.is_some() { "\n" } else { "" };
     write!(output, "{separator}{text}").map_err(|error| unwritable(&error))?;
     Ok(view.revision)
+}
+
+fn notified(host: &Host<'_>, alerts: &[Alert]) -> String {
+    let mut refusals: Vec<String> = Vec::new();
+    for notice in toast::notices(alerts) {
+        if let Err(refusal) = (host.notify)(&notice) {
+            let sentence = wording::notice_refused(&refusal);
+            if !refusals.contains(&sentence) {
+                refusals.push(sentence);
+            }
+        }
+    }
+    let mut text = String::new();
+    for sentence in &refusals {
+        text.push_str(sentence);
+        text.push('\n');
+    }
+    text
 }
 
 fn watching(view: &WatchView) -> Option<String> {

@@ -1,9 +1,10 @@
 use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::adapter::{CaptureAdapter, Choice};
+use crate::alerts::{AlertSettings, Tracker};
 use crate::analysis::NetworkOwners;
 use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
@@ -122,6 +123,7 @@ pub struct Sniffer {
     neighbours: Box<dyn Neighbours>,
     owners: NetworkOwners,
     zones: Box<dyn ZoneClock>,
+    alerts: Mutex<Tracker>,
 }
 
 fn history_sink<S: Service>(
@@ -358,6 +360,7 @@ impl Sniffer {
             neighbours,
             owners: NetworkOwners::built_in(),
             zones,
+            alerts: Mutex::default(),
         })
     }
 
@@ -587,6 +590,14 @@ impl Sniffer {
         &self.lists
     }
 
+    pub(crate) fn line_handle(&self) -> &Handle<LineService> {
+        &self.line
+    }
+
+    pub(crate) fn alert_tracker(&self) -> &Mutex<Tracker> {
+        &self.alerts
+    }
+
     pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
         self.session.as_ref()
     }
@@ -655,6 +666,10 @@ impl Sniffer {
 
     pub(crate) fn has_flushed_capture(&self) -> bool {
         self.capture.has_flushed()
+    }
+
+    pub(crate) fn has_flushed_line(&self) -> bool {
+        self.line.has_flushed()
     }
 
     #[cfg(windows)]
@@ -744,6 +759,11 @@ impl StorageOnly {
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
         self.storage.read(|stored| stored.notes(peer))
+    }
+
+    #[must_use]
+    pub fn alert_settings(&self) -> AlertSettings {
+        self.storage.read(Stored::alerts)
     }
 
     pub fn export(&self) -> Result<Export, ExportFailure> {

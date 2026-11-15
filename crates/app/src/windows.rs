@@ -10,6 +10,7 @@ use sniffer_engine::sniffer::Parts;
 use crate::command::{self, Host};
 use crate::interrupt;
 use crate::recording;
+use crate::toast;
 
 struct Finish {
     state: Mutex<Finishing>,
@@ -72,6 +73,7 @@ pub(crate) fn main() -> ExitCode {
             create: &recording::create,
             link: &crate::recording::link,
             is_interrupted: &interrupt::is_requested,
+            notify: &toast::show,
             pending_stop: Mutex::new(None),
         },
     );

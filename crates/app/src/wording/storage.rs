@@ -79,8 +79,8 @@ pub(crate) fn no_choice() -> String {
     format!("{ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG} is needed.")
 }
 
-pub(crate) fn not_on_or_off(given: &str) -> String {
-    format!("{MIRROR_FLAG} takes on or off, not {given}.")
+pub(crate) fn not_on_or_off(flag: &str, given: &str) -> String {
+    format!("{flag} takes on or off, not {given}.")
 }
 
 pub(crate) fn read_failure(path: &str, why: impl Display) -> String {

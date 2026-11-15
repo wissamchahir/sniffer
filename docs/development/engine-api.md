@@ -649,7 +649,7 @@ Every edit is saved the moment it is made.
 | `Sniffer::turn_rule_off(RuleId)`                          | `Ok(())`, or the `Problem`                         |
 | `Sniffer::remove_rule(RuleId)`                            | `Ok(())`, or the `Problem`                         |
 
-`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`; and `LineTarget(IpAddr)`.
+`storage::Edit` is one of `Label { peer, text }`, `Note { peer, text }`, where a missing or whitespace-only text clears it; `AddToList { list, peer }`, `RemoveFromList { list, peer }`; `Choose(Choice)`, `ChooseDevice(DeviceChoice)`, `ChooseMirroring(Mirroring)`; `LineTarget(IpAddr)`; and `SetAlert { kind, is_enabled }`.
 A rule is added or turned on only through `Sniffer::hide`, and turned off or removed only through `turn_rule_off` or `remove_rule`, so the storage service is the one owner of the rule book.
 
 ```rust
@@ -672,6 +672,22 @@ A request dropped unanswered reads as `Problem::Stopped`.
 
 Choosing an adapter in a window calls both `StorageOnly::edit(Edit::Choose(choice))`, to remember it, and `Sniffer::choose(choice)` for the capture, since `assemble` copies the saved choice into the capture only once, at start.
 Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::choose_device(choice)`.
+
+### Alert switches
+
+`alerts::AlertKind` names the four alerts, `NewPeer`, `ListedPeer`, `NewDevice` and `LineLoss`, and `AlertKind::ALL` lists them in that order, each with a `word()` such as `new-peer`, which `AlertKind::parse` reads back.
+`alerts::AlertSettings` says which are on: `is_enabled(kind)`, `has_any()` and `with(kind, is_enabled)`, and every alert is off in a notebook that has never saved one.
+`Edit::SetAlert { kind, is_enabled }` saves one switch the moment it is made, as a `settings` row named `alert-` and the kind's word, with the value `on` or `off`, and a row Sniffer can't read as `on` or `off` reads as off.
+`StorageOnly::alert_settings()` reads the saved `AlertSettings`, and `alerts::switch_of` and `alerts::switch_word` turn an `on` or `off` word into a `bool` and back.
+
+```rust
+use sniffer_engine::alerts::AlertKind;
+use sniffer_engine::storage::Edit;
+
+storage.edit(Edit::SetAlert { kind: AlertKind::LineLoss, is_enabled: true })
+    .map_err(|problem| problem.to_string())?;
+let is_on = storage.alert_settings().is_enabled(AlertKind::LineLoss);
+```
 
 ### Moving a notebook
 
@@ -959,10 +975,45 @@ for row in &sightings.rows {
 }
 ```
 
+## Alerts
+
+`Sniffer::alerts(&sightings)` answers the `alerts::Alert`s that happened since its last call, in the order they happened, so each reaches a front end once.
+It takes the `Sightings` the front end already read, so no peer is joined twice, and it answers an empty list while no alert is switched on, as [Alert switches](#alert-switches) says.
+
+| Alert                                      | Comes when                                                                                              | Carries                                                                                  |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `NewPeer { address }`                      | the peer table first keeps an address and no hide rule hides it                                         | the address                                                                              |
+| `ListedPeer { address, lists }`            | the same, and the address is on at least one of your lists                                              | the address and the names of its lists, in order                                         |
+| `NewDevice { hardware, addresses, maker }` | a hardware address shows in the console network's neighbour reading after the first reading             | the hardware address, its addresses and its maker's name if a list names it              |
+| `LineLoss { target, at, lost, sent }`      | an echo gets no answer right after an answered one                                                      | the target, the lost echo's time, and the lost and sent counts when `alerts` was called  |
+
+- A peer is new the first time this run's table keeps its address, so history isn't read, and a peer a hide rule hides raises no alert, now or later.
+- `ListedPeer` comes beside `NewPeer` for the same address when both are on, and each answers to its own switch.
+- The first neighbour reading of a run is the devices already there, so only a device that shows up after it is new, and a device that leaves and returns isn't told twice.
+- Neighbours are read only while `NewDevice` is on and a capture runs on a console adapter, never on this PC's own adapter.
+- A line loses packets at an echo with no answer after an answered echo, so a line that never answered has no start to tell, and one that loses again after answering again is told again.
+- No alert has a threshold: each is a fact, and the numbers it carries are counts the line or the table already held.
+
+```rust
+use sniffer_engine::alerts::Alert;
+use sniffer_engine::watch::Watcher;
+
+let sightings = sniffer.sightings();
+for alert in sniffer.alerts(&sightings) {
+    match alert {
+        Alert::NewPeer { address } => println!("new peer {address}"),
+        Alert::ListedPeer { address, lists } => println!("{address} is on {lists:?}"),
+        Alert::NewDevice { hardware, .. } => println!("new device {hardware:02X?}"),
+        Alert::LineLoss { lost, sent, .. } => println!("{lost} of {sent} echoes lost"),
+    }
+}
+```
+
 ## The watch view
 
 `watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
 `arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
+`alerts` holds the `alerts::Alert`s that `Sniffer::alerts` answered for this look, which are the ones that happened since the last look, so each reaches a view once, and the revision moves when one arrives even when nothing else on the screen changed.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.
 The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, and each rate at the view's `now`.
 A peer's last packet is a time, so `now` moving on alone, which changes only how long ago it reads, keeps the revision; until Npcap is ready, only Npcap's state, the watched device and the recording count, as nothing else shows.

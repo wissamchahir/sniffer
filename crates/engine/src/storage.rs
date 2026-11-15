@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::Choice;
+use crate::alerts::AlertSettings;
 use crate::mirroring::Mirroring;
 use crate::watching::DeviceChoice;
 
@@ -87,6 +88,11 @@ impl Stored {
         self.settings.line_target()
     }
 
+    #[must_use]
+    pub fn alerts(&self) -> AlertSettings {
+        self.settings.alerts()
+    }
+
     pub(crate) fn readable(&self) -> Result<(), Problem> {
         match &self.notebook_problem {
             Some(problem) => Err(problem.clone()),
@@ -146,6 +152,7 @@ impl Stored {
             Change::ChoseDevice(device) => self.settings.apply_device(device),
             Change::ChoseMirroring(mirroring) => self.settings.apply_mirroring(mirroring),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
+            Change::SetAlert { kind, is_enabled } => self.settings.apply_alert(kind, is_enabled),
         }
     }
 }

@@ -19,6 +19,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer list --peer ADDRESS (--add LIST \| --remove LIST)`                     | Adds a peer to one of your lists, or takes it off                                                                                                                           |
 | `sniffer list --add LIST --from FILE`                                           | Adds every address in a plain text file to that list                                                                                                                        |
 | `sniffer choose (--adapter (ID \| automatic) \| --device (HARDWARE \| all) \| --mirror (on \| off))` | Remembers the adapter that `status`, `watch` and `record` capture on, the device whose packets count, and whether the adapter opens in promiscuous mode for a switch's mirror port |
+| `sniffer alerts [--new-peer (on \| off)] [--listed-peer (on \| off)] [--new-device (on \| off)] [--line-loss (on \| off)]` | Lists your four alerts and whether each is on, or turns the ones you name on or off                                                         |
 | `sniffer peer --peer ADDRESS`                                                   | Prints a peer's label, note, lists, source-dated details, history, ports, packet sizes and time between packets                                                             |
 | `sniffer history`                                                               | Lists every peer in your history                                                                                                                                            |
 | `sniffer export FILE`                                                           | Writes your labels, notes and lists to one new file                                                                                                                         |
@@ -169,6 +170,8 @@ At a `--for` deadline above zero it takes one last snapshot, and prints that fra
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
 When someone on the network may be ARP spoofing, the frame that first sees it ends with a `Warning:` line for each case, and later frames leave it out, as [capture.md](../concepts/capture.md#the-arp-spoofing-warning) says.
+When an alert you switched on with `sniffer alerts` happens, the frame that first sees it ends with an `Alert:` line for each, after any `Warning:` lines, and later frames leave it out, as [alerts.md](../guides/alerts.md) says.
+Each such alert also raises a Windows notification, and when Windows won't show it, the frame says why in one sentence, once for each reason.
 
 ```text
 Npcap 1.88, captures as a standard user
@@ -356,6 +359,23 @@ It takes `on` or `off` in any case and refuses any other word.
 Promiscuous mode only makes the adapter keep frames the network sends to it for other devices, so Sniffer still only listens.
 Changing the choice during a capture applies to the packets after it and doesn't clear the table.
 A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
+
+```text
+> sniffer alerts
+Alert        State  Tells you when
+new-peer     off    a new peer appears
+listed-peer  off    a peer on one of your lists joins
+new-device   off    a new device appears on the console's network
+line-loss    off    your line starts losing packets
+> sniffer alerts --listed-peer on --line-loss on
+Sniffer will tell you when a peer on one of your lists joins.
+Sniffer will tell you when your line starts losing packets.
+```
+
+`sniffer alerts` with no option lists the four alerts, and each one is off until you turn it on.
+Each option takes `on` or `off` in any case and refuses any other word, and a refused word saves nothing.
+With options it saves each switch you name and prints one sentence for it, and it leaves the alerts you don't name as they are.
+The switches belong to this PC: they sit in the notebook, and `export` and `import` leave them out.
 Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, these commands say `Another Sniffer is using your storage. Close it and try again.`
 
 ### Moving a notebook

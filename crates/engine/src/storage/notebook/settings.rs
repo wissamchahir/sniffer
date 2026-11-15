@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 use crate::adapter::Choice;
+use crate::alerts::{AlertKind, AlertSettings, switch_of, switch_word};
 use crate::database::{Database, DatabaseError, Value};
 use crate::line::DEFAULT_TARGET;
 use crate::mirroring::Mirroring;
@@ -12,6 +13,7 @@ const ADAPTER: &str = "adapter";
 const DEVICE: &str = "device";
 const LINE_TARGET: &str = "line-target";
 const MIRRORING: &str = "mirroring";
+const ALERT_PREFIX: &str = "alert-";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
@@ -19,6 +21,7 @@ pub(crate) struct Settings {
     device: DeviceChoice,
     mirroring: Mirroring,
     line_target: IpAddr,
+    alerts: AlertSettings,
 }
 
 impl Default for Settings {
@@ -28,8 +31,13 @@ impl Default for Settings {
             device: DeviceChoice::default(),
             mirroring: Mirroring::default(),
             line_target: DEFAULT_TARGET,
+            alerts: AlertSettings::default(),
         }
     }
+}
+
+fn alert_name(kind: AlertKind) -> String {
+    format!("{ALERT_PREFIX}{}", kind.word())
 }
 
 impl Settings {
@@ -72,14 +80,34 @@ impl Settings {
             .find(|(name, _)| name.as_str() == LINE_TARGET)
             .and_then(|(_, text)| text.parse().ok())
             .unwrap_or(DEFAULT_TARGET);
+        let alert_rows = read(
+            database,
+            "SELECT name, value FROM settings WHERE name LIKE 'alert-%'",
+            &[],
+            |row| Ok((row.required_text(0)?, row.required_text(1)?)),
+        )?;
+        let alerts = AlertKind::ALL
+            .into_iter()
+            .fold(AlertSettings::default(), |alerts, kind| {
+                let name = alert_name(kind);
+                let is_enabled = alert_rows
+                    .rows
+                    .iter()
+                    .rev()
+                    .find(|(found, _)| *found == name)
+                    .and_then(|(_, text)| switch_of(text))
+                    .unwrap_or(false);
+                alerts.with(kind, is_enabled)
+            });
         Ok((
             Self {
                 choice,
                 device,
                 mirroring,
                 line_target,
+                alerts,
             },
-            found.skipped,
+            found.skipped + alert_rows.skipped,
         ))
     }
 
@@ -99,6 +127,10 @@ impl Settings {
         self.line_target = target;
     }
 
+    pub(crate) fn apply_alert(&mut self, kind: AlertKind, is_enabled: bool) {
+        self.alerts = self.alerts.with(kind, is_enabled);
+    }
+
     pub(crate) fn choice(&self) -> &Choice {
         &self.choice
     }
@@ -113,6 +145,10 @@ impl Settings {
 
     pub(crate) fn line_target(&self) -> IpAddr {
         self.line_target
+    }
+
+    pub(crate) fn alerts(&self) -> AlertSettings {
+        self.alerts
     }
 }
 
@@ -140,6 +176,15 @@ pub(crate) fn choose_mirroring(
 pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {
     write(database, LINE_TARGET, &target.to_string())?;
     Ok(target)
+}
+
+pub(crate) fn set_alert(
+    database: &Database,
+    kind: AlertKind,
+    is_enabled: bool,
+) -> Result<(AlertKind, bool), EditError> {
+    write(database, &alert_name(kind), switch_word(is_enabled))?;
+    Ok((kind, is_enabled))
 }
 
 fn write(database: &Database, name: &str, text: &str) -> Result<(), EditError> {

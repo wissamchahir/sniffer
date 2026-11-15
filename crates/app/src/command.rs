@@ -12,8 +12,9 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
+use crate::toast::{Notice, Refusal};
 use crate::{
-    capture, check, devices, lists, lookups, ping, recording, storage, traceroute, wording,
+    alerts, capture, check, devices, lists, lookups, ping, recording, storage, traceroute, wording,
 };
 
 type StaticText<'text> = &'text str;
@@ -24,6 +25,7 @@ pub(crate) struct Host<'host> {
     pub(crate) create: &'host dyn Fn(&str) -> io::Result<Box<dyn Write + Send>>,
     pub(crate) link: &'host dyn Fn(&str, &str) -> io::Result<()>,
     pub(crate) is_interrupted: &'host (dyn Fn() -> bool + Sync),
+    pub(crate) notify: &'host (dyn Fn(&Notice) -> Result<(), Refusal> + Sync),
     pub(crate) pending_stop: Mutex<Option<Sniffer>>,
 }
 
@@ -73,8 +75,12 @@ pub(crate) const REPLACE_FLAG: &str = "--replace";
 pub(crate) const COUNT_FLAG: &str = "--count";
 pub(crate) const TIMEOUT_FLAG: &str = "--timeout";
 pub(crate) const HOPS_FLAG: &str = "--hops";
+pub(crate) const NEW_PEER_FLAG: &str = "--new-peer";
+pub(crate) const LISTED_PEER_FLAG: &str = "--listed-peer";
+pub(crate) const NEW_DEVICE_FLAG: &str = "--new-device";
+pub(crate) const LINE_LOSS_FLAG: &str = "--line-loss";
 #[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 17] = [
+pub(crate) const ALL_FLAGS: [&str; 21] = [
     ADAPTER_FLAG,
     DEVICE_FLAG,
     MIRROR_FLAG,
@@ -92,10 +98,15 @@ pub(crate) const ALL_FLAGS: [&str; 17] = [
     COUNT_FLAG,
     TIMEOUT_FLAG,
     HOPS_FLAG,
+    NEW_PEER_FLAG,
+    LISTED_PEER_FLAG,
+    NEW_DEVICE_FLAG,
+    LINE_LOSS_FLAG,
 ];
 
 const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
+    alerts::COMMANDS,
     capture::COMMANDS,
     check::COMMANDS,
     devices::COMMANDS,
@@ -406,6 +417,8 @@ pub(crate) mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::service::{StartError, StartFailure};
 
+    use crate::toast::{Notice, Refusal};
+
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
@@ -450,6 +463,26 @@ pub(crate) mod tests {
         link: fn(&str, &str) -> io::Result<()>,
         is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Outcome {
+        run_notifying(
+            arguments,
+            parts,
+            typed,
+            create,
+            link,
+            is_interrupted,
+            crate::test_support::accepts_notice,
+        )
+    }
+
+    pub(crate) fn run_notifying(
+        arguments: &[&str],
+        parts: impl Fn() -> Parts + Send + 'static,
+        typed: &str,
+        create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
+        link: fn(&str, &str) -> io::Result<()>,
+        is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
+        notify: impl Fn(&Notice) -> Result<(), Refusal> + Send + Sync + 'static,
+    ) -> Outcome {
         let arguments: Vec<String> = arguments
             .iter()
             .map(|&argument| argument.to_owned())
@@ -468,7 +501,8 @@ pub(crate) mod tests {
                 .typing(&typed.typed)
                 .creating(&create)
                 .linking(&link)
-                .interrupted_by(&is_interrupted_once_read);
+                .interrupted_by(&is_interrupted_once_read)
+                .notifying(&notify);
             let code = run(&arguments, &mut output, &mut errors, &host);
             let _ = sender.send(Outcome {
                 code,

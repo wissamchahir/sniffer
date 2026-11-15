@@ -17,7 +17,9 @@ use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
 use crate::datagram::{Datagram, LinkLayer};
-use crate::devices::{Neighbours, NoNeighbours};
+use crate::devices::{
+    Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
+};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
 use crate::http::{
@@ -208,6 +210,54 @@ pub struct SteadyPinger;
 impl Pinger for SteadyPinger {
     fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
         reply_after(target, Some(STEADY_DELAY))
+    }
+}
+
+#[derive(Clone, Default)]
+pub struct ScriptedNeighbours {
+    readings: Arc<Mutex<VecDeque<Vec<NeighbourRow>>>>,
+    reads: Arc<AtomicU32>,
+}
+
+impl ScriptedNeighbours {
+    #[must_use]
+    pub fn showing(rows: Vec<NeighbourRow>) -> Self {
+        Self {
+            readings: Arc::new(Mutex::new(VecDeque::from([rows]))),
+            reads: Arc::default(),
+        }
+    }
+
+    pub fn show(&self, rows: Vec<NeighbourRow>) {
+        *self.readings.lock().recovered() = VecDeque::from([rows]);
+    }
+
+    #[must_use]
+    pub fn then(self, rows: Vec<NeighbourRow>) -> Self {
+        self.readings.lock().recovered().push_back(rows);
+        self
+    }
+
+    #[must_use]
+    pub fn reads(&self) -> u32 {
+        self.reads.load(Ordering::Acquire)
+    }
+}
+
+impl Neighbours for ScriptedNeighbours {
+    fn read(&self, _adapter: &CaptureAdapter) -> NeighbourReading {
+        self.reads.fetch_add(1, Ordering::AcqRel);
+        let mut readings = self.readings.lock().recovered();
+        let rows = if readings.len() > 1 {
+            readings.pop_front()
+        } else {
+            readings.front().cloned()
+        };
+        NeighbourReading {
+            neighbour_table: Ok(rows.unwrap_or_default()),
+            hotspot: Hotspot::NotRunning,
+            own_hardware: Vec::new(),
+        }
     }
 }
 

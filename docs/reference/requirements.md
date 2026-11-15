@@ -11,6 +11,8 @@ What Sniffer needs to run.
 
 Sniffer doesn't support Windows 10.
 
+A Windows notification for an alert needs Settings > System > Notifications on, and no other command needs it.
+
 ## Npcap
 
 Npcap's free license doesn't let Sniffer bundle or silently install it, so you install it yourself from npcap.com.
