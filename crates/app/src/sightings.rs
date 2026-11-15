@@ -475,6 +475,7 @@ mod tests {
             state: CaptureState::Stopped,
             peer_count: 0,
             device_choice: DeviceChoice::AllDevices,
+            mirroring: sniffer_engine::mirroring::Mirroring::Off,
             other_devices: 0,
             can_tell_devices_apart: true,
             packets_before_console_sent: 0,

@@ -5,6 +5,7 @@ use super::CaptureSystem;
 use crate::adapter::{self, Adapter, AddressWatch, CaptureAdapter, ListFailure};
 use crate::capture::{self, CaptureEvent, Unopened};
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::npcap::{self, Npcap, NpcapLibrary, NpcapProblem};
 use crate::processes::{Processes, Reading, WindowsProcesses};
 use crate::service::{Cause, Sink};
@@ -53,6 +54,7 @@ impl CaptureSystem for WindowsCapture {
     fn open(
         &self,
         adapter: &CaptureAdapter,
+        mirroring: Mirroring,
         events: Sink<CaptureEvent>,
         special: Arc<Registry>,
     ) -> Result<(), Unopened> {
@@ -63,6 +65,7 @@ impl CaptureSystem for WindowsCapture {
             loaded,
             adapter.name.clone(),
             adapter.network,
+            mirroring,
             special,
             move |event| events.has_delivered(event),
         )
@@ -76,6 +79,7 @@ mod tests {
     use crate::adapter::{self, choose};
     use crate::capture::Unopened;
     use crate::capturing::{CaptureState, CaptureSystem};
+    use crate::mirroring::Mirroring;
     use crate::sniffer::{Need, Parts, Readiness, Sniffer};
     use crate::special::Registry;
     use crate::test_support::{has_started, until};
@@ -110,7 +114,12 @@ mod tests {
         };
         let events = crate::service::Sink::new(|_| true);
         assert_eq!(
-            capture.open(&adapter, events, Arc::new(Registry::built_in())),
+            capture.open(
+                &adapter,
+                Mirroring::Off,
+                events,
+                Arc::new(Registry::built_in())
+            ),
             Err(Unopened::NotLoaded)
         );
     }

@@ -56,6 +56,7 @@ pub(crate) struct Subcommand {
 pub(crate) const FLAG_PREFIX: &str = "--";
 pub(crate) const ADAPTER_FLAG: &str = "--adapter";
 pub(crate) const DEVICE_FLAG: &str = "--device";
+pub(crate) const MIRROR_FLAG: &str = "--mirror";
 pub(crate) const FOR_FLAG: &str = "--for";
 pub(crate) const NUMBERS_FLAG: &str = "--numbers";
 pub(crate) const SAVE_FLAG: &str = "--save";
@@ -69,9 +70,10 @@ pub(crate) const ADD_FLAG: &str = "--add";
 pub(crate) const REMOVE_FLAG: &str = "--remove";
 pub(crate) const REPLACE_FLAG: &str = "--replace";
 #[cfg(test)]
-pub(crate) const ALL_FLAGS: [&str; 13] = [
+pub(crate) const ALL_FLAGS: [&str; 14] = [
     ADAPTER_FLAG,
     DEVICE_FLAG,
+    MIRROR_FLAG,
     FOR_FLAG,
     NUMBERS_FLAG,
     SAVE_FLAG,

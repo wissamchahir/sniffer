@@ -2,6 +2,7 @@ use std::iter;
 
 use sniffer_engine::adapter::{Adapter, CaptureAdapter, Origin};
 use sniffer_engine::capturing::{Snapshot, Source};
+use sniffer_engine::mirroring::Mirroring;
 
 use crate::table;
 use crate::wording;
@@ -20,6 +21,9 @@ pub(crate) fn capture_lines(snapshot: &Snapshot, peers: usize) -> Vec<String> {
     match adapter(snapshot) {
         Ok(adapter) => {
             lines.push(wording::adapter(adapter));
+            if snapshot.mirroring == Mirroring::On {
+                lines.push(wording::MIRRORING_ON.to_owned());
+            }
             if adapter.origin == Origin::ThisComputer && snapshot.offer.is_none() {
                 lines.push(wording::THIS_COMPUTER.to_owned());
             }
@@ -99,6 +103,7 @@ mod tests {
     use sniffer_engine::test_support::outdated_npcap;
 
     use sniffer_engine::adapter::{CaptureAdapter, Origin};
+    use sniffer_engine::mirroring::Mirroring;
 
     use super::capture;
 
@@ -117,6 +122,7 @@ mod tests {
             state: CaptureState::Stopped,
             peer_count: 0,
             device_choice: sniffer_engine::watching::DeviceChoice::AllDevices,
+            mirroring: sniffer_engine::mirroring::Mirroring::Off,
             other_devices: 0,
             can_tell_devices_apart: true,
             packets_before_console_sent: 0,
@@ -277,6 +283,23 @@ mod tests {
         let snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter));
         assert!(capture(&snapshot, 0).ends_with(
             "Adapter: {6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}, Your choice, 10.0.0.0/8\nStopped\n0 peers\n"
+        ));
+    }
+
+    #[test]
+    fn says_mirroring_is_on_only_when_it_is() {
+        let address = Ipv4Addr::new(10, 0, 0, 2);
+        let adapter = CaptureAdapter {
+            name: "\\Device\\NPF_{6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}".to_owned(),
+            description: String::new(),
+            network: AddressBlock::new(address, 8).expect("a /8 block"),
+            origin: Origin::Chosen,
+        };
+        let mut snapshot = stopped(Some(Ok(ADMINISTRATORS)), Source::Found(adapter));
+        assert!(!capture(&snapshot, 0).contains("Mirroring"));
+        snapshot.mirroring = Mirroring::On;
+        assert!(capture(&snapshot, 0).ends_with(
+            "Adapter: {6D1A0C4E-55F1-4E0B-9F3E-2B7A3C8D9E10}, Your choice, 10.0.0.0/8\nMirroring: on, so the adapter hears the devices a switch mirrors to it, not only this PC.\nStopped\n0 peers\n"
         ));
     }
 

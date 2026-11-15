@@ -7,17 +7,19 @@ use super::{
 use crate::block::AddressBlock;
 use crate::libpcap;
 use crate::message::Message;
+use crate::mirroring::Mirroring;
 use crate::npcap::NpcapLibrary;
 use crate::special::Registry;
 
 fn opened(
     loaded: &NpcapLibrary,
     adapter: &str,
+    mirroring: Mirroring,
 ) -> Result<libpcap::Capture<libpcap::Active>, libpcap::Error> {
     let timeout = i32::try_from(STATISTICS_INTERVAL.as_millis()).unwrap_or(i32::MAX);
     libpcap::Capture::from_device(loaded, adapter).and_then(|inactive| {
         inactive
-            .promiscuous(false)
+            .promiscuous(mirroring.is_promiscuous())
             .immediate_mode(true)
             .timeout(timeout)
             .open()
@@ -28,6 +30,7 @@ pub fn start(
     loaded: &NpcapLibrary,
     adapter: String,
     network: AddressBlock,
+    mirroring: Mirroring,
     special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
@@ -36,6 +39,7 @@ pub fn start(
         std::thread::Builder::new().name("capture".to_owned()),
         adapter,
         network,
+        mirroring,
         special,
         send,
     )
@@ -46,13 +50,14 @@ fn start_on(
     thread: std::thread::Builder,
     adapter: String,
     network: AddressBlock,
+    mirroring: Mirroring,
     special: Arc<Registry>,
     send: impl FnMut(CaptureEvent) -> bool + Send + 'static,
 ) -> Result<(), Unopened> {
     thread
         .spawn(move || {
             Reporter::new(send).report(|send| {
-                opened(&loaded, &adapter)
+                opened(&loaded, &adapter, mirroring)
                     .and_then(|capture| filtered(capture, network))
                     .map_or_else(
                         |error| CaptureEnd::Failed(CaptureFailure::Npcap(NpcapError::from(error))),
@@ -79,6 +84,7 @@ pub(super) mod tests {
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL};
     use crate::libpcap;
+    use crate::mirroring::Mirroring;
     use crate::npcap::detect;
     use crate::recorder;
     use crate::session::numbers::tests::REPORT;
@@ -95,6 +101,17 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn opens_an_adapter_in_promiscuous_mode_and_without_it_with_npcap() {
+        let loaded = detect().expect("Npcap loads");
+        for mirroring in [Mirroring::On, Mirroring::Off] {
+            assert!(
+                opened(&loaded, "\\Device\\NPF_Loopback", mirroring).is_ok(),
+                "{mirroring}"
+            );
+        }
+    }
+
+    #[test]
     fn reports_why_a_capture_could_not_start_with_npcap() {
         let loaded = detect().expect("Npcap loads");
         let (sender, receiver) = mpsc::channel();
@@ -102,6 +119,7 @@ pub(super) mod tests {
             &loaded,
             "\\Device\\NPF_{00000000-0000-0000-0000-000000000000}".to_owned(),
             AddressBlock::try_from("192.168.137.0/24").expect("a block"),
+            Mirroring::Off,
             Arc::new(Registry::built_in()),
             move |event| sender.send(event).is_ok(),
         )
@@ -131,6 +149,7 @@ pub(super) mod tests {
             &loaded,
             adapter.name,
             adapter.network,
+            Mirroring::Off,
             Arc::new(Registry::built_in()),
             move |event| sender.send(event).is_ok(),
         )
@@ -161,6 +180,7 @@ pub(super) mod tests {
             &loaded,
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            Mirroring::Off,
             Arc::new(Registry::built_in()),
             move |event| sender.send(event).is_ok(),
         )
@@ -319,6 +339,7 @@ pub(super) mod tests {
         fn open(
             &self,
             adapter: &crate::adapter::CaptureAdapter,
+            mirroring: Mirroring,
             events: crate::service::Sink<CaptureEvent>,
             special: Arc<Registry>,
         ) -> Result<(), crate::capture::Unopened> {
@@ -334,7 +355,7 @@ pub(super) mod tests {
             match self.load {
                 Load::Loopback => {
                     let loaded = detect().expect("Npcap loads");
-                    let live = opened(&loaded, &adapter.name)
+                    let live = opened(&loaded, &adapter.name, mirroring)
                         .and_then(|capture| crate::capture::filtered(capture, network))
                         .map_err(|error| {
                             crate::capture::Unopened::Thread(crate::message::Message::new(format!(
@@ -863,6 +884,7 @@ pub(super) mod tests {
             std::thread::Builder::new().stack_size(UNRESERVABLE_STACK_BYTES),
             "\\Device\\NPF_Loopback".to_owned(),
             AddressBlock::try_from("127.0.0.0/8").expect("a block"),
+            Mirroring::Off,
             Arc::new(Registry::built_in()),
             |_| true,
         );

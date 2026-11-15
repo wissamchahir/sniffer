@@ -17,6 +17,7 @@ use crate::line::{LineService, LineState, Pinger};
 use crate::lists::{Lists, ListsService, ListsSystem, Report, Sources};
 use crate::location::{Locations, Place};
 use crate::lookups::{self, Answers, LookupProblem, LookupService, LookupSystem, Lookups};
+use crate::mirroring::Mirroring;
 use crate::network::Network;
 #[cfg(windows)]
 use crate::network::WindowsNetwork;
@@ -213,6 +214,10 @@ fn start_storage(
         capture.has_sent(Command::ChooseDevice(storage.read(Stored::device_choice))),
         Step::SavedDeviceChoice,
     );
+    wiring.join(
+        capture.has_sent(Command::ChooseMirroring(storage.read(Stored::mirroring))),
+        Step::SavedMirroring,
+    );
     wiring.check()?;
     Ok((storage, events))
 }
@@ -395,6 +400,11 @@ impl Sniffer {
     }
 
     #[must_use]
+    pub fn choose_mirroring(&self, mirroring: Mirroring) -> bool {
+        self.capture.has_sent(Command::ChooseMirroring(mirroring))
+    }
+
+    #[must_use]
     pub fn choose_process(&self, choice: Option<ProcessName>) -> bool {
         self.capture.has_sent(Command::ChooseProcess(choice))
     }
@@ -501,6 +511,11 @@ impl Sniffer {
 
     pub fn notes(&self, peer: IpAddr) -> Result<PeerNotes, Problem> {
         self.storage.read(|stored| stored.notes(peer))
+    }
+
+    #[must_use]
+    pub fn mirroring(&self) -> Mirroring {
+        self.storage.read(Stored::mirroring)
     }
 
     #[must_use]
@@ -775,6 +790,7 @@ mod tests {
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
     use crate::message::Message;
+    use crate::mirroring::Mirroring;
     use crate::network::ScriptedNetwork;
     use crate::peers::Traffic;
     use crate::service::{
@@ -1104,6 +1120,32 @@ mod tests {
         assert_eq!(sightings.rows[0].address, GOOGLE);
         assert_eq!(sightings.rows[0].traffic, None);
         assert!(sightings.devices.is_empty());
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
+    fn reads_a_saved_mirroring_choice_and_sends_a_new_one_to_the_capture() {
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        assert_eq!(storage.edit(Edit::ChooseMirroring(Mirroring::On)), Ok(()));
+        assert_eq!(storage.stop(), Ok(()));
+        let sniffer = TestEngine::default()
+            .capturing(one_pc())
+            .with_folders(Ok(scratch.folders()))
+            .build()
+            .expect("the services start");
+        assert_eq!(sniffer.mirroring(), Mirroring::On);
+        assert!(until(&sniffer.changes, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.mirroring() == Mirroring::On)
+        }));
+        assert!(sniffer.choose_mirroring(Mirroring::Off));
+        assert!(until(&sniffer.changes, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.mirroring() == Mirroring::Off)
+        }));
         assert_eq!(sniffer.stop(), Ok(()));
     }
 

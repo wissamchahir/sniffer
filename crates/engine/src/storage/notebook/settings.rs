@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, Value};
 use crate::line::DEFAULT_TARGET;
+use crate::mirroring::Mirroring;
 use crate::watching::DeviceChoice;
 
 use super::{EditError, read};
@@ -10,11 +11,13 @@ use super::{EditError, read};
 const ADAPTER: &str = "adapter";
 const DEVICE: &str = "device";
 const LINE_TARGET: &str = "line-target";
+const MIRRORING: &str = "mirroring";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Settings {
     choice: Choice,
     device: DeviceChoice,
+    mirroring: Mirroring,
     line_target: IpAddr,
 }
 
@@ -23,6 +26,7 @@ impl Default for Settings {
         Self {
             choice: Choice::default(),
             device: DeviceChoice::default(),
+            mirroring: Mirroring::default(),
             line_target: DEFAULT_TARGET,
         }
     }
@@ -32,11 +36,12 @@ impl Settings {
     pub(crate) fn load(database: &Database) -> Result<(Self, usize), DatabaseError> {
         let found = read(
             database,
-            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ?",
+            "SELECT name, value FROM settings WHERE name = ? OR name = ? OR name = ? OR name = ?",
             &[
                 Value::Text(ADAPTER),
                 Value::Text(LINE_TARGET),
                 Value::Text(DEVICE),
+                Value::Text(MIRRORING),
             ],
             |row| Ok((row.required_text(0)?, row.required_text(1)?)),
         )?;
@@ -53,6 +58,13 @@ impl Settings {
             .find(|(name, _)| name.as_str() == DEVICE)
             .and_then(|(_, text)| DeviceChoice::parse(text))
             .unwrap_or_default();
+        let mirroring = found
+            .rows
+            .iter()
+            .rev()
+            .find(|(name, _)| name.as_str() == MIRRORING)
+            .and_then(|(_, text)| Mirroring::parse(text))
+            .unwrap_or_default();
         let line_target = found
             .rows
             .iter()
@@ -64,6 +76,7 @@ impl Settings {
             Self {
                 choice,
                 device,
+                mirroring,
                 line_target,
             },
             found.skipped,
@@ -78,6 +91,10 @@ impl Settings {
         self.device = device;
     }
 
+    pub(crate) fn apply_mirroring(&mut self, mirroring: Mirroring) {
+        self.mirroring = mirroring;
+    }
+
     pub(crate) fn apply_line_target(&mut self, target: IpAddr) {
         self.line_target = target;
     }
@@ -88,6 +105,10 @@ impl Settings {
 
     pub(crate) fn device(&self) -> DeviceChoice {
         self.device
+    }
+
+    pub(crate) fn mirroring(&self) -> Mirroring {
+        self.mirroring
     }
 
     pub(crate) fn line_target(&self) -> IpAddr {
@@ -106,6 +127,14 @@ pub(crate) fn choose_device(
 ) -> Result<DeviceChoice, EditError> {
     write(database, DEVICE, &choice.to_string())?;
     Ok(choice)
+}
+
+pub(crate) fn choose_mirroring(
+    database: &Database,
+    mirroring: Mirroring,
+) -> Result<Mirroring, EditError> {
+    write(database, MIRRORING, &mirroring.to_string())?;
+    Ok(mirroring)
 }
 
 pub(crate) fn set_line_target(database: &Database, target: IpAddr) -> Result<IpAddr, EditError> {

@@ -17,7 +17,7 @@ Where each number comes from is in [measurements.md](measurements.md).
 | One adapter at a time              | A capture runs on one adapter                                                                                                                                                                                                                     |
 | Ethernet and raw IP links only     | Any other link type, like Npcap's loopback adapter, stops the capture                                                                                                                                                                             |
 | No packet contents kept            | Sniffer reads each packet's addresses, ports, size and time, and a Teredo packet's inner addresses, and keeps no payload                                                                                                                          |
-| No promiscuous mode                | Sniffer opens the adapter with promiscuous mode off, so it sees only frames addressed to or sent by the PC's adapter, and a console on the same Wi-Fi that does not share through the PC shows nothing                                            |
+| Promiscuous mode off by default    | Sniffer opens the adapter with promiscuous mode off, so it sees only frames addressed to or sent by the PC's adapter, and a console on the same Wi-Fi that does not share through the PC shows nothing, until `sniffer choose --mirror on` turns it on for a switch's mirror port |
 
 An IPv6 session between two public addresses shows none of its players, a Teredo session shows only the peers whose inner packets name an address Sniffer can read, and a relayed session shows the relay as one row and none of its players behind it.
 

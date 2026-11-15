@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::hiding::Rule;
+use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::sniffer::{Need, Sniffer, StorageOnly};
 use sniffer_engine::storage::{
     AddressList, Edit, ListName, NonEmptyText, NotebookFile, PeerHistory, Query, has_words,
@@ -13,9 +14,9 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, CommandFailure, DEVICE_FLAG, FLAG_PREFIX, FROM_FLAG, Host, Options,
-    PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional, unwritable,
-    with_engine, with_storage,
+    ADAPTER_FLAG, ADD_FLAG, CommandFailure, DEVICE_FLAG, FLAG_PREFIX, FROM_FLAG, Host, MIRROR_FLAG,
+    Options, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG, Subcommand, TEXT_FLAG, options, positional,
+    unwritable, with_engine, with_storage,
 };
 use crate::wording;
 
@@ -288,7 +289,7 @@ fn choose(
     output: &mut dyn Write,
     host: &Host<'_>,
 ) -> Result<(), CommandFailure> {
-    let options = options(arguments, &[ADAPTER_FLAG, DEVICE_FLAG])?;
+    let options = options(arguments, &[ADAPTER_FLAG, DEVICE_FLAG, MIRROR_FLAG])?;
     let adapter = options
         .get(ADAPTER_FLAG)
         .filter(|given| has_words(given))
@@ -300,7 +301,14 @@ fn choose(
         ),
         None => None,
     };
-    if adapter.is_none() && device.is_none() {
+    let mirroring = match options.get(MIRROR_FLAG).filter(|given| has_words(given)) {
+        Some(given) => Some(
+            Mirroring::parse(given)
+                .ok_or_else(|| CommandFailure::Usage(wording::not_on_or_off(given)))?,
+        ),
+        None => None,
+    };
+    if adapter.is_none() && device.is_none() && mirroring.is_none() {
         return Err(CommandFailure::Usage(wording::no_choice()));
     }
     let mut done = Vec::new();
@@ -309,6 +317,9 @@ fn choose(
     }
     if let Some(choice) = device {
         done.push(wording::device_chosen(choice));
+    }
+    if let Some(choice) = mirroring {
+        done.push(wording::mirroring_chosen(choice));
     }
     with_storage(host, |storage| {
         if let Some(choice) = adapter {
@@ -319,6 +330,11 @@ fn choose(
         if let Some(choice) = device {
             storage
                 .edit(Edit::ChooseDevice(choice))
+                .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
+        }
+        if let Some(choice) = mirroring {
+            storage
+                .edit(Edit::ChooseMirroring(choice))
                 .map_err(|problem| CommandFailure::Unable(wording::storage_problem(&problem)))?;
         }
         for line in done {
@@ -1013,7 +1029,7 @@ mod tests {
             (
                 2,
                 "",
-                "--adapter or --device is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
+                "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
             )
         );
         assert_eq!(
@@ -1021,7 +1037,7 @@ mod tests {
             (
                 2,
                 "",
-                "--device takes a hardware address, not not-a-device.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
+                "--device takes a hardware address, not not-a-device.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
             )
         );
     }
@@ -1068,6 +1084,82 @@ mod tests {
             "{}",
             watched.output
         );
+    }
+
+    #[test]
+    fn remembers_switch_mirroring_and_shows_it_in_watch_after_a_restart() {
+        let scratch = Scratch::new();
+        let prepared = run_creating(
+            &["lists"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(prepared.code, 0, "{}", prepared.errors);
+        let refused = run_creating(
+            &["choose", "--mirror", "maybe"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(
+            said(&refused),
+            (
+                2,
+                "",
+                "--mirror takes on or off, not maybe.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
+            )
+        );
+        let chosen = run_creating(
+            &["choose", "--mirror", "on"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(
+            said(&chosen),
+            (
+                0,
+                "Sniffer will open the adapter in promiscuous mode, to hear what a switch mirrors to it.\n",
+                ""
+            )
+        );
+        let watched = run_creating(
+            &["watch", "--for", "1"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(
+            watched
+                .output
+                .contains("\nMirroring: on, so the adapter hears"),
+            "{}",
+            watched.output
+        );
+        let off = run_creating(
+            &["choose", "--mirror", "OFF"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(
+            said(&off),
+            (
+                0,
+                "Sniffer will open the adapter without promiscuous mode.\n",
+                ""
+            )
+        );
+        let watched = run_creating(
+            &["watch", "--for", "1"],
+            watch_parts(&scratch, Vec::new()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(watched.code, 0, "{}", watched.errors);
+        assert!(!watched.output.contains("Mirroring"), "{}", watched.output);
     }
 
     #[test]
@@ -1892,7 +1984,7 @@ mod tests {
             (
                 2,
                 "",
-                "--adapter or --device is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))\n"
+                "--adapter, --device or --mirror is needed.\nUsage: sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))\n"
             )
         );
         assert_eq!(

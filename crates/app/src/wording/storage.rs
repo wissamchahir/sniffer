@@ -3,6 +3,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::folders::FolderError;
+use sniffer_engine::mirroring::Mirroring;
 use sniffer_engine::storage::{
     AddressListFailure, Contents, Counts, DatabaseFailure, DatabaseRefusal, EditError,
     EntryProblem, ExportFailure, FORMAT, ImportFailure, ImportReport, LONGEST_LABEL,
@@ -11,7 +12,8 @@ use sniffer_engine::storage::{
 use sniffer_engine::watching::DeviceChoice;
 
 use crate::command::{
-    ADAPTER_FLAG, ADD_FLAG, DEVICE_FLAG, FROM_FLAG, PEER_FLAG, REMOVE_FLAG, REPLACE_FLAG,
+    ADAPTER_FLAG, ADD_FLAG, DEVICE_FLAG, FROM_FLAG, MIRROR_FLAG, PEER_FLAG, REMOVE_FLAG,
+    REPLACE_FLAG,
 };
 
 use super::general::{counted, shown};
@@ -24,9 +26,8 @@ pub(crate) const LIST_USAGE: &str = "sniffer list (--peer ADDRESS --add LIST | -
 pub(crate) const LIST_SUMMARY: &str =
     "Adds a peer to one of your lists, takes it off, or adds every address in a file";
 pub(crate) const CHOOSE_USAGE: &str =
-    "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all))";
-pub(crate) const CHOOSE_SUMMARY: &str =
-    "Remembers the adapter and the device that watch and status count without flags";
+    "sniffer choose (--adapter (ID | automatic) | --device (HARDWARE | all) | --mirror (on | off))";
+pub(crate) const CHOOSE_SUMMARY: &str = "Remembers the adapter, the device and switch mirroring that watch and status use without flags";
 pub(crate) const PEER_USAGE: &str = "sniffer peer --peer ADDRESS";
 pub(crate) const PEER_SUMMARY: &str = "Prints a peer's label, note, lists, source-dated details, history, packet sizes and time between packets";
 pub(crate) const HISTORY_USAGE: &str = "sniffer history";
@@ -75,7 +76,11 @@ pub(crate) fn not_a_hardware_address(given: &str) -> String {
 }
 
 pub(crate) fn no_choice() -> String {
-    format!("{ADAPTER_FLAG} or {DEVICE_FLAG} is needed.")
+    format!("{ADAPTER_FLAG}, {DEVICE_FLAG} or {MIRROR_FLAG} is needed.")
+}
+
+pub(crate) fn not_on_or_off(given: &str) -> String {
+    format!("{MIRROR_FLAG} takes on or off, not {given}.")
 }
 
 pub(crate) fn read_failure(path: &str, why: impl Display) -> String {
@@ -134,6 +139,16 @@ pub(crate) fn device_chosen(choice: DeviceChoice) -> String {
         DeviceChoice::Device(_) => {
             format!("Sniffer will count only the packets of {choice}.")
         }
+    }
+}
+
+pub(crate) fn mirroring_chosen(mirroring: Mirroring) -> String {
+    match mirroring {
+        Mirroring::On => {
+            "Sniffer will open the adapter in promiscuous mode, to hear what a switch mirrors to it."
+                .to_owned()
+        }
+        Mirroring::Off => "Sniffer will open the adapter without promiscuous mode.".to_owned(),
     }
 }
 

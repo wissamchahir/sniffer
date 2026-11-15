@@ -4,6 +4,7 @@ use std::net::IpAddr;
 use crate::adapter::Choice;
 use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
+use crate::mirroring::Mirroring;
 use crate::recording::LONGEST_LINE;
 use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
@@ -175,6 +176,7 @@ pub enum Edit {
     },
     Choose(Choice),
     ChooseDevice(DeviceChoice),
+    ChooseMirroring(Mirroring),
     LineTarget(IpAddr),
 }
 
@@ -204,6 +206,7 @@ pub(crate) enum Change {
     RemovedRule(RuleId),
     Chose(Choice),
     ChoseDevice(DeviceChoice),
+    ChoseMirroring(Mirroring),
     ChoseTarget(IpAddr),
 }
 
@@ -251,6 +254,9 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         Edit::Choose(choice) => settings::choose(database, choice).map(Change::Chose),
         Edit::ChooseDevice(choice) => {
             settings::choose_device(database, *choice).map(Change::ChoseDevice)
+        }
+        Edit::ChooseMirroring(mirroring) => {
+            settings::choose_mirroring(database, *mirroring).map(Change::ChoseMirroring)
         }
         Edit::LineTarget(target) => {
             settings::set_line_target(database, *target).map(Change::ChoseTarget)
@@ -475,6 +481,7 @@ fn read<T>(
 #[cfg(test)]
 mod tests {
     use crate::database::DatabaseFailure;
+    use crate::mirroring::Mirroring;
     use std::collections::BTreeSet;
     use std::fs;
     use std::net::{IpAddr, Ipv4Addr};
@@ -569,6 +576,7 @@ mod tests {
                 "\\Device\\NPF_{D2C4A6E8-1B3D}",
             ))),
             Edit::ChooseDevice(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])),
+            Edit::ChooseMirroring(Mirroring::On),
         ];
         for (seconds, change) in (1..).zip(changes) {
             assert_eq!(edit(&database, &change, seconds), Ok(()));
@@ -610,6 +618,7 @@ mod tests {
             loaded.settings.device(),
             DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])
         );
+        assert_eq!(loaded.settings.mirroring(), Mirroring::On);
     }
 
     #[test]
