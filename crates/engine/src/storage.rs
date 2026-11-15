@@ -128,7 +128,7 @@ impl Stored {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::{BTreeMap, BTreeSet};
     use std::io::Cursor;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -166,6 +166,15 @@ mod tests {
             &scratch.path().join("Roaming"),
             &scratch.path().join("Local"),
         )
+    }
+
+    pub(crate) fn refuse_joins(folders: &Folders) {
+        let database = File::History.open(folders.local()).expect("history opens");
+        database
+            .execute(
+                "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
+            )
+            .expect("a trigger that refuses");
     }
 
     fn sniffer(folders: Result<Folders, FolderError>, computer: TestCapture) -> Sniffer {
@@ -1509,13 +1518,7 @@ mod tests {
     fn a_resumed_capture_keeps_a_failed_history_save_visible() {
         let scratch = Scratch::new();
         let folders = folders(&scratch);
-        let database = File::History.open(folders.local()).expect("history opens");
-        database
-            .execute(
-                "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
-            )
-            .expect("a trigger that refuses");
-        drop(database);
+        refuse_joins(&folders);
         let changes = Changes::default();
         let (sender, receiver) = mpsc::channel::<Sink<Event>>();
         let watching = start(Stored::default(), &changes, move |publisher, mailbox| {
@@ -1709,13 +1712,7 @@ mod tests {
     fn stop_says_when_the_last_save_failed() {
         let scratch = Scratch::new();
         let folders = folders(&scratch);
-        let database = File::History.open(folders.local()).expect("history opens");
-        database
-            .execute(
-                "CREATE TRIGGER refuse BEFORE INSERT ON joins BEGIN SELECT RAISE(ABORT, 'the disk said no'); END;",
-            )
-            .expect("a trigger that refuses");
-        drop(database);
+        refuse_joins(&folders);
         let watching = sniffer(
             Ok(folders),
             TestCapture::delivering(vec![datagram_at(FRIEND, Direction::Sent, 100)]),

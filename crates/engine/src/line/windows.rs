@@ -75,6 +75,11 @@ fn opened(handle: HANDLE) -> Option<HANDLE> {
     (handle != INVALID_HANDLE_VALUE && !handle.0.is_null()).then_some(handle)
 }
 
+fn answered(replies: u32, status: u32, round_trip_milliseconds: u32) -> Option<Duration> {
+    (replies != 0 && status == IP_SUCCESS.cast_unsigned())
+        .then(|| Duration::from_millis(u64::from(round_trip_milliseconds)))
+}
+
 fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
     let request = [0_u8; REQUEST_BYTES];
     let mut reply = Ipv4Reply::default();
@@ -96,10 +101,7 @@ fn ping_ipv4(address: Ipv4Addr, timeout: Duration) -> Option<Duration> {
         )
     };
     let _ = unsafe { IcmpCloseHandle(handle) };
-    if replies == 0 || reply.reply.Status != IP_SUCCESS.cast_unsigned() {
-        return None;
-    }
-    Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))
+    answered(replies, reply.reply.Status, reply.reply.RoundTripTime)
 }
 
 fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
@@ -132,15 +134,18 @@ fn ping_ipv6(address: Ipv6Addr, timeout: Duration) -> Option<Duration> {
         )
     };
     let _ = unsafe { IcmpCloseHandle(handle) };
-    if replies == 0 || reply.reply.Status != IP_SUCCESS.cast_unsigned() {
-        return None;
-    }
-    Some(Duration::from_millis(u64::from(reply.reply.RoundTripTime)))
+    answered(replies, reply.reply.Status, reply.reply.RoundTripTime)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::WindowsPinger;
+    use std::net::{IpAddr, Ipv6Addr};
+    use std::ptr;
+    use std::time::Duration;
+
+    use sniffer_bindings::{HANDLE, INVALID_HANDLE_VALUE, IP_SUCCESS};
+
+    use super::{WindowsPinger, answered, opened};
     use crate::line::{DEFAULT_TARGET, ECHO_TIMEOUT, Pinger};
 
     #[test]
@@ -167,5 +172,39 @@ mod tests {
             crate::test_support::measurement("The echo reply's spare room"),
             Some(u64::try_from(super::TAIL_BYTES).expect("the spare room fits a u64"))
         );
+    }
+
+    #[test]
+    fn pings_its_own_ipv6_loopback() {
+        assert!(
+            WindowsPinger
+                .ping(IpAddr::V6(Ipv6Addr::LOCALHOST), ECHO_TIMEOUT)
+                .is_some(),
+            "::1 did not answer an echo"
+        );
+    }
+
+    #[test]
+    fn hears_nothing_from_the_ipv6_documentation_range() {
+        let documentation = "2001:db8::1".parse::<Ipv6Addr>().expect("an address");
+        assert_eq!(
+            WindowsPinger.ping(IpAddr::V6(documentation), ECHO_TIMEOUT),
+            None
+        );
+    }
+
+    #[test]
+    fn counts_an_echo_only_when_a_reply_came_back_successful() {
+        let success = IP_SUCCESS.cast_unsigned();
+        assert_eq!(answered(1, success, 7), Some(Duration::from_millis(7)));
+        assert_eq!(answered(0, success, 7), None);
+    }
+
+    #[test]
+    fn refuses_a_handle_windows_marks_as_failed() {
+        assert_eq!(opened(INVALID_HANDLE_VALUE), None);
+        assert_eq!(opened(HANDLE(ptr::null_mut())), None);
+        let open = HANDLE(ptr::dangling_mut());
+        assert_eq!(opened(open), Some(open));
     }
 }

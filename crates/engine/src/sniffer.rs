@@ -814,6 +814,7 @@ mod tests {
     use crate::devices::{Hotspot, NeighbourRow, NeighbourState, Neighbours, Reading};
     use crate::folders::Folders;
     use crate::http::Exchange;
+    use crate::line::Pinger;
     use crate::lists::Lists;
     use crate::lists::hiding::{RuleId, Target};
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
@@ -828,7 +829,8 @@ mod tests {
     use crate::service::{Cause, Changes, StartError, StartFailure, Step, Stopped, Waited, start};
     use crate::session::{EveryAddressUnlisted, Numbers};
     use crate::special::Registry;
-    use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, ask};
+    use crate::storage::tests::refuse_joins;
+    use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
     use crate::test_support::Scratch;
     use crate::test_support::{GOOGLE, Opening, TestCapture, TestEngine};
     use crate::test_support::{PATIENCE, settle_within, until};
@@ -1529,6 +1531,70 @@ mod tests {
         let again = StorageOnly::open(Ok(folders)).expect("the storage starts again");
         assert_eq!(label(&again), Some("Friend".to_owned()));
         assert!(again.stop().is_ok());
+    }
+
+    struct HeldPinger {
+        started: mpsc::Sender<()>,
+        gate: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl Pinger for HeldPinger {
+        fn ping(&self, _target: IpAddr, _timeout: Duration) -> Option<Duration> {
+            let _ = self.started.send(());
+            let _ = self
+                .gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .recv();
+            None
+        }
+    }
+
+    #[test]
+    fn a_stop_names_a_service_thread_still_running_at_its_deadline() {
+        let (started, is_started) = mpsc::channel();
+        let (gate, is_open) = mpsc::channel();
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .pinging(HeldPinger {
+                started,
+                gate: Mutex::new(is_open),
+            })
+            .build()
+            .expect("the services start");
+        assert!(sniffer.capture.has_sent(Command::start()));
+        is_started
+            .recv_timeout(PATIENCE)
+            .expect("the line pings once the capture starts");
+        assert_eq!(
+            sniffer.stop_within(STATISTICS_INTERVAL),
+            Err(StopError::StillRunning("line".to_owned()))
+        );
+        drop(gate);
+    }
+
+    #[test]
+    fn a_storage_only_stop_says_when_the_last_save_failed() {
+        let scratch = Scratch::new();
+        refuse_joins(&scratch.folders());
+        let sniffer = TestEngine::new(Arc::new(Computer::offline()))
+            .capturing(one_pc())
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, PATIENCE, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        let Sniffer {
+            capture, storage, ..
+        } = sniffer;
+        assert_eq!(capture.finish(), Ok(()));
+        assert!(matches!(
+            StorageOnly { storage }.stop(),
+            Err(StopError::Save(Problem::Failed(_)))
+        ));
     }
 
     #[test]
