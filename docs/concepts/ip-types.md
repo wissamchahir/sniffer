@@ -49,6 +49,10 @@ The address is on Valve's Steam relay list, or its network is one of these.
 | Riot     | AS6507             |
 | Bungie   | AS394073           |
 
+Rockstar's two networks carry its service and relay addresses, not players' own connections: `prod.ros.rockstargames.com` resolved to `192.81.241.100` inside AS46555 on 2026-11-15, and Session-Sniffer's [relay check](https://raw.githubusercontent.com/BUZZARDGTA/Session-Sniffer/main/src/session_sniffer/networking/third_party_servers.py) names the Take-Two ranges for GTA V relays, read the same day.
+No Rockstar page says how GTA Online connects: its [PS5 support page](https://support.rockstargames.com/articles/5yEBIQh0VeCqDQLEwy5YqO), last updated 2024-07-05, lists the ports to open and names no peer, host or relay.
+The peer mesh with one session host rests on third-party observations, like [Session-Sniffer's tips page](https://github.com/BUZZARDGTA/Session-Sniffer/wiki/Tips-and-Tricks), read on 2026-11-15, which says the host is typically the player with the oldest Last Rejoin.
+Both networks are registered to Take-Two Interactive Software, Inc., in [ARIN's record](https://rdap.arin.net/registry/autnum/46555) for AS46555 and [RIPE's record](https://rdap.db.ripe.net/autnum/202021) for AS202021, read on 2026-11-15, so Rockstar names the game and Take-Two holds the networks.
 Activision, Epic, Nintendo, EA, Bandai Namco and Behaviour stay off the list until a capture shows game traffic from their networks.
 Ubisoft, Xbox, Capcom, FromSoftware, Psyonix and Innersloth have no network of their own, so their servers show as Hosting.
 
@@ -78,6 +82,8 @@ The address is on a VPN company's list, or its network is one of these.
 Each network's registry holder is the VPN company, though it covers only part of that company's servers.
 [NoPing](https://www.noping.com/) calls itself a "Game Booster" that picks "faster, more stable paths to the game server", so it is a game booster that routes traffic through its servers.
 It shows as VPN by Sniffer's own reading of 2026-11-15, and its network's registry holder is its maker, 1ncrivel Sistemas.
+Other game boosters publish no address list: [ExitLag](https://www.exitlag.com/), [WTFast](https://www.wtfast.com/) and [Mudfish](https://mudfish.net/) describe route optimisation or list their nodes by city and hosting company, read on 2026-11-15.
+RIPEstat's name search finds no network of theirs to match, read on 2026-11-15, so Sniffer can't name a peer on them.
 
 ### Satellite
 
@@ -104,6 +110,11 @@ Starlink's feed also holds rows Cloudflare's AS13335 announces, such as `69.195.
 Avanti's AS39356 is held by Avanti Broadband Ltd, whose RIPE record gives Priory House, 6 Wrights Lane, London, the registered office on [Avanti's own site](https://www.avanti.space/), which says "We own and operate a fleet of four Ka-band HYLAS satellites".
 Eutelsat's AS29286 is held by Skylogic S.p.A., whose [purchase terms on Eutelsat's site](https://www.eutelsat.com/system/files/2025-08/DOC_Group_GTC-Purchase-Skylogic-SPA_EN_010725.pdf) let it assign an order "to any of Eutelsat Group's companies".
 Both were read on 2026-11-15.
+Speedcast's [about page](https://www.speedcast.com/about-us/) says it delivers "a multi-orbit, multi-band satellite network" that also combines "satellite, cellular, fiber, and other terrestrial technologies", read on 2026-11-15, so its AS4913 and AS5666 carry more than satellite users.
+Marlink's [company page](https://www.marlink.com/company) says it combines "satellite, LEO, terrestrial and 4G/5G networks into a single, managed connectivity layer", read on 2026-11-15, so its AS5377 is mixed too.
+Inmarsat's [about page](https://www.inmarsat.com/about/) calls it "Inmarsat Maritime, a Viasat company", read on 2026-11-15.
+Yahsat is now part of Space42, whose [about page](https://space42.ai/en/lp/about.html) calls itself "the UAE-based AI-powered SpaceTech company" and lists the "Al Yah 4 and 5" satellites, read on 2026-11-15.
+Hispasat Germany's AS39151 and Hispamar's AS28273 are one group: [axessnet.com](https://www.axessnet.com/) and [hispamar.com.br](https://www.hispamar.com.br/) both serve Hispasat's [page](https://www.hispasat.com/en/), which sells "Trusted and Reliable Satellite Solutions", read on 2026-11-15.
 Sniffer never matches satellite networks by name, because unrelated networks also carry names like Starlink or EchoStar.
 
 ### Hosting, from published lists
@@ -149,6 +160,7 @@ Only a reverse DNS name that points back to the peer counts, since a name that p
 That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
 `MOBILITY` and `WIRELESSDATANETWORK` are the names on some AT&T, Bell and Verizon blocks, but plain `WIRELESS` isn't a word here, by Sniffer's own choice of 2026-11-15, which no measurement backs yet.
+A reverse DNS name's `wireless` part still counts, also by Sniffer's own choice of 2026-11-15: a verified name comes from the address's own zone, while a network name covers blocks of several kinds, and no measurement backs the difference yet.
 The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL` and `REISEMOBIL` are taken out first, so a car club or an estate agent doesn't count, while `FREEMOBILE` still does.
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
@@ -254,13 +266,15 @@ Anything else, like a government or business network.
 
 | Peer                                                                          | Shows as  | Why                                                |
 | ----------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
-| A phone on a carrier that hides it, like EE, Jio or MegaFon                   | ISP       | The carrier's records do not always say mobile     |
+| A phone on a carrier that hides it, like Jio or MegaFon                       | ISP       | The carrier's records do not always say mobile     |
 | A VPN server off its company's list and networks                              | Not VPN   | Sniffer knows a VPN only by its lists and networks |
 | A VPN that runs through home connections, like Mysterium                      | ISP       | Its exits are real home connections                |
 | An Xbox service                                                               | Hosting   | Xbox services run on Azure                         |
 | A plane or ship on Viasat or Eutelsat                                         | Satellite | Those networks also carry aviation and sea traffic |
 
 MegaFon's records say mobile on some blocks: [RIPE](https://rest.db.ripe.net/search.json?query-string=MF-CENTER-3G-Static-Pool&type-filter=inetnum) names seven of them `MF-CENTER-3G-Static-Pool`, like `37.28.185.0 - 37.28.185.255`, "Center Branch of OJSC MegaFon GPRS Static Pool", and Sniffer reads those blocks as Mobile, as checked on 2026-11-15.
+EE can't be checked: [RIPEstat](https://stat.ripe.net/data/announced-prefixes/data.json?resource=AS12576) lists no announced prefixes for AS12576, held by "EE EE Limited", read on 2026-11-15, so the doc no longer names it.
+T-Mobile US still hides mobile on part of its space: [ARIN](https://rdap.arin.net/registry/ip/172.56.0.1) gives its TMO9 and TMO2 blocks the geofeed remark that matches `MOBILE`, while [TMO3](https://rdap.arin.net/registry/ips?name=TMO3) gives none, read on 2026-11-15, so a peer there reads Mobile on some blocks only.
 A mobile address on a console means a phone hotspot or a 4G or 5G router, and Sniffer cannot tell which.
 
 ## Not measured yet
