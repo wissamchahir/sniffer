@@ -14,12 +14,12 @@ impl Table {
     }
 
     pub(crate) fn render(&self) -> String {
-        let mut text = format!(
+        let header = format!(
             "{:<17}{:>10} {:<11}{:>11}{:>12}{:>20}{:>12}\n",
             "mode", "count", "unit", "seconds", "a second", "most held", "start"
         );
-        for measurement in &self.measurements {
-            text.push_str(&format!(
+        let rows = self.measurements.iter().map(|measurement| {
+            format!(
                 "{:<17}{:>10} {:<11}{:>11.6}{:>12}{:>20}{:>12.6}\n",
                 measurement.mode.name(),
                 grouped(measurement.count),
@@ -28,13 +28,16 @@ impl Table {
                 grouped(measurement.rate()),
                 bytes(u64::try_from(measurement.most_held).unwrap_or(u64::MAX)),
                 measurement.start.as_secs_f64()
-            ));
-        }
-        match self.executable_bytes {
-            Some(bytes) => text.push_str(&format!("sniffer.exe {}\n", self::bytes(bytes))),
-            None => text.push_str("sniffer.exe absent\n"),
-        }
-        text
+            )
+        });
+        let executable = match self.executable_bytes {
+            Some(bytes) => format!("sniffer.exe {}\n", self::bytes(bytes)),
+            None => "sniffer.exe absent\n".to_owned(),
+        };
+        std::iter::once(header)
+            .chain(rows)
+            .chain(std::iter::once(executable))
+            .collect()
     }
 }
 

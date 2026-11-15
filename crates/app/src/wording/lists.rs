@@ -73,19 +73,19 @@ pub(crate) fn ip_type_named(name: &str) -> Option<IpType> {
 
 pub(crate) fn classification(classification: &Classification<'_>) -> String {
     let typing = classification.typing();
-    let mut text = ip_type(typing.ip_type).to_owned();
-    match typing.matched {
-        Matched::List(owner) => text.push_str(&format!(", {}", shown(owner))),
+    let matched = match typing.matched {
+        Matched::List(owner) => format!(", {}", shown(owner)),
         Matched::Company { name, network } => {
-            text.push_str(&format!(", {} {}", shown(name), as_number(network)));
+            format!(", {} {}", shown(name), as_number(network))
         }
         Matched::Network { owner, network } => {
-            text.push_str(&format!(", {} {}", shown(owner), as_number(network)));
+            format!(", {} {}", shown(owner), as_number(network))
         }
-        Matched::Hostname => text.push_str(", reverse DNS"),
-        Matched::Registration => text.push_str(", RDAP"),
-        Matched::Nothing => {}
-    }
+        Matched::Hostname => ", reverse DNS".to_owned(),
+        Matched::Registration => ", RDAP".to_owned(),
+        Matched::Nothing => String::new(),
+    };
+    let text = ip_type(typing.ip_type).to_owned() + &matched;
     let mut marks = Vec::new();
     if typing.is_stale {
         marks.push("stale");
@@ -93,10 +93,11 @@ pub(crate) fn classification(classification: &Classification<'_>) -> String {
     if matches!(classification, Classification::Provisional(_)) {
         marks.push("provisional");
     }
-    if !marks.is_empty() {
-        text.push_str(&format!(" ({})", marks.join(", ")));
+    if marks.is_empty() {
+        text
+    } else {
+        format!("{text} ({})", marks.join(", "))
     }
-    text
 }
 
 pub(crate) fn rule_expects(kind: RuleKind) -> String {

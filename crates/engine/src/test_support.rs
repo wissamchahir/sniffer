@@ -413,7 +413,7 @@ pub(crate) fn measurement(title: &str) -> Option<u64> {
         .chars()
         .skip_while(|character| !character.is_ascii_digit())
         .take_while(|character| character.is_ascii_digit() || *character == ',')
-        .filter(|character| character.is_ascii_digit())
+        .filter(char::is_ascii_digit)
         .collect::<String>()
         .parse()
         .ok()
@@ -1183,6 +1183,7 @@ impl TestCapture {
             .is_some_and(|events| events.has_delivered(event))
     }
 
+    #[must_use]
     pub fn has_ended(&self, index: usize, end: CaptureEnd) -> bool {
         self.shared
             .endings

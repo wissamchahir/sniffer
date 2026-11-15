@@ -503,10 +503,10 @@ mod tests {
     fn says_when_packets_were_left_behind() {
         let (flushed, is_flushed) = mpsc::channel();
         let (opener, gate) = mpsc::channel();
-        let (opened, is_opened) = mpsc::channel();
+        let (reporter, is_reported) = mpsc::channel();
         let changes = Changes::default();
         let computer = TestCapture {
-            opening_reporter: Some(Arc::new(Mutex::new(opened))),
+            opening_reporter: Some(Arc::new(Mutex::new(reporter))),
             doorbell: Some(changes.doorbell()),
             ..TestCapture::with(vec![wi_fi()], Opening::Holds)
         };
@@ -554,7 +554,7 @@ mod tests {
             ));
         });
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
-        assert_eq!(is_opened.recv_timeout(PATIENCE), Ok(()));
+        assert_eq!(is_reported.recv_timeout(PATIENCE), Ok(()));
         assert!(until(&changes, || computer.open_count() > 0));
         assert_eq!(computer.open_count(), 1);
         for _ in 0..FLOOD {

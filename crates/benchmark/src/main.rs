@@ -1,3 +1,9 @@
+#![expect(
+    clippy::print_stderr,
+    clippy::print_stdout,
+    reason = "the benchmark reports by printing"
+)]
+
 mod measure;
 mod memory;
 mod replay;

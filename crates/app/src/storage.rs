@@ -354,8 +354,7 @@ fn peer(
         let details = sightings
             .rows
             .first()
-            .map(crate::sightings::peer_details)
-            .unwrap_or_default();
+            .map_or_default(crate::sightings::peer_details);
         Ok(render::peer(peer, &notes, found, &details))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))

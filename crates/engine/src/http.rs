@@ -1543,7 +1543,7 @@ mod tests {
             (
                 100_000,
                 Err(FetchError::Short {
-                    promised: 100000,
+                    promised: 100_000,
                     sent: 1000,
                 }),
             ),

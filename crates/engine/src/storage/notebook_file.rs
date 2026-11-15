@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn refuses_to_export_a_notebook_a_later_import_would_refuse() {
         assert_eq!(
-            notes_of(&[LONGEST_NOTE; 4_097]).export(),
+            notes_of(&vec![LONGEST_NOTE; 4_097]).export(),
             Err(ImportFailure::TooBig {
                 longest: LONGEST_FILE
             })

@@ -901,7 +901,7 @@ fn a_run_sink_hears_each_run_but_no_datagram() {
 struct Held {
     heard: std::sync::mpsc::Sender<Feed>,
     gate: std::sync::mpsc::Receiver<()>,
-    is_held: bool,
+    is_blocked: bool,
 }
 
 impl Service for Held {
@@ -914,8 +914,8 @@ impl Service for Held {
     fn command(&mut self, (): (), _now: Moment) {}
 
     fn event(&mut self, feed: Feed, _now: Moment) {
-        if self.is_held {
-            self.is_held = false;
+        if self.is_blocked {
+            self.is_blocked = false;
             let _ = self.gate.recv_timeout(PATIENCE);
         }
         let _ = self.heard.send(feed);
@@ -942,7 +942,7 @@ fn a_full_feed_queue_still_hears_a_pause() {
         Held {
             heard: feeds,
             gate,
-            is_held: true,
+            is_blocked: true,
         }
     })
     .expect("the held service starts");
@@ -1077,6 +1077,7 @@ mod snapshot_benchmark {
 
     #[test]
     #[ignore = "a measurement of a snapshot read over a full peer table, run by hand on Windows with --ignored --nocapture"]
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn measures_a_snapshot_read_while_packets_arrive() {
         const UPDATES: usize = 200_000;
         let player = Ipv4Addr::from(0x5100_0000_u32);

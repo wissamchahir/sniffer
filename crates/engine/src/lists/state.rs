@@ -521,8 +521,7 @@ fn shelve(
             let memory = memories
                 .iter()
                 .position(|(key, _)| key == entry.key)
-                .map(|position| memories.swap_remove(position).1)
-                .unwrap_or_default();
+                .map_or_default(|position| memories.swap_remove(position).1);
             let (index, memory) = match refresh::load(entry, cache, memory.stamp()) {
                 Ok(Some(index)) => (Some(index), memory),
                 Ok(None) => (None, memory.without_index()),

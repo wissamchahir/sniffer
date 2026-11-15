@@ -8,59 +8,59 @@ publish = false
 [package.metadata]
 cargo-fuzz = true
 
-[workspace]
-
-[dependencies]
-etherparse = "=0.21.0"
-flate2 = { version = "=1.1.11", default-features = false, features = ["zlib-rs", "runtime_detection"] }
-libfuzzer-sys = "=0.4.13"
-sniffer-engine = { path = "../crates/engine", features = ["fuzzing"] }
-
 [[bin]]
+bench = false
+doc = false
 name = "datagram"
 path = "fuzz_targets/datagram.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "json"
 path = "fuzz_targets/json.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "lists"
 path = "fuzz_targets/lists.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "dns"
 path = "fuzz_targets/dns.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "recording"
 path = "fuzz_targets/recording.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "block"
 path = "fuzz_targets/block.rs"
 test = false
-doc = false
-bench = false
 
 [[bin]]
+bench = false
+doc = false
 name = "seeds"
 path = "src/bin/seeds.rs"
 test = false
-doc = false
-bench = false
+
+[dependencies]
+etherparse = "=0.21.0"
+flate2 = { version = "=1.1.11", default-features = false, features = ["runtime_detection", "zlib-rs"] }
+libfuzzer-sys = "=0.4.13"
+sniffer-engine = { path = "../crates/engine", features = ["fuzzing"] }
+
+[workspace]

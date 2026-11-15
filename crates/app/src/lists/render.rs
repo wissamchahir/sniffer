@@ -79,11 +79,7 @@ impl ListRow {
             records: status
                 .records
                 .map_or_else(String::new, |records| records.to_string()),
-            error: status
-                .error
-                .as_ref()
-                .map(wording::list_failure)
-                .unwrap_or_default(),
+            error: status.error.as_ref().map_or_default(wording::list_failure),
         }
     }
 

@@ -266,7 +266,7 @@ impl Sniffer {
         });
         let has_line_drained = self
             .line
-            .read(|line| line.runs_seen())
+            .read(super::super::line::LineState::runs_seen)
             .saturating_add(self.line.left_behind())
             >= runs;
         met(is_settled && has_session_drained && has_line_drained)
@@ -442,7 +442,11 @@ mod tests {
         let looks = AtomicUsize::new(0);
         let step = || match looks.fetch_add(1, Ordering::SeqCst) {
             0 => {
-                clock.advance(CAPTURE_PATIENCE - Duration::from_nanos(1));
+                clock.advance(
+                    CAPTURE_PATIENCE
+                        .checked_sub(Duration::from_nanos(1))
+                        .unwrap(),
+                );
                 false
             }
             1 => {

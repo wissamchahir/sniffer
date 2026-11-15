@@ -11,9 +11,9 @@ pub unsafe fn BCryptHash(
         BCryptHash(
             halgorithm as _,
             pbsecret.map_or(core::ptr::null(), |slice| slice.as_ptr()),
-            pbsecret.map_or(0, |slice| slice.len().try_into().unwrap()),
+            pbsecret.map_or(0, |slice| slice.len().try_into().unwrap_or(u32::MAX)),
             pbinput.as_ptr(),
-            pbinput.len().try_into().unwrap(),
+            pbinput.len().try_into().unwrap_or(u32::MAX),
             pboutput as _,
             cboutput,
         )
@@ -586,7 +586,7 @@ pub unsafe fn WinHttpSendRequest(
         WinHttpSendRequest(
             hrequest,
             core::mem::transmute(lpszheaders.map_or(core::ptr::null(), |slice| slice.as_ptr())),
-            lpszheaders.map_or(0, |slice| slice.len().try_into().unwrap()),
+            lpszheaders.map_or(0, |slice| slice.len().try_into().unwrap_or(u32::MAX)),
             lpoptional.unwrap_or(core::mem::zeroed()) as _,
             dwoptionallength,
             dwtotallength,

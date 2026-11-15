@@ -117,6 +117,10 @@ pub(super) mod tests {
     const DISCARD_PORT: u16 = 9;
 
     #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test sends loopback traffic for the capture to hear"
+    )]
     fn reports_the_kernel_count_of_captured_packets_with_npcap_on_the_adapter_that_reaches_the_internet()
      {
         let loaded = detect().expect("Npcap loads");
@@ -487,6 +491,7 @@ pub(super) mod tests {
             self.recorder = self.recorder.max(latest.recorder);
         }
 
+        #[expect(clippy::print_stdout, reason = "the test reports by printing")]
         fn write(&self, label: &str, shape: Shape) {
             println!(
                 "{shape:?} over loopback: {label}, capture {}, storage {}, lookups {}, lists {}, session {}, recorder {}",
@@ -507,6 +512,10 @@ pub(super) mod tests {
     const FLOOD_SECONDS: u64 = 10;
     const DRAIN_SECONDS: u64 = 10;
 
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "the test sends loopback traffic for the capture to hear"
+    )]
     fn start_blasters(
         target: std::net::SocketAddr,
     ) -> (
@@ -534,6 +543,7 @@ pub(super) mod tests {
         (sent, is_blasting, blasters)
     }
 
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn flood(shape: Shape) {
         let receiver =
             UdpSocket::bind((Ipv4Addr::from(LOOPBACK_PEER), 0)).expect("a receiving socket");
@@ -642,6 +652,10 @@ pub(super) mod tests {
     }
 
     impl Measurement {
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "a packet count is far below the 2^53 an f64 holds exactly"
+        )]
         fn rate(count: u64, elapsed: Duration) -> f64 {
             (count as f64 / elapsed.as_secs_f64()).round()
         }
@@ -686,6 +700,7 @@ pub(super) mod tests {
         }
     }
 
+    #[expect(clippy::print_stdout, reason = "the test reports by printing")]
     fn ceiling(shape: Shape) {
         let (sniffer, delivered) = capture_only(
             Load::Memory {

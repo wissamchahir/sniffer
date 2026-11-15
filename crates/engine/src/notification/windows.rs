@@ -8,7 +8,8 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sniffer_bindings::PWSTR;
-use sniffer_bindings::{ADDRESS_FAMILY, AF_INET, NL_NETWORK_CONNECTIVITY_HINT, NO_ERROR, NTSTATUS};
+use sniffer_bindings::as_u16;
+use sniffer_bindings::{ADDRESS_FAMILY, NL_NETWORK_CONNECTIVITY_HINT, NO_ERROR, NTSTATUS};
 use sniffer_bindings::{
     CancelMibChangeNotify2, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
     NotifyNetworkConnectivityHintChange, NotifyUnicastIpAddressChange,
@@ -104,7 +105,7 @@ impl AddressChanges {
         });
         let registration = ToastRegistration::start(callback, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
-                ADDRESS_FAMILY(AF_INET as u16),
+                ADDRESS_FAMILY(as_u16::AF_INET),
                 Some(address_changed),
                 Some(callback.cast()),
                 true,
@@ -361,14 +362,14 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use sniffer_bindings::{ADDRESS_FAMILY, AF_APPLETALK};
+    use sniffer_bindings::ADDRESS_FAMILY;
+    use sniffer_bindings::as_u16;
     use sniffer_bindings::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, LocalFree};
     use sniffer_bindings::{
         CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next,
     };
     use sniffer_bindings::{
         DNS_QUERY_NO_MULTICAST, DNS_QUERY_NO_NETBT, DNS_QUERY_TREAT_AS_FQDN, DNS_QUERY_WIRE_ONLY,
-        DNS_TYPE_A,
     };
     use sniffer_bindings::{
         GetCurrentProcessId, GetThreadDescription, OpenThread, THREAD_QUERY_LIMITED_INFORMATION,
@@ -440,7 +441,7 @@ mod tests {
         );
         for _ in 0..100 {
             let (sender, receiver) = mpsc::channel();
-            query("localhost", DNS_TYPE_A as u16, options, move |outcome| {
+            query("localhost", as_u16::DNS_TYPE_A, options, move |outcome| {
                 let _ = sender.send(matches!(outcome, ToastOutcome::Answered(_)));
             });
             assert_eq!(receiver.recv_timeout(PATIENCE), Ok(true));
@@ -461,7 +462,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel::<()>();
         let registration = ToastRegistration::start(sender, |callback, handle| unsafe {
             NotifyUnicastIpAddressChange(
-                ADDRESS_FAMILY(AF_APPLETALK as u16),
+                ADDRESS_FAMILY(as_u16::AF_APPLETALK),
                 Some(never_called),
                 Some(callback.cast()),
                 true,
@@ -491,10 +492,14 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::used_underscore_binding,
+        reason = "the registration field is named for being unread outside this test"
+    )]
     fn reports_the_cause_of_an_address_change_that_panics_and_keeps_delivering() {
         let (failures, failed) = mpsc::channel();
         let failures = Mutex::new(failures);
-        let (changes, changed) = mpsc::channel();
+        let (changes, change_heard) = mpsc::channel();
         let changes = Mutex::new(changes);
         let watch = AddressChanges::start(
             move || {
@@ -513,7 +518,7 @@ mod tests {
             cause,
             Cause::Said(Message::new("an address change that panics"))
         );
-        assert_eq!(changed.recv_timeout(PATIENCE), Ok(()));
+        assert_eq!(change_heard.recv_timeout(PATIENCE), Ok(()));
         unsafe {
             address_changed(watch._registration.callback.cast(), ptr::null(), 0);
         }

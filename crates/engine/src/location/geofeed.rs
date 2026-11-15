@@ -133,6 +133,10 @@ mod tests {
             .map(|stated| (stated.country.code.clone(), stated.city.clone()))
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the tests compare it with the Option the reader returns"
+    )]
     fn said(country: &str, city: &str) -> Option<(String, Option<String>)> {
         Some((country.to_owned(), Some(city.to_owned())))
     }

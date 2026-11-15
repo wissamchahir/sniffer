@@ -5,6 +5,7 @@ use std::ptr;
 
 use sniffer_bindings::Error;
 use sniffer_bindings::NetworkInformation;
+use sniffer_bindings::as_u16;
 use sniffer_bindings::{
     ADDRESS_FAMILY, ERROR_BUFFER_OVERFLOW, ERROR_NOT_FOUND, NO_ERROR, PSTR, RPC_E_CHANGED_MODE,
 };
@@ -79,7 +80,7 @@ fn addresses() -> Result<Vec<Interface>, Message> {
         .collect())
 }
 
-fn adapter_list() -> Result<Vec<u8>, Message> {
+fn adapter_list() -> Result<Vec<u64>, Message> {
     let flags = (GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER)
         .cast_unsigned();
     let mut size = 0;
@@ -91,7 +92,7 @@ fn adapter_list() -> Result<Vec<u8>, Message> {
     }
     let length = usize::try_from(size)
         .map_err(|_| Message::new(io::Error::from(io::ErrorKind::OutOfMemory).to_string()))?;
-    let mut buffer = vec![0_u8; length];
+    let mut buffer = vec![0_u64; length.div_ceil(size_of::<u64>())];
     let mut written = size;
     let status = unsafe {
         GetAdaptersAddresses(
@@ -108,7 +109,7 @@ fn adapter_list() -> Result<Vec<u8>, Message> {
     Ok(buffer)
 }
 
-fn listed(buffer: &[u8]) -> impl Iterator<Item = &IP_ADAPTER_ADDRESSES_LH> {
+fn listed(buffer: &[u64]) -> impl Iterator<Item = &IP_ADAPTER_ADDRESSES_LH> {
     let head = buffer.as_ptr().cast::<IP_ADAPTER_ADDRESSES_LH>();
     iter::successors(unsafe { head.as_ref() }, |adapter| unsafe {
         adapter.Next.cast_const().as_ref()
@@ -138,7 +139,7 @@ impl Drop for Table {
 fn table(luid: u64) -> Result<Vec<NeighbourRow>, Message> {
     let mut found: *mut MIB_IPNET_TABLE2 = ptr::null_mut();
     neighbour_status(
-        unsafe { GetIpNetTable2(ADDRESS_FAMILY(AF_UNSPEC as u16), &raw mut found) }.0,
+        unsafe { GetIpNetTable2(ADDRESS_FAMILY(as_u16::AF_UNSPEC), &raw mut found) }.0,
     )?;
     let allocation = Table(found);
     let Some(head) = ptr::NonNull::new(allocation.0) else {
@@ -220,8 +221,8 @@ fn hotspot() -> Hotspot {
     found
 }
 
-fn hotspot_of_profile_error(error: Error) -> Hotspot {
-    if error == Error::empty() {
+fn hotspot_of_profile_error(error: &Error) -> Hotspot {
+    if *error == Error::empty() {
         Hotspot::NotRunning
     } else {
         Hotspot::Unreadable(Message::new(error.to_string()))
@@ -231,7 +232,7 @@ fn hotspot_of_profile_error(error: Error) -> Hotspot {
 fn clients() -> Hotspot {
     let profile = match NetworkInformation::GetInternetConnectionProfile() {
         Ok(profile) => profile,
-        Err(error) => return hotspot_of_profile_error(error),
+        Err(error) => return hotspot_of_profile_error(&error),
     };
     let manager = match NetworkOperatorTetheringManager::CreateFromConnectionProfile(&profile) {
         Ok(manager) => manager,
@@ -386,12 +387,12 @@ mod tests {
     #[test]
     fn reads_a_missing_internet_profile_as_a_hotspot_that_is_not_running() {
         assert_eq!(
-            hotspot_of_profile_error(sniffer_bindings::Error::empty()),
+            hotspot_of_profile_error(&sniffer_bindings::Error::empty()),
             Hotspot::NotRunning
         );
         assert!(
             matches!(
-                hotspot_of_profile_error(sniffer_bindings::Error::from_hresult(E_POINTER)),
+                hotspot_of_profile_error(&sniffer_bindings::Error::from_hresult(E_POINTER)),
                 Hotspot::Unreadable(_)
             ),
             "a real error stays unreadable"

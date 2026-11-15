@@ -681,6 +681,10 @@ mod bindings {
             reported
         }
 
+        #[expect(
+            clippy::used_underscore_binding,
+            reason = "the family field is named for being unread outside this test"
+        )]
         fn other_address() -> SockaddrIn {
             let mut reported = sockaddr_in([0; 4]);
             #[cfg(windows)]
@@ -812,7 +816,7 @@ mod bindings {
         ) -> i32 {
             unsafe { *head = ptr::null_mut() };
             for (position, byte) in b"no adapters\0".iter().enumerate() {
-                unsafe { *error.add(position) = *byte as c_char };
+                unsafe { *error.add(position) = c_char::from_ne_bytes([*byte]) };
             }
             -1
         }

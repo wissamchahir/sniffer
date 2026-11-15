@@ -2,3 +2,10 @@ allow-expect-in-tests = true
 allow-indexing-slicing-in-tests = true
 allow-panic-in-tests = true
 allow-unwrap-in-tests = true
+disallowed-methods = [
+  { path = "std::net::TcpStream::connect", reason = "Sniffer's lookups go through WinHTTP and the DNS API, never a socket of its own" },
+  { path = "std::net::TcpStream::connect_timeout", reason = "Sniffer's lookups go through WinHTTP and the DNS API, never a socket of its own" },
+  { path = "std::net::UdpSocket::connect", reason = "capture only listens, and Sniffer sends no datagram of its own" },
+  { path = "std::net::UdpSocket::send", reason = "capture only listens, and Sniffer sends no datagram of its own" },
+  { path = "std::net::UdpSocket::send_to", reason = "capture only listens, and Sniffer sends no datagram of its own" },
+]
