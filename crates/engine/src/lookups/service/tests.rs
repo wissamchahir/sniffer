@@ -18,7 +18,7 @@ use crate::network::Network;
 use crate::service::{Changes, Clock, FINISH_PATIENCE, Handle, Reply as ServiceReply, Sink, start};
 use crate::special::Registry;
 use crate::test_support::{GOOGLE as GOOGLE_IPV4, Page, Scratch, ServedPages, UnpluggedLookups};
-use crate::test_support::{settle_within, until};
+use crate::test_support::{PATIENCE, has_rung, has_rung_already, settle, until};
 
 pub(crate) const GOOGLE: IpAddr = IpAddr::V4(GOOGLE_IPV4);
 pub(crate) const GOOGLE_V6: IpAddr =
@@ -231,22 +231,21 @@ pub(crate) struct LookupRun {
 
 impl LookupRun {
     pub(crate) fn has_settled(&self, address: IpAddr, is_done: impl Fn(&Answers) -> bool) -> bool {
-        settle_within(
-            &self.changes,
-            &self.handle,
-            Duration::from_secs(1),
-            |lookups| lookups.answers(address).as_ref().is_some_and(&is_done),
-        )
+        settle(&self.changes, &self.handle, |lookups| {
+            lookups.answers(address).as_ref().is_some_and(&is_done)
+        })
     }
 }
 
 pub(crate) fn run(fake: &Fake) -> LookupRun {
-    run_with(
+    let running = run_with(
         Box::new(fake.clone()),
         Arc::new(fake.clone()),
         fake.folders(),
         &fake.clock,
-    )
+    );
+    fake.pages.ring_when_asked(running.changes.doorbell());
+    running
 }
 
 pub(crate) fn run_with(
@@ -291,7 +290,7 @@ fn answers_queued_or_refused_for_a_lookup() {
         let (reply, answer) = ServiceReply::channel(LookUpAnswer::Refused(LookUpRefusal::Stopped));
         assert!(running.handle.has_sent(Command::LookUp(address, reply)));
         answer
-            .recv_timeout(Duration::from_secs(1))
+            .recv_timeout(PATIENCE)
             .expect("the lookups service answers")
     };
     assert_eq!(ask(GOOGLE), LookUpAnswer::Queued);
@@ -361,10 +360,7 @@ fn counts_no_failure_when_the_network_went_away_mid_lookup() {
     assert!(running.has_settled(GOOGLE, |answers| answers.hostname == Lookup::Offline));
     assert_eq!(fake.asked(), ["8.8.8.8.in-addr.arpa"]);
     fake.set_reach(Reach::Internet);
-    assert!(until(&running.changes, Duration::from_secs(1), || fake
-        .asked()
-        .len()
-        == 2));
+    assert!(until(&running.changes, || fake.asked().len() == 2));
 }
 
 #[test]
@@ -372,14 +368,14 @@ fn a_reach_that_changes_nothing_does_not_wake_the_screen() {
     let fake = Fake::waiting_for_windows();
     let running = run(&fake);
     fake.set_reach(Reach::Internet);
-    assert!(running.changes.has_woken_within(Duration::from_secs(1)));
-    assert!(until(&running.changes, Duration::from_secs(1), || {
+    assert!(has_rung(&running.changes));
+    assert!(until(&running.changes, || {
         running.handle.read(|lookups| lookups.has_link(Link::Up))
     }));
-    while running.changes.has_woken_within(Duration::ZERO) {}
+    while has_rung_already(&running.changes) {}
     fake.set_reach(Reach::Internet);
     assert!(running.handle.has_flushed());
-    assert!(!running.changes.has_woken_within(Duration::ZERO));
+    assert!(!has_rung_already(&running.changes));
 }
 
 #[test]
@@ -396,7 +392,11 @@ fn shows_a_failure_and_looks_up_without_a_connectivity_watch() {
             host: Host::Open,
         })));
     assert!(running.handle.has_sent(Command::look_up(CONSOLE)));
-    assert!(!running.has_settled(CONSOLE, |_| true));
+    assert!(running.handle.has_gone_idle());
+    assert_eq!(
+        running.handle.read(|lookups| lookups.answers(CONSOLE)),
+        None
+    );
 }
 
 #[test]
@@ -434,7 +434,7 @@ fn reports_a_cache_folder_it_cannot_use_and_still_looks_up() {
         ..Fake::default()
     };
     let running = run(&fake);
-    assert!(until(&running.changes, Duration::from_secs(1), || {
+    assert!(until(&running.changes, || {
         running.handle.read(|lookups| {
             lookups.problem()
                 == Some(&LookupProblem::KeptFolder(FolderError::Windows(
@@ -501,7 +501,7 @@ fn joins_its_fetch_thread_before_it_finishes() {
     fake.pages.serve(IANA, Page::empty(200).slowing());
     let running = run(&fake);
     assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-    assert!(until(&running.changes, Duration::from_secs(5), || fake
+    assert!(until(&running.changes, || fake
         .fetched()
         .iter()
         .any(|address| address == IANA)));

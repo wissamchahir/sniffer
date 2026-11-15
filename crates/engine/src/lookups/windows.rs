@@ -119,7 +119,6 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::ptr;
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use sniffer_bindings::PSTR;
     use sniffer_bindings::{
@@ -225,7 +224,7 @@ mod tests {
         let (sender, receiver) = mpsc::channel();
         resolve(question, Sink::new(move |reply| sender.send(reply).is_ok()));
         receiver
-            .recv_timeout(Duration::from_secs(30))
+            .recv_timeout(crate::test_support::PATIENCE)
             .expect("Windows answers within its DNS timeout")
     }
 
@@ -401,7 +400,7 @@ mod tests {
                 },
             );
             let (seen, is_truncated) = receiver
-                .recv_timeout(Duration::from_secs(30))
+                .recv_timeout(crate::test_support::PATIENCE)
                 .expect("Windows answers within its DNS timeout");
             println!("MEASURED {name} TXT: {seen}");
             assert!(!is_truncated, "{name} TXT: {seen}");

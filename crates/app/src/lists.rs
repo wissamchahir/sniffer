@@ -2,28 +2,24 @@ mod render;
 
 use std::io::Write;
 use std::net::IpAddr;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sniffer_engine::adapter::Choice;
 use sniffer_engine::hiding::{HideError, Refusal, RuleKind, Target};
 use sniffer_engine::http::HttpsAddress;
-use sniffer_engine::lists::{Lists, Trial, TrialAnswer};
+use sniffer_engine::lists::Lists;
 use sniffer_engine::location::Locations;
-use sniffer_engine::service::{Stopped, Waited};
-use sniffer_engine::sniffer::Sniffer;
+use sniffer_engine::sniffer::{Need, Readiness, Sniffer};
 
-use crate::capture::{await_started, stopped};
+use crate::capture::stopped;
 use crate::command::{
     ADAPTER_FLAG, CONFIRM_FLAG, CommandFailure, FOR_FLAG, FROM_FLAG, Host, Options, Subcommand,
     TRY_FLAG, adapter_choice, deadline_after, options, seconds, unwritable, with_engine,
 };
 use crate::frame::Frame;
-use crate::lookups::settle;
 use crate::sightings::{self, SightingsLayout};
 use crate::waiting;
 use crate::wording;
-
-const LISTS_STOPPED: &str = "Sniffer's lists service stopped.";
 
 pub(crate) const COMMANDS: &[Subcommand] = &[
     Subcommand {
@@ -75,47 +71,33 @@ fn lists(
     };
     let (text, is_failed) = with_engine(host, |sniffer| {
         let deadline = longest.map(deadline_after).transpose()?;
-        wait(sniffer, host, deadline, Lists::is_idle)?.ready(LISTS_STOPPED)?;
-        let trial = match &asked {
-            Some((key, from)) => trial_within(sniffer, host, key, from, deadline)?,
-            None => None,
+        let mut needs = vec![Need::Refreshed];
+        needs.extend(asked.iter().map(|(key, from)| Need::Tried {
+            key: key.clone(),
+            from: from.clone(),
+        }));
+        let is_tried = match sniffer.ready(&needs, deadline, host.is_interrupted) {
+            Readiness::Late(_) => false,
+            readiness => {
+                waiting::answer(readiness)?;
+                true
+            }
         };
         let text = sniffer.lists(|lists| {
-            let trial = if asked.is_some() {
-                trial.as_ref()
-            } else {
-                lists.trial()
-            };
-            render::lists(lists, (host.clock)(), trial, asked.as_ref())
+            let trial = lists.trial().filter(|_| asked.is_none() || is_tried);
+            let is_failed = asked.is_some() && trial.is_none_or(|trial| trial.outcome.is_err());
+            (
+                render::lists(lists, (host.clock)(), trial, asked.as_ref()),
+                is_failed,
+            )
         });
-        let is_failed =
-            asked.is_some() && trial.as_ref().is_none_or(|trial| trial.outcome.is_err());
-        Ok((text, is_failed))
+        Ok(text)
     })?;
     write!(output, "{text}").map_err(|error| unwritable(&error))?;
     if is_failed {
         Err(CommandFailure::Reported)
     } else {
         Ok(())
-    }
-}
-
-fn trial_within(
-    sniffer: &Sniffer,
-    host: &Host<'_>,
-    key: &str,
-    from: &HttpsAddress,
-    deadline: Option<Instant>,
-) -> Result<Option<Trial>, CommandFailure> {
-    match sniffer.try_list(key, from, deadline, host.is_interrupted) {
-        Waited::Ready(TrialAnswer::Tried(trial)) => Ok(Some(trial)),
-        Waited::Ready(TrialAnswer::Stopped) | Waited::Stopped(_) => waiting::ready(
-            sniffer.wait_lists(deadline, host.is_interrupted, |_| None::<()>),
-            LISTS_STOPPED,
-        )
-        .map(|()| None),
-        Waited::Late => Ok(None),
-        Waited::Interrupted => Err(CommandFailure::Reported),
     }
 }
 
@@ -138,8 +120,11 @@ fn classify(
         ));
     }
     let text = with_engine(host, |sniffer| {
-        wait_loaded(sniffer, host)?;
-        settle(sniffer, host, addresses.iter().copied())?;
+        waiting::ready(
+            sniffer,
+            host,
+            &[Need::Lists, Need::Addresses(addresses.clone())],
+        )?;
         let sightings = sniffer.sightings_of(&addresses);
         Ok(sightings::classification_rows(&sightings))
     })?;
@@ -152,12 +137,13 @@ fn collect(
     longest: Duration,
     host: &Host<'_>,
 ) -> Result<Frame, CommandFailure> {
-    let started = await_started(sniffer, host.is_interrupted, Some(choice))?;
-    if !started.snapshot.state.is_over() {
+    waiting::ready(sniffer, host, &[Need::Started(Some(choice.clone()))])?;
+    if !sniffer.capture(|capturing| capturing.state().is_over()) {
         let deadline = Some(deadline_after(longest)?);
-        let _ = sniffer.wait_capture(deadline, host.is_interrupted, |capturing| {
-            capturing.state().failure().is_some().then_some(())
-        });
+        match sniffer.ready(&[Need::Failed], deadline, host.is_interrupted) {
+            Readiness::Late(_) => {}
+            readiness => waiting::answer(readiness)?,
+        }
     }
     stopped(sniffer)?;
     Ok(sniffer.capture(Frame::of))
@@ -197,8 +183,7 @@ fn capture_types(
     let confirmations = confirmations(&options)?;
     let choice = adapter_choice(&options).unwrap_or(Choice::Automatic);
     with_engine(host, |sniffer| {
-        crate::storage::rules(sniffer)?;
-        wait_loaded(sniffer, host)?;
+        waiting::ready(sniffer, host, &[Need::Notebook, Need::Lists])?;
         let locations = sniffer.lists(Lists::locations);
         hide(sniffer, &approvals, &confirmations)?;
         let frame = collect(sniffer, &choice, longest, host)?;
@@ -367,48 +352,6 @@ fn hide(
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum ListWaited {
-    Done,
-    Stopped(Option<Stopped>),
-    TimedOut,
-}
-
-impl ListWaited {
-    fn ready(self, stopped: &str) -> Result<(), CommandFailure> {
-        match self {
-            Self::Stopped(Some(stopped)) => {
-                Err(CommandFailure::Unable(wording::stopped_text(&stopped)))
-            }
-            Self::Stopped(None) => Err(CommandFailure::Unable(stopped.to_owned())),
-            Self::Done | Self::TimedOut => Ok(()),
-        }
-    }
-}
-
-fn wait(
-    sniffer: &Sniffer,
-    host: &Host<'_>,
-    deadline: Option<Instant>,
-    is_done: impl Fn(&Lists) -> bool,
-) -> Result<ListWaited, CommandFailure> {
-    match sniffer.wait_lists(deadline, host.is_interrupted, |lists| {
-        is_done(lists).then_some(())
-    }) {
-        Waited::Ready(()) => Ok(ListWaited::Done),
-        Waited::Stopped(died) => Ok(ListWaited::Stopped(died)),
-        Waited::Late => Ok(ListWaited::TimedOut),
-        Waited::Interrupted => Err(CommandFailure::Reported),
-    }
-}
-
-pub(crate) fn wait_loaded(sniffer: &Sniffer, host: &Host<'_>) -> Result<(), CommandFailure> {
-    if !sniffer.lists(Lists::is_loaded) || !sniffer.is_lists_running() {
-        wait(sniffer, host, None, Lists::is_loaded)?.ready(LISTS_STOPPED)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
@@ -429,7 +372,7 @@ pub(crate) mod tests {
     use sniffer_engine::message::Message;
     use sniffer_engine::network::Network;
     use sniffer_engine::service::{Cause, Sink};
-    use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer, Why};
     use sniffer_engine::storage::refuse_rule;
     use sniffer_engine::test_support::Reach;
 
@@ -437,10 +380,10 @@ pub(crate) mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::Datagram;
 
-    use super::{ListWaited, confirmed, trial_within, wait, wait_loaded};
+    use super::confirmed;
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
+    use crate::command::CONFIRM_FLAG;
     use crate::command::tests::{now, run_creating, run_without_engine};
-    use crate::command::{CONFIRM_FLAG, Host};
     use sniffer_engine::test_support::{Page, Scratch, ServedPages, fixtures::CLOUDFLARE};
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -1669,35 +1612,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_lists_wait_that_runs_late_says_it_timed_out() {
-        let sniffer = Sniffer::assemble(
-            Parts {
-                lists: Arc::new(Served),
-                line: Box::new(crate::test_support::SteadyPinger),
-                ..TestCapture::with(vec![wi_fi()], Opening::Panics).parts()
-            },
-            None,
-        )
-        .expect("the Sniffer starts");
-        let parts = || -> Parts { unreachable!("the engine is already assembled") };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
-        assert_eq!(
-            wait(&sniffer, &host, Some(Instant::now()), |_| false),
-            Ok(ListWaited::TimedOut)
-        );
-        let _ = sniffer.stop();
-    }
-
-    #[test]
     fn an_interrupt_ends_the_wait_for_a_trial_answer() {
         let sniffer = Sniffer::assemble(
             Parts {
@@ -1708,26 +1622,16 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let parts = || -> Parts { unreachable!("the engine is already assembled") };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_always_interrupted,
-            pending_stop: Mutex::new(None),
-        };
         assert_eq!(
-            trial_within(
-                &sniffer,
-                &host,
-                "cloudflare",
-                &HttpsAddress::parse("https://example.com/").expect("an HTTPS address"),
-                None
+            sniffer.ready(
+                &[Need::Tried {
+                    key: "cloudflare".to_owned(),
+                    from: HttpsAddress::parse("https://example.com/").expect("an HTTPS address"),
+                }],
+                None,
+                &is_always_interrupted
             ),
-            Err(crate::command::CommandFailure::Reported)
+            Readiness::Interrupted
         );
         let _ = sniffer.stop();
     }
@@ -1762,26 +1666,21 @@ pub(crate) mod tests {
             answer.recv_timeout(Duration::from_secs(5)),
             Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
         ));
-        let parts = || -> Parts { unreachable!("the engine is already assembled") };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
+        let slow = Need::Tried {
+            key: "cloudflare".to_owned(),
+            from: HttpsAddress::parse("https://example.com/slow").expect("an HTTPS address"),
         };
         assert_eq!(
-            trial_within(
-                &sniffer,
-                &host,
-                "cloudflare",
-                &HttpsAddress::parse("https://example.com/slow").expect("an HTTPS address"),
-                Some(Instant::now() + Duration::from_millis(50))
+            sniffer.ready(
+                std::slice::from_ref(&slow),
+                Some(Instant::now() + Duration::from_millis(50)),
+                &is_never_interrupted
             ),
-            Ok(None)
+            Readiness::Late(slow)
+        );
+        assert!(
+            sniffer.lists(|lists| lists.trial().is_some()),
+            "the earlier trial is still kept, which the lists command must not show"
         );
         let _ = sniffer.stop();
     }
@@ -1813,42 +1712,6 @@ pub(crate) mod tests {
         );
     }
 
-    #[test]
-    fn an_interrupt_ends_the_wait_with_no_reason() {
-        let sniffer = Sniffer::assemble(
-            TestCapture::with(vec![wi_fi()], Opening::Panics).parts(),
-            None,
-        )
-        .expect("the Sniffer starts");
-        let parts = || -> Parts { unreachable!("no engine") };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_always_interrupted,
-            pending_stop: Mutex::new(None),
-        };
-        sniffer.doorbell().ring();
-        assert_eq!(
-            wait(&sniffer, &host, None, |_| false),
-            Err(crate::command::CommandFailure::Reported)
-        );
-        assert!(sniffer.stop().is_ok());
-    }
-
-    #[test]
-    fn a_stop_without_a_cause_reports_the_fallback_sentence() {
-        assert_eq!(
-            ListWaited::Stopped(None).ready("the lists service stopped"),
-            Err(crate::command::CommandFailure::Unable(
-                "the lists service stopped".to_owned()
-            ))
-        );
-    }
-
     fn is_always_interrupted() -> bool {
         true
     }
@@ -1873,47 +1736,28 @@ pub(crate) mod tests {
             None,
         )
         .expect("the Sniffer starts");
-        let waited = sniffer.wait_lists(
-            Some(Instant::now() + Duration::from_secs(5)),
-            &is_never_interrupted,
-            |_| None::<()>,
-        );
+        let readiness = || sniffer.ready(&[Need::Lists], None, &is_never_interrupted);
+        assert!(crate::test_support::until_true(&sniffer, || readiness() != Readiness::Ready));
+        let readiness = readiness();
         assert!(
             matches!(
-                &waited,
-                crate::waiting::Waited::Stopped(Some(stopped))
+                &readiness,
+                Readiness::Stopped(Why::Service(stopped))
                     if stopped.thread == "lists"
                         && stopped.cause
                         == Cause::Said(Message::new(
                             "the lists service died after it loaded",
                         ))
             ),
-            "{waited:?}"
+            "{readiness:?}"
         );
-        let parts = || -> Parts { unreachable!("no engine") };
-        let host = Host {
-            parts: &parts,
-            clock: &now,
-            pacer: &crate::command::REAL_PACER,
-            typed: &Mutex::new(None),
-            create: &crate::recording::create,
-            link: &crate::recording::link,
-            is_interrupted: &is_never_interrupted,
-            pending_stop: Mutex::new(None),
-        };
         assert_eq!(
-            wait_loaded(&sniffer, &host),
+            crate::waiting::answer(readiness),
             Err(crate::command::CommandFailure::Unable(
                 "Sniffer's lists service stopped: the lists service died after it loaded"
                     .to_owned()
             ))
         );
-        assert!(matches!(
-            wait(&sniffer, &host, None, |_| false),
-            Ok(ListWaited::Stopped(Some(stopped)))
-                if stopped.cause
-                == Cause::Said(Message::new("the lists service died after it loaded"))
-        ));
         let loaded = LoadedThenDied;
         assert_eq!(loaded.sha256(b"abc"), None);
         assert!(loaded.watch_reach(Sink::new(|_| true)).is_none());

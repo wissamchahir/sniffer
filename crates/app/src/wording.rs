@@ -16,10 +16,10 @@ use sniffer_engine::recorder::{RecordingError, RecordingFailure};
 use sniffer_engine::recording::{LONGEST_LINE, ReadError};
 use sniffer_engine::service::{Cause, StartFailure, Step, Stopped};
 use sniffer_engine::session::{Contradiction, HEADING, Refusal};
-use sniffer_engine::sniffer::StopError;
+use sniffer_engine::sniffer::{CAPTURE_PATIENCE, Need, StopError, Why};
 use sniffer_engine::storage::{
-    AddressListFailure, EditError, EntryProblem, FORMAT, ImportFailure, LONGEST_LABEL,
-    LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, VERSION,
+    AddressListFailure, EditError, EntryProblem, ExportFailure, FORMAT, ImportFailure,
+    LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, Problem, ProblemFailure, Section, VERSION,
 };
 use sniffer_engine::text::{self, Counted};
 
@@ -202,6 +202,27 @@ pub(crate) fn stop_error(error: &StopError) -> String {
         StopError::Save(problem) => storage_problem(problem),
         StopError::Service(stopped) => stopped_text(stopped),
         StopError::StillRunning(thread) => still_running(thread),
+    }
+}
+
+pub(crate) fn why(why: &Why) -> String {
+    match why {
+        Why::Service(stopped) => stopped_text(stopped),
+        Why::Notebook(problem) => storage_problem(problem),
+    }
+}
+
+pub(crate) fn late(need: &Need) -> String {
+    match need {
+        Need::Started(_) | Need::Settled(_) | Need::Failed => format!(
+            "Sniffer's capture service didn't finish starting within {} seconds.",
+            CAPTURE_PATIENCE.as_secs()
+        ),
+        Need::Notebook => "Sniffer's storage service didn't answer in time.".to_owned(),
+        Need::Lists | Need::Refreshed | Need::Tried { .. } => {
+            "Sniffer's lists service didn't answer in time.".to_owned()
+        }
+        Need::Addresses(_) => "Sniffer's lookups service didn't answer in time.".to_owned(),
     }
 }
 
@@ -606,6 +627,16 @@ pub(crate) fn edit_error(error: &EditError) -> String {
     }
 }
 
+pub(crate) fn export_failure(path: &str, failure: &ExportFailure) -> String {
+    match failure {
+        ExportFailure::Notebook(problem) => storage_problem(problem),
+        ExportFailure::Refused(refusal) => format!(
+            "Sniffer couldn't export {path}: {}",
+            import_failure(refusal)
+        ),
+    }
+}
+
 pub(crate) fn import_failure(failure: &ImportFailure) -> String {
     match failure {
         ImportFailure::TooBig { longest } => format!("it is larger than {longest} bytes"),
@@ -708,6 +739,7 @@ mod tests {
     use sniffer_engine::capture::{CaptureFailure, Unopened};
     use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::folders::FolderError;
+    use sniffer_engine::http::HttpsAddress;
     use sniffer_engine::http::{AddressError, Ceiling, FetchError};
     use sniffer_engine::line::{Delay, LineState};
     use sniffer_engine::lists::{
@@ -722,18 +754,19 @@ mod tests {
     use sniffer_engine::recording::ReadError;
     use sniffer_engine::service::{Cause, StartError, StartFailure, Step};
     use sniffer_engine::session::{Contradiction, Measurement, Refusal};
-    use sniffer_engine::sniffer::StopError;
+    use sniffer_engine::sniffer::{Need, StopError, Why};
     use sniffer_engine::storage::{
-        AddressListFailure, EditError, EntryProblem, FileFailure, ImportFailure, LONGEST_FILE,
-        LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem, ProblemFailure,
-        Section, TextKind,
+        AddressListFailure, EditError, EntryProblem, ExportFailure, FileFailure, ImportFailure,
+        LONGEST_FILE, LONGEST_LABEL, LONGEST_LIST_NAME, LONGEST_NOTE, MOST_ADDRESSES, Problem,
+        ProblemFailure, Section, TextKind,
     };
 
     use super::{
-        address_error, address_list_failure, as_number, capture_failure, cause, hostname_failure,
-        import_failure, line, list_failure, listing_failure, lists_problem, lookup, lookup_failure,
-        lookup_problem, parse_error, place_text, read_error, recording_error, recording_failure,
-        refusal, start_failure, stop_error, storage_problem,
+        address_error, address_list_failure, as_number, capture_failure, cause, export_failure,
+        hostname_failure, import_failure, late, line, list_failure, listing_failure, lists_problem,
+        lookup, lookup_failure, lookup_problem, parse_error, place_text, read_error,
+        recording_error, recording_failure, refusal, start_failure, stop_error, storage_problem,
+        why,
     };
 
     #[test]
@@ -991,6 +1024,47 @@ mod tests {
         assert_eq!(
             stop_error(&StopError::StillRunning("capturing".to_owned())),
             "Sniffer's capturing service didn't stop in time"
+        );
+    }
+
+    #[test]
+    fn words_what_a_command_was_still_waiting_for() {
+        let capture = "Sniffer's capture service didn't finish starting within 30 seconds.";
+        let lists = "Sniffer's lists service didn't answer in time.";
+        let needs = [
+            (Need::Started(None), capture),
+            (Need::Settled(None), capture),
+            (Need::Failed, capture),
+            (
+                Need::Notebook,
+                "Sniffer's storage service didn't answer in time.",
+            ),
+            (Need::Lists, lists),
+            (Need::Refreshed, lists),
+            (
+                Need::Tried {
+                    key: "cloudflare".to_owned(),
+                    from: HttpsAddress::parse("https://example.com/").expect("an HTTPS address"),
+                },
+                lists,
+            ),
+            (
+                Need::Addresses(Vec::new()),
+                "Sniffer's lookups service didn't answer in time.",
+            ),
+        ];
+        for (need, sentence) in needs {
+            assert_eq!(late(&need), sentence, "{need:?}");
+        }
+    }
+
+    #[test]
+    fn words_a_notebook_it_cannot_read_as_the_storage_problem() {
+        assert_eq!(
+            why(&Why::Notebook(Problem::Failed(ProblemFailure::Refused(
+                Message::new("disk I/O error")
+            )))),
+            "Sniffer couldn't use its storage: disk I/O error"
         );
     }
 
@@ -1543,6 +1617,32 @@ mod tests {
         ];
         for (problem, sentence) in problems {
             assert_eq!(storage_problem(&problem), sentence);
+        }
+    }
+
+    #[test]
+    fn words_why_a_notebook_cannot_be_exported() {
+        let failures = [
+            (
+                ExportFailure::Notebook(Problem::Held),
+                "Another Sniffer is using your storage. Close it and try again.",
+            ),
+            (
+                ExportFailure::Refused(ImportFailure::TooBig {
+                    longest: 67_108_864,
+                }),
+                "Sniffer couldn't export notebook.json: it is larger than 67108864 bytes",
+            ),
+            (
+                ExportFailure::Refused(ImportFailure::Entry {
+                    address: Message::new("203.0.113.7"),
+                    problem: EntryProblem::NoteTooLong,
+                }),
+                "Sniffer couldn't export notebook.json: entry 203.0.113.7 has a note longer than 16384 bytes",
+            ),
+        ];
+        for (failure, sentence) in failures {
+            assert_eq!(export_failure("notebook.json", &failure), sentence);
         }
     }
 

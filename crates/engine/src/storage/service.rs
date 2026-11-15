@@ -10,8 +10,8 @@ use crate::hiding::RuleBook;
 use crate::hiding::{Approved, Outcome, Rule, RuleId, Step};
 use crate::service::{Moment, Publisher, Service};
 use crate::storage::history::{Health, HistoryRecorder, PeerHistory};
-use crate::storage::notebook::{Change, Edit, Lists, Loaded, Notes, Settings};
-use crate::storage::notebook_file::{ImportReport, NotebookFile};
+use crate::storage::notebook::{Change, Edit, ListName, Lists, Loaded, Notes, Settings};
+use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 
 use super::{history, notebook};
 
@@ -30,6 +30,11 @@ pub enum Command {
         file: NotebookFile,
         is_replace: bool,
         reply: StorageReply<ImportReport>,
+    },
+    AddToList {
+        list: ListName,
+        addresses: AddressList,
+        reply: StorageReply<Counts>,
     },
     Hide(Vec<Approved>, StorageReply<Vec<Outcome>>),
     TurnRuleOff(RuleId, StorageReply<()>),
@@ -111,6 +116,15 @@ impl Storage {
     fn import(&self, file: &NotebookFile, is_replace: bool) -> Result<notebook::Imported, Problem> {
         let database = self.notebook.as_ref().map_err(Clone::clone)?;
         Ok(notebook::import(database, file, is_replace)?)
+    }
+
+    fn add_to_list(
+        &self,
+        list: &ListName,
+        addresses: &AddressList,
+    ) -> Result<notebook::Joined, Problem> {
+        let database = self.notebook.as_ref().map_err(Clone::clone)?;
+        Ok(notebook::add_to_list(database, list, addresses)?)
     }
 
     fn hide(&self, steps: Vec<Step>) -> Result<notebook::Hidden, Problem> {
@@ -306,6 +320,19 @@ impl Service for StorageService {
                         self.apply(change);
                     }
                     reply.send(Ok(imported.report));
+                }
+                Err(problem) => reply.send(Err(problem)),
+            },
+            Command::AddToList {
+                list,
+                addresses,
+                reply,
+            } => match self.storage.add_to_list(&list, &addresses) {
+                Ok(joined) => {
+                    for change in joined.changes {
+                        self.apply(change);
+                    }
+                    reply.send(Ok(joined.counts));
                 }
                 Err(problem) => reply.send(Err(problem)),
             },

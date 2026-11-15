@@ -6,7 +6,7 @@ use sniffer_engine::analysis::Spread;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::ports::PortTrail;
 use sniffer_engine::rates::{Peak, Peaks};
-use sniffer_engine::storage::{Counts, ImportReport, PeerHistory, PeerNotes};
+use sniffer_engine::storage::{Contents, Counts, ImportReport, PeerHistory, PeerNotes};
 use sniffer_engine::text;
 use sniffer_engine::times::PeerTimes;
 use sniffer_engine::watching::DeviceChoice;
@@ -53,11 +53,11 @@ pub(super) fn device_chosen(choice: DeviceChoice) -> String {
     }
 }
 
-pub(super) fn exported(path: &str, labels: usize, notes: usize, lists: usize) -> String {
+pub(super) fn exported(path: &str, contents: Contents) -> String {
     let parts = [
-        wording::counted(labels, "label", "labels"),
-        wording::counted(notes, "note", "notes"),
-        wording::counted(lists, "list entry", "list entries"),
+        wording::counted(contents.labels, "label", "labels"),
+        wording::counted(contents.notes, "note", "notes"),
+        wording::counted(contents.lists, "list entry", "list entries"),
     ];
     format!("Exported {} to {path}.", and_list(parts))
 }

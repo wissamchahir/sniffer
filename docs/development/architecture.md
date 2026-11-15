@@ -67,14 +67,23 @@ Each part of the engine is a service: one thread that owns its state, takes comm
 The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
 The line service subscribes to a run's start, resume, pause and close alone, never to its datagrams, so no peer's address can reach it.
 
+### Ready to read
+
+A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/readiness.rs`, before it reads the services' snapshots.
+
+- It names what it needs as `sniffer::Need` values: the capture started or settled, its run ended, the notebook readable, the lists loaded or refreshed, a list tried, or addresses looked up.
+- The engine meets them in one order, whatever order they are named in, so the start-up order between services lives in one place.
+- The capture counts every feed item it sends, and every run letter among them; the session counts the items it handled, and the line the run letters, after the echo a start or a resume asks for; the capture counts as settled once each count, plus the letters its queue left behind, reaches the capture's.
+- The answer is one `sniffer::Readiness`: ready, stopped with why, late with the need still unmet, or interrupted, and the app words it in one place, `waiting::answer` in `crates/app/src/waiting.rs`.
+
 ### The service model
 
 `crates/engine/src/service.rs` holds the model every service follows.
 
 - A service implements `Service`: its `Command`, `Event` and `State` types, a `THREAD` name, and `begin`, `command`, `event`, `due`, `wake` and `end`.
 - `service::start` runs it on its own thread, named after `THREAD`, reads every `Moment` from the clock `Changes` holds, and returns a `Handle`.
-- A test builds `Changes` with a clock it can advance, so a wait for a period needs no real time.
-- The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` when the time came; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
+- `Sniffer::assemble` hands every service the system clock, and a test assembles the whole engine through `test_support::TestEngine`, which always hands in a `ManualClock`, so a wait for a period needs no real time and no test of the whole engine waits on a real timer.
+- The thread calls `begin`, then takes queued commands first, asks `due(now)` once for the batch with the loop's moment, waits for one event until that time, drains every event already waiting, and calls `wake` once the clock has reached that time, never on a wait that ran out before the clock did; a batch whose `due` is not a future time ends after a second, so a flood can't hold the timer back.
 - A service's events wait in a queue of at most 32,768 letters, and a full queue leaves the newest letter behind and counts it, so a service slower than the capture can't grow its queue without a number that shows it.
 - A letter can carry a batch, and then the queue counts each packet in it: the backlog, the ceiling and the count left behind are in packets, so the history route's batches of up to 64 hold no more than single packets would.
 - A service asked to finish handles every command and event already queued, then runs `end`.
@@ -134,3 +143,7 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 Where each file lives is in [storage.md](../reference/storage.md).
 
 A hide rule is one module, `crates/engine/src/hiding.rs`: it names a rule's target, approves targets with their confirmations, plans which rules to keep, turn on or add, and sorts a sightings read, while the storage service writes a plan in one SQLite transaction.
+
+A notebook that couldn't be opened is refused in one place, `Stored::readable`: every notebook read, a peer's notes, the hide rules and the file an export writes, answers that problem, whether `Sniffer` or `StorageOnly` asks.
+An export is checked inside the notebook module, by `NotebookFile::export`, which reads its own text back as an import would and counts what it holds, so a front end only writes the text and words the counts.
+Adding every address of a file to a list is its own notebook command, `StorageOnly::add_to_list`, one transaction that shares its list step with an import.

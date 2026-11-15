@@ -7,7 +7,7 @@ use crate::database::{Database, DatabaseError, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::message::Message;
 use crate::recording::LONGEST_LINE;
-use crate::storage::notebook_file::{ImportReport, NotebookFile};
+use crate::storage::notebook_file::{AddressList, Counts, ImportReport, NotebookFile};
 use crate::watching::DeviceChoice;
 
 mod lists;
@@ -132,6 +132,21 @@ impl NonEmptyText {
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
         has_words(text).then(|| Self(text.to_owned()))
+    }
+
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ListName(String);
+
+impl ListName {
+    pub fn parse(text: &str) -> Result<Self, EditError> {
+        lists::check_name(text)?;
+        Ok(Self(text.to_owned()))
     }
 
     #[must_use]
@@ -302,17 +317,62 @@ pub(crate) fn import(
         }
         for (peer, lists) in &file.lists {
             for list in lists {
-                if is_on_list(database, list, *peer)? {
-                    imported.report.lists.keep();
-                } else {
-                    let change = lists::add(database, list, *peer)?;
-                    imported.changes.push(Change::List(change));
-                    imported.report.lists.add();
-                }
+                join(
+                    database,
+                    list,
+                    *peer,
+                    &mut imported.report.lists,
+                    &mut imported.changes,
+                )?;
             }
         }
         Ok(imported)
     })
+}
+
+pub(crate) struct Joined {
+    pub counts: Counts,
+    pub changes: Vec<Change>,
+}
+
+pub(crate) fn add_to_list(
+    database: &Database,
+    list: &ListName,
+    addresses: &AddressList,
+) -> Result<Joined, EditError> {
+    database.transaction(|database| {
+        let mut joined = Joined {
+            counts: Counts::default(),
+            changes: Vec::new(),
+        };
+        let peers: BTreeSet<IpAddr> = addresses.addresses().iter().copied().collect();
+        for peer in peers {
+            join(
+                database,
+                list.text(),
+                peer,
+                &mut joined.counts,
+                &mut joined.changes,
+            )?;
+        }
+        Ok(joined)
+    })
+}
+
+fn join(
+    database: &Database,
+    list: &str,
+    peer: IpAddr,
+    counts: &mut Counts,
+    changes: &mut Vec<Change>,
+) -> Result<(), EditError> {
+    if is_on_list(database, list, peer)? {
+        counts.keep();
+    } else {
+        changes.push(Change::List(lists::add(database, list, peer)?));
+        counts.add();
+    }
+    Ok(())
 }
 
 fn text_of(
@@ -342,10 +402,6 @@ fn is_on_list(database: &Database, list: &str, peer: IpAddr) -> Result<bool, Dat
             Ok(())
         })?;
     Ok(found)
-}
-
-pub fn check_list_name(list: &str) -> Result<(), EditError> {
-    lists::check_name(list)
 }
 
 pub(crate) fn checked(

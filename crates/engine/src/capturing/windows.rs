@@ -66,25 +66,20 @@ impl CaptureSystem for WindowsCapture {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    use std::time::Duration;
 
     use crate::adapter::{self, choose};
-    use crate::capture::STATISTICS_INTERVAL;
     use crate::capturing::{CaptureState, CaptureSystem, Capturing, Command};
     use crate::sniffer::{Parts, Sniffer};
     use crate::special::Registry;
-    use crate::test_support::settle_within;
+    use crate::test_support::settle;
 
     use super::WindowsCapture;
 
-    const PATIENCE: Duration = crate::test_support::PATIENCE;
-
     fn listed() -> Sniffer {
         let sniffer = Sniffer::assemble(Parts::windows(), None).expect("the services start");
-        assert!(settle_within(
+        assert!(settle(
             sniffer.changes_handle(),
             sniffer.capture_handle(),
-            PATIENCE,
             |capturing| { capturing.is_settled() }
         ));
         sniffer
@@ -154,10 +149,9 @@ mod tests {
     fn reports_the_kernel_count_of_the_adapter_automatic_picks_with_npcap() {
         let sniffer = listed();
         assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(settle_within(
+        assert!(settle(
             sniffer.changes_handle(),
             sniffer.capture_handle(),
-            STATISTICS_INTERVAL * 2 + PATIENCE,
             |capturing| matches!(
                 capturing.state(),
                 CaptureState::Capturing {

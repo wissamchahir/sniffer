@@ -26,7 +26,7 @@ pub use seen::SeenCounts;
 use table::{LAYOUT_1, LAYOUT_2, LAYOUT_3, LAYOUT_4, LAYOUT_5, LAYOUT_6};
 pub(crate) use table::{LAYOUTS, TABLES, add_missing_gap_columns};
 
-const SAVE_INTERVAL: Duration = Duration::from_secs(5);
+pub(super) const SAVE_INTERVAL: Duration = Duration::from_secs(5);
 
 pub(super) fn counted(count: i64) -> Result<u64, DatabaseError> {
     u64::try_from(count).map_err(|_| DatabaseError::refused("the storage holds a count below zero"))
@@ -418,14 +418,14 @@ pub(crate) mod tests {
             )
         })
         .expect("the capture starts");
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, || capture
             .read(|capturing| capturing.npcap().is_some())));
         assert!(capture.has_sent(Command::start()));
         let live = |capturing: &Capturing| match capturing.state() {
             CaptureState::Capturing { run, .. } => Some(run.clone()),
             _ => None,
         };
-        assert!(until(&changes, Duration::from_secs(1), || capture
+        assert!(until(&changes, || capture
             .read(|capturing| live(capturing).is_some())));
         assert_eq!(live(&Capturing::default()), None);
         capture.read(live).expect("a live run")

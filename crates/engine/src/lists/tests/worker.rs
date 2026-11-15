@@ -30,13 +30,13 @@ fn carries_on_when_a_download_thread_stops() {
                 .statuses()
                 .into_iter()
                 .find(|status| status.key == key)
-                .expect("a list")
         };
-        let cloudflare = status("cloudflare");
         lists.is_idle()
-            && !cloudflare.is_fetching
-            && cloudflare.error == Some(Failure::Fetch(FetchError::Lost))
-            && status("user-country").records == Some(1)
+            && status("cloudflare").is_some_and(|cloudflare| {
+                !cloudflare.is_fetching
+                    && cloudflare.error == Some(Failure::Fetch(FetchError::Lost))
+            })
+            && status("user-country").is_some_and(|country| country.records == Some(1))
     }));
     assert!(refresher.handle.stop().is_ok());
     let _ = fs::remove_dir_all(computer.root.path());
@@ -492,7 +492,7 @@ fn asks_again_when_the_network_returns_after_a_zero_retry_after() {
     assert!(computer.has_rung(Reach::Offline));
     assert!(computer.has_rung(Reach::Internet));
     assert!(
-        until(&refresher.changes, PATIENCE, || {
+        until(&refresher.changes, || {
             computer.asked()[asked..]
                 .iter()
                 .any(|(address, _)| address.contains("ips-v4"))
@@ -644,7 +644,7 @@ fn a_failed_or_refused_refresh_changes_no_list_type_or_matched_list() {
 }
 
 fn has_asked(refresher: &Refresher, computer: &Computer, fragment: &str) -> bool {
-    until(&refresher.changes, PATIENCE, || {
+    until(&refresher.changes, || {
         computer
             .asked()
             .iter()

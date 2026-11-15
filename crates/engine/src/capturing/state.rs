@@ -242,6 +242,7 @@ pub struct Capturing {
     last_run: Generation,
     list_start: Option<RunNumber>,
     feeds_sent: u64,
+    runs_sent: u64,
 }
 
 impl Default for Capturing {
@@ -258,6 +259,7 @@ impl Default for Capturing {
             last_run: Generation::default(),
             list_start: None,
             feeds_sent: 0,
+            runs_sent: 0,
         }
     }
 }
@@ -367,8 +369,14 @@ impl Capturing {
         self.feeds_sent = self.feeds_sent.saturating_add(1);
     }
 
-    pub(super) fn sent_feeds(&mut self, count: usize) {
-        self.feeds_sent = self.feeds_sent.saturating_add(count as u64);
+    pub(crate) fn runs_sent(&self) -> u64 {
+        self.runs_sent
+    }
+
+    pub(super) fn sent_runs(&mut self, count: usize) {
+        let count = count as u64;
+        self.feeds_sent = self.feeds_sent.saturating_add(count);
+        self.runs_sent = self.runs_sent.saturating_add(count);
     }
 
     #[must_use]

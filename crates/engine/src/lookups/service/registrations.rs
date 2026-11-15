@@ -37,7 +37,7 @@ impl LookupService {
         let is_sent = self
             .courier
             .as_ref()
-            .is_ok_and(|courier| courier.has_sent(job));
+            .is_ok_and(|courier| courier.has_sent(job, self.mailbox.errand()));
         if is_sent && let Some(address) = peer {
             self.lookups.update(|lookups| {
                 lookups.work_registration(address, Pending::InFlight { host });
@@ -305,7 +305,7 @@ mod tests {
     };
     use crate::message::Message;
     use crate::test_support::ManualClock;
-    use crate::test_support::{PATIENCE, Scratch, until};
+    use crate::test_support::{Scratch, until};
 
     fn is_retrying(answers: &Answers, reason: &LookupFailure) -> bool {
         matches!(
@@ -660,7 +660,7 @@ mod tests {
         )));
         clock.advance(LACNIC_SPACING);
         assert!(running.handle.has_flushed());
-        assert!(until(&running.changes, Duration::from_secs(1), || {
+        assert!(until(&running.changes, || {
             running.handle.read(|lookups| {
                 lookups
                     .answers(second)
@@ -816,19 +816,16 @@ mod tests {
         )));
         assert_eq!(fake.fetched(), [IANA, arin_page, other_page]);
         clock.advance(Duration::from_secs(61));
-        assert!(running.handle.has_flushed());
-        let is_asked_again = until(&running.changes, Duration::from_secs(1), || {
-            fake.fetched().len() > 3
-        });
-        let fetched = fake.fetched();
-        assert!(
-            !is_asked_again,
-            "ARIN asked for 7200 seconds and was asked again after 61: {fetched:?}"
+        assert!(running.handle.has_gone_idle());
+        assert_eq!(
+            fake.fetched(),
+            [IANA, arin_page, other_page],
+            "ARIN asked for 7200 seconds and was asked again after 61"
         );
     }
 
     #[test]
-    fn says_when_a_registry_or_iana_cannot_be_reached_and_waits_when_offline() {
+    fn says_when_a_registry_cannot_be_reached() {
         let fake = Fake::default();
         bootstrap(&fake);
         let running = run(&fake);
@@ -838,37 +835,55 @@ mod tests {
             answers,
             &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
-        let unreachable = Fake::default();
-        let running = run(&unreachable);
-        unreachable.set_reach(Reach::Internet);
+        assert_eq!(fake.fetched(), [IANA, ARIN]);
+    }
+
+    #[test]
+    fn says_when_iana_cannot_be_reached() {
+        let fake = Fake::default();
+        let running = run(&fake);
+        fake.set_reach(Reach::Internet);
         assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
         assert!(running.has_settled(GOOGLE, |answers| is_retrying(
             answers,
             &LookupFailure::Unreachable(Message::new("no such page in the fake"))
         )));
-        for dropped in [IANA, ARIN] {
-            let fake = Fake {
-                goes_offline_on: Some(dropped.to_owned()),
+        assert_eq!(fake.fetched(), [IANA]);
+    }
+
+    #[test]
+    fn waits_offline_when_the_network_drops_while_asking_iana() {
+        asks_again_after_waiting_offline(
+            &Fake {
+                goes_offline_on: Some(IANA.to_owned()),
                 ..Fake::default()
-            };
-            if dropped == ARIN {
-                bootstrap(&fake);
-            }
-            let running = run(&fake);
-            fake.set_reach(Reach::Internet);
-            assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
-            assert!(
-                running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Offline),
-                "{dropped}"
-            );
-            let before = fake.fetched().len();
-            fake.set_reach(Reach::Internet);
-            assert!(
-                until(&running.changes, PATIENCE, || fake.fetched().len() > before),
-                "{dropped}"
-            );
-            assert!(fake.fetched().contains(&dropped.to_owned()), "{dropped}");
-        }
+            },
+            IANA,
+        );
+    }
+
+    #[test]
+    fn waits_offline_when_the_network_drops_while_asking_a_registry() {
+        let fake = Fake {
+            goes_offline_on: Some(ARIN.to_owned()),
+            ..Fake::default()
+        };
+        bootstrap(&fake);
+        asks_again_after_waiting_offline(&fake, ARIN);
+    }
+
+    fn asks_again_after_waiting_offline(fake: &Fake, dropped: &str) {
+        let running = run(fake);
+        fake.set_reach(Reach::Internet);
+        assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
+        assert!(running.has_settled(GOOGLE, |answers| answers.registration == Lookup::Offline));
+        let before = fake.fetched();
+        fake.set_reach(Reach::Internet);
+        assert!(until(&running.changes, || fake.fetched().len() > before.len()));
+        assert_eq!(
+            fake.fetched().get(before.len()).map(String::as_str),
+            Some(dropped)
+        );
     }
 
     #[test]
@@ -886,7 +901,7 @@ mod tests {
             fake.set_reach(Reach::Internet);
             assert!(running.handle.has_sent(Command::look_up(GOOGLE)));
             assert!(
-                until(&running.changes, Duration::from_secs(1), || fake
+                until(&running.changes, || fake
                     .fetched()
                     .iter()
                     .filter(|address| *address == dropped)

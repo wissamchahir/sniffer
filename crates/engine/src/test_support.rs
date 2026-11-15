@@ -13,7 +13,7 @@ use crate::adapter::{Adapter, CaptureAdapter, InterfaceAddress, ListFailure};
 use crate::block::AddressBlock;
 #[cfg(test)]
 use crate::cache::Shelf;
-use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, STATISTICS_INTERVAL, Unopened};
+use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::CaptureSystem;
 use crate::datagram::Datagram;
 use crate::devices::{Neighbours, NoNeighbours};
@@ -30,13 +30,16 @@ use crate::message::Message;
 use crate::network::{Network, UnpluggedNetwork};
 use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersion};
 use crate::service::Doorbell;
-use crate::service::{Cause, Changes, Clock, Moment, Sink, StartError, View};
+use crate::service::{Cause, Clock, Moment, Sink, StartError};
 use crate::session::{Numbers, Owners};
 use crate::sniffer::{Parts, SessionParts, Sniffer};
 use crate::special::Registry;
 
+mod wait;
+
 pub use crate::connectivity::Reach;
 pub use crate::sizes::Sizes;
+pub use wait::{PATIENCE, has_rung, has_rung_already, settle, until};
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
 const PREFIX_LENGTH: u8 = 24;
@@ -80,7 +83,6 @@ impl ManualClock {
         self.base.wall
     }
 
-    #[cfg(test)]
     #[must_use]
     pub(crate) fn clock(&self) -> Clock {
         let followed = self.clone();
@@ -199,6 +201,7 @@ pub struct TestEngine {
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
     session: Option<SessionParts>,
+    clock: ManualClock,
 }
 
 impl TestEngine {
@@ -215,7 +218,14 @@ impl TestEngine {
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
             session: None,
+            clock: ManualClock::default(),
         }
+    }
+
+    #[must_use]
+    pub fn on(mut self, clock: &ManualClock) -> Self {
+        self.clock = clock.clone();
+        self
     }
 
     #[must_use]
@@ -270,7 +280,7 @@ impl TestEngine {
     }
 
     pub fn build(self) -> Result<Sniffer, StartError> {
-        Sniffer::assemble(
+        Sniffer::assemble_on(
             Parts {
                 capture: self.capture,
                 folders: self.folders,
@@ -281,11 +291,10 @@ impl TestEngine {
                 neighbours: self.neighbours,
             },
             self.session,
+            self.clock.clock(),
         )
     }
 }
-
-pub const PATIENCE: Duration = STATISTICS_INTERVAL.saturating_mul(5);
 
 #[must_use]
 pub fn clock() -> SystemTime {
@@ -303,37 +312,6 @@ pub fn moment_at(wall: SystemTime) -> Moment {
         instant: Instant::now(),
         wall,
     }
-}
-
-#[must_use]
-pub fn has_woken_within(changes: &Changes, longest: Duration) -> bool {
-    changes.has_woken_within(longest)
-}
-
-pub fn until(changes: &Changes, within: Duration, is_done: impl Fn() -> bool) -> bool {
-    let deadline = Instant::now() + within;
-    loop {
-        changes.wait(deadline.saturating_duration_since(Instant::now()));
-        if is_done() {
-            return true;
-        }
-        if Instant::now() >= deadline {
-            return false;
-        }
-    }
-}
-
-pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
-    settle_within(changes, view, PATIENCE, is_done)
-}
-
-pub fn settle_within<T>(
-    changes: &Changes,
-    view: &View<T>,
-    within: Duration,
-    is_done: impl Fn(&T) -> bool,
-) -> bool {
-    until(changes, within, || view.read(&is_done))
 }
 
 #[cfg(test)]
@@ -562,6 +540,7 @@ struct Served {
     pages: Vec<ServedPage>,
     missing: Missing,
     asked: Vec<AskedPage>,
+    doorbell: Option<Doorbell>,
 }
 
 #[derive(Clone, Default)]
@@ -589,6 +568,13 @@ impl ServedPages {
 
     pub fn panics_on(&self, fragment: &str) {
         self.insert(fragment, Matched::Part, Answer::Panic);
+    }
+
+    pub fn ring_when_asked(&self, doorbell: Doorbell) {
+        self.shared
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .doorbell = Some(doorbell);
     }
 
     pub fn failing_missing(&self, reason: &str) {
@@ -685,6 +671,9 @@ impl Exchange for ServedPages {
                 headers: headers.clone(),
                 at: self.clock.now().instant,
             });
+            if let Some(doorbell) = &shared.doorbell {
+                doorbell.ring();
+            }
             Self::page_for(&shared, &final_address)?
         };
         for _ in 0..REDIRECT_LIMIT {
@@ -1171,11 +1160,16 @@ impl CaptureSystem for TestCapture {
         if let Some(probe) = probe {
             probe();
         }
-        self.shared
+        let adapters = self
+            .shared
             .adapters
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        if let Some(doorbell) = &self.doorbell {
+            doorbell.ring();
+        }
+        adapters
     }
 
     fn internet_address(&self) -> Option<IpAddr> {

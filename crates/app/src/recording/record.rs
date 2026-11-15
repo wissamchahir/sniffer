@@ -105,10 +105,10 @@ mod tests {
 
     use sniffer_engine::adapter::Choice;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
-    use sniffer_engine::capturing::{Feed, RunNumber, StartAnswer, Subscription};
+    use sniffer_engine::capturing::{Feed, RunNumber, Subscription};
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
-    use sniffer_engine::service::{Sink, Waited};
+    use sniffer_engine::service::Sink;
     use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, clock as now};
 
     use super::super::Recording;
@@ -116,7 +116,7 @@ mod tests {
     use crate::capture::tests::{IntoParts, Opening, Scratch, TestCapture, wi_fi};
     use crate::command::tests::{run_creating, run_without_engine};
     use crate::command::{Host, REAL_PACER, run};
-    use sniffer_engine::sniffer::{Parts, Sniffer};
+    use sniffer_engine::sniffer::{Need, Parts, Readiness, Sniffer};
 
     fn datagram() -> Datagram {
         Datagram {
@@ -447,10 +447,15 @@ mod tests {
         let computer = TestCapture::with(vec![wi_fi()], Opening::Holds);
         let sniffer =
             Sniffer::assemble(computer.clone().parts(), None).expect("the Sniffer starts");
-        assert!(matches!(
-            sniffer.start_capture(Some(&Choice::Automatic), None, &is_never_interrupted),
-            Waited::Ready(StartAnswer::Started(_))
-        ));
+        assert_eq!(
+            sniffer.ready(
+                &[Need::Started(Some(Choice::Automatic))],
+                None,
+                &is_never_interrupted
+            ),
+            Readiness::Ready
+        );
+        assert!(sniffer.capture(|capturing| capturing.state().live_run().is_some()));
         let sent_before = sniffer.capture(|capturing| capturing.feeds_sent());
         let (entered, is_entered) = mpsc::channel();
         let (release, gate) = mpsc::channel();
@@ -479,12 +484,9 @@ mod tests {
         let left_behind = sniffer.left_behind();
         release.send(()).expect("the capture service is released");
         let drained = sent.saturating_sub(1);
-        assert_eq!(
-            sniffer.wait_capture(None, &is_never_interrupted, |capturing| {
-                (capturing.feeds_sent() == sent_before.saturating_add(drained)).then_some(())
-            }),
-            Waited::Ready(())
-        );
+        assert!(crate::test_support::until(&sniffer, |capturing| capturing
+            .feeds_sent()
+            == sent_before.saturating_add(drained)));
         let recording = Recording::new();
         let path = recording.path().to_owned();
         let parts = || -> Parts { unreachable!("the Sniffer is already assembled") };

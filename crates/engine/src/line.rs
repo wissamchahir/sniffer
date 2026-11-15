@@ -43,6 +43,7 @@ pub struct LineState {
     pub log: Vec<Echo>,
     previous: Option<Duration>,
     scaled_jitter: u64,
+    runs_seen: u64,
 }
 
 impl Default for LineState {
@@ -63,7 +64,12 @@ impl LineState {
             log: Vec::new(),
             previous: None,
             scaled_jitter: 0,
+            runs_seen: 0,
         }
+    }
+
+    pub(crate) fn runs_seen(&self) -> u64 {
+        self.runs_seen
     }
 
     pub(crate) fn record(&mut self, at: SystemTime, answer: Option<Duration>) {
@@ -156,8 +162,10 @@ impl Service for LineService {
                 self.echo(now);
             }
             Feed::Paused(_) | Feed::Closed(_) => self.stop(),
-            Feed::Datagram(_) => {}
+            Feed::Datagram(_) => return,
         }
+        self.state
+            .update(|state| state.runs_seen = state.runs_seen.saturating_add(1));
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {
@@ -283,9 +291,7 @@ mod tests {
         }
 
         fn until(&self, is_done: impl Fn(&LineState) -> bool) -> bool {
-            until(&self.changes, PATIENCE, || {
-                self.handle.read(|state| is_done(state))
-            })
+            until(&self.changes, || self.handle.read(|state| is_done(state)))
         }
 
         fn advance(&self, by: Duration) {

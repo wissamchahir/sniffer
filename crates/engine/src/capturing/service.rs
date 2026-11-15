@@ -168,7 +168,7 @@ impl CaptureService {
     fn apply_with<R>(&mut self, change: impl FnOnce(&mut Capturing) -> (R, Vec<Transition>)) -> R {
         let (result, mut transitions) = self.capturing.update(|capturing| {
             let (result, transitions) = change(capturing);
-            capturing.sent_feeds(transitions.len());
+            capturing.sent_runs(transitions.len());
             (result, transitions)
         });
         while let Some(opening) = self.settle_once() {
@@ -255,7 +255,7 @@ impl CaptureService {
                 CaptureEnd::Failed(CaptureFailure::Unopened(reason)),
                 listing,
             );
-            capturing.sent_feeds(transitions.len());
+            capturing.sent_runs(transitions.len());
             transitions
         }))
     }

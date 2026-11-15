@@ -62,7 +62,6 @@ impl Network for WindowsNetwork {
 #[cfg(test)]
 mod tests {
     use std::sync::mpsc;
-    use std::time::Duration;
 
     use super::WindowsNetwork;
     use crate::connectivity::Reach;
@@ -80,11 +79,11 @@ mod tests {
         assert!(first.is_some());
         assert!(second.is_some());
         assert_eq!(
-            hearing.recv_timeout(Duration::from_secs(5)),
+            hearing.recv_timeout(crate::test_support::PATIENCE),
             Ok(Reach::Internet)
         );
         assert_eq!(
-            hearing.recv_timeout(Duration::from_secs(5)),
+            hearing.recv_timeout(crate::test_support::PATIENCE),
             Ok(Reach::Internet)
         );
     }

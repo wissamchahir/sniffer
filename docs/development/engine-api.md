@@ -71,7 +71,42 @@ The app words each one in `wording::start_failure`, and `word_start_error` above
 ## Waiting for changes
 
 `Sniffer::wait(longest)` returns after any service publishes or after `longest`, whichever comes first.
-`Sniffer::wait_capture`, `wait_lists`, `wait_lookups` and `wait_line` wait for one service's state to satisfy a closure, and answer `service::Waited<T>`: `Ready(T)` when it did, `Stopped(Option<Stopped>)` when the service ended, `Late` at the deadline, or `Interrupted` when the caller asked to stop.
+
+## Waiting until it's ready to read
+
+`Sniffer::ready(needs, deadline, is_interrupted)` is the one wait a command makes before it reads: the caller names what it needs, and gets one `sniffer::Readiness`.
+
+| `sniffer::Need`          | Ready when                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Started(Option<Choice>)` | The capture answered a start on that choice, or on the current one; a refusal for a reason counts, since the capture's state says why       |
+| `Settled(Option<Choice>)` | The Npcap check and the adapter list have finished, on that choice when one is named, and the session and the line have handled every feed the capture sent |
+| `Failed`                 | The capture's run failed                                                                                                                    |
+| `Notebook`               | The notebook can be read                                                                                                                    |
+| `Lists`                  | The lists are loaded                                                                                                                        |
+| `Refreshed`              | No list download is waiting to start                                                                                                        |
+| `Tried { key, from }`    | One trial fetch of that list from that address has answered, and `Lists::trial()` holds it                                                  |
+| `Addresses(Vec<IpAddr>)` | Each public address in it has been asked for and is looked up; an address that isn't public is skipped                                      |
+
+`Readiness` is `Ready`; `Stopped(Why)`, where `Why` is `Service(Stopped)`, the service a need waited on and why it stopped, or `Notebook(Problem)`; `Late(Need)`, the first need still unmet at the deadline; or `Interrupted`, when `is_interrupted` said so before every need was met.
+The engine meets the needs in one order, whatever order the caller names them in: `Started`, `Settled`, `Failed`, `Notebook`, `Lists`, `Refreshed`, `Tried` and `Addresses`, and it stops at the first one that isn't ready.
+`deadline` bounds every need, and `sniffer::CAPTURE_PATIENCE`, 30 seconds, also bounds `Started` and `Settled` from when each one's wait begins, so a blocked Npcap call ends as `Late`.
+A need that is already met answers at once, an interrupt wins over a stopped service, so an interrupted command says nothing, and a stopped service with no recorded cause answers `Cause::Unsaid`.
+
+```rust
+use sniffer_engine::adapter::Choice;
+use sniffer_engine::sniffer::{Need, Readiness};
+
+match sniffer.ready(
+    &[Need::Started(Some(Choice::Automatic)), Need::Notebook, Need::Lists],
+    None,
+    &|| false,
+) {
+    Readiness::Ready => redraw(&sniffer),
+    Readiness::Stopped(why) => show_why(why),
+    Readiness::Late(need) => show_late(need),
+    Readiness::Interrupted => {}
+}
+```
 
 ```rust
 use std::time::Duration;
@@ -155,7 +190,7 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 
 | Method                                                     | What it does                                                                                                                                                                                       |
 | ---------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Sniffer::start_capture(choice, deadline, is_interrupted)` | Sets the choice when one is given, starts capturing on the chosen adapter with an empty peer list, and answers `Waited<StartAnswer>`: started, refused with a reason, late, interrupted or stopped |
+| `Sniffer::ready(&[Need::Started(choice)], ..)`              | Sets the choice when one is given, and starts capturing on the chosen adapter with an empty peer list; `Capturing::start_refusal()` says why a start was refused |
 | `Sniffer::choose(Choice)`                                  | Sets Automatic or a named adapter for the next start, without restarting a run                                                                                                                     |
 | `Sniffer::choose_device(DeviceChoice)`                     | Sets which device's datagrams count, for the packets after it, without clearing the table                                                                                                          |
 | `Sniffer::device_choice()`                                 | The device saved in `Sniffer.sqlite`, which `assemble` copies into the capture                                                                                                                     |
@@ -164,7 +199,6 @@ A dropdown lists `adapters()` and marks `automatic()`; choosing one calls `sniff
 | `Sniffer::stop()`                                          | Stops every service and consumes the Sniffer; no peer stays in memory, and the history it saves stays on disk                                                                                      |
 | `Sniffer::stop_within(longest)`                            | Stops every service, waiting at most `longest` for each one                                                                                                                                        |
 | `Recording::finish()`                                      | Stops the capture and waits for the close its stop caused to reach the recording                                                                                                                   |
-| `Sniffer::wait_capture(deadline, is_interrupted, look)`    | Waits for one capture state that satisfies `look`                                                                                                                                                  |
 | `Sniffer::record(path, create)`                            | Joins the capture feed and writes every item to a file                                                                                                                                             |
 
 `StartAnswer` is `Started(Run)` or `Refused(StartRefusal)`.
@@ -182,16 +216,13 @@ The app writes every sentence for these, so the engine reports a kind and never 
 
 ```rust
 use sniffer_engine::adapter::{AdapterId, Choice};
-use sniffer_engine::capturing::StartAnswer;
 use sniffer_engine::service::Waited;
+use sniffer_engine::sniffer::{Need, Readiness};
 
 let choice = Choice::Chosen(AdapterId::of(&adapter.name));
-let run = match sniffer.start_capture(Some(&choice), None, &|| false) {
-    Waited::Ready(StartAnswer::Started(run)) => Some(run),
-    Waited::Ready(StartAnswer::Refused(_))
-    | Waited::Stopped(_)
-    | Waited::Late
-    | Waited::Interrupted => None,
+let run = match sniffer.ready(&[Need::Started(Some(choice))], None, &|| false) {
+    Readiness::Ready => sniffer.capture(|capturing| capturing.state().live_run().cloned()),
+    Readiness::Stopped(_) | Readiness::Late(_) | Readiness::Interrupted => None,
 };
 
 use sniffer_engine::capturing::{PauseAnswer, ResumeAnswer};
@@ -465,7 +496,7 @@ let target = sniffer.line_target();               // IpAddr, 1.1.1.1 by default
 | `line::LOG_LIMIT`                            | 3,600, the latest results the log keeps, one hour at one a second                                                                                    |
 
 `jitter` is the RFC 3550 section 6.4.1 estimate over consecutive answered round-trip times, and it is 0 from the first answer.
-`Sniffer::wait_line(deadline, is_interrupted, look)` waits for the state to satisfy `look`.
+The line handles every run letter the capture sends, and a start or a resume records its first echo before the line counts the letter as handled, so `Need::Settled` waits for that echo.
 `Sniffer::line_target()` reads the target saved in `Sniffer.sqlite`, and `StorageOnly::edit(Edit::LineTarget(target))` saves a new one for the next `assemble`.
 A front end that changes the target while a capture runs keeps the old one until it starts Sniffer again, as the saved adapter choice does.
 
@@ -537,31 +568,38 @@ Choosing a device does the same with `Edit::ChooseDevice(choice)` and `Sniffer::
 
 ### Moving a notebook
 
-`StorageOnly::export()` gives every label, note and list as one `storage::NotebookFile`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
+`StorageOnly::export()` gives every label, note and list as one `storage::Export`, the file's text and its `storage::Contents`, and `StorageOnly::import(file, is_replace)` merges one back and answers an `storage::ImportReport`.
+An export is valid by construction: the engine reads its own text back as an import would, and answers `storage::ExportFailure::Refused` with the `ImportFailure` that import would give, such as a notebook larger than an import takes, or `ExportFailure::Notebook` with the notebook's problem.
 A file is JSON with `format` `sniffer-notebook` and `version` 1, then `labels`, `notes` and `lists` keyed by address as text, as [storage.md](../reference/storage.md) says.
 An import's file is untrusted: `NotebookFile::read_limited(reader)` bounds its size, and `NotebookFile::read(reader)` reads one back.
 Both name the entry they refuse, and `NotebookFile::write()` prints it.
 An import is one transaction, it never removes an entry, and `is_replace` makes the file win where both hold one and they differ, while an identical value, and a list entry already present, counts as kept.
 `storage::AddressList::read(reader)` reads one IPv4 or IPv6 address per line, skips blank lines and names the line it refuses.
-`storage::check_list_name(list)` answers the same `EditError` the notebook would, so a front end that builds a list name from its own input refuses it before a transaction.
+`storage::ListName::parse(list)` answers the same `EditError` the notebook would, so a front end refuses a bad list name before it reads a file.
+`StorageOnly::add_to_list(list, addresses)` adds every address of an `AddressList` to that list in one transaction, counts an address named twice once, and answers a `storage::Counts` of the addresses added and the ones already on the list.
 
 ```rust
 use std::fs::File;
-use sniffer_engine::storage::{AddressList, NotebookFile};
+use sniffer_engine::storage::{AddressList, ListName, NotebookFile};
 
-let exported = storage.export().map_err(|problem| problem.to_string())?;
-std::fs::write(path, exported.write()).map_err(|error| error.to_string())?;
+let export = storage.export().map_err(|failure| failure.to_string())?;
+std::fs::write(path, export.text()).map_err(|error| error.to_string())?;
+let labels = export.contents().labels;
 let file = NotebookFile::read_limited(File::open(path).map_err(|error| error.to_string())?)
     .map_err(|refusal| refusal.to_string())?;
 let report = storage.import(file, false).map_err(|problem| problem.to_string())?;
 let added = report.labels.added;
+let friends = ListName::parse("Friends").map_err(|error| error.to_string())?;
 let addresses = AddressList::read(File::open(list_path).map_err(|error| error.to_string())?)
     .map_err(|refusal| refusal.to_string())?;
+let counts = storage.add_to_list(friends, addresses).map_err(|problem| problem.to_string())?;
 ```
 
 | Type                     | Values                                                                                                                                                                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `storage::NotebookFile`  | `labels: BTreeMap<IpAddr, String>`, `notes`, and `lists: BTreeMap<IpAddr, BTreeSet<String>>`; `read`, `read_limited`, `write`, `FORMAT` and `VERSION`                                                                                 |
+| `storage::Export`        | `text()`, the file to write, and `contents()`, a `storage::Contents` of its `labels`, `notes` and `lists`, the list entries it holds                                                                                                 |
+| `storage::ExportFailure` | `Notebook`, the notebook's `Problem`, or `Refused`, the `ImportFailure` a later import of the text would give; the app words it in `wording::export_failure`                                                                         |
 | `storage::ImportReport`  | `labels`, `notes` and `lists`, each a `storage::Counts`                                                                                                                                                                               |
 | `storage::Counts`        | `added`, `kept` and `replaced`                                                                                                                                                                                                        |
 | `storage::ImportFailure` | why a file is refused: `TooBig`, `Unreadable`, `NotJson`, `Missing`, `NotObject`, `WrongFormat`, `WrongVersion`, `Newer` or `Entry`, which names the address and what is wrong with it; the app words it in `wording::import_failure` |
@@ -643,7 +681,7 @@ let sniffer = Sniffer::assemble(
 .map_err(word_start_error)?;
 ```
 
-`Sniffer::has_seen_feeds(sent)` is true once the session model has recorded every feed item the capture had delivered, so a reader waits until a frame's feed has been seen before it reads the session.
+`Need::Settled` waits until the session model has recorded every feed item the capture had delivered, so a reader that waits for it reads the session the frame's feed made.
 `assemble` starts storage first, then the session, which takes over the feed's history route, so each rejoin reaches history in order, and starts it before any capture run, so it can't miss one.
 `Sniffer::sightings` joins each peer's session state, and a row's `session` field says its `kind`, `state`, `rejoins`, `first_seen`, `last_seen`, `last_rejoin` and `stayed`.
 
@@ -704,8 +742,7 @@ if let Some(answers) = answers {
 | `lookups::Registration`     | `first_address`, `last_address`, the address block; `name`, the block's name; `organization`; `country`; `abuse`, the abuse contact's address; `remarks`                 |
 | `lookups::ResolvedHostname` | `Verified(String)`, `Unverified(String)`                                                                                                                                 |
 
-`Sniffer::look_up(address, deadline, is_interrupted)` asks for a peer the capture hasn't fed, such as one picked from history, and answers `Waited<LookUpAnswer>`.
-`LookUpAnswer` is `Queued`, or `Refused(LookUpRefusal)`, where the refusal is `NotPublic`, `AlreadyKnown` or `Stopped`.
+`Need::Addresses(addresses)` asks for peers the capture hasn't fed, such as one picked from history, and waits until each public one is looked up; after it, `Lookups::answers(address)` is `None` only for an address that isn't public.
 `Answers::is_settled()` says neither the registration nor the hostname is still queued or in flight.
 `Lookups::problem()` is a `LookupProblem`, the kind of why Sniffer can't keep its lookup answers, such as a cache folder it couldn't use; the app words it in `wording::lookup_problem`.
 
@@ -713,7 +750,7 @@ if let Some(answers) = answers {
 
 `Sniffer::lists(read)` is one read of the lists service's state, `lists::Lists`.
 It loads the built-in data at once, then downloads and refreshes every list in [ip-data.md](../reference/ip-data.md) that isn't built in only, on its own schedule; a list that fails keeps its last good copy.
-`Sniffer::wait_lists(deadline, is_interrupted, look)` waits for that state to satisfy `look`, and `Sniffer::is_lists_running()` says whether the service is still there.
+`Need::Lists` and `Need::Refreshed` wait for it.
 
 ```rust
 use sniffer_engine::lists::ip_types::{Classification, IpType, Matched};
@@ -738,7 +775,7 @@ let is_final = matches!(classification, Classification::Known(_));              
 `LedgerProblem` is `Read(UnreadLedger)`, `Save(Message)`, `Unreadable(UnreadLedger)`, a save refused because the read failed, or `Held`; `UnreadLedger` is `File(Message)`, `UnknownVersion(N)` or `NoVersion`.
 `folders::FolderError` is `Unnamed`, a cache file with no name, or `Windows(Message)`, Windows' own words for a folder it couldn't name.
 `lists::credits()` gives each owner and credit their license asks for, for an About screen.
-`Sniffer::try_list(key, from, deadline, is_interrupted)` fetches one list once from another address, answers `Waited<TrialAnswer>`, where `TrialAnswer` is `Tried(Trial)` or `Stopped`, and `Lists::trial()` gives the last outcome.
+`Need::Tried { key, from }` fetches one list once from another address, and `Lists::trial()` gives the last outcome.
 `Trial.outcome` is `Result<usize, lists::Failure>`, and `Failure` names the kind of refusal; the app words each one in `wording::list_failure` and each `ParseError` in `wording::parse_error`.
 `ParseError::NotJson { offset }` and `TooDeep { offset, deepest }` name where a JSON list stops being readable, and `NotText(Message)` carries the decoder's own words.
 `ParseError::GeoIp` carries a `location::GeoIpError`: `Unreadable(Message)`, `Loops`, a search tree that loops, `BuiltInUnreadable` or `WrongDatabase { found, expected }`, which the app words beside the rest of `ParseError`.
