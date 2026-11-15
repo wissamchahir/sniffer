@@ -445,7 +445,7 @@ pub(crate) mod tests {
             typed,
             create,
             recording::link,
-            &is_never_interrupted,
+            is_never_interrupted,
         )
     }
 
@@ -459,7 +459,7 @@ pub(crate) mod tests {
         typed: &str,
         create: fn(&str) -> io::Result<Box<dyn Write + Send>>,
         link: fn(&str, &str) -> io::Result<()>,
-        is_interrupted: &'static (dyn Fn() -> bool + Sync),
+        is_interrupted: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Outcome {
         let arguments: Vec<String> = arguments
             .iter()
@@ -477,7 +477,7 @@ pub(crate) mod tests {
                 typed: &Mutex::new(Some(Box::new(io::Cursor::new(typed)))),
                 create: &create,
                 link: &link,
-                is_interrupted,
+                is_interrupted: &is_interrupted,
                 pending_stop: Mutex::new(None),
             };
             let code = run(&arguments, &mut output, &mut errors, &host);
@@ -515,7 +515,7 @@ pub(crate) mod tests {
             "",
             recording::create,
             link,
-            &is_never_interrupted,
+            is_never_interrupted,
         )
     }
 

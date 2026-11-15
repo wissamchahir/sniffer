@@ -359,7 +359,7 @@ pub(crate) mod tests {
     use crate::command::tests::{Outcome, now, run_creating, run_without_engine};
     use crate::command::{CommandFailure, Host, Pacer};
 
-    use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE};
+    use sniffer_engine::test_support::{INTERNET_PEER, ManualClock, PATIENCE, waiting_for};
     pub(crate) use sniffer_engine::test_support::{WI_FI_ID, hotspot, wi_fi};
 
     pub(crate) const THIS_COMPUTER: &str = "No console adapter, so Sniffer captures this PC's own traffic. Turn on Mobile Hotspot or Internet Connection Sharing in Windows for a console.\n";
@@ -2155,12 +2155,24 @@ pub(crate) mod tests {
             capturing.choice() == &missing && !matches!(capturing.source(), Source::Unchecked)
         },));
         sniffer.doorbell().ring();
-        let releaser = thread::spawn(move || {
-            thread::sleep(Duration::from_millis(100));
-            release.send(()).expect("the second Npcap check continues");
-        });
-        assert_eq!(start(&sniffer), Readiness::Ready);
-        assert!(releaser.join().is_ok());
+        let asked = Need::Started(Some(Choice::Automatic));
+        let release = Mutex::new(Some(release));
+        let released_when_waiting = || {
+            if waiting_for().as_ref() == Some(&asked)
+                && let Some(release) = release.lock().expect("the release").take()
+            {
+                release.send(()).expect("the second Npcap check continues");
+            }
+            false
+        };
+        assert_eq!(
+            sniffer.ready(std::slice::from_ref(&asked), None, &released_when_waiting),
+            Readiness::Ready
+        );
+        assert!(
+            release.lock().expect("the release").is_none(),
+            "the start was waiting when the second Npcap check was released"
+        );
         assert!(matches!(
             sniffer.capture(Frame::of).snapshot.state,
             CaptureState::Capturing { .. }

@@ -599,7 +599,7 @@ mod tests {
             "",
             crate::recording::create,
             crate::recording::link,
-            &is_always_interrupted,
+            is_always_interrupted,
         );
         assert_eq!(outcome.code, 1);
         assert_eq!(outcome.output, "");

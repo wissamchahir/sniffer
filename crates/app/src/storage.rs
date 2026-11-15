@@ -1820,7 +1820,7 @@ mod tests {
                 .storage_commands()
                 .has_sent(StorageCommand::History(Query::Everyone, busy));
             is_started
-                .recv_timeout(Duration::from_secs(5))
+                .recv_timeout(sniffer_engine::test_support::PATIENCE)
                 .expect("the storage thread takes the query");
             Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))
         });

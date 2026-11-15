@@ -101,15 +101,15 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
-    use std::time::{Duration, Instant, SystemTime};
+    use std::time::{Duration, SystemTime};
 
     use sniffer_engine::adapter::Choice;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
     use sniffer_engine::capturing::{Feed, RunNumber, Subscription};
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
-    use sniffer_engine::service::Sink;
-    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, clock as now};
+    use sniffer_engine::service::{Changes, Doorbell, Sink};
+    use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, clock as now, until};
 
     use super::super::Recording;
     use super::record_to;
@@ -390,12 +390,19 @@ mod tests {
         )));
     }
 
-    #[derive(Clone, Default)]
-    struct Shown(Arc<Mutex<Vec<u8>>>);
+    #[derive(Clone)]
+    struct Shown {
+        bytes: Arc<Mutex<Vec<u8>>>,
+        doorbell: Doorbell,
+    }
 
     impl Write for Shown {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().expect("the output").extend_from_slice(bytes);
+            self.bytes
+                .lock()
+                .expect("the output")
+                .extend_from_slice(bytes);
+            self.doorbell.ring();
             Ok(bytes.len())
         }
 
@@ -406,7 +413,7 @@ mod tests {
 
     impl Shown {
         fn text(&self) -> String {
-            String::from_utf8(self.0.lock().expect("the output").clone()).expect("text")
+            String::from_utf8(self.bytes.lock().expect("the output").clone()).expect("text")
         }
     }
 
@@ -530,12 +537,17 @@ mod tests {
         let (flushed, is_flushed) = mpsc::channel();
         let (opener, gate) = mpsc::channel();
         let (opened, is_opened) = mpsc::channel();
+        let changes = Changes::default();
         let computer = TestCapture {
             opening_reporter: Some(Arc::new(Mutex::new(opened))),
+            doorbell: Some(changes.doorbell()),
             ..TestCapture::with(vec![wi_fi()], Opening::Holds)
         };
         let feeding = computer.clone();
-        let shown = Shown::default();
+        let shown = Shown {
+            bytes: Arc::default(),
+            doorbell: changes.doorbell(),
+        };
         let console = shown.clone();
         let bytes = Arc::new(Mutex::new(Vec::new()));
         let recording = Recording::new();
@@ -584,22 +596,15 @@ mod tests {
         });
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(is_opened.recv_timeout(PATIENCE), Ok(()));
-        let deadline = Instant::now() + PATIENCE;
-        while computer.open_count() == 0 && Instant::now() < deadline {
-            thread::sleep(Duration::from_millis(1));
-        }
+        assert!(until(&changes, || computer.open_count() > 0));
         assert_eq!(computer.open_count(), 1);
         for _ in 0..FLOOD {
             assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
         }
-        thread::sleep(Duration::from_millis(50));
         for _ in 0..FLOOD {
             assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram())));
         }
-        let patience = Instant::now() + Duration::from_secs(5);
-        while !shown.text().contains("leaving ") && Instant::now() < patience {
-            thread::sleep(Duration::from_millis(5));
-        }
+        assert!(until(&changes, || shown.text().contains("leaving ")));
         assert!(opener.send(()).is_ok());
         let (code, errors) = ending
             .recv_timeout(PATIENCE)

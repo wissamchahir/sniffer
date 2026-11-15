@@ -39,6 +39,7 @@ mod wait;
 
 pub use crate::connectivity::Reach;
 pub use crate::sizes::Sizes;
+pub use crate::sniffer::waiting_for;
 pub use wait::{PATIENCE, has_rung, has_rung_already, settle, until};
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 

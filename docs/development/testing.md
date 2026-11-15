@@ -19,7 +19,7 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 ## Tests that stay independent
 
-Eight ways a test once broke another test, or passed only by timing, and what to do instead:
+Nine ways a test once broke another test, or passed only by timing, and what to do instead:
 
 - A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring of `Changes`, and `has_rung` waits for a ring.
   Each waits up to `PATIENCE`, the one deadline the tests own: 60 seconds, the time after which Rust's test harness reports a test as running too long.
@@ -29,6 +29,8 @@ Eight ways a test once broke another test, or passed only by timing, and what to
 - A test of the whole engine builds it with `crate::test_support::TestEngine`, which assembles every service on a `ManualClock`, handed in with `TestEngine::on` when the test steps it, so a timer fires only when the test advances the clock and flushes the service twice, and a late answer or a wake comes from stepped time, not from a sleep.
 - A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
   It answers once the service has no letter waiting, no timer already due and no worker still owing an answer, because `Mailbox::spawn` and the `lookups-fetch` courier hold an `Errand` until their answer is delivered.
+- A test of a whole command can't reach `has_gone_idle`, since the command builds its own `Sniffer`, so it acts from the command's interrupt check instead.
+  `crate::test_support::waiting_for` names the `Need` that `Sniffer::ready` is waiting on in the calling thread, so the check releases a held test adapter, or reads what has happened so far, at the moment the command waits for that need.
 - A flush, `Handle::has_flushed`, answers once the service handled every letter queued before it, and ends the service's batch there, so a second flush answers only after the service came round its loop and woke if its time had come.
 - A test capture from `crate::test_support::TestCapture` queues its scripted events inside `open`, so the capture service holds them before its start answer, and it sends no `Idle`; only `Opening::DeliversWhen`, behind a gate the test opens, and `Opening::ListsAfter`, after the delay the test names, deliver later.
 - A test on Windows reads a recording through `crate::capture::windows::tests::open_recording`, which opens the file without letting a child process inherit it.

@@ -355,6 +355,7 @@ fn hide(
 #[cfg(test)]
 pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr};
+    use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, Instant};
@@ -383,10 +384,11 @@ pub(crate) mod tests {
     use super::confirmed;
     use crate::capture::tests::{IntoParts, Opening, TestCapture, wi_fi};
     use crate::command::CONFIRM_FLAG;
-    use crate::command::tests::{now, run_creating, run_without_engine};
+    use crate::command::tests::{now, run_creating, run_creating_with, run_without_engine};
     use sniffer_engine::test_support::{
-        Page, Scratch, ServedPages,
+        PATIENCE, Page, Scratch, ServedPages,
         fixtures::{CLOUDFLARE, COUNTRIES},
+        waiting_for,
     };
 
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
@@ -600,16 +602,39 @@ pub(crate) mod tests {
         }
     }
 
+    type Seen = Arc<Mutex<Vec<(Result<(), RecvTimeoutError>, Result<(), TryRecvError>)>>>;
+
+    fn released_when_waiting_for_the_lists(
+        entered: mpsc::Receiver<()>,
+        release: mpsc::Sender<()>,
+        opened: &Arc<Mutex<mpsc::Receiver<()>>>,
+    ) -> (impl Fn() -> bool + Send + Sync + 'static, Seen) {
+        let seen = Seen::default();
+        let record = Arc::clone(&seen);
+        let opened = Arc::clone(opened);
+        let entered = Mutex::new(entered);
+        let release = Mutex::new(Some(release));
+        let is_interrupted = move || {
+            if waiting_for() == Some(Need::Lists)
+                && let Some(release) = release.lock().expect("the release").take()
+            {
+                record.lock().expect("the record").push((
+                    entered.lock().expect("the entry").recv_timeout(PATIENCE),
+                    opened.lock().expect("the opening").try_recv(),
+                ));
+                let _ = release.send(());
+            }
+            false
+        };
+        (is_interrupted, seen)
+    }
+
     #[test]
     fn types_waits_for_the_lists_before_it_starts_capturing() {
         let root = fresh();
-        let (entered_sender, entered) = mpsc::channel();
-        let (release, release_receiver) = mpsc::channel();
+        let (held, entered, release) = held_root();
         let (opened_sender, opened) = mpsc::channel();
-        let held = Arc::new(Held {
-            entered: Mutex::new(entered_sender),
-            release: Mutex::new(release_receiver),
-        });
+        let opened = Arc::new(Mutex::new(opened));
         let lists = Arc::clone(&held);
         let parts = move || Parts {
             folders: Ok(root.folders()),
@@ -623,27 +648,26 @@ pub(crate) mod tests {
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
-        let runner = thread::spawn(move || {
-            run_creating(
-                &["types", "--for", "1", "--hide-address", "9.9.9.9"],
-                parts,
-                "",
-                crate::recording::create,
-            )
-        });
-        entered
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the lists start waits");
-        assert_eq!(
-            opened.recv_timeout(Duration::from_secs(1)).err(),
-            Some(mpsc::RecvTimeoutError::Timeout)
+        let (is_interrupted, seen) = released_when_waiting_for_the_lists(entered, release, &opened);
+        let outcome = run_creating_with(
+            &["types", "--for", "1", "--hide-address", "9.9.9.9"],
+            parts,
+            "",
+            crate::recording::create,
+            crate::recording::link,
+            is_interrupted,
         );
-        release.send(()).expect("the lists start continues");
-        opened
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the capture starts after the lists start");
-        let outcome = runner.join().expect("the command ends");
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(
+            *seen.lock().expect("the record"),
+            vec![(Ok(()), Err(TryRecvError::Empty))],
+            "the lists start was held and the capture hadn't opened when types waited for the lists"
+        );
+        assert_eq!(
+            opened.lock().expect("the opening").try_recv(),
+            Ok(()),
+            "the capture starts after the lists start"
+        );
         assert_eq!(held.sha256(b"abc"), None);
     }
 
@@ -685,6 +709,7 @@ pub(crate) mod tests {
         );
         let (held, entered, release) = held_root();
         let (opened_sender, opened) = mpsc::channel();
+        let opened = Arc::new(Mutex::new(opened));
         let lists = Arc::clone(&held);
         let parts = move || Parts {
             folders: Ok(root.folders()),
@@ -698,24 +723,21 @@ pub(crate) mod tests {
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
-        let runner = thread::spawn(move || {
-            run_creating(
-                &["watch", "--for", "1"],
-                parts,
-                "",
-                crate::recording::create,
-            )
-        });
-        entered
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the lists start waits");
-        opened
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the capture starts while the lists start waits");
-        thread::sleep(Duration::from_millis(250));
-        release.send(()).expect("the lists start continues");
-        let outcome = runner.join().expect("the command ends");
+        let (is_interrupted, seen) = released_when_waiting_for_the_lists(entered, release, &opened);
+        let outcome = run_creating_with(
+            &["watch", "--for", "1"],
+            parts,
+            "",
+            crate::recording::create,
+            crate::recording::link,
+            is_interrupted,
+        );
         assert_eq!(outcome.code, 0, "{}", outcome.errors);
+        assert_eq!(
+            *seen.lock().expect("the record"),
+            vec![(Ok(()), Ok(()))],
+            "the capture started while the lists start was held, before watch waited for the lists"
+        );
         let first = outcome.output.split("\n\n").next().expect("a frame");
         for expected in [
             "Helsinki, Uusimaa",
@@ -766,15 +788,22 @@ pub(crate) mod tests {
             lists: lists.clone(),
             line: Box::new(crate::test_support::SteadyPinger),
         };
-        let runner = thread::spawn(move || {
-            run_creating(&["details", "1.2.3.4"], parts, "", crate::recording::create)
-        });
-        entered
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the lists start waits");
-        thread::sleep(Duration::from_millis(250));
-        release.send(()).expect("the lists start continues");
-        let outcome = runner.join().expect("the command ends");
+        let (_opener, opened) = mpsc::channel();
+        let (is_interrupted, seen) =
+            released_when_waiting_for_the_lists(entered, release, &Arc::new(Mutex::new(opened)));
+        let outcome = run_creating_with(
+            &["details", "1.2.3.4"],
+            parts,
+            "",
+            crate::recording::create,
+            crate::recording::link,
+            is_interrupted,
+        );
+        assert_eq!(
+            *seen.lock().expect("the record"),
+            vec![(Ok(()), Err(TryRecvError::Empty))],
+            "details waited for the lists while the lists start was held"
+        );
         assert!(
             outcome
                 .output
@@ -994,9 +1023,7 @@ pub(crate) mod tests {
                 crate::recording::create,
             )
         });
-        opened
-            .recv_timeout(Duration::from_secs(5))
-            .expect("the capture starts");
+        opened.recv_timeout(PATIENCE).expect("the capture starts");
         release.send(()).expect("the capture continues");
         let outcome = runner.join().expect("the command ends");
         assert_eq!(
@@ -1683,7 +1710,7 @@ pub(crate) mod tests {
                 })
         );
         assert!(matches!(
-            answer.recv_timeout(Duration::from_secs(5)),
+            answer.recv_timeout(PATIENCE),
             Ok(sniffer_engine::lists::TrialAnswer::Tried(_))
         ));
         let slow = Need::Tried {
@@ -1693,7 +1720,7 @@ pub(crate) mod tests {
         assert_eq!(
             sniffer.ready(
                 std::slice::from_ref(&slow),
-                Some(Instant::now() + Duration::from_millis(50)),
+                Some(Instant::now()),
                 &is_never_interrupted
             ),
             Readiness::Late(slow)

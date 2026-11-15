@@ -1,3 +1,5 @@
+#[cfg(any(test, feature = "test-support"))]
+use std::cell::RefCell;
 use std::net::IpAddr;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -66,6 +68,45 @@ enum Check {
     Stopped(Why),
 }
 
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static WAITING_FOR: RefCell<Option<Need>> = const { RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[must_use]
+pub fn waiting_for() -> Option<Need> {
+    WAITING_FOR.with(|waiting| waiting.borrow().clone())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct Waiting(Option<Need>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Waiting {
+    fn on(need: &Need) -> Self {
+        Self(WAITING_FOR.with(|waiting| waiting.replace(Some(need.clone()))))
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let earlier = self.0.take();
+        WAITING_FOR.with(|waiting| waiting.replace(earlier));
+    }
+}
+
+#[cfg(not(any(test, feature = "test-support")))]
+struct Waiting;
+
+#[cfg(not(any(test, feature = "test-support")))]
+impl Waiting {
+    fn on(_need: &Need) -> Self {
+        Self
+    }
+}
+
 struct Wait<'a> {
     need: &'a Need,
     deadline: Option<Instant>,
@@ -85,6 +126,7 @@ impl Sniffer {
         ordered
             .into_iter()
             .map(|need| {
+                let _waiting = Waiting::on(need);
                 self.meet(&Wait {
                     need,
                     deadline: self.bound(need, deadline),
@@ -292,7 +334,7 @@ mod tests {
     use std::sync::{Arc, Mutex, PoisonError};
     use std::time::{Duration, Instant};
 
-    use super::{CAPTURE_PATIENCE, Need, Readiness, Why};
+    use super::{CAPTURE_PATIENCE, Need, Readiness, Why, waiting_for};
     use crate::adapter::Choice;
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
     use crate::capturing::Capturing;
@@ -546,6 +588,36 @@ mod tests {
             sniffer.ready(&[Need::Settled(None)], None, &is_interrupted),
             Readiness::Interrupted
         );
+        let _ = release.send(());
+        drop(release);
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn names_the_need_it_waits_for_to_an_interrupt_check_on_its_thread() {
+        let (release, computer) = gated_pc();
+        let sniffer = engine(computer);
+        let seen = Mutex::new(Vec::new());
+        let is_interrupted = || {
+            seen.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(waiting_for());
+            true
+        };
+        assert_eq!(waiting_for(), None);
+        assert_eq!(
+            sniffer.ready(
+                &[Need::Notebook, Need::Settled(None)],
+                None,
+                &is_interrupted
+            ),
+            Readiness::Interrupted
+        );
+        assert_eq!(
+            *seen.lock().unwrap_or_else(PoisonError::into_inner),
+            vec![Some(Need::Settled(None))]
+        );
+        assert_eq!(waiting_for(), None);
         let _ = release.send(());
         drop(release);
         assert!(sniffer.stop().is_ok());

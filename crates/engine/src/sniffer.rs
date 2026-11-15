@@ -35,6 +35,8 @@ use crate::watching::DeviceChoice;
 
 mod readiness;
 
+#[cfg(any(test, feature = "test-support"))]
+pub use readiness::waiting_for;
 pub use readiness::{CAPTURE_PATIENCE, Need, Readiness, Why};
 
 #[derive(Default)]
