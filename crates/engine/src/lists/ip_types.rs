@@ -1366,6 +1366,21 @@ mod tests {
             first.observe(public, &SILENT).classification,
             Classification::unknown()
         );
+        for tunnel in [
+            Ipv6Addr::new(0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1),
+            Ipv6Addr::new(0x2001, 0, 0x4136, 0xe378, 0x8000, 0x63bf, 0xf7f7, 0xf7f7),
+        ] {
+            assert_eq!(
+                first.observe(tunnel, &SILENT).classification,
+                known(IpType::Local, Matched::List("IANA")),
+                "{tunnel}"
+            );
+            assert_eq!(
+                second.observe(tunnel, &SILENT).classification,
+                Classification::unknown(),
+                "{tunnel}"
+            );
+        }
     }
 
     #[test]
