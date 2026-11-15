@@ -10,7 +10,7 @@ use sniffer_engine::sniffer::{Parts, SessionParts, Sniffer, StopError, StorageOn
 
 #[cfg(all(windows, not(test)))]
 use crate::interrupt;
-use crate::{capture, devices, lists, lookups, recording, storage, wording};
+use crate::{capture, check, devices, lists, lookups, recording, storage, wording};
 
 type StaticText<'text> = &'text str;
 
@@ -88,6 +88,7 @@ pub(crate) const ALL_FLAGS: [&str; 13] = [
 const GROUPS: &[&[Subcommand]] = &[
     COMMANDS,
     capture::COMMANDS,
+    check::COMMANDS,
     devices::COMMANDS,
     storage::COMMANDS,
     recording::COMMANDS,

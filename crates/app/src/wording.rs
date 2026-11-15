@@ -1,5 +1,6 @@
 mod analysis;
 mod capture;
+mod check;
 mod general;
 mod history;
 mod lists;
@@ -22,6 +23,7 @@ pub(crate) use capture::{
     no_automatic_adapter, npcap, npcap_problem, offer, origin, process_failure, seen_by, summary,
     unlisted, watching, watching_process,
 };
+pub(crate) use check::{CHECK_SUMMARY, CHECK_USAGE, Captured, check};
 #[cfg(test)]
 pub(crate) use general::counted;
 pub(crate) use general::{

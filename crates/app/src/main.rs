@@ -1,6 +1,8 @@
 #[cfg(any(windows, test))]
 mod capture;
 #[cfg(any(windows, test))]
+mod check;
+#[cfg(any(windows, test))]
 mod command;
 
 #[cfg(any(windows, test))]
@@ -55,8 +57,9 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 30] = [
+    const SOURCES: [(&str, &str); 32] = [
         ("capture.rs", include_str!("capture.rs")),
+        ("check.rs", include_str!("check.rs")),
         ("command.rs", include_str!("command.rs")),
         ("devices.rs", include_str!("devices.rs")),
         ("display.rs", include_str!("display.rs")),
@@ -79,6 +82,7 @@ mod tests {
         ("windows.rs", include_str!("windows.rs")),
         ("wording.rs", include_str!("wording.rs")),
         ("wording/capture.rs", include_str!("wording/capture.rs")),
+        ("wording/check.rs", include_str!("wording/check.rs")),
         ("wording/general.rs", include_str!("wording/general.rs")),
         ("wording/lists.rs", include_str!("wording/lists.rs")),
         ("wording/lookups.rs", include_str!("wording/lookups.rs")),

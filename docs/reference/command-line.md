@@ -12,6 +12,7 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer adapters`                                                              | Lists every adapter Npcap can capture on, and the one Automatic picks                                                                                                       |
 | `sniffer devices [--adapter ID]`                                                | Lists each device on the adapter's network, with its maker and the sources that named it                                                                                    |
 | `sniffer status [--adapter ID]`                                                 | Prints Npcap's state, and the adapter Sniffer would capture on and why                                                                                                      |
+| `sniffer check [--adapter ID] [--for N]`                                        | Checks Npcap, the adapters and console sharing, and with `--for N` a capture of N seconds, and says what to do about each problem                                           |
 | `sniffer watch [--adapter ID] [--for N] [--numbers REPORT] [--save FILE] [--process NAME]` | Captures, prints the peer table each time it changes, pauses or resumes when you type it, keeps peers your hide rules hide out of it, or every device but the one you chose, or every process but the one you name |
 | `sniffer label --peer ADDRESS [--text TEXT]`                                    | Saves a peer's label, or clears it without `--text`                                                                                                                         |
 | `sniffer note --peer ADDRESS [--text TEXT]`                                     | Saves a peer's note, or clears it without `--text`                                                                                                                          |
@@ -102,6 +103,59 @@ A row from the neighbour table stays while Windows keeps it, so a device that ha
 ### `sniffer status`
 
 Prints one frame with the state `Stopped`, and exits with 0 when Sniffer can capture, or 1 when it can't.
+
+### `sniffer check`
+
+Checks the setup from real state and prints each problem with what to do about it, then exits with 0 when it found nothing wrong, and with 1 when it found one problem or more.
+Without `--for`, it starts no capture: it reads Npcap, the adapter list, the adapter Automatic picks or `--adapter` names, and, for a console adapter, the devices Windows names on its network.
+With `--for N`, it also captures for N seconds on that adapter, then checks the console and the peers the capture kept.
+It changes nothing in Windows, and a problem that points to a Windows setting names its page, which you open yourself.
+
+From a test run on a PC whose only adapter is its Wi-Fi:
+
+```text
+Checked Npcap, the adapters and console sharing.
+1 problem found.
+Add --for N to capture N seconds and check the console and the peers too.
+
+1. Console sharing is off
+   Windows reports no Mobile Hotspot or Internet Connection Sharing adapter, so Sniffer would capture this PC's own traffic, never a console's.
+   What to do: for a console on Wi-Fi, turn on Mobile Hotspot in Windows: Settings, Network and internet, Mobile hotspot (ms-settings:network-mobilehotspot); for a console on a cable, turn on Internet Connection Sharing in Windows: Network Connections, the adapter with internet, Properties, Sharing. Sniffer never changes either.
+```
+
+With nothing wrong and no `--for`, it prints the first line, `Nothing wrong found.` and the line that adds `--for N`.
+
+From a test run of `sniffer check --for 1`, where Windows names the console's hardware address but the console sent no packet:
+
+```text
+Checked Npcap, the adapters and console sharing, and a capture of 1 second.
+1 problem found.
+No players show.
+
+1. No console sent a packet Sniffer keeps
+   No device on Microsoft Wi-Fi Direct Virtual Adapter #2 (Mobile Hotspot) sent a game packet while Sniffer captured. Windows names 1 device: 28:6F:B9:01:02:03.
+   What to do: start an online game on the console, then run sniffer check --for N again.
+```
+
+| Problem                                          | Found from                                                                                                          |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Npcap is missing, too old or can't load          | Npcap's state, as `sniffer status` reads it                                                                         |
+| The adapters can't be listed                     | The adapter list, as `sniffer adapters` reads it                                                                    |
+| Console sharing is off                           | No adapter holds Mobile Hotspot's or Internet Connection Sharing's address, with or without an internet connection  |
+| The adapter you chose is wrong                   | It isn't there, has no IPv4 address, or isn't the one the console joins while another adapter is                    |
+| No device on the console's adapter               | Windows' neighbour table and Mobile Hotspot's client list name none; with `--for`, also that none sent a game packet |
+| The adapter went away, or the capture stopped    | The capture's state, with `--for`                                                                                   |
+| Traffic Sniffer can't turn into a peer           | The IPv6 and Teredo packets Sniffer counts but can't name a peer for, when no player shows                          |
+| One device only                                  | `sniffer choose --device` left out every other device's packets, or the adapter's packets carry no hardware address |
+| Every peer hidden                                | Your hide rules hide every peer the capture kept                                                                    |
+| Every peer a server                              | Every shown peer's settled IP type is Game server, Relay or Hosting                                                 |
+
+With `--for`, the second line also says whether players show.
+A peer shows as a player when no rule hides it and its IP type isn't a settled Game server, Relay or Hosting, as [ip-types.md](../concepts/ip-types.md) says, so a peer whose type is still provisional counts as one.
+The last four problems are looked for only when no player shows.
+When nothing is wrong and no player shows, it prints what the capture kept, as `watch` does, and tells you to start an online game on the console.
+The capture time is yours, since no number in the source says how long a game takes to show its peers.
+What each problem means and what fixes it is in [troubleshooting.md](../help/troubleshooting.md#the-setup-check).
 
 ### `sniffer watch`
 

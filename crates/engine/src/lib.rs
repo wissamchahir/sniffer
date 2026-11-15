@@ -6,6 +6,7 @@ pub mod block;
 mod cache;
 pub mod capture;
 pub mod capturing;
+pub mod check;
 mod company;
 mod connectivity;
 mod database;

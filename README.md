@@ -44,6 +44,8 @@ Open a terminal in the folder that holds `sniffer.exe`, and run one command at a
 | Command                                      | Does                                                                                                                |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `sniffer status`                             | Checks Npcap, and says which adapter Sniffer would capture on and why                                               |
+| `sniffer check`                              | Checks Npcap, the adapters and console sharing, and says what to do about each problem                              |
+| `sniffer check --for 30`                     | The same, then captures for 30 seconds and says why no players show                                                 |
 | `sniffer watch`                              | Captures, and prints the peer table each time it changes, until you press Ctrl+C                                    |
 | `sniffer watch --for 60`                     | The same, for 60 seconds                                                                                            |
 | `sniffer adapters`                           | Lists every adapter Npcap can capture on, and the one Automatic picks                                               |

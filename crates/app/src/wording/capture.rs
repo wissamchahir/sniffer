@@ -43,7 +43,7 @@ pub(crate) const DEVICES_SUMMARY: &str =
     "Lists each device on the adapter's network, with its maker and the sources that named it";
 pub(crate) const DEVICE_HEADINGS: [&str; 4] = ["Hardware address", "Address", "Maker", "Seen by"];
 
-const DOWNLOAD: &str = "https://npcap.com/#download";
+pub(super) const DOWNLOAD: &str = "https://npcap.com/#download";
 
 pub(crate) fn watching(chosen: DeviceChoice, maker: Option<&str>) -> String {
     match maker {
