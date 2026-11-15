@@ -853,6 +853,8 @@ mod tests {
         let text = super::credits();
         assert!(text.contains("DB-IP:\nIP Geolocation by DB-IP"));
         assert_eq!(text.matches("DB-IP:").count(), 1);
+        assert!(text.contains("GeoNames:\nTime zones by GeoNames"));
+        assert_eq!(text.matches("GeoNames:").count(), 1);
         assert!(!text.ends_with('\n'));
     }
 

@@ -6,7 +6,7 @@ use ipnetwork::{IpNetwork, Ipv4Network, Ipv6Network};
 use super::geofeed::{Geofeed, Stated};
 use super::reader::{Cities, MaxMindDatabase, MaxMindLayout};
 use crate::block::AddressBlock;
-use crate::location::{AsNumber, Country, Location, Place};
+use crate::location::{AsNumber, Country, Location, Place, Zone};
 use crate::special::{PublicAddress, SpecialBlocks};
 
 #[derive(Clone, Default)]
@@ -102,6 +102,13 @@ impl Locations {
         }
         let place = self.cities.as_ref()?.place(address)?;
         Some((place, Origin::Cities))
+    }
+
+    pub(crate) fn zone(&self, address: IpAddr) -> Option<Zone> {
+        if self.stated(address).is_some() {
+            return None;
+        }
+        self.cities.as_ref()?.zone(address)
     }
 
     fn stated(&self, address: IpAddr) -> Option<(&'static str, &Stated)> {

@@ -9,6 +9,7 @@ use sniffer_engine::devices::NoNeighbours;
 use sniffer_engine::folders::FolderError;
 use sniffer_engine::line::{Pinger, Reply};
 use sniffer_engine::lists::{ListsSystem, SHA_256_BYTES};
+use sniffer_engine::local_time::NoZoneClock;
 use sniffer_engine::lookups::{DnsReply, HostnameFailure, LookupSystem, Question};
 use sniffer_engine::network::UnpluggedNetwork;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
@@ -164,6 +165,7 @@ fn whole_engine(recording: &str, began: Instant) -> Result<(u64, Duration), Stri
             lists: Arc::new(NoLists),
             line: Box::new(NoPinger),
             neighbours: Box::new(NoNeighbours),
+            zones: Box::new(NoZoneClock),
             clock: Clock::system(),
         },
         None,

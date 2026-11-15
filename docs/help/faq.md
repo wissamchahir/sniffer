@@ -27,6 +27,10 @@ No. Sniffer never looks up usernames, and shows each peer's address, country, ne
 
 No. Your labels, lists, notes and history stay on the PC, and only the list downloads, RDAP and reverse DNS leave it, as [privacy.md](../concepts/privacy.md) says.
 
+## How does Sniffer know a peer's local time?
+
+From the peer's city, as [ip-data.md](../reference/ip-data.md#time-zone) says: DB-IP City Lite gives the point, GeoNames gives the time zone of the nearest place, and Windows' own time zone rules give the clock, so nothing is looked up online.
+
 ## Which consoles does it work with?
 
 Any console that can use the PC's internet, through Mobile Hotspot over Wi-Fi or Internet Connection Sharing over a cable, since Sniffer captures the adapter the console joins, whatever the console.

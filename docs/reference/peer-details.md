@@ -19,10 +19,12 @@ A value no list or lookup matched has no source, and `sniffer peer` prints no li
 
 ## Location
 
-| Detail          | Source                                                                                                                      |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Country         | An operator geofeed row, else DB-IP City Lite, else ip-location-db `user-country`, as [ip-data.md](ip-data.md#country) says |
-| Region and city | The geofeed row's city, else DB-IP City Lite                                                                                |
+| Detail          | Source                                                                                                                             |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Country         | An operator geofeed row, else DB-IP City Lite, else ip-location-db `user-country`, as [ip-data.md](ip-data.md#country) says        |
+| Region and city | The geofeed row's city, else DB-IP City Lite                                                                                       |
+| Time zone       | The GeoNames place nearest to the point DB-IP City Lite gives, in the country it names, as [ip-data.md](ip-data.md#time-zone) says |
+| Local time      | Windows' own time zone rules, which Windows keeps in its ICU, for that zone at the moment of the read                              |
 
 ## Network
 

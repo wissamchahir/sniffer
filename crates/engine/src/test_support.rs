@@ -25,6 +25,7 @@ use crate::http::{
 };
 use crate::line::{Pinger, Reply};
 use crate::lists::{KnownDigests, ListsSystem};
+use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
 use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
@@ -276,6 +277,7 @@ pub struct TestEngine {
     lists: Arc<dyn ListsSystem>,
     line: Box<dyn Pinger>,
     neighbours: Box<dyn Neighbours>,
+    zones: Box<dyn ZoneClock>,
     session: Option<SessionParts>,
     clock: ManualClock,
 }
@@ -292,6 +294,7 @@ impl Default for TestEngine {
             lists: Arc::new(KnownDigests::default()),
             line: Box::new(SteadyPinger),
             neighbours: Box::new(NoNeighbours),
+            zones: Box::new(NoZoneClock),
             session: None,
             clock: ManualClock::default(),
         }
@@ -354,6 +357,12 @@ impl TestEngine {
     }
 
     #[must_use]
+    pub fn zoning(mut self, zones: impl ZoneClock) -> Self {
+        self.zones = Box::new(zones);
+        self
+    }
+
+    #[must_use]
     pub fn with_session(mut self, numbers: Numbers, owners: impl Owners + 'static) -> Self {
         self.session = Some(SessionParts {
             numbers,
@@ -372,6 +381,7 @@ impl TestEngine {
             lists: self.lists,
             line: self.line,
             neighbours: self.neighbours,
+            zones: self.zones,
             clock: self.clock.clock(),
         }
     }
@@ -555,6 +565,7 @@ pub mod fixtures {
     pub const CITIES_CITY_ONLY: &[u8] = include_bytes!("lists/test-cities-city-only.mmdb");
     pub const CITIES_NAMELESS: &[u8] = include_bytes!("lists/test-cities-nameless.mmdb");
     pub const CITIES_ATLAS: &[u8] = include_bytes!("lists/test-cities-atlas.mmdb");
+    pub const CITIES_ZONES: &[u8] = include_bytes!("lists/test-cities-zones.mmdb");
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

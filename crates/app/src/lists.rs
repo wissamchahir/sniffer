@@ -376,6 +376,7 @@ pub(crate) mod tests {
     use sniffer_engine::http::HttpsAddress;
     use sniffer_engine::lists::KnownDigests;
     use sniffer_engine::lists::ip_types::IpType;
+    use sniffer_engine::local_time::ScriptedZoneClock;
     use sniffer_engine::location::{AsNumber, Country};
     use sniffer_engine::lookups::ScriptedLookups;
     use sniffer_engine::message::Message;
@@ -401,6 +402,7 @@ pub(crate) mod tests {
     const MOBILE_ADDRESS: Ipv4Addr = Ipv4Addr::new(81, 2, 69, 160);
     const MOBILE_NAME: &str = "109.56.0.1.mobile.3.dk";
     const CITIES: &[u8] = include_bytes!("../tests/cities.mmdb.gz");
+    const ZONED_CITIES: &[u8] = include_bytes!("../tests/cities-zones.mmdb.gz");
     const REGISTRY: &[u8] = b"Registry,Assignment,Organization Name,Organization Address\r\nMA-L,286FB9,\"Nokia Shanghai Bell Co., Ltd.\",Shanghai\r\n";
     const COUNTRIES_CHECKSUM: &[u8] =
         b"96f60dfbe497b04691503e3544431c368ebdbcac30f3d90ee382bdab3be3e898  user-country.mmdb\n";
@@ -414,10 +416,14 @@ pub(crate) mod tests {
     }
 
     fn pages() -> ServedPages {
+        pages_serving(CITIES)
+    }
+
+    fn pages_serving(cities: &'static [u8]) -> ServedPages {
         let pages = ServedPages::default();
         pages.panics_on("example.com/panic");
         pages.serve_containing("client/v4/ips", Page::answering(200, CLOUDFLARE));
-        pages.serve_containing("dbip-city-lite", Page::answering(200, CITIES));
+        pages.serve_containing("dbip-city-lite", Page::answering(200, cities));
         pages.serve_containing("oui.csv", Page::answering(200, REGISTRY));
         pages.serve_containing("rdap/ipv4.json", Page::answering(200, BOOTSTRAP));
         pages.serve(
@@ -468,6 +474,21 @@ pub(crate) mod tests {
                     adapters.clone(),
                     Opening::Delivers(events.clone()),
                 ))
+                .parts()
+        }
+    }
+
+    fn zoned(root: Scratch) -> impl Fn() -> Parts + Send + 'static {
+        move || {
+            crate::test_support::stepped()
+                .keeping(&root)
+                .watching(ScriptedNetwork::serving(pages_serving(ZONED_CITIES)))
+                .zoning(
+                    ScriptedZoneClock::default()
+                        .keeping("America/Chicago", -360)
+                        .keeping("America/Denver", -420),
+                )
+                .capturing(TestCapture::with(Vec::new(), Opening::Delivers(Vec::new())))
                 .parts()
         }
     }
@@ -673,6 +694,93 @@ pub(crate) mod tests {
                 .contains("Region and city     Helsinki, Uusimaa"),
             "{}",
             outcome.output
+        );
+    }
+
+    #[test]
+    fn names_the_zone_and_the_local_time_of_two_cities_and_none_for_a_city_without_a_point() {
+        let root = fresh();
+        let listed = run_creating(
+            &["lists"],
+            zoned(root.clone()),
+            "",
+            crate::recording::create,
+        );
+        assert_eq!(listed.code, 0, "{}", listed.errors);
+        for (address, city, zone, local) in [
+            (
+                "5.6.7.8",
+                "Dallas, Texas",
+                "America/Chicago",
+                "Saturday 6:00 AM, UTC-6",
+            ),
+            (
+                "9.10.11.12",
+                "Denver, Colorado",
+                "America/Denver",
+                "Saturday 5:00 AM, UTC-7",
+            ),
+        ] {
+            let details = run_creating(
+                &["details", address],
+                zoned(root.clone()),
+                "",
+                crate::recording::create,
+            );
+            assert!(
+                details.output.contains(&format!(
+                    "  Region and city     {city}\n  Time zone           {zone}, from GeoNames cities5000, 2026-11-15\n  Local time          {local}, from Windows' time zone rules\n"
+                )),
+                "{}",
+                details.output
+            );
+            let peer = run_creating(
+                &["peer", "--peer", address],
+                zoned(root.clone()),
+                "",
+                crate::recording::create,
+            );
+            let lines: Vec<&str> = peer.output.lines().collect();
+            for line in [
+                format!("Time zone: {zone}, from GeoNames cities5000, 2026-11-15"),
+                format!("Local time: {local}, from Windows' time zone rules"),
+            ] {
+                assert!(lines.contains(&line.as_str()), "{line}\n{}", peer.output);
+            }
+        }
+        let details = run_creating(
+            &["details", "13.14.15.16"],
+            zoned(root.clone()),
+            "",
+            crate::recording::create,
+        );
+        assert!(
+            details.output.contains(
+                "  Region and city     Helsinki, Uusimaa\n  Time zone           Unknown\n  Local time          Unknown\n"
+            ),
+            "{}",
+            details.output
+        );
+        let peer = run_creating(
+            &["peer", "--peer", "13.14.15.16"],
+            zoned(root),
+            "",
+            crate::recording::create,
+        );
+        assert!(
+            peer.output
+                .lines()
+                .any(|line| line.starts_with("Region and city: Helsinki, Uusimaa, from ")),
+            "{}",
+            peer.output
+        );
+        assert!(
+            !peer
+                .output
+                .lines()
+                .any(|line| line.starts_with("Time zone") || line.starts_with("Local time")),
+            "{}",
+            peer.output
         );
     }
 

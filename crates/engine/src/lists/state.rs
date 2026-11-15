@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::time::SystemTime;
 
-use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind};
+use super::catalogue::{CATALOGUE, CatalogueEntry, GEONAMES, ListKind};
 use super::failure::Failure;
 use super::ledger::{Ledger, LedgerProblem};
 use super::refresh;
@@ -327,6 +327,7 @@ pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
     CATALOGUE
         .iter()
         .filter_map(|entry| entry.credit)
+        .chain([GEONAMES])
         .fold(Vec::new(), |mut credits, credit| {
             if !credits.iter().any(|&(owner, _)| owner == credit.owner) {
                 credits.push((credit.owner, credit.text));

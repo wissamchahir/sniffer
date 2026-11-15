@@ -5,12 +5,15 @@ mod geofeed;
 #[cfg(test)]
 mod hex;
 mod reader;
+mod zones;
 
 pub use atlas::Locations;
 pub(crate) use atlas::Origin;
 pub(crate) use geofeed::{Geofeed, Stated};
 pub use reader::GeoIpError;
 pub(crate) use reader::{Cities, MaxMindDatabase, MaxMindLayout};
+pub use zones::Zone;
+pub(crate) use zones::ZoneCities;
 
 #[cfg(test)]
 use reader::BUILT_IN_NETWORKS;
@@ -60,16 +63,16 @@ mod tests {
     use std::time::{Duration, SystemTime};
 
     use super::{
-        AsNumber, BUILT_IN_NETWORKS, Cities, Country, GeoIpError, Location, Locations,
-        MaxMindDatabase, MaxMindLayout, NetworkName, Place,
+        AsNumber, BUILT_IN_NETWORKS, Cities, Country, GeoIpError, Geofeed, Location, Locations,
+        MaxMindDatabase, MaxMindLayout, NetworkName, Place, Stated, Zone,
     };
     use crate::block::AddressBlock;
     use crate::lookups::Family;
     use crate::special::SpecialBlocks;
     use crate::test_support::INTERNET_PEER;
     use crate::test_support::fixtures::{
-        CITIES, CITIES_CITY_ONLY, CITIES_V6, COUNTRIES, COUNTRIES_V6, NETWORKS, NETWORKS_V6,
-        looping,
+        CITIES, CITIES_CITY_ONLY, CITIES_V6, CITIES_ZONES, COUNTRIES, COUNTRIES_V6, NETWORKS,
+        NETWORKS_V6, looping,
     };
 
     fn located(locations: &Locations, address: [u8; 4]) -> (Option<String>, Option<AsNumber>) {
@@ -378,6 +381,48 @@ mod tests {
             locations.locate(Ipv4Addr::new(1, 2, 3, 4)),
             Location::default()
         );
+    }
+
+    fn zoned(locations: &Locations, address: [u8; 4]) -> Option<&'static str> {
+        locations.zone(IpAddr::from(address)).map(Zone::as_str)
+    }
+
+    fn locations_with_zones() -> Locations {
+        let mut locations = Locations::built_in();
+        locations.set_cities(Arc::new(
+            Cities::open(CITIES_ZONES.to_vec()).expect("the fixture is a city database"),
+        ));
+        locations
+    }
+
+    #[test]
+    fn gives_an_address_the_zone_of_the_city_the_city_file_places_it_in() {
+        let locations = locations_with_zones();
+        for (address, zone) in [
+            ([5, 6, 7, 8], Some("America/Chicago")),
+            ([9, 10, 11, 12], Some("America/Denver")),
+            ([13, 14, 15, 16], None),
+            ([17, 18, 19, 20], None),
+            ([99, 99, 99, 99], None),
+        ] {
+            assert_eq!(zoned(&locations, address), zone, "{address:?}");
+        }
+        assert_eq!(zoned(&Locations::built_in(), [5, 6, 7, 8]), None);
+        assert_eq!(zoned(&Locations::default(), [5, 6, 7, 8]), None);
+    }
+
+    #[test]
+    fn gives_no_zone_where_a_geofeed_row_states_the_place() {
+        let mut locations = locations_with_zones();
+        locations.add_geofeed(
+            "cloudflare-egress",
+            Arc::new(Geofeed::new(vec![(
+                AddressBlock::try_from("5.6.7.0/24").expect("a block"),
+                Stated::read("US", "Dallas").expect("a stated place"),
+            )])),
+        );
+        assert_eq!(zoned(&locations, [5, 6, 7, 8]), None);
+        assert_eq!(zoned(&locations, [9, 10, 11, 12]), Some("America/Denver"));
     }
 
     #[test]

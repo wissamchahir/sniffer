@@ -10,6 +10,10 @@ const GLUETUN: Credit = Credit {
     owner: "gluetun",
     text: include_str!("gluetun-license.txt"),
 };
+pub(crate) const GEONAMES: Credit = Credit {
+    owner: "GeoNames",
+    text: "Time zones by GeoNames, https://www.geonames.org, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
+};
 const GLUETUN_SERVERS: AddressFormat = AddressFormat::Json {
     paths: &[&[Key("servers"), Each, Key("ips"), Each]],
     after: After::Nothing,

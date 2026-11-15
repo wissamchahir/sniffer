@@ -553,6 +553,9 @@ pub(crate) mod tests {
                 "\nDB-IP:\nIP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.\n"
             )
         );
+        assert!(outcome.output.contains(
+            "\nGeoNames:\nTime zones by GeoNames, https://www.geonames.org, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/."
+        ));
         assert!(!outcome.output.contains("APNIC"));
         assert!(outcome.output.contains("\nbrianhama:\nMIT License\n"));
         assert!(

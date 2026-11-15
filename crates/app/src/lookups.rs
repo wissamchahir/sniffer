@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::net::IpAddr;
 
+use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{Answers, Lookup, Registration};
 use sniffer_engine::session::Owner;
@@ -57,8 +58,13 @@ fn look_up(
         writeln!(output, "{}", wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }
-    write!(output, "{}", render(address, &answers, place, owner))
-        .map_err(|error| unwritable(&error))?;
+    let peer_time = sniffer.local_time(address);
+    write!(
+        output,
+        "{}",
+        render(address, &answers, place, peer_time.as_ref(), owner)
+    )
+    .map_err(|error| unwritable(&error))?;
     (is_answered(&answers.registration) && is_answered(&answers.hostname))
         .then_some(())
         .ok_or(CommandFailure::Reported)
@@ -68,7 +74,13 @@ fn is_answered<T>(lookup: &Lookup<T>) -> bool {
     matches!(lookup, Lookup::Found(_) | Lookup::Nothing)
 }
 
-fn render(address: IpAddr, answers: &Answers, place: Option<Place>, owner: Owner) -> String {
+fn render(
+    address: IpAddr,
+    answers: &Answers,
+    place: Option<Place>,
+    peer_time: Option<&PeerTime>,
+    owner: Owner,
+) -> String {
     let registration = |read: fn(&Registration) -> String| {
         wording::lookup(&answers.registration, read, wording::NOT_REGISTERED)
     };
@@ -83,6 +95,8 @@ fn render(address: IpAddr, answers: &Answers, place: Option<Place>, owner: Owner
         }),
         registration(|found| wording::listed(found.country.as_deref())),
         wording::place_text(place),
+        wording::zone_text(peer_time),
+        wording::local_time_text(peer_time),
         registration(|found| wording::listed(found.abuse.as_deref())),
         wording::lookup(&answers.hostname, wording::hostname, wording::NO_HOSTNAME),
         wording::owner(owner).to_owned(),
@@ -101,7 +115,8 @@ mod tests {
     use std::time::Duration;
 
     use sniffer_engine::folders::FolderError;
-    use sniffer_engine::location::Place;
+    use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+    use sniffer_engine::location::{Place, Zone};
     use sniffer_engine::lookups::{
         Answers, Host as LookupHost, HostnameFailure, Lookup, LookupFailure, Pending, Registration,
         ResolvedHostname, ScriptedLookups,
@@ -111,6 +126,7 @@ mod tests {
     use sniffer_engine::service::Cause;
     use sniffer_engine::session::Owner;
     use sniffer_engine::sniffer::{Need, Readiness, Sniffer, Why};
+    use sniffer_engine::source::{Origin, Source, Sourced};
 
     use super::{look_up, render};
     use crate::capture::tests::{Opening, TestCapture};
@@ -173,8 +189,65 @@ mod tests {
             city: Some("Paris".to_owned()),
         };
         assert_eq!(
-            render(GOOGLE, &answers, Some(place), Owner::Unlisted),
-            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
+            render(GOOGLE, &answers, Some(place), None, Owner::Unlisted),
+            "8.8.8.8\n  Organization        Google LLC\n  Address block       8.8.8.0 - 8.8.8.255 (GOGL)\n  Registered country  Not listed\n  Region and city     Paris, Île-de-France\n  Time zone           Unknown\n  Local time          Unknown\n  Abuse contact       network-abuse@google.com\n  Hostname            dns.google, verified\n  Owner               Unlisted\n"
+        );
+    }
+
+    #[test]
+    fn shows_the_zone_and_the_local_time_of_a_peer_beside_its_place() {
+        let answers = Answers {
+            registration: Lookup::Found(google()),
+            hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
+        };
+        let place = Place {
+            region: Some("Madrid".to_owned()),
+            city: Some("Madrid".to_owned()),
+        };
+        let peer_time = PeerTime {
+            zone: Sourced {
+                value: Zone::named("Europe/Madrid"),
+                source: Source {
+                    origin: Origin::Rdap,
+                    as_of: sniffer_engine::test_support::clock(),
+                },
+            },
+            time: Some(LocalTime {
+                weekday: Weekday::Sunday,
+                hour: 21,
+                minute: 40,
+                utc_offset_minutes: 60,
+            }),
+        };
+        let shown = render(
+            GOOGLE,
+            &answers,
+            Some(place.clone()),
+            Some(&peer_time),
+            Owner::Unlisted,
+        );
+        assert!(
+            shown.contains(
+                "  Region and city     Madrid, Madrid\n  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Sunday 9:40 PM, UTC+1, from Windows' time zone rules\n  Abuse contact"
+            ),
+            "{shown}"
+        );
+        let without_a_clock = PeerTime {
+            time: None,
+            ..peer_time
+        };
+        let shown = render(
+            GOOGLE,
+            &answers,
+            Some(place),
+            Some(&without_a_clock),
+            Owner::Unlisted,
+        );
+        assert!(
+            shown.contains(
+                "  Time zone           Europe/Madrid, from RDAP, 2026-11-07\n  Local time          Unknown\n"
+            ),
+            "{shown}"
         );
     }
 
@@ -199,12 +272,14 @@ mod tests {
             hostname: Lookup::Found(ResolvedHostname::Verified("dns.google".to_owned())),
         };
         assert_eq!(
-            render(peer, &answers, None, Owner::Unlisted),
+            render(peer, &answers, None, None, Owner::Unlisted),
             "2001:4860:4860::8888
   Organization        Google LLC
   Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOGL)
   Registered country  Not listed
   Region and city     Unknown
+  Time zone           Unknown
+  Local time          Unknown
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
   Owner               Unlisted
@@ -257,6 +332,8 @@ mod tests {
   Address block       2001:4860:: - 2001:4860:ffff:ffff:ffff:ffff:ffff:ffff (GOOGLE)
   Registered country  Not listed
   Region and city     Unknown
+  Time zone           Unknown
+  Local time          Unknown
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
   Owner               Unlisted
@@ -279,7 +356,7 @@ mod tests {
                 "dns.google\nHostname".to_owned(),
             )),
         };
-        let text = render(GOOGLE, &answers, None, Owner::Unlisted);
+        let text = render(GOOGLE, &answers, None, None, Owner::Unlisted);
         for expected in [
             "GOGL\\nHostname",
             "BLOCK\\nHostname",
@@ -302,9 +379,11 @@ mod tests {
             registration: Lookup::Found(unnamed),
             hostname: Lookup::Found(ResolvedHostname::Unverified("spoofed.example".to_owned())),
         };
-        assert!(render(GOOGLE, &answers, None, Owner::Unlisted).contains("8.8.8.0 - 8.8.8.255\n"));
         assert!(
-            render(GOOGLE, &answers, None, Owner::Unlisted)
+            render(GOOGLE, &answers, None, None, Owner::Unlisted).contains("8.8.8.0 - 8.8.8.255\n")
+        );
+        assert!(
+            render(GOOGLE, &answers, None, None, Owner::Unlisted)
                 .contains("spoofed.example, not verified")
         );
         let missing = Answers {
@@ -312,14 +391,16 @@ mod tests {
             hostname: Lookup::Nothing,
         };
         assert!(
-            render(GOOGLE, &missing, None, Owner::Unlisted)
+            render(GOOGLE, &missing, None, None, Owner::Unlisted)
                 .contains("Organization        Not registered")
         );
         assert!(
-            render(GOOGLE, &missing, None, Owner::Unlisted).contains("Hostname            None")
+            render(GOOGLE, &missing, None, None, Owner::Unlisted)
+                .contains("Hostname            None")
         );
         assert!(
-            render(GOOGLE, &missing, None, Owner::Unlisted).contains("Region and city     Unknown")
+            render(GOOGLE, &missing, None, None, Owner::Unlisted)
+                .contains("Region and city     Unknown")
         );
         let waiting = Answers {
             registration: Lookup::Pending(Pending::Retrying {
@@ -331,11 +412,11 @@ mod tests {
             }),
         };
         assert!(
-            render(GOOGLE, &waiting, None, Owner::Unlisted)
+            render(GOOGLE, &waiting, None, None, Owner::Unlisted)
                 .contains("Couldn't look up: The registry answered 503")
         );
         assert!(
-            render(GOOGLE, &waiting, None, Owner::Unlisted)
+            render(GOOGLE, &waiting, None, None, Owner::Unlisted)
                 .contains("Hostname            Looking up")
         );
     }
@@ -351,7 +432,8 @@ mod tests {
             hostname: Lookup::Nothing,
         };
         assert!(
-            render(GOOGLE, &answers, None, Owner::Unlisted).contains("Organization        GOGL")
+            render(GOOGLE, &answers, None, None, Owner::Unlisted)
+                .contains("Organization        GOGL")
         );
     }
 
@@ -366,7 +448,7 @@ mod tests {
                 host: LookupHost::Open,
             }),
         };
-        let rendered = render(GOOGLE, &retrying, None, Owner::Unlisted);
+        let rendered = render(GOOGLE, &retrying, None, None, Owner::Unlisted);
         assert!(rendered.contains(
             "Organization        Couldn't look up: The registry answered 429, trying again"
         ));
@@ -378,7 +460,7 @@ mod tests {
                 host: LookupHost::Open,
             }),
         };
-        let rendered = render(GOOGLE, &failed, None, Owner::Unlisted);
+        let rendered = render(GOOGLE, &failed, None, None, Owner::Unlisted);
         assert!(
             rendered
                 .contains("Organization        Couldn't look up: No registry lists this address\n")
