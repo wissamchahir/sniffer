@@ -12,10 +12,13 @@ Sniffer opens that adapter with promiscuous mode off, so it sees only frames add
 
 | Kept                                                   | Dropped                                              |
 | ------------------------------------------------------ | ---------------------------------------------------- |
-| IPv4 and IPv6 UDP between the console and the internet | TCP, which carries store, login and updates          |
+| IPv4 and IPv6 UDP between the console and the internet | TCP, which carries store, login and updates, apart from a peer's SYN |
 | Every UDP port                                         | DNS on port 53 and NTP on port 123                   |
 | Rockstar, Sony and Microsoft networks                  | Private, reserved, multicast and broadcast addresses |
 
+Sniffer keeps one kind of TCP packet: a SYN with no ACK, which an address sends to the console after a device on that adapter has sent that address a UDP packet.
+It reaches a recording as a `syn` line, never the peer table, the feed or history, so it adds to no count of packets.
+A SYN from any other address, or from a device you chose not to count, is dropped like the rest of TCP.
 An IPv4 fragmented datagram counts once, from its first fragment, which carries its ports, and its byte count is that fragment's IPv4 length.
 The reader refuses an IPv6 fragment, so Sniffer counts it as neither a peer nor a packet Sniffer can't read.
 An IPv6 UDP peer joins the list when one end is link-local or unique-local and the other is public, and IPv6 UDP between two addresses that are not link-local or unique-local is counted as a packet Sniffer can't read.

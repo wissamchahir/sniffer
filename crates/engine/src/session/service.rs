@@ -152,6 +152,7 @@ mod tests {
                     },
                     direction,
                     bytes: 60,
+                    header: None,
                     time,
                 })
             })

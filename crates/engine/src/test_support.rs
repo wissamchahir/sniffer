@@ -15,7 +15,7 @@ use crate::block::AddressBlock;
 use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
-use crate::datagram::Datagram;
+use crate::datagram::{Datagram, LinkLayer};
 use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
@@ -418,6 +418,35 @@ pub(crate) fn measurement(title: &str) -> Option<u64> {
         .collect::<String>()
         .parse()
         .ok()
+}
+
+#[must_use]
+pub fn recorded_computer() -> Option<Vec<Datagram>> {
+    let network = AddressBlock::try_from("192.168.1.0/24").ok()?;
+    let special = Registry::built_in();
+    let mut datagrams = Vec::new();
+    for row in include_str!("../tests/recordings/this-pc.txt").lines() {
+        let (time, frame) = row.split_once(' ')?;
+        let (seconds, microseconds) = time.split_once('.')?;
+        let time = SystemTime::UNIX_EPOCH
+            + Duration::new(
+                seconds.parse().ok()?,
+                microseconds.parse::<u32>().ok()?.checked_mul(1_000)?,
+            );
+        let bytes = frame
+            .as_bytes()
+            .chunks(2)
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok())
+            .collect::<Option<Vec<u8>>>()?;
+        datagrams.extend(Datagram::read(
+            &bytes,
+            LinkLayer::Ethernet,
+            network,
+            time,
+            &special,
+        ));
+    }
+    Some(datagrams)
 }
 
 pub const THIS_COMPUTER: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 17);

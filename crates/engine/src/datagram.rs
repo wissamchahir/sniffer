@@ -2,8 +2,8 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::time::SystemTime;
 
 use etherparse::{
-    IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6Slice, LinkSlice, NetSlice, SlicedPacket,
-    TransportSlice, UdpHeader, UdpHeaderSlice,
+    IpNumber, Ipv4HeaderSlice, Ipv4Slice, Ipv6HeaderSlice, Ipv6Slice, LinkSlice, NetSlice,
+    SlicedPacket, TransportSlice, UdpHeader, UdpHeaderSlice,
 };
 
 use crate::block::AddressBlock;
@@ -145,6 +145,43 @@ fn is_kept_port(source: u16, destination: u16) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fragmentation {
+    pub is_forbidden: bool,
+    pub has_zero_identification: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Header {
+    pub hop_limit: u8,
+    pub differentiated_services: u8,
+    pub congestion: u8,
+    pub fragmentation: Option<Fragmentation>,
+}
+
+impl Header {
+    fn of_ipv4(header: &Ipv4HeaderSlice<'_>) -> Self {
+        Self {
+            hop_limit: header.ttl(),
+            differentiated_services: header.dcp().value(),
+            congestion: header.ecn().value(),
+            fragmentation: Some(Fragmentation {
+                is_forbidden: header.dont_fragment(),
+                has_zero_identification: header.identification() == 0,
+            }),
+        }
+    }
+
+    fn of_ipv6(header: &Ipv6HeaderSlice<'_>) -> Self {
+        Self {
+            hop_limit: header.hop_limit(),
+            differentiated_services: header.dscp().value(),
+            congestion: header.ecn().value(),
+            fragmentation: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Datagram {
     pub remote: IpAddr,
     pub reading: AddressReading,
@@ -154,6 +191,7 @@ pub struct Datagram {
     pub ports: Ports,
     pub direction: Direction,
     pub bytes: u16,
+    pub header: Option<Header>,
     pub time: SystemTime,
 }
 
@@ -169,6 +207,7 @@ struct Parsed<'frame> {
     ports: [u16; 2],
     payload: &'frame [u8],
     bytes: u16,
+    header: Header,
 }
 
 impl<'frame> Parsed<'frame> {
@@ -187,6 +226,7 @@ impl<'frame> Parsed<'frame> {
             ports,
             payload: udp_payload(packet, ipv4)?,
             bytes: header.total_len(),
+            header: Header::of_ipv4(&header),
         })
     }
 
@@ -250,6 +290,7 @@ impl Datagram {
             },
             direction: Direction::Sent,
             bytes: 100,
+            header: None,
             time: SystemTime::UNIX_EPOCH,
         }
     }
@@ -314,6 +355,7 @@ impl Datagram {
             },
             direction,
             bytes: parsed.bytes,
+            header: Some(parsed.header),
             time,
         })
     }
@@ -365,6 +407,96 @@ impl Datagram {
             ),
             direction,
             bytes: header.payload_length().saturating_add(40),
+            header: Some(Header::of_ipv6(&header)),
+            time,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Syn {
+    pub remote: IpAddr,
+    pub local: IpAddr,
+    pub hardware: Option<[u8; 6]>,
+    pub local_hardware: Option<[u8; 6]>,
+    pub ports: Ports,
+    pub time: SystemTime,
+}
+
+impl Syn {
+    #[cfg(any(test, feature = "test-support"))]
+    #[must_use]
+    pub fn sample(remote: IpAddr) -> Self {
+        Self {
+            remote,
+            local: crate::test_support::THIS_COMPUTER.into(),
+            hardware: None,
+            local_hardware: None,
+            ports: Ports {
+                local: 3074,
+                remote: 3074,
+            },
+            time: SystemTime::UNIX_EPOCH,
+        }
+    }
+
+    #[must_use]
+    pub fn read(
+        frame: &[u8],
+        link: LinkLayer,
+        network: AddressBlock,
+        time: SystemTime,
+        special: &Registry,
+    ) -> Option<Self> {
+        let packet = match link {
+            LinkLayer::Ethernet => SlicedPacket::from_ethernet(frame),
+            LinkLayer::Ip => SlicedPacket::from_ip(frame),
+        }
+        .ok()?;
+        if !packet.link_exts.is_empty() {
+            return None;
+        }
+        let Some(TransportSlice::Tcp(tcp)) = &packet.transport else {
+            return None;
+        };
+        if !tcp.syn() || tcp.ack() {
+            return None;
+        }
+        let (remote, local) = match &packet.net {
+            Some(NetSlice::Ipv4(ipv4)) => {
+                let header = ipv4.header();
+                let (source, destination) = (header.source_addr(), header.destination_addr());
+                (network.has_address(destination)
+                    && !network.has_address(source)
+                    && special.is_public(source))
+                .then_some((IpAddr::V4(source), IpAddr::V4(destination)))?
+            }
+            Some(NetSlice::Ipv6(ipv6)) => {
+                let header = ipv6.header();
+                let (source, destination) = (header.source_addr(), header.destination_addr());
+                (header.next_header() == IpNumber::TCP
+                    && is_local_ipv6(destination)
+                    && !is_local_ipv6(source)
+                    && special.is_public(source))
+                .then_some((IpAddr::V6(source), IpAddr::V6(destination)))?
+            }
+            Some(NetSlice::Arp(_)) | None => return None,
+        };
+        let hardware = match &packet.link {
+            Some(LinkSlice::Ethernet2(ethernet)) => {
+                Some((ethernet.source(), ethernet.destination()))
+            }
+            _ => None,
+        };
+        Some(Self {
+            remote,
+            local,
+            hardware: hardware.map(|(source, _)| source),
+            local_hardware: hardware.map(|(_, destination)| destination),
+            ports: Ports {
+                local: tcp.destination_port(),
+                remote: tcp.source_port(),
+            },
             time,
         })
     }
@@ -395,11 +527,16 @@ pub(crate) mod tests {
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::time::{Duration, SystemTime};
 
-    use etherparse::{PacketBuilder, VlanId};
+    use etherparse::{
+        IpDscp, IpEcn, IpHeaders, Ipv4Extensions, Ipv4Header, Ipv6Extensions, Ipv6Header,
+        PacketBuilder, PacketBuilderStep, TcpHeader, VlanId,
+    };
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{AddressReading, Datagram, Direction, LinkLayer, Ports, Unread};
+    use super::{
+        AddressReading, Datagram, Direction, Fragmentation, Header, LinkLayer, Ports, Syn, Unread,
+    };
     use crate::block::AddressBlock;
     use crate::libpcap;
     use crate::special::{self, Registry};
@@ -670,6 +807,8 @@ pub(crate) mod tests {
             for link in [LinkLayer::Ethernet, LinkLayer::Ip] {
                 let read = Datagram::read(&frame, link, network(), time(), &special);
                 prop_assert!(read.is_none_or(|datagram| special::is_public(datagram.remote)));
+                let syn = Syn::read(&frame, link, network(), time(), &special);
+                prop_assert!(syn.is_none_or(|syn| special::is_public(syn.remote)));
                 let _ = Unread::of(&frame, link, network());
             }
         }
@@ -767,6 +906,12 @@ pub(crate) mod tests {
                     remote: 6672
                 },
                 bytes: 58,
+                header: Some(Header {
+                    hop_limit: 64,
+                    differentiated_services: 0,
+                    congestion: 0,
+                    fragmentation: None,
+                }),
                 time: time(),
                 ..Datagram::sample(IpAddr::V6(Ipv6Addr::from(PLAYER_V6)))
             }
@@ -1173,10 +1318,246 @@ pub(crate) mod tests {
                     remote: 6672
                 },
                 bytes: 128,
+                header: Some(Header {
+                    hop_limit: 64,
+                    differentiated_services: 0,
+                    congestion: 0,
+                    fragmentation: Some(Fragmentation {
+                        is_forbidden: true,
+                        has_zero_identification: true,
+                    }),
+                }),
                 time: time(),
                 ..Datagram::sample(Ipv4Addr::from(PLAYER).into())
             })
         );
+    }
+
+    const EXPEDITED_FORWARDING: u8 = 46;
+
+    #[test]
+    fn reads_the_hop_limit_service_bits_and_fragmentation_of_an_ipv4_packet() {
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ip(IpHeaders::Ipv4(
+                Ipv4Header {
+                    dscp: IpDscp::try_new(EXPEDITED_FORWARDING).expect("a code point"),
+                    ecn: IpEcn::Ect0,
+                    identification: 4660,
+                    dont_fragment: false,
+                    time_to_live: 55,
+                    source: PLAYER,
+                    destination: CONSOLE,
+                    ..Default::default()
+                },
+                Ipv4Extensions::default(),
+            ))
+            .udp(6672, 50_000)
+            .write(&mut frame, &[0; 10])
+            .expect("the frame is built");
+        assert_eq!(
+            read(&frame).and_then(|datagram| datagram.header),
+            Some(Header {
+                hop_limit: 55,
+                differentiated_services: EXPEDITED_FORWARDING,
+                congestion: IpEcn::Ect0.value(),
+                fragmentation: Some(Fragmentation {
+                    is_forbidden: false,
+                    has_zero_identification: false,
+                }),
+            })
+        );
+    }
+
+    #[test]
+    fn reads_the_hop_limit_and_service_bits_of_an_ipv6_packet() {
+        let mut header = Ipv6Header {
+            hop_limit: 55,
+            source: PLAYER_V6,
+            destination: CONSOLE_V6,
+            ..Default::default()
+        };
+        header.set_dscp(IpDscp::try_new(EXPEDITED_FORWARDING).expect("a code point"));
+        header.set_ecn(IpEcn::CongestionExperienced);
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ip(IpHeaders::Ipv6(header, Ipv6Extensions::default()))
+            .udp(6672, 50_000)
+            .write(&mut frame, &[0; 10])
+            .expect("the frame is built");
+        assert_eq!(
+            read(&frame).and_then(|datagram| datagram.header),
+            Some(Header {
+                hop_limit: 55,
+                differentiated_services: EXPEDITED_FORWARDING,
+                congestion: IpEcn::CongestionExperienced.value(),
+                fragmentation: None,
+            })
+        );
+    }
+
+    #[test]
+    fn reads_the_header_of_the_ipv4_packet_that_carries_a_teredo_packet() {
+        let console = teredo_address(SERVER, CONSOLE, 50_000);
+        let player = teredo_address(SERVER, PLAYER, 40_000);
+        let sent = teredo(
+            CONSOLE,
+            SERVER,
+            (50_000, 3544),
+            &ipv6_packet(console, player, (6672, 6672), 16),
+        );
+        assert_eq!(
+            read(&sent).and_then(|datagram| datagram.header),
+            Some(Header {
+                hop_limit: 64,
+                differentiated_services: 0,
+                congestion: 0,
+                fragmentation: Some(Fragmentation {
+                    is_forbidden: true,
+                    has_zero_identification: true,
+                }),
+            })
+        );
+    }
+
+    fn tcp_between(
+        source: [u8; 4],
+        destination: [u8; 4],
+        ports: (u16, u16),
+        flags: impl FnOnce(PacketBuilderStep<TcpHeader>) -> PacketBuilderStep<TcpHeader>,
+    ) -> Vec<u8> {
+        let mut frame = Vec::new();
+        flags(
+            PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+                .ipv4(source, destination, 64)
+                .tcp(ports.0, ports.1, 1, 64_240),
+        )
+        .write(&mut frame, &[])
+        .expect("the frame is built");
+        frame
+    }
+
+    fn syn_between(source: [u8; 4], destination: [u8; 4], ports: (u16, u16)) -> Vec<u8> {
+        tcp_between(source, destination, ports, PacketBuilderStep::syn)
+    }
+
+    fn read_syn(frame: &[u8]) -> Option<Syn> {
+        Syn::read(
+            frame,
+            LinkLayer::Ethernet,
+            network(),
+            time(),
+            &Registry::built_in(),
+        )
+    }
+
+    #[test]
+    fn reads_a_tcp_syn_a_peer_sends_to_the_console() {
+        assert_eq!(
+            read_syn(&syn_between(PLAYER, CONSOLE, (50_000, 6672))),
+            Some(Syn {
+                remote: Ipv4Addr::from(PLAYER).into(),
+                local: Ipv4Addr::from(CONSOLE).into(),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 2]),
+                ports: Ports {
+                    local: 6672,
+                    remote: 50_000
+                },
+                time: time(),
+            })
+        );
+    }
+
+    #[test]
+    fn reads_a_tcp_syn_a_public_ipv6_peer_sends_to_the_console() {
+        let mut frame = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv6(PLAYER_V6, CONSOLE_V6, 64)
+            .tcp(50_000, 6672, 1, 64_240)
+            .syn()
+            .write(&mut frame, &[])
+            .expect("the frame is built");
+        assert_eq!(
+            read_syn(&frame),
+            Some(Syn {
+                remote: IpAddr::V6(Ipv6Addr::from(PLAYER_V6)),
+                local: IpAddr::V6(Ipv6Addr::from(CONSOLE_V6)),
+                hardware: Some([2, 0, 0, 0, 0, 1]),
+                local_hardware: Some([2, 0, 0, 0, 0, 2]),
+                ports: Ports {
+                    local: 6672,
+                    remote: 50_000
+                },
+                time: time(),
+            })
+        );
+        let mut console_sends = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv6(CONSOLE_V6, PLAYER_V6, 64)
+            .tcp(6672, 50_000, 1, 64_240)
+            .syn()
+            .write(&mut console_sends, &[])
+            .expect("the frame is built");
+        assert_eq!(read_syn(&console_sends), None);
+        let mut answer = Vec::new();
+        PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+            .ipv6(PLAYER_V6, CONSOLE_V6, 64)
+            .tcp(50_000, 6672, 1, 64_240)
+            .syn()
+            .ack(2)
+            .write(&mut answer, &[])
+            .expect("the frame is built");
+        assert_eq!(read_syn(&answer), None);
+    }
+
+    #[test]
+    fn leaves_out_every_tcp_packet_that_is_no_syn_from_a_peer_to_the_console() {
+        let tagged = {
+            let mut frame = Vec::new();
+            PacketBuilder::ethernet2([2, 0, 0, 0, 0, 1], [2, 0, 0, 0, 0, 2])
+                .single_vlan(VlanId::try_new(5).expect("a VLAN identifier"))
+                .ipv4(PLAYER, CONSOLE, 64)
+                .tcp(50_000, 6672, 1, 64_240)
+                .syn()
+                .write(&mut frame, &[])
+                .expect("the frame is built");
+            frame
+        };
+        for (name, frame) in [
+            (
+                "a SYN the console sends",
+                syn_between(CONSOLE, PLAYER, (6672, 50_000)),
+            ),
+            (
+                "a SYN between two outside addresses",
+                syn_between(PLAYER, SERVER, (50_000, 6672)),
+            ),
+            (
+                "a SYN from a private address",
+                syn_between([10, 1, 2, 3], CONSOLE, (50_000, 6672)),
+            ),
+            (
+                "a SYN between two devices on the console's network",
+                syn_between([192, 168, 137, 5], CONSOLE, (50_000, 6672)),
+            ),
+            (
+                "an answer to a SYN",
+                tcp_between(PLAYER, CONSOLE, (50_000, 6672), |tcp| tcp.syn().ack(2)),
+            ),
+            (
+                "an acknowledgement",
+                tcp_between(PLAYER, CONSOLE, (50_000, 6672), |tcp| tcp.ack(2)),
+            ),
+            (
+                "a segment with no flag",
+                tcp_between(PLAYER, CONSOLE, (50_000, 6672), |tcp| tcp),
+            ),
+            ("a datagram", udp(PLAYER, CONSOLE, (50_000, 6672), 10)),
+            ("a tagged SYN", tagged),
+        ] {
+            assert_eq!(read_syn(&frame), None, "{name}");
+        }
     }
 
     #[test]

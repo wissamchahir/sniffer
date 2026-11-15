@@ -6,25 +6,38 @@ How to record a session is in [recording.md](../guides/recording.md).
 ## Lines
 
 A recording is UTF-8 text, one entry per line, each ending in a line feed.
-Its first line is `sniffer-recording 3`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
-The number is the format's version, and Sniffer reads versions 1, 2 and 3.
+Its first line is `sniffer-recording 4`, and every other line starts with a time, in seconds and six digits of microseconds since 1970.
+The number is the format's version, and Sniffer reads versions 1, 2, 3 and 4.
 
-| Entry             | Line                                                  | Fields                                                                                                                                |
-| ----------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`             | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                                    |
-| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`             | The same, for a run that follows the adapter coming back or your resume                                                               |
-| A run paused      | `TIME paused RUN`                                     | The run's number, for an adapter that goes away, a run that fails or your pause                                                       |
-| A run closed      | `TIME closed RUN`                                     | The run's number                                                                                                                      |
-| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE`     | Your device's address and port, the peer's address and port, the IP packet's length with its header, and the frame's hardware address |
-| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE` | The same, for a packet from the peer                                                                                                  |
-| A note            | `TIME note TEXT`                                      | The line you typed                                                                                                                    |
-| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`                | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far                    |
-| The end           | `TIME ended`                                          | That the recording stopped cleanly                                                                                                    |
+| Entry             | Line                                                                      | Fields                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A run started     | `TIME started RUN ORIGIN NETWORK ADAPTER`                                 | The run's number, how Sniffer found the adapter, its network, and the adapter's ID                                                                                           |
+| A run resumed     | `TIME resumed RUN ORIGIN NETWORK ADAPTER`                                 | The same, for a run that follows the adapter coming back or your resume                                                                                                      |
+| A run paused      | `TIME paused RUN`                                                         | The run's number, for an adapter that goes away, a run that fails or your pause                                                                                              |
+| A run closed      | `TIME closed RUN`                                                         | The run's number                                                                                                                                                             |
+| A packet sent     | `TIME sent LOCAL:PORT REMOTE:PORT BYTES HARDWARE HOPS DSCP ECN FLAGS`     | Your device's address and port, the peer's address and port, the IP packet's length with its header, the frame's hardware address, and four fields of the packet's IP header |
+| A packet received | `TIME received LOCAL:PORT REMOTE:PORT BYTES HARDWARE HOPS DSCP ECN FLAGS` | The same, for a packet from the peer                                                                                                                                         |
+| A TCP SYN         | `TIME syn LOCAL:PORT REMOTE:PORT HARDWARE`                                | Your device's address and the port the peer tried, the peer's address and port, and the frame's hardware address                                                             |
+| A note            | `TIME note TEXT`                                                          | The line you typed                                                                                                                                                           |
+| Kernel statistics | `TIME statistics RUN RECEIVED DROPPED`                                    | The packets Npcap processed, including those the filter dropped, and the packets Npcap dropped, in that run so far                                                           |
+| The end           | `TIME ended`                                                              | That the recording stopped cleanly                                                                                                                                           |
 
 `HARDWARE` is six pairs of uppercase hexadecimal digits separated by colons, such as `28:6F:B9:01:02:03`, or `-` when the frame had no Ethernet header.
 It names the device that sent the frame on the local network: a device on the PC's side for a sent packet, and the next hop for a received one.
 A recording therefore holds the local devices' hardware addresses as well as the peers' public addresses.
 A Teredo packet's line holds the peer read from its tunnel, so `REMOTE:PORT` names the peer rather than the tunnel's endpoint.
+
+`HOPS`, `DSCP`, `ECN` and `FLAGS` come from the packet's IP header, and say nothing about its payload.
+`HOPS` is the IPv4 time to live or the IPv6 hop limit, from 0 to 255.
+`DSCP` is the six differentiated services bits of the IPv4 type of service or the IPv6 traffic class, from 0 to 63, and `ECN` is the two explicit congestion notification bits beside them, from 0 to 3.
+`FLAGS` is `D` when an IPv4 packet's Don't Fragment flag is set, `Z` when its identification is zero, both letters in that order when both hold, and `-` when neither holds and for every IPv6 packet, which has neither field.
+A recording never holds an IPv4 packet's identification itself, only whether it is zero.
+A Teredo packet's four fields are those of the IPv4 packet that carries it.
+Four dashes in place of the four fields mean the fields are unknown, as they are in every packet of a version 1, 2 or 3 recording.
+
+A `syn` line records a TCP SYN with no ACK that the peer sent to your device, after your device had sent that peer a packet.
+`LOCAL:PORT` is your device's address and the port the peer tried, and `REMOTE:PORT` is the peer's address and its source port.
+A recording holds no SYN from an address before your device sends to it, as it holds no packet from one.
 
 `ORIGIN` is `this-pc`, `mobile-hotspot`, `internet-connection-sharing` or `chosen`.
 The adapter's ID is in capitals, without Npcap's `\Device\NPF_` prefix.
@@ -43,7 +56,9 @@ Version 1 packet lines stop at `BYTES`.
 Version 2 adds `HARDWARE`, so a version 1 recording reads with no hardware address for any packet.
 Version 3 adds IPv6 addresses to packet lines, written in brackets as `[fd00::17]:57365`, so a version 1 or 2 packet line holds IPv4 addresses only.
 A version 1 or 2 packet line with an IPv6 address is refused.
-A first line naming a version above 3 is refused, and the message says which version the file is and which version Sniffer reads.
+Version 4 adds `HOPS DSCP ECN FLAGS` to packet lines, so a version 1, 2 or 3 recording reads with no header fields for any packet, and it adds the `syn` line, which an older recording never holds.
+A packet line with the fields of another version is refused, and so is a `syn` line in a version before 4.
+A first line naming a version above 4 is refused, and the message says which version the file is and which version Sniffer reads.
 
 ## An example
 
@@ -67,6 +82,17 @@ It ends with these lines:
 1794063145.274667 ended
 ```
 
+These version 4 packet lines come from `crates/engine/tests/recordings/this-pc.txt`, a real capture of this PC's own traffic:
+
+```text
+1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 02:00:00:00:00:01 128 0 0 -
+1793999534.145557 received 192.168.1.17:57365 162.159.207.0:3478 60 02:00:00:00:00:02 58 0 0 D
+1793999535.462815 received 192.168.1.17:52594 74.125.250.129:19302 60 02:00:00:00:00:02 51 0 0 Z
+```
+
+The PC's own packet has 128 hops left, the first answer 58 and the second answer 51.
+The first answer sets Don't Fragment, and the second has an identification of zero.
+
 ## Reading
 
 `sniffer analyse` reads a line only when writing it back gives the same text, so a leading zero, a lowercase adapter ID or an extra space is refused.
@@ -77,7 +103,7 @@ A note is cut at 16,351 bytes, so every line Sniffer writes fits that longest li
 | The file                                            | `sniffer analyse` says                                                                                                 |
 | --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | Doesn't start with `sniffer-recording` and a number | `Sniffer couldn't analyse FILE: This file isn't a Sniffer recording.`, and stops                                       |
-| Names a version above 3                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 3.`, and stops    |
+| Names a version above 4                             | `Sniffer couldn't analyse FILE: This recording is in version N, and this Sniffer reads up to version 4.`, and stops    |
 | Has a line Sniffer doesn't write                    | `Sniffer couldn't analyse FILE: Line N isn't a line Sniffer writes.`, and stops                                        |
 | Names a run that isn't the open one                 | `Sniffer couldn't analyse FILE: The recording names run N while run M is open.`, or `while no run is open.`, and stops |
 | Has a line longer than 16,384 bytes                 | `Sniffer couldn't analyse FILE: Line N is longer than 16384 bytes, the longest line Sniffer reads.`, and stops         |

@@ -3,13 +3,13 @@ mod owners;
 
 pub use owners::owner;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::BufRead;
 use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::capturing::RunNumber;
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::{Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::location::Location;
 use crate::recording::{Entry, ReadError, RunLifecycle, RunStatistics, Runs, entries};
 use crate::session::Owner;
@@ -20,6 +20,8 @@ pub struct Packet {
     pub time: u64,
     pub direction: Direction,
     pub bytes: u16,
+    pub ports: Ports,
+    pub header: Option<Header>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -28,6 +30,7 @@ pub struct Series {
     pub location: Location,
     pub owner: Owner,
     pub packets: Vec<Packet>,
+    pub syns: Vec<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,7 +77,88 @@ pub struct Flow {
     pub gaps: Option<Spread>,
 }
 
+pub type Counted<Value> = BTreeMap<Value, u64>;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FragmentationCounts {
+    pub forbidden: u64,
+    pub allowed: u64,
+    pub zero_identification: u64,
+    pub nonzero_identification: u64,
+}
+
+impl FragmentationCounts {
+    fn add(&mut self, fragmentation: Fragmentation) {
+        let flag = if fragmentation.is_forbidden {
+            &mut self.forbidden
+        } else {
+            &mut self.allowed
+        };
+        *flag = flag.saturating_add(1);
+        let identification = if fragmentation.has_zero_identification {
+            &mut self.zero_identification
+        } else {
+            &mut self.nonzero_identification
+        };
+        *identification = identification.saturating_add(1);
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    pub lengths: Counted<u16>,
+    pub source_ports: Counted<u16>,
+    pub destination_ports: Counted<u16>,
+    pub hop_limits: Counted<u8>,
+    pub differentiated_services: Counted<u8>,
+    pub congestion: Counted<u8>,
+    pub fragmentation: FragmentationCounts,
+    pub with_header: u64,
+    pub without_header: u64,
+}
+
+fn count<Value: Ord>(counted: &mut Counted<Value>, value: Value) {
+    let times = counted.entry(value).or_insert(0);
+    *times = times.saturating_add(1);
+}
+
 impl Series {
+    #[must_use]
+    pub fn counts(&self, direction: Direction) -> Counts {
+        let mut counts = Counts::default();
+        for packet in self
+            .packets
+            .iter()
+            .filter(|packet| packet.direction == direction)
+        {
+            count(&mut counts.lengths, packet.bytes);
+            count(
+                &mut counts.source_ports,
+                direction.pick(packet.ports.local, packet.ports.remote),
+            );
+            count(
+                &mut counts.destination_ports,
+                direction.pick(packet.ports.remote, packet.ports.local),
+            );
+            match packet.header {
+                Some(header) => {
+                    counts.with_header = counts.with_header.saturating_add(1);
+                    count(&mut counts.hop_limits, header.hop_limit);
+                    count(
+                        &mut counts.differentiated_services,
+                        header.differentiated_services,
+                    );
+                    count(&mut counts.congestion, header.congestion);
+                    if let Some(fragmentation) = header.fragmentation {
+                        counts.fragmentation.add(fragmentation);
+                    }
+                }
+                None => counts.without_header = counts.without_header.saturating_add(1),
+            }
+        }
+        counts
+    }
+
     #[must_use]
     pub fn flow(&self, direction: Direction) -> Flow {
         let sizes: Vec<u64> = self
@@ -131,6 +215,7 @@ pub struct Facts {
     pub statistics: Vec<RunStatistics>,
     pub notes: Vec<(u64, String)>,
     pub ending: Ending,
+    pub can_hold_syns: bool,
     pub packets: u64,
     pub series: Vec<Series>,
 }
@@ -225,6 +310,7 @@ impl Tally<'_> {
                 self.facts.runs.push(opening.run);
             }
             Entry::Datagram(datagram) => self.datagram(&datagram),
+            Entry::Syn(syn) => self.syn(&syn),
             Entry::Note { note, .. } => self.facts.notes.push((time, note.to_string())),
             Entry::Statistics { statistics, .. } => self.facts.statistics.push(statistics),
             Entry::Paused { .. } | Entry::Closed { .. } | Entry::Ended { .. } => {}
@@ -238,27 +324,41 @@ impl Tally<'_> {
         }
     }
 
-    fn datagram(&mut self, datagram: &Datagram) {
-        self.facts.packets += 1;
+    fn series_of(&mut self, address: IpAddr) -> Option<&mut Series> {
         let series = &mut self.facts.series;
         let locate = self.locate;
-        let index = *self.index.entry(datagram.remote).or_insert_with(|| {
-            let location = locate(datagram.remote);
+        let index = *self.index.entry(address).or_insert_with(|| {
+            let location = locate(address);
             series.push(Series {
-                address: datagram.remote,
+                address,
                 owner: owner(&location),
                 location,
                 packets: Vec::new(),
+                syns: Vec::new(),
             });
             series.len() - 1
         });
-        if let Some(series) = series.get_mut(index) {
+        series.get_mut(index)
+    }
+
+    fn datagram(&mut self, datagram: &Datagram) {
+        self.facts.packets += 1;
+        let run = self.run_counter.number();
+        if let Some(series) = self.series_of(datagram.remote) {
             series.packets.push(Packet {
-                run: self.run_counter.number(),
+                run,
                 time: microseconds(datagram.time),
                 direction: datagram.direction,
                 bytes: datagram.bytes,
+                ports: datagram.ports,
+                header: datagram.header,
             });
+        }
+    }
+
+    fn syn(&mut self, syn: &Syn) {
+        if let Some(series) = self.series_of(syn.remote) {
+            series.syns.push(microseconds(syn.time));
         }
     }
 }
@@ -278,6 +378,7 @@ pub fn gather(
             statistics: Vec::new(),
             notes: Vec::new(),
             ending: Ending::Unended,
+            can_hold_syns: false,
             packets: 0,
             series: Vec::new(),
         },
@@ -286,7 +387,8 @@ pub fn gather(
         runs: Runs::new(),
         locate,
     };
-    for entry in entries(input) {
+    let mut entries = entries(input);
+    for entry in entries.by_ref() {
         match entry {
             Ok(entry) => {
                 tally.facts.ending = if matches!(entry, Entry::Ended { .. }) {
@@ -300,6 +402,7 @@ pub fn gather(
             Err(error) => return Err(error),
         }
     }
+    tally.facts.can_hold_syns = entries.can_hold_syns();
     let last = tally.facts.last.unwrap_or_default();
     let closed = tally.run_counter.close(last);
     tally.close(closed);
@@ -307,6 +410,7 @@ pub fn gather(
         series
             .packets
             .sort_by_key(|packet| (packet.run, packet.time));
+        series.syns.sort_unstable();
     }
     Ok(tally.facts)
 }
@@ -328,13 +432,17 @@ fn gaps(packets: &[Packet], is_counted: impl Fn(&Packet) -> bool) -> Vec<(u64, u
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::collections::BTreeMap;
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::numbers::Prose;
-    use super::{Ending, Facts, Flow, Owner, Packet, RunCounter, Spread, gaps, gather, owner};
+    use super::{
+        Counts, Ending, Facts, Flow, FragmentationCounts, Owner, Packet, RunCounter, Spread, gaps,
+        gather, owner,
+    };
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
-    use crate::datagram::Direction;
+    use crate::datagram::{Direction, Ports};
     use crate::location::{AsNumber, Location, NetworkName};
     use crate::recording::RunStatistics;
 
@@ -370,16 +478,44 @@ pub(crate) mod tests {
         )
     }
 
-    pub(crate) fn packet(
+    pub(crate) fn packet_between(
         milliseconds: u64,
         direction: &str,
+        ports: (u16, u16),
         remote: Ipv4Addr,
         bytes: u16,
     ) -> String {
         line(
             milliseconds,
             &format!(
-                "{direction} {}:6672 {remote}:6672 {bytes} -",
+                "{direction} {}:{} {remote}:{} {bytes} - - - - -",
+                crate::test_support::CONSOLE,
+                ports.0,
+                ports.1
+            ),
+        )
+    }
+
+    pub(crate) fn packet(
+        milliseconds: u64,
+        direction: &str,
+        remote: Ipv4Addr,
+        bytes: u16,
+    ) -> String {
+        packet_between(milliseconds, direction, (6672, 6672), remote, bytes)
+    }
+
+    fn packet_with_header(
+        milliseconds: u64,
+        direction: &str,
+        remote: Ipv4Addr,
+        bytes: u16,
+        header: &str,
+    ) -> String {
+        line(
+            milliseconds,
+            &format!(
+                "{direction} {}:6672 {remote}:6672 {bytes} - {header}",
                 crate::test_support::CONSOLE
             ),
         )
@@ -393,7 +529,7 @@ pub(crate) mod tests {
     ) -> String {
         line(
             milliseconds,
-            &format!("{direction} 192.168.137.23:6672 [{remote}]:6672 {bytes} -"),
+            &format!("{direction} 192.168.137.23:6672 [{remote}]:6672 {bytes} - - - - -"),
         )
     }
 
@@ -535,8 +671,8 @@ pub(crate) mod tests {
         assert_eq!(facts(&unended).observed, 2_000_000);
         assert_eq!(facts(&recording(&[])).first, None);
         assert_eq!(
-            gather("sniffer-recording 4\n".as_bytes(), "x", &locate),
-            Err(crate::recording::ReadError::Newer { found: 4, known: 3 })
+            gather("sniffer-recording 5\n".as_bytes(), "x", &locate),
+            Err(crate::recording::ReadError::Newer { found: 5, known: 4 })
         );
     }
 
@@ -593,6 +729,11 @@ pub(crate) mod tests {
             time,
             direction: Direction::Received,
             bytes: 48,
+            ports: Ports {
+                local: 6672,
+                remote: 6672,
+            },
+            header: None,
         };
         assert_eq!(
             gaps(&[at(0, 1), at(0, 4), at(1, 90), at(1, 95)], |_| true),
@@ -681,6 +822,163 @@ pub(crate) mod tests {
                 gaps: Some(same(500_000)),
             }
         );
+    }
+
+    #[test]
+    fn counts_each_directions_lengths_and_ports() {
+        let text = recording(&[
+            line(0, STARTED),
+            packet_between(1000, "sent", (50_000, 6672), PLAYER, 100),
+            packet_between(1100, "sent", (50_000, 6673), PLAYER, 100),
+            packet_between(1500, "received", (50_000, 6672), PLAYER, 120),
+            packet_between(2000, "received", (50_000, 61_455), PLAYER, 140),
+            packet_between(2500, "received", (50_000, 6672), PLAYER, 120),
+        ]);
+        let gathered = facts(&text);
+        let series = gathered.series.first().expect("one peer");
+        assert_eq!(
+            series.counts(Direction::Sent),
+            Counts {
+                lengths: BTreeMap::from([(100, 2)]),
+                source_ports: BTreeMap::from([(50_000, 2)]),
+                destination_ports: BTreeMap::from([(6672, 1), (6673, 1)]),
+                without_header: 2,
+                ..Counts::default()
+            }
+        );
+        assert_eq!(
+            series.counts(Direction::Received),
+            Counts {
+                lengths: BTreeMap::from([(120, 2), (140, 1)]),
+                source_ports: BTreeMap::from([(6672, 2), (61_455, 1)]),
+                destination_ports: BTreeMap::from([(50_000, 3)]),
+                without_header: 3,
+                ..Counts::default()
+            }
+        );
+    }
+
+    #[test]
+    fn counts_each_directions_hop_limits_service_bits_and_fragmentation() {
+        let text = recording(&[
+            line(0, STARTED),
+            packet_with_header(1000, "sent", PLAYER, 48, "128 0 0 -"),
+            packet_with_header(1100, "sent", PLAYER, 48, "128 0 0 -"),
+            packet_with_header(1500, "received", PLAYER, 60, "58 0 0 D"),
+            packet_with_header(2000, "received", PLAYER, 60, "51 0 0 Z"),
+            packet_with_header(2500, "received", PLAYER, 60, "52 0 0 Z"),
+            packet_with_header(3000, "received", PLAYER, 60, "52 46 2 DZ"),
+        ]);
+        let gathered = facts(&text);
+        let series = gathered.series.first().expect("one peer");
+        let sent = series.counts(Direction::Sent);
+        assert_eq!(sent.hop_limits, BTreeMap::from([(128, 2)]));
+        assert_eq!(sent.differentiated_services, BTreeMap::from([(0, 2)]));
+        assert_eq!(sent.congestion, BTreeMap::from([(0, 2)]));
+        assert_eq!(
+            sent.fragmentation,
+            FragmentationCounts {
+                forbidden: 0,
+                allowed: 2,
+                zero_identification: 0,
+                nonzero_identification: 2,
+            }
+        );
+        assert_eq!((sent.with_header, sent.without_header), (2, 0));
+        let received = series.counts(Direction::Received);
+        assert_eq!(
+            received.hop_limits,
+            BTreeMap::from([(51, 1), (52, 2), (58, 1)])
+        );
+        assert_eq!(
+            received.differentiated_services,
+            BTreeMap::from([(0, 3), (46, 1)])
+        );
+        assert_eq!(received.congestion, BTreeMap::from([(0, 3), (2, 1)]));
+        assert_eq!(
+            received.fragmentation,
+            FragmentationCounts {
+                forbidden: 2,
+                allowed: 2,
+                zero_identification: 3,
+                nonzero_identification: 1,
+            }
+        );
+        assert_eq!((received.with_header, received.without_header), (4, 0));
+    }
+
+    #[test]
+    fn counts_an_ipv6_packet_with_no_fragmentation_and_a_packet_without_a_header_apart() {
+        let text = recording(&[
+            line(0, STARTED),
+            line(
+                1000,
+                "received 192.168.137.23:6672 [2606:4700:4700::1111]:6672 100 - 56 0 0 -",
+            ),
+            ipv6_packet(1500, "received", "2606:4700:4700::1111", 100),
+        ]);
+        let gathered = facts(&text);
+        let series = gathered.series.first().expect("one peer");
+        let received = series.counts(Direction::Received);
+        assert_eq!(received.hop_limits, BTreeMap::from([(56, 1)]));
+        assert_eq!(received.fragmentation, FragmentationCounts::default());
+        assert_eq!((received.with_header, received.without_header), (1, 1));
+    }
+
+    #[test]
+    fn gathers_each_peers_tcp_syns_in_time_order_and_counts_no_packet_for_them() {
+        let syn = |milliseconds: u64, remote: Ipv4Addr| {
+            line(
+                milliseconds,
+                &format!("syn {}:6672 {remote}:50000 -", crate::test_support::CONSOLE),
+            )
+        };
+        let text = recording(&[
+            line(0, STARTED),
+            packet(1000, "sent", PLAYER, 100),
+            syn(3000, PLAYER),
+            syn(2000, PLAYER),
+            packet(4000, "sent", RELAY, 100),
+            syn(5000, VOICE),
+        ]);
+        let gathered = facts(&text);
+        assert!(gathered.can_hold_syns);
+        assert_eq!(gathered.packets, 2);
+        assert_eq!(
+            gathered
+                .series
+                .iter()
+                .map(|series| (series.address, series.syns.clone(), series.packets.len()))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    IpAddr::V4(PLAYER),
+                    vec![1_793_999_002_000_000, 1_793_999_003_000_000],
+                    1
+                ),
+                (IpAddr::V4(RELAY), Vec::new(), 1),
+                (IpAddr::V4(VOICE), vec![1_793_999_005_000_000], 0),
+            ]
+        );
+    }
+
+    #[test]
+    fn says_a_recording_before_version_four_cannot_hold_a_syn() {
+        for (text, can_hold) in [
+            ("sniffer-recording 3\n", false),
+            ("sniffer-recording 4\n", true),
+        ] {
+            let gathered = gather(text.as_bytes(), "x", &locate).expect("a recording");
+            assert_eq!(gathered.can_hold_syns, can_hold, "{text}");
+        }
+    }
+
+    #[test]
+    fn counts_nothing_for_a_direction_without_packets() {
+        let text = recording(&[line(0, STARTED), packet(1000, "sent", PLAYER, 100)]);
+        let gathered = facts(&text);
+        let series = gathered.series.first().expect("one peer");
+        assert_eq!(series.counts(Direction::Received), Counts::default());
     }
 
     #[test]

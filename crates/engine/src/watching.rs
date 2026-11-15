@@ -29,10 +29,14 @@ impl DeviceChoice {
     }
 
     pub(crate) fn admit(self, datagram: &Datagram) -> DeviceMatch {
+        self.admit_hardware(datagram.local_hardware)
+    }
+
+    pub(crate) fn admit_hardware(self, local_hardware: Option<[u8; 6]>) -> DeviceMatch {
         let Self::Device(chosen) = self else {
             return DeviceMatch::Counted;
         };
-        match datagram.local_hardware {
+        match local_hardware {
             Some(found) if found == chosen => DeviceMatch::Counted,
             Some(_) => DeviceMatch::OtherDevice,
             None => DeviceMatch::NoHardware,

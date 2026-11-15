@@ -4,11 +4,13 @@ use std::net::SocketAddr;
 use std::str;
 use std::time::SystemTime;
 
+use etherparse::{IpDscp, IpEcn};
+
 use crate::adapter::{AdapterId, Origin};
 use crate::block::AddressBlock;
 use crate::capture::Statistics;
 use crate::capturing::RunNumber;
-use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 use crate::message::Message;
 use crate::microseconds::Microseconds;
 
@@ -30,19 +32,21 @@ enum Keyword {
     Closed,
     Sent,
     Received,
+    Syn,
     Note,
     Statistics,
     Ended,
 }
 
 impl Keyword {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 10] = [
         Self::Started,
         Self::Resumed,
         Self::Paused,
         Self::Closed,
         Self::Sent,
         Self::Received,
+        Self::Syn,
         Self::Note,
         Self::Statistics,
         Self::Ended,
@@ -56,6 +60,7 @@ impl Keyword {
             Self::Closed => "closed",
             Self::Sent => "sent",
             Self::Received => "received",
+            Self::Syn => "syn",
             Self::Note => "note",
             Self::Statistics => "statistics",
             Self::Ended => "ended",
@@ -72,23 +77,29 @@ enum Layout {
     One,
     Two,
     Three,
+    Four,
 }
 
 impl Layout {
-    const NEWEST: Self = Self::Three;
-    const NUMBER: u64 = 3;
+    const NEWEST: Self = Self::Four;
+    const NUMBER: u64 = 4;
 
     fn of(number: u64) -> Option<Self> {
         match number {
             1 => Some(Self::One),
             2 => Some(Self::Two),
             3 => Some(Self::Three),
+            4 => Some(Self::Four),
             _ => None,
         }
     }
 
     fn has_ipv6(self) -> bool {
-        matches!(self, Self::Three)
+        matches!(self, Self::Three | Self::Four)
+    }
+
+    fn has_syn(self) -> bool {
+        matches!(self, Self::Four)
     }
 }
 
@@ -226,6 +237,7 @@ pub enum Entry {
         run: RunNumber,
     },
     Datagram(Datagram),
+    Syn(Syn),
     Note {
         time: SystemTime,
         note: Note,
@@ -267,6 +279,7 @@ impl Entry {
             | Self::Statistics { time, .. }
             | Self::Ended { time } => *time,
             Self::Datagram(datagram) => datagram.time,
+            Self::Syn(syn) => syn.time,
         }
     }
 
@@ -298,8 +311,24 @@ impl Entry {
                         datagram.bytes,
                         Hardware(datagram.hardware)
                     ),
+                    Layout::Four => write!(
+                        formatter,
+                        "{} {keyword} {local} {remote} {} {} {}",
+                        Time(datagram.time),
+                        datagram.bytes,
+                        Hardware(datagram.hardware),
+                        HeaderFields(datagram.header)
+                    ),
                 }
             }
+            Self::Syn(syn) => write!(
+                formatter,
+                "{} {keyword} {} {} {}",
+                Time(syn.time),
+                SocketAddr::new(syn.local, syn.ports.local),
+                SocketAddr::new(syn.remote, syn.ports.remote),
+                Hardware(syn.hardware)
+            ),
             Self::Note { time, note } => write!(formatter, "{} {keyword} {note}", Time(*time)),
             Self::Statistics { time, statistics } => write!(
                 formatter,
@@ -320,6 +349,7 @@ impl Entry {
             Self::Paused { .. } => Keyword::Paused,
             Self::Closed { .. } => Keyword::Closed,
             Self::Datagram(datagram) => datagram.direction.pick(Keyword::Sent, Keyword::Received),
+            Self::Syn(_) => Keyword::Syn,
             Self::Note { .. } => Keyword::Note,
             Self::Statistics { .. } => Keyword::Statistics,
             Self::Ended { .. } => Keyword::Ended,
@@ -377,7 +407,7 @@ impl Runs {
                 Ok(None)
             }
             Entry::Ended { .. } => Ok(self.open.take().map(|_| RunLifecycle::Closed)),
-            Entry::Datagram(_) | Entry::Note { .. } => Ok(None),
+            Entry::Datagram(_) | Entry::Syn(_) | Entry::Note { .. } => Ok(None),
         }
     }
 
@@ -429,6 +459,35 @@ impl fmt::Display for Hardware {
     }
 }
 
+struct HeaderFields(Option<Header>);
+
+impl fmt::Display for HeaderFields {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let Some(header) = self.0 else {
+            return formatter.write_str("- - - -");
+        };
+        let flags = match header.fragmentation {
+            Some(Fragmentation {
+                is_forbidden: true,
+                has_zero_identification: true,
+            }) => "DZ",
+            Some(Fragmentation {
+                is_forbidden: true, ..
+            }) => "D",
+            Some(Fragmentation {
+                has_zero_identification: true,
+                ..
+            }) => "Z",
+            Some(_) | None => "-",
+        };
+        write!(
+            formatter,
+            "{} {} {} {flags}",
+            header.hop_limit, header.differentiated_services, header.congestion
+        )
+    }
+}
+
 struct WrittenReport<'entry> {
     entry: &'entry Entry,
     layout: Layout,
@@ -470,6 +529,11 @@ fn parse(line: &str, layout: Layout) -> Option<Entry> {
         Keyword::Received => {
             datagram(time, Direction::Received, fields, layout).map(Entry::Datagram)
         }
+        Keyword::Syn => layout
+            .has_syn()
+            .then(|| syn(time, fields))
+            .flatten()
+            .map(Entry::Syn),
         Keyword::Note => Some(Entry::Note {
             time,
             note: Note::new(fields)?,
@@ -518,20 +582,39 @@ fn datagram(
     fields: &str,
     layout: Layout,
 ) -> Option<Datagram> {
-    let (local, remote, bytes, hardware) = match layout {
+    let (local, remote, bytes, address, header_fields) = match layout {
         Layout::One => {
             let [local, remote, bytes] = exactly(fields)?;
-            (local, remote, bytes, None)
+            (local, remote, bytes, "-", None)
         }
         Layout::Two | Layout::Three => {
             let [local, remote, bytes, address] = exactly(fields)?;
-            let hardware = if address == "-" {
-                None
-            } else {
-                Some(hardware(address)?)
-            };
-            (local, remote, bytes, hardware)
+            (local, remote, bytes, address, None)
         }
+        Layout::Four => {
+            let [
+                local,
+                remote,
+                bytes,
+                address,
+                hop_limit,
+                differentiated,
+                congestion,
+                flags,
+            ] = exactly(fields)?;
+            (
+                local,
+                remote,
+                bytes,
+                address,
+                Some([hop_limit, differentiated, congestion, flags]),
+            )
+        }
+    };
+    let hardware = if address == "-" {
+        None
+    } else {
+        Some(hardware(address)?)
     };
     let (local, remote) = (
         local.parse::<SocketAddr>().ok()?,
@@ -540,6 +623,13 @@ fn datagram(
     if !layout.has_ipv6() && (local.is_ipv6() || remote.is_ipv6()) {
         return None;
     }
+    let header = match header_fields {
+        None | Some(["-", "-", "-", "-"]) => None,
+        Some(header_fields) => Some(header_of(
+            header_fields,
+            local.is_ipv4() && remote.is_ipv4(),
+        )?),
+    };
     Some(Datagram {
         remote: remote.ip(),
         reading: if remote.is_ipv4() && local.is_ipv4() {
@@ -559,7 +649,63 @@ fn datagram(
         },
         direction,
         bytes: bytes.parse().ok()?,
+        header,
         time,
+    })
+}
+
+fn syn(time: SystemTime, fields: &str) -> Option<Syn> {
+    let [local, remote, address] = exactly(fields)?;
+    let (local, remote) = (
+        local.parse::<SocketAddr>().ok()?,
+        remote.parse::<SocketAddr>().ok()?,
+    );
+    let hardware = if address == "-" {
+        None
+    } else {
+        Some(hardware(address)?)
+    };
+    Some(Syn {
+        remote: remote.ip(),
+        local: local.ip(),
+        hardware,
+        local_hardware: None,
+        ports: Ports {
+            local: local.port(),
+            remote: remote.port(),
+        },
+        time,
+    })
+}
+
+fn header_of(
+    [hop_limit, differentiated_services, congestion, flags]: [&str; 4],
+    is_ipv4: bool,
+) -> Option<Header> {
+    let fragmentation = if is_ipv4 {
+        let (is_forbidden, has_zero_identification) = match flags {
+            "-" => (false, false),
+            "D" => (true, false),
+            "Z" => (false, true),
+            "DZ" => (true, true),
+            _ => return None,
+        };
+        Some(Fragmentation {
+            is_forbidden,
+            has_zero_identification,
+        })
+    } else if flags == "-" {
+        None
+    } else {
+        return None;
+    };
+    Some(Header {
+        hop_limit: hop_limit.parse().ok()?,
+        differentiated_services: IpDscp::try_new(differentiated_services.parse().ok()?)
+            .ok()?
+            .value(),
+        congestion: IpEcn::try_new(congestion.parse().ok()?).ok()?.value(),
+        fragmentation,
     })
 }
 
@@ -641,6 +787,11 @@ enum Line<'text> {
 }
 
 impl<R: BufRead> Entries<R> {
+    #[must_use]
+    pub fn can_hold_syns(&self) -> bool {
+        self.layout.is_some_and(Layout::has_syn)
+    }
+
     fn next_line(&mut self) -> Option<Result<Line<'_>, ReadError>> {
         self.bytes.clear();
         let limit = u64::try_from(LONGEST_LINE)
@@ -741,6 +892,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use etherparse::{IpDscp, IpEcn};
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
@@ -752,7 +904,7 @@ mod tests {
     use crate::block::AddressBlock;
     use crate::capture::Statistics;
     use crate::capturing::RunNumber;
-    use crate::datagram::{AddressReading, Datagram, Direction, Ports};
+    use crate::datagram::{AddressReading, Datagram, Direction, Fragmentation, Header, Ports, Syn};
 
     fn at(microseconds: u64) -> SystemTime {
         SystemTime::UNIX_EPOCH + Duration::from_micros(microseconds)
@@ -781,8 +933,8 @@ mod tests {
     }
 
     #[test]
-    fn writes_and_reads_a_version_three_packet_of_either_family() {
-        assert_eq!(first_line(), "sniffer-recording 3");
+    fn writes_and_reads_a_version_four_packet_of_either_family() {
+        assert_eq!(first_line(), "sniffer-recording 4");
         let player = "2606:4700:4700::1111"
             .parse::<Ipv6Addr>()
             .expect("an address");
@@ -791,12 +943,18 @@ mod tests {
             remote: player.into(),
             local: console.into(),
             reading: AddressReading::Ipv6Header,
+            header: Some(Header {
+                hop_limit: 56,
+                differentiated_services: 46,
+                congestion: 2,
+                fragmentation: None,
+            }),
             ..datagram(Direction::Sent, 3478)
         });
         let line = entry.to_string();
         assert_eq!(
             line,
-            "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -"
+            "1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 - 56 46 2 -"
         );
         assert_eq!(read(&format!("{}\n{line}\n", first_line())), [Ok(entry)]);
         let ipv4 = datagram(Direction::Received, 61_455);
@@ -807,8 +965,220 @@ mod tests {
         );
     }
 
+    fn with_header(hop_limit: u8, fragmentation: Option<Fragmentation>) -> Datagram {
+        Datagram {
+            header: Some(Header {
+                hop_limit,
+                differentiated_services: 0,
+                congestion: 0,
+                fragmentation,
+            }),
+            ..datagram(Direction::Received, 3478)
+        }
+    }
+
     #[test]
-    fn reads_a_version_three_packet_with_one_end_of_each_family_as_ipv6() {
+    fn writes_and_reads_each_flag_of_an_ipv4_header() {
+        for (is_forbidden, has_zero_identification, flags) in [
+            (false, false, "-"),
+            (true, false, "D"),
+            (false, true, "Z"),
+            (true, true, "DZ"),
+        ] {
+            let packet = with_header(
+                58,
+                Some(Fragmentation {
+                    is_forbidden,
+                    has_zero_identification,
+                }),
+            );
+            let line = Entry::Datagram(packet).to_string();
+            assert_eq!(
+                line,
+                format!(
+                    "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:3478 48 - 58 0 0 {flags}"
+                )
+            );
+            assert_eq!(
+                read(&format!("{}\n{line}\n", first_line())),
+                [Ok(Entry::Datagram(packet))]
+            );
+        }
+    }
+
+    #[test]
+    fn reads_the_extreme_values_of_each_header_field() {
+        let packet = Datagram {
+            header: Some(Header {
+                hop_limit: u8::MAX,
+                differentiated_services: IpDscp::MAX_U8,
+                congestion: IpEcn::MAX_U8,
+                fragmentation: Some(Fragmentation {
+                    is_forbidden: true,
+                    has_zero_identification: true,
+                }),
+            }),
+            ..datagram(Direction::Received, 3478)
+        };
+        let line = Entry::Datagram(packet).to_string();
+        assert_eq!(
+            line,
+            "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:3478 48 - 255 63 3 DZ"
+        );
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Datagram(packet))]
+        );
+    }
+
+    #[test]
+    fn writes_a_packet_whose_header_was_not_read_with_a_dash_for_each_field() {
+        let line = Entry::Datagram(datagram(Direction::Sent, 3478)).to_string();
+        assert!(line.ends_with(" 48 - - - - -"), "{line}");
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Datagram(datagram(Direction::Sent, 3478)))]
+        );
+    }
+
+    #[test]
+    fn reads_a_version_three_packet_with_no_header() {
+        assert_eq!(
+            read(
+                "sniffer-recording 3\n\
+                 1793999534.137643 sent [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -\n"
+            ),
+            [Ok(Entry::Datagram(Datagram {
+                remote: "2606:4700:4700::1111"
+                    .parse::<Ipv6Addr>()
+                    .expect("an address")
+                    .into(),
+                local: "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
+                reading: AddressReading::Ipv6Header,
+                ..datagram(Direction::Sent, 3478)
+            }))]
+        );
+    }
+
+    fn syn(remote: IpAddr, local: IpAddr, hardware: Option<[u8; 6]>) -> Syn {
+        Syn {
+            remote,
+            local,
+            hardware,
+            local_hardware: None,
+            ports: Ports {
+                local: 6672,
+                remote: 50_000,
+            },
+            time: at(1_793_999_534_137_643),
+        }
+    }
+
+    #[test]
+    fn writes_and_reads_a_syn_of_either_family() {
+        let ipv4 = syn(
+            Ipv4Addr::new(162, 159, 207, 0).into(),
+            Ipv4Addr::new(192, 168, 1, 17).into(),
+            Some(SONY),
+        );
+        let line = Entry::Syn(ipv4).to_string();
+        assert_eq!(
+            line,
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 28:6F:B9:01:02:03"
+        );
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Syn(ipv4))]
+        );
+        let ipv6 = syn(
+            "2606:4700:4700::1111"
+                .parse::<Ipv6Addr>()
+                .expect("an address")
+                .into(),
+            "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
+            None,
+        );
+        let line = Entry::Syn(ipv6).to_string();
+        assert_eq!(
+            line,
+            "1793999534.137643 syn [fd00::17]:6672 [2606:4700:4700::1111]:50000 -"
+        );
+        assert_eq!(
+            read(&format!("{}\n{line}\n", first_line())),
+            [Ok(Entry::Syn(ipv6))]
+        );
+    }
+
+    #[test]
+    fn refuses_a_syn_line_in_a_version_before_four() {
+        for version in 1..=3 {
+            let text = format!(
+                "sniffer-recording {version}\n\
+                 1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 -\n"
+            );
+            assert_eq!(
+                read(&text),
+                [Err(ReadError::Unreadable { line: 2 })],
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_syn_line_it_does_not_write() {
+        for line in [
+            "1793999534.137643 syn",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 - -",
+            "1793999534.137643 syn 192.168.1.17 162.159.207.0:50000 -",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:65536 -",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 28:6f:b9:01:02:03",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:050000 -",
+            "1793999534.137643 syn 192.168.1.17:6672 162.159.207.0:50000 - 58 0 0 D",
+        ] {
+            assert_eq!(
+                read(&format!("{}\n{line}\n", first_line())),
+                [Err(ReadError::Unreadable { line: 2 })],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_version_four_header_it_does_not_write() {
+        let ipv4 = "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:3478 48 -";
+        let ipv6 = "1793999534.137643 received [fd00::17]:57365 [2606:4700:4700::1111]:3478 48 -";
+        for line in [
+            format!("{ipv4} 256 0 0 -"),
+            format!("{ipv4} 058 0 0 -"),
+            format!("{ipv4} +58 0 0 -"),
+            format!("{ipv4} 58 64 0 -"),
+            format!("{ipv4} 58 0 4 -"),
+            format!("{ipv4} 58 00 0 -"),
+            format!("{ipv4} 58 0 0 ZD"),
+            format!("{ipv4} 58 0 0 DD"),
+            format!("{ipv4} 58 0 0 d"),
+            format!("{ipv4} 58 0 0 DZZ"),
+            format!("{ipv4} 58 0 0"),
+            format!("{ipv4} 58 0 0 - -"),
+            format!("{ipv4} - 0 0 -"),
+            format!("{ipv4} 58 - 0 -"),
+            format!("{ipv4} 58 0 - -"),
+            format!("{ipv4} - - - D"),
+            format!("{ipv6} 58 0 0 D"),
+            format!("{ipv6} 58 0 0 Z"),
+            format!("{ipv6} 58 0 0 DZ"),
+        ] {
+            assert_eq!(
+                read(&format!("{}\n{line}\n", first_line())),
+                [Err(ReadError::Unreadable { line: 2 })],
+                "{line}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_a_version_four_packet_with_one_end_of_each_family_as_ipv6() {
         let mixed = Datagram {
             remote: Ipv4Addr::new(162, 159, 207, 0).into(),
             local: "fd00::17".parse::<Ipv6Addr>().expect("an address").into(),
@@ -925,6 +1295,7 @@ mod tests {
                 "closed",
                 "sent",
                 "received",
+                "syn",
                 "note",
                 "statistics",
                 "ended"
@@ -985,6 +1356,14 @@ mod tests {
                 opening: opening(RunNumber::of(3), Origin::ThisComputer),
             }),
             Ok(Some(RunLifecycle::Started))
+        );
+        assert_eq!(
+            runs.track(&Entry::Syn(syn(
+                Ipv4Addr::new(162, 159, 207, 0).into(),
+                Ipv4Addr::new(192, 168, 1, 17).into(),
+                None
+            ))),
+            Ok(None)
         );
         assert_eq!(
             runs.track(&Entry::Ended { time: at(6) }),
@@ -1089,11 +1468,11 @@ mod tests {
     fn writes_the_lines_a_reader_of_the_format_expects() {
         assert_eq!(
             Entry::Datagram(datagram(Direction::Sent, 3478)).to_string(),
-            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -"
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 - - - - -"
         );
         assert_eq!(
             Entry::Datagram(datagram(Direction::Received, 61_455)).to_string(),
-            "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:61455 48 -"
+            "1793999534.137643 received 192.168.1.17:57365 162.159.207.0:61455 48 - - - - -"
         );
         assert_eq!(
             Entry::Started {
@@ -1134,11 +1513,11 @@ mod tests {
         let sent = with_hardware(datagram(Direction::Sent, 3478), SONY);
         assert_eq!(
             Entry::Datagram(sent).to_string(),
-            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03"
+            "1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03 - - - -"
         );
         assert_eq!(
             read(&format!(
-                "{}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03\n",
+                "{}\n1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03 - - - -\n",
                 first_line()
             )),
             [Ok(Entry::Datagram(sent))]
@@ -1216,6 +1595,10 @@ mod tests {
              1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 28:6F:B9:01:02:03\n",
             "sniffer-recording 2\n\
              1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48\n",
+            "sniffer-recording 3\n\
+             1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 - 128 0 0 -\n",
+            "sniffer-recording 4\n\
+             1793999534.137643 sent 192.168.1.17:57365 162.159.207.0:3478 48 -\n",
         ] {
             assert_eq!(
                 read(text),
@@ -1351,7 +1734,7 @@ mod tests {
             "1793999534.137643 started 1 this-pc 192.168.137.5/24 {3C5D6B5A}",
             "1793999534.137643 started 1 this-pc 192.168.137.0/24 {3c5d6b5a}",
         ] {
-            let read = read(&format!("{}\n{line}\n", first_line()));
+            let read = read(&format!("sniffer-recording 3\n{line}\n"));
             assert!(
                 matches!(read.as_slice(), [Err(ReadError::Unreadable { .. })]),
                 "{line}: {read:?}"
@@ -1381,6 +1764,7 @@ mod tests {
         assert_eq!(entries("sniffer-recording 1\n".as_bytes()).count(), 0);
         assert_eq!(entries("sniffer-recording 2\n".as_bytes()).count(), 0);
         assert_eq!(entries("sniffer-recording 3\n".as_bytes()).count(), 0);
+        assert_eq!(entries("sniffer-recording 4\n".as_bytes()).count(), 0);
     }
 
     #[test]
@@ -1400,10 +1784,10 @@ mod tests {
 
     #[test]
     fn names_a_recording_written_by_a_newer_sniffer() {
-        let read = read("sniffer-recording 4\n1793999600.000000 ended\n");
+        let read = read("sniffer-recording 5\n1793999600.000000 ended\n");
         assert_eq!(
             read.first(),
-            Some(&Err(ReadError::Newer { found: 4, known: 3 }))
+            Some(&Err(ReadError::Newer { found: 5, known: 4 }))
         );
     }
 
@@ -1587,6 +1971,35 @@ mod tests {
         "[ -~]{1,64}".prop_filter_map("a note", |text| Note::new(&text))
     }
 
+    fn a_header(is_ipv4: bool) -> impl Strategy<Value = Option<Header>> {
+        proptest::option::of(
+            (
+                any::<u8>(),
+                0..=IpDscp::MAX_U8,
+                0..=IpEcn::MAX_U8,
+                any::<bool>(),
+                any::<bool>(),
+            )
+                .prop_map(
+                    move |(
+                        hop_limit,
+                        differentiated_services,
+                        congestion,
+                        is_forbidden,
+                        has_zero_identification,
+                    )| Header {
+                        hop_limit,
+                        differentiated_services,
+                        congestion,
+                        fragmentation: is_ipv4.then_some(Fragmentation {
+                            is_forbidden,
+                            has_zero_identification,
+                        }),
+                    },
+                ),
+        )
+    }
+
     fn a_datagram() -> impl Strategy<Value = Datagram> {
         (
             an_address(),
@@ -1598,9 +2011,9 @@ mod tests {
             prop_oneof![Just(Direction::Sent), Just(Direction::Received)],
             proptest::option::of(any::<[u8; 6]>()),
         )
-            .prop_map(
+            .prop_flat_map(
                 |(remote, local, time, local_port, remote_port, bytes, direction, hardware)| {
-                    Datagram {
+                    a_header(remote.is_ipv4() && local.is_ipv4()).prop_map(move |header| Datagram {
                         reading: if remote.is_ipv4() && local.is_ipv4() {
                             AddressReading::Ipv4Header
                         } else {
@@ -1619,8 +2032,33 @@ mod tests {
                         },
                         direction,
                         bytes,
+                        header,
                         time,
-                    }
+                    })
+                },
+            )
+    }
+
+    fn a_syn() -> impl Strategy<Value = Syn> {
+        (
+            an_address(),
+            an_address(),
+            a_time(),
+            any::<u16>(),
+            any::<u16>(),
+            proptest::option::of(any::<[u8; 6]>()),
+        )
+            .prop_map(
+                |(remote, local, time, local_port, remote_port, hardware)| Syn {
+                    remote,
+                    local,
+                    hardware,
+                    local_hardware: None,
+                    ports: Ports {
+                        local: local_port,
+                        remote: remote_port,
+                    },
+                    time,
                 },
             )
     }
@@ -1632,6 +2070,7 @@ mod tests {
             (a_time(), a_run()).prop_map(|(time, run)| Entry::Paused { time, run }),
             (a_time(), a_run()).prop_map(|(time, run)| Entry::Closed { time, run }),
             a_datagram().prop_map(Entry::Datagram),
+            a_syn().prop_map(Entry::Syn),
             (a_time(), a_note()).prop_map(|(time, note)| Entry::Note { time, note }),
             (a_time(), a_run(), any::<u32>(), any::<u32>()).prop_map(
                 |(time, run, received, dropped)| Entry::Statistics {

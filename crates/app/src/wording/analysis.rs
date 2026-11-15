@@ -1,7 +1,9 @@
 use std::fmt::Write as _;
 
 use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
-use sniffer_engine::analysis::{Ending, Facts, Series, Spread};
+use std::fmt::Display;
+
+use sniffer_engine::analysis::{Counted, Ending, Facts, Series, Spread};
 use sniffer_engine::datagram::Direction;
 use sniffer_engine::microseconds::Microseconds;
 use sniffer_engine::session::{Measurement, Owner};
@@ -46,12 +48,12 @@ pub(crate) fn report(facts: &Facts) -> String {
     }
     let _ = writeln!(text, "\n## Peers");
     for (number, series) in facts.series.iter().enumerate() {
-        text.push_str(&peer(series, number + 1, start));
+        text.push_str(&peer(series, number + 1, start, facts.can_hold_syns));
     }
     text
 }
 
-fn peer(series: &Series, number: usize, start: u64) -> String {
+fn peer(series: &Series, number: usize, start: u64, can_hold_syns: bool) -> String {
     let since = |time: u64| Microseconds::of(time.saturating_sub(start));
     let network = series.location.network.as_ref().map_or_else(
         || "unknown network".to_owned(),
@@ -81,17 +83,113 @@ fn peer(series: &Series, number: usize, start: u64) -> String {
         let _ = writeln!(
             text,
             "- {}: {} packets, {} bytes; sizes {}; gaps {}",
-            match direction {
-                Direction::Sent => "Sent",
-                Direction::Received => "Received",
-            },
+            direction_word(direction),
             flow.packets,
             flow.bytes,
             flow.sizes.map_or_else(|| "none".to_owned(), bytes),
             flow.gaps.map_or_else(|| "none".to_owned(), seconds),
         );
     }
+    for direction in [Direction::Sent, Direction::Received] {
+        let counts = series.counts(direction);
+        let word = direction_word(direction);
+        let _ = writeln!(
+            text,
+            "- {word} lengths in bytes: {}",
+            lengths(&counts.lengths)
+        );
+        let _ = writeln!(
+            text,
+            "- {word} source ports: {}",
+            counted(&counts.source_ports)
+        );
+        let _ = writeln!(
+            text,
+            "- {word} destination ports: {}",
+            counted(&counts.destination_ports)
+        );
+        if counts.with_header > 0 || counts.without_header == 0 {
+            let _ = writeln!(text, "- {word} hop limits: {}", counted(&counts.hop_limits));
+            let _ = writeln!(
+                text,
+                "- {word} DSCP: {}",
+                counted(&counts.differentiated_services)
+            );
+            let _ = writeln!(text, "- {word} ECN: {}", counted(&counts.congestion));
+            let _ = writeln!(
+                text,
+                "- {word} Don't Fragment: {}",
+                tallied(&[
+                    ("set", counts.fragmentation.forbidden),
+                    ("clear", counts.fragmentation.allowed),
+                ])
+            );
+            let _ = writeln!(
+                text,
+                "- {word} identification: {}",
+                tallied(&[
+                    ("zero", counts.fragmentation.zero_identification),
+                    ("not zero", counts.fragmentation.nonzero_identification),
+                ])
+            );
+        }
+        if counts.without_header > 0 {
+            let _ = writeln!(
+                text,
+                "- {word} IP header fields: not recorded for {} packets",
+                counts.without_header
+            );
+        }
+    }
+    let syns = match (can_hold_syns, series.syns.first()) {
+        (false, _) => "not recorded".to_owned(),
+        (true, None) => "none".to_owned(),
+        (true, Some(first)) => format!("{}, first at {} s", series.syns.len(), since(*first)),
+    };
+    let _ = writeln!(text, "- TCP SYN to the console: {syns}");
     text
+}
+
+fn direction_word(direction: Direction) -> &'static str {
+    match direction {
+        Direction::Sent => "Sent",
+        Direction::Received => "Received",
+    }
+}
+
+fn lengths(lengths: &Counted<u16>) -> String {
+    match lengths.keys().next_back() {
+        Some(largest) => format!("{}; largest {largest}", counted(lengths)),
+        None => counted(lengths),
+    }
+}
+
+fn counted<Value: Display>(counted: &Counted<Value>) -> String {
+    listed(
+        counted
+            .iter()
+            .map(|(value, times)| (value.to_string(), *times)),
+    )
+}
+
+fn tallied(tallies: &[(&str, u64)]) -> String {
+    listed(
+        tallies
+            .iter()
+            .filter(|(_, times)| *times > 0)
+            .map(|(name, times)| ((*name).to_owned(), *times)),
+    )
+}
+
+fn listed(entries: impl Iterator<Item = (String, u64)>) -> String {
+    let written: Vec<String> = entries
+        .map(|(value, times)| format!("{value} x {times}"))
+        .collect();
+    if written.is_empty() {
+        "none".to_owned()
+    } else {
+        written.join(", ")
+    }
 }
 
 fn owner(owner: Owner) -> &'static str {
@@ -219,7 +317,7 @@ mod tests {
 
     use sniffer_engine::analysis::numbers::{Evidence, Prose, Sample, Source, Unmeasured};
     use sniffer_engine::analysis::{Facts, Packet, Series, gather};
-    use sniffer_engine::datagram::Direction;
+    use sniffer_engine::datagram::{Direction, Fragmentation, Header, Ports};
     use sniffer_engine::location::{AsNumber, Location, NetworkName};
     use sniffer_engine::recording::first_line;
     use sniffer_engine::session::{Measurement, Owner};
@@ -239,10 +337,36 @@ mod tests {
         )
     }
 
-    fn packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16) -> String {
+    fn packet_between(
+        milliseconds: u64,
+        direction: &str,
+        ports: (u16, u16),
+        remote: &str,
+        bytes: u16,
+    ) -> String {
         line(
             milliseconds,
-            &format!("{direction} 192.168.137.23:6672 {remote}:6672 {bytes} -"),
+            &format!(
+                "{direction} 192.168.137.23:{} {remote}:{} {bytes} - - - - -",
+                ports.0, ports.1
+            ),
+        )
+    }
+
+    fn packet(milliseconds: u64, direction: &str, remote: &str, bytes: u16) -> String {
+        packet_between(milliseconds, direction, (6672, 6672), remote, bytes)
+    }
+
+    fn packet_with_header(
+        milliseconds: u64,
+        direction: &str,
+        remote: &str,
+        bytes: u16,
+        header: &str,
+    ) -> String {
+        line(
+            milliseconds,
+            &format!("{direction} 192.168.137.23:6672 {remote}:6672 {bytes} - {header}"),
         )
     }
 
@@ -298,6 +422,15 @@ mod tests {
             "- First packet 1.000000 s, last 2.000000 s\n",
             "- Sent: 1 packets, 100 bytes; sizes 100, 100, 100, 100, 100 bytes; gaps none\n",
             "- Received: 2 packets, 260 bytes; sizes 120, 120, 120, 140, 140 bytes; gaps 0.500000, 0.500000, 0.500000, 0.500000, 0.500000 s\n",
+            "- Sent lengths in bytes: 100 x 1; largest 100\n",
+            "- Sent source ports: 6672 x 1\n",
+            "- Sent destination ports: 6672 x 1\n",
+            "- Received lengths in bytes: 120 x 1, 140 x 1; largest 140\n",
+            "- Received source ports: 6672 x 2\n",
+            "- Received destination ports: 6672 x 2\n",
+            "- Sent IP header fields: not recorded for 1 packets\n",
+            "- Received IP header fields: not recorded for 2 packets\n",
+            "- TCP SYN to the console: none\n",
         ] {
             assert!(written.contains(expected), "{expected}\n{written}");
         }
@@ -319,6 +452,127 @@ mod tests {
             "{written}"
         );
         assert!(written.contains("- Sent: 0 packets, 0 bytes; sizes none; gaps none\n"));
+        for expected in [
+            "- Sent lengths in bytes: none\n",
+            "- Sent source ports: none\n",
+            "- Sent destination ports: none\n",
+            "- Sent hop limits: none\n",
+            "- Sent DSCP: none\n",
+            "- Sent ECN: none\n",
+            "- Sent Don't Fragment: none\n",
+            "- Sent identification: none\n",
+        ] {
+            assert!(written.contains(expected), "{expected}\n{written}");
+        }
+        assert!(
+            !written.contains("- Sent IP header fields: not recorded"),
+            "{written}"
+        );
+    }
+
+    #[test]
+    fn words_whether_each_peer_sent_a_syn() {
+        let written = report(&facts(&[
+            line(0, STARTED),
+            packet(1000, "sent", PLAYER, 48),
+            packet(1500, "sent", RELAY, 48),
+            line(3000, &format!("syn 192.168.137.23:6672 {PLAYER}:50001 -")),
+            line(2500, &format!("syn 192.168.137.23:6672 {PLAYER}:50000 -")),
+        ]));
+        let (player, relay) = written
+            .split_once("### Peer 2: ")
+            .expect("two peers in the report");
+        assert!(
+            player.contains("- TCP SYN to the console: 2, first at 2.500000 s\n"),
+            "{player}"
+        );
+        assert!(
+            relay.contains("- TCP SYN to the console: none\n"),
+            "{relay}"
+        );
+    }
+
+    #[test]
+    fn words_a_syn_as_not_recorded_in_a_recording_that_cannot_hold_one() {
+        let text = format!(
+            "sniffer-recording 3\n{}",
+            line(
+                1000,
+                &format!("sent 192.168.137.23:6672 {PLAYER}:6672 48 -")
+            )
+        );
+        let facts = gather(text.as_bytes(), "old.recording", &locate).expect("a recording");
+        assert!(
+            report(&facts).contains("- TCP SYN to the console: not recorded\n"),
+            "{}",
+            report(&facts)
+        );
+    }
+
+    #[test]
+    fn words_how_often_each_header_field_occurs_in_each_direction() {
+        let written = report(&facts(&[
+            line(0, STARTED),
+            packet_with_header(1000, "sent", PLAYER, 48, "128 0 0 -"),
+            packet_with_header(1100, "sent", PLAYER, 48, "128 0 0 -"),
+            packet_with_header(1500, "received", PLAYER, 60, "58 0 0 D"),
+            packet_with_header(2000, "received", PLAYER, 60, "51 0 0 Z"),
+            packet_with_header(2500, "received", PLAYER, 60, "52 0 0 Z"),
+            packet_with_header(3000, "received", PLAYER, 60, "52 46 2 DZ"),
+        ]));
+        for expected in [
+            "- Sent hop limits: 128 x 2\n",
+            "- Sent DSCP: 0 x 2\n",
+            "- Sent ECN: 0 x 2\n",
+            "- Sent Don't Fragment: clear x 2\n",
+            "- Sent identification: not zero x 2\n",
+            "- Received hop limits: 51 x 1, 52 x 2, 58 x 1\n",
+            "- Received DSCP: 0 x 3, 46 x 1\n",
+            "- Received ECN: 0 x 3, 2 x 1\n",
+            "- Received Don't Fragment: set x 2, clear x 2\n",
+            "- Received identification: zero x 3, not zero x 1\n",
+        ] {
+            assert!(written.contains(expected), "{expected}\n{written}");
+        }
+        assert!(!written.contains("not recorded"), "{written}");
+    }
+
+    #[test]
+    fn words_the_packets_without_a_header_beside_those_with_one() {
+        let written = report(&facts(&[
+            line(0, STARTED),
+            packet_with_header(1000, "received", PLAYER, 60, "58 0 0 D"),
+            packet(1500, "received", PLAYER, 60),
+        ]));
+        for expected in [
+            "- Received hop limits: 58 x 1\n",
+            "- Received Don't Fragment: set x 1\n",
+            "- Received IP header fields: not recorded for 1 packets\n",
+        ] {
+            assert!(written.contains(expected), "{expected}\n{written}");
+        }
+    }
+
+    #[test]
+    fn words_how_often_each_length_and_port_occurs_in_each_direction() {
+        let written = report(&facts(&[
+            line(0, STARTED),
+            packet_between(1000, "sent", (50_000, 6672), PLAYER, 100),
+            packet_between(1100, "sent", (50_000, 6673), PLAYER, 100),
+            packet_between(1500, "received", (50_000, 6672), PLAYER, 120),
+            packet_between(2000, "received", (50_000, 61_455), PLAYER, 140),
+            packet_between(2500, "received", (50_000, 6672), PLAYER, 120),
+        ]));
+        for expected in [
+            "- Sent lengths in bytes: 100 x 2; largest 100\n",
+            "- Sent source ports: 50000 x 2\n",
+            "- Sent destination ports: 6672 x 1, 6673 x 1\n",
+            "- Received lengths in bytes: 120 x 2, 140 x 1; largest 140\n",
+            "- Received source ports: 6672 x 2, 61455 x 1\n",
+            "- Received destination ports: 50000 x 3\n",
+        ] {
+            assert!(written.contains(expected), "{expected}\n{written}");
+        }
     }
 
     #[test]
@@ -348,27 +602,63 @@ mod tests {
             address: Ipv4Addr::new(81, 12, 40, 7).into(),
             location: Location::default(),
             owner: Owner::Unlisted,
+            syns: Vec::new(),
             packets: vec![
                 Packet {
                     run: 0,
                     time: 1_000_000,
                     direction: Direction::Sent,
                     bytes: 100,
+                    ports: Ports {
+                        local: 50_000,
+                        remote: 6672,
+                    },
+                    header: Some(Header {
+                        hop_limit: 128,
+                        differentiated_services: 0,
+                        congestion: 0,
+                        fragmentation: Some(Fragmentation {
+                            is_forbidden: false,
+                            has_zero_identification: false,
+                        }),
+                    }),
                 },
                 Packet {
                     run: 0,
                     time: 2_000_000,
                     direction: Direction::Received,
                     bytes: 120,
+                    ports: Ports {
+                        local: 50_000,
+                        remote: 6672,
+                    },
+                    header: Some(Header {
+                        hop_limit: 58,
+                        differentiated_services: 0,
+                        congestion: 0,
+                        fragmentation: Some(Fragmentation {
+                            is_forbidden: true,
+                            has_zero_identification: false,
+                        }),
+                    }),
                 },
             ],
         };
-        let written = peer(&series, 1, 1_000_000);
+        let written = peer(&series, 1, 1_000_000, true);
         for expected in [
             "### Peer 1: 81.12.40.7, unknown country, unknown network, Unlisted",
             "- First packet 0.000000 s, last 1.000000 s",
             "- Sent: 1 packets, 100 bytes;",
             "- Received: 1 packets, 120 bytes;",
+            "- Sent source ports: 50000 x 1\n",
+            "- Sent destination ports: 6672 x 1\n",
+            "- Received source ports: 6672 x 1\n",
+            "- Received destination ports: 50000 x 1\n",
+            "- TCP SYN to the console: none\n",
+            "- Sent hop limits: 128 x 1\n",
+            "- Received hop limits: 58 x 1\n",
+            "- Received Don't Fragment: set x 1\n",
+            "- Received identification: not zero x 1\n",
         ] {
             assert!(written.contains(expected), "{expected}\n{written}");
         }

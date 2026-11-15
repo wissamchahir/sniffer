@@ -9,7 +9,7 @@ use crate::peers::PEER_LIMIT;
 
 use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
-use crate::datagram::{Datagram, Direction};
+use crate::datagram::{Datagram, Direction, Syn};
 use crate::message::Message;
 use crate::npcap::NpcapProblem;
 use crate::service::{
@@ -337,6 +337,33 @@ fn feeds_no_datagram_from_another_device_when_one_is_chosen() {
             .handle
             .read(|capturing| capturing.peers().get(other.into()).is_none())
     );
+}
+
+#[test]
+fn delivers_a_syn_to_its_subscribers_only_from_a_peer_the_console_sent_to() {
+    let bench = Bench::start(working(computer_adapters(HOME, SHARED, IDLE)));
+    let (sender, heard) = std::sync::mpsc::channel();
+    assert!(
+        bench
+            .handle
+            .has_subscribed(Subscription::Syns(Sink::new(move |syn| {
+                sender.send(syn).is_ok()
+            })))
+    );
+    assert!(bench.handle.has_sent(Command::start()));
+    assert!(bench.has_opened(1));
+    let syn = |remote: Ipv4Addr| Syn {
+        local: Ipv4Addr::new(192, 168, 137, 23).into(),
+        ..Syn::sample(remote.into())
+    };
+    let peer = Ipv4Addr::from(PLAYER);
+    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(peer))));
+    assert!(bench.has_captured(0, datagram(Direction::Sent)));
+    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(peer))));
+    assert!(bench.has_captured(0, CaptureEvent::Syn(syn(Ipv4Addr::new(203, 0, 113, 9)))));
+    assert!(bench.handle.has_gone_idle());
+    assert_eq!(heard.try_iter().collect::<Vec<_>>(), [syn(peer)]);
+    assert_eq!(bench.handle.read(Capturing::feeds_sent), 2);
 }
 
 #[test]

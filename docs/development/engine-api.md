@@ -281,6 +281,7 @@ Packets from addresses before the console sent to them, with their distinct addr
 The kernel's statistics reach it once more with the run's last counts, on a pause or a close.
 `Subscription::History` hears the same feed in batches, `Vec<Feed>`: the packets that waited behind each other share one letter, at most 64, a run's change goes out at once with the packets before it, and the batch goes out as soon as the capture service has nothing left to read, so a lone packet is never held back.
 `Subscription::Peers` carries a second stream, one address when the peer table first keeps it, so its subscriber hears each new peer once instead of every packet.
+`Subscription::Syns` carries a third, a `datagram::Syn` for each TCP SYN a peer sends to the console, kept only from an address the peer table holds, on the chosen device and in the open run, and it adds nothing to the feed or to its counts.
 
 ## Peers
 
@@ -302,7 +303,12 @@ The kernel's statistics reach it once more with the run's last counts, on a paus
 | `sizes::Average`           | `whole`, `tenths`, the average packet size in bytes                                                                                                                                                                                                                                                            |
 | `gaps::Gaps`               | the latest 64 gaps between packets received from a peer, each in microseconds; `add(time)` and `spread() -> Option<Spread>`                                                                                                                                                                                    |
 | `analysis::Spread`         | `count`, `minimum`, `lower_quartile`, `median`, `upper_quartile` and `maximum`, at the nearest rank                                                                                                                                                                                                            |
-| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `time` |
+| `analysis::Counts`         | `lengths`, `source_ports`, `destination_ports`, `hop_limits`, `differentiated_services` and `congestion`, each an `analysis::Counted`, a map from a value to the packets that had it, then `fragmentation: FragmentationCounts`, and `with_header` and `without_header`, the packets that carry the IP header fields or lack them; one direction of a peer's packets, from `Series::counts(direction)` |
+| `analysis::FragmentationCounts` | `forbidden`, `allowed`, `zero_identification` and `nonzero_identification`, the IPv4 packets that set Don't Fragment, clear it, or had an identification of zero or not |
+| `datagram::Datagram`       | `remote: IpAddr`, `reading: AddressReading`, `local: IpAddr`, `local_hardware: Option<[u8; 6]>`, the local device's address, the source for `Sent` and the destination for `Received`, `ports: Ports { local, remote }`, `direction: Direction`, `bytes: u16`, the IP packet's length, header included, `header: Option<Header>`, `None` for a packet read from a recording older than version 4, `time` |
+| `datagram::Syn`            | `remote: IpAddr`, `local: IpAddr`, `hardware` and `local_hardware: Option<[u8; 6]>`, `ports: Ports { local, remote }`, the console's port the peer tried and the peer's own, and `time`, a TCP SYN with no ACK that a peer sent to the console, from `Syn::read` |
+| `datagram::Header`         | `hop_limit: u8`, `differentiated_services: u8`, `congestion: u8` and `fragmentation: Option<Fragmentation>`, the fields of the IP header a recording keeps, read from an IPv4 or IPv6 packet |
+| `datagram::Fragmentation`  | `is_forbidden: bool`, the Don't Fragment flag, and `has_zero_identification: bool`, in an IPv4 packet only |
 | `datagram::AddressReading` | `Ipv4Header`, `Ipv6Header`, `TeredoAddress`, how `remote` was read                                                                                                                                                                                                                                             |
 | `datagram::Direction`      | `Sent`, `Received`                                                                                                                                                                                                                                                                                             |
 
@@ -689,6 +695,7 @@ let saved = recording.finish().map_err(|error| word_the_recording_error(error))?
 ```
 
 A recording is analysed into a Markdown report, the same `sniffer analyse` prints, through `analysis::gather(input, name, &locate)`, and the app writes it in `wording::report`; [recording.md](../guides/recording.md) describes the report, and [recording-format.md](../reference/recording-format.md) the file.
+`Series::syns` holds the time of each TCP SYN a peer sent, in microseconds, and `Facts::can_hold_syns` says whether the recording's version can hold one, which `recording::Entries::can_hold_syns` tells once the first line is read.
 `Facts::section(prose)` writes the session numbers in the format `Numbers::read` reads back, and asks `prose` for each sentence in it, an `analysis::numbers::Prose`.
 
 ## The session model

@@ -135,6 +135,7 @@ mod tests {
             },
             direction: Direction::Sent,
             bytes: 48,
+            header: None,
             time: SystemTime::UNIX_EPOCH,
         }
     }
