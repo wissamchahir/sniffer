@@ -32,7 +32,7 @@ Every detail is in [requirements.md](docs/reference/requirements.md).
 2. Download the zip for your PC: `x64` for Intel and AMD processors, `arm64` for Arm ones.
 3. Check it: the hash that `Get-FileHash` prints for the zip in PowerShell matches the one in its `.sha256` file.
 4. Unzip it into a folder of your own, such as one in your user folder.
-5. The beta isn't signed, so Windows SmartScreen can warn before its first run; More info, then Run anyway, lets it run.
+5. The beta may be unsigned, so Windows SmartScreen can warn before its first run; More info, then Run anyway, lets it run.
 
 Every step is in [install.md](docs/getting-started/install.md).
 For a console, share the PC's internet with it as [console-sharing.md](docs/getting-started/console-sharing.md) says.

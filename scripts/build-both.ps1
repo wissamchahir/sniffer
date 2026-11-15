@@ -15,4 +15,5 @@ foreach ($target in $targets) {
     $executable = "target\$target\release\sniffer.exe"
     if (-not (Test-Path $executable)) { throw "$executable was not built" }
     Get-Item $executable | Select-Object FullName, Length | Format-List
+    & "$PSScriptRoot\sign.ps1" -File $executable
 }

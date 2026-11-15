@@ -58,6 +58,21 @@ pub unsafe fn DnsQueryRawResultFree(queryresults: *mut DNS_QUERY_RAW_RESULT) {
     unsafe { DnsQueryRawResultFree(queryresults as _) }
 }
 #[inline]
+pub unsafe fn FindResourceW<P1, P2>(hmodule: Option<HMODULE>, lpname: P1, lptype: P2) -> HRSRC
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P2: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("kernel32.dll" "system" fn FindResourceW(hmodule : HMODULE, lpname : windows_core::PCWSTR, lptype : windows_core::PCWSTR) -> HRSRC);
+    unsafe {
+        FindResourceW(
+            hmodule.unwrap_or(core::mem::zeroed()) as _,
+            lpname.param().abi(),
+            lptype.param().abi(),
+        )
+    }
+}
+#[inline]
 pub unsafe fn FreeLibrary(hlibmodule: HMODULE) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn FreeLibrary(hlibmodule : HMODULE) -> windows_core::BOOL);
     unsafe { FreeLibrary(hlibmodule) }
@@ -137,6 +152,39 @@ pub unsafe fn GetExtendedUdpTable(
             ulaf,
             tableclass,
             reserved,
+        )
+    }
+}
+#[inline]
+pub unsafe fn GetFileVersionInfoSizeW<P0>(lptstrfilename: P0, lpdwhandle: Option<*mut u32>) -> u32
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("version.dll" "system" fn GetFileVersionInfoSizeW(lptstrfilename : windows_core::PCWSTR, lpdwhandle : *mut u32) -> u32);
+    unsafe {
+        GetFileVersionInfoSizeW(
+            lptstrfilename.param().abi(),
+            lpdwhandle.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn GetFileVersionInfoW<P0>(
+    lptstrfilename: P0,
+    dwhandle: Option<u32>,
+    dwlen: u32,
+    lpdata: *mut core::ffi::c_void,
+) -> windows_core::BOOL
+where
+    P0: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("version.dll" "system" fn GetFileVersionInfoW(lptstrfilename : windows_core::PCWSTR, dwhandle : u32, dwlen : u32, lpdata : *mut core::ffi::c_void) -> windows_core::BOOL);
+    unsafe {
+        GetFileVersionInfoW(
+            lptstrfilename.param().abi(),
+            dwhandle.unwrap_or(core::mem::zeroed()) as _,
+            dwlen,
+            lpdata as _,
         )
     }
 }
@@ -292,9 +340,19 @@ where
     }
 }
 #[inline]
+pub unsafe fn LoadResource(hmodule: Option<HMODULE>, hresinfo: HRSRC) -> HGLOBAL {
+    windows_core::link!("kernel32.dll" "system" fn LoadResource(hmodule : HMODULE, hresinfo : HRSRC) -> HGLOBAL);
+    unsafe { LoadResource(hmodule.unwrap_or(core::mem::zeroed()) as _, hresinfo) }
+}
+#[inline]
 pub unsafe fn LocalFree(hmem: HLOCAL) -> HLOCAL {
     windows_core::link!("kernel32.dll" "system" fn LocalFree(hmem : HLOCAL) -> HLOCAL);
     unsafe { LocalFree(hmem) }
+}
+#[inline]
+pub unsafe fn LockResource(hresdata: HGLOBAL) -> *mut core::ffi::c_void {
+    windows_core::link!("kernel32.dll" "system" fn LockResource(hresdata : HGLOBAL) -> *mut core::ffi::c_void);
+    unsafe { LockResource(hresdata) }
 }
 #[inline]
 pub unsafe fn NotifyNetworkConnectivityHintChange(
@@ -450,6 +508,11 @@ pub unsafe fn SetFileInformationByHandle(
     }
 }
 #[inline]
+pub unsafe fn SizeofResource(hmodule: Option<HMODULE>, hresinfo: HRSRC) -> u32 {
+    windows_core::link!("kernel32.dll" "system" fn SizeofResource(hmodule : HMODULE, hresinfo : HRSRC) -> u32);
+    unsafe { SizeofResource(hmodule.unwrap_or(core::mem::zeroed()) as _, hresinfo) }
+}
+#[inline]
 pub unsafe fn Thread32First(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn Thread32First(hsnapshot : HANDLE, lpte : *mut THREADENTRY32) -> windows_core::BOOL);
     unsafe { Thread32First(hsnapshot, lpte as _) }
@@ -458,6 +521,26 @@ pub unsafe fn Thread32First(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> wind
 pub unsafe fn Thread32Next(hsnapshot: HANDLE, lpte: *mut THREADENTRY32) -> windows_core::BOOL {
     windows_core::link!("kernel32.dll" "system" fn Thread32Next(hsnapshot : HANDLE, lpte : *mut THREADENTRY32) -> windows_core::BOOL);
     unsafe { Thread32Next(hsnapshot, lpte as _) }
+}
+#[inline]
+pub unsafe fn VerQueryValueW<P1>(
+    pblock: *const core::ffi::c_void,
+    lpsubblock: P1,
+    lplpbuffer: *mut *mut core::ffi::c_void,
+    pulen: *mut u32,
+) -> windows_core::BOOL
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("version.dll" "system" fn VerQueryValueW(pblock : *const core::ffi::c_void, lpsubblock : windows_core::PCWSTR, lplpbuffer : *mut *mut core::ffi::c_void, pulen : *mut u32) -> windows_core::BOOL);
+    unsafe {
+        VerQueryValueW(
+            pblock,
+            lpsubblock.param().abi(),
+            lplpbuffer as _,
+            pulen as _,
+        )
+    }
 }
 #[inline]
 pub unsafe fn WinHttpCloseHandle(hinternet: HINTERNET) -> windows_core::BOOL {
@@ -1530,6 +1613,7 @@ pub const GAA_FLAG_SKIP_MULTICAST: i32 = 4;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HANDLE(pub *mut core::ffi::c_void);
+pub type HGLOBAL = HANDLE;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HINSTANCE(pub *mut core::ffi::c_void);
@@ -1542,6 +1626,9 @@ pub struct HKEY(pub *mut core::ffi::c_void);
 pub const HKEY_LOCAL_MACHINE: HKEY = HKEY(-2147483646 as _);
 pub type HLOCAL = HANDLE;
 pub type HMODULE = HINSTANCE;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct HRSRC(pub *mut core::ffi::c_void);
 #[repr(transparent)]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct HostName(windows_core::IUnknown);
@@ -3092,6 +3179,7 @@ pub const RO_INIT_MULTITHREADED: RO_INIT_TYPE = 1;
 pub type RO_INIT_TYPE = i32;
 pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
 pub const RRF_RT_REG_DWORD: i32 = 16;
+pub const RT_MANIFEST: windows_core::PCWSTR = windows_core::PCWSTR(24 as _);
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SCOPE_ID {

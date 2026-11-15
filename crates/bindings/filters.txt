@@ -233,3 +233,12 @@ TH32CS_SNAPPROCESS
 PROCESSENTRY32W
 Process32FirstW
 Process32NextW
+GetFileVersionInfoSizeW
+GetFileVersionInfoW
+VerQueryValueW
+FindResourceW
+LoadResource
+LockResource
+SizeofResource
+HRSRC
+RT_MANIFEST
