@@ -38,6 +38,14 @@ pub(super) const HOSTING_NETWORKS: [(&str, &[u32]); 4] = [
     ("Fly.io", &[40_509]),
     ("DigitalOcean", &[393_406, 46_652]),
 ];
+pub(super) const MOBILE_NETWORKS: [(&str, &[u32]); 6] = [
+    ("Three UK", &[206_067]),
+    ("WindTre", &[24_608]),
+    ("Vodafone Turkey", &[15_897]),
+    ("T-Mobile", &[6_614]),
+    ("Telcel", &[28_403]),
+    ("Boost Mobile", &[398_378]),
+];
 pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
 pub(super) const NON_EDUCATION_NETWORKS: [u32; 2] = [11_830, 200_702];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
@@ -102,7 +110,9 @@ pub(super) fn has_a_mobile_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{GAME_NETWORKS, HOSTING_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS};
+    use super::{
+        GAME_NETWORKS, HOSTING_NETWORKS, MOBILE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS,
+    };
 
     const IP_TYPES: &str = include_str!("../../../../docs/concepts/ip-types.md");
 
@@ -138,12 +148,27 @@ mod tests {
     }
 
     #[test]
+    fn keeps_every_carrier_that_mixes_home_and_mobile_lines_out_of_the_mobile_networks() {
+        let mixed: Vec<u32> = documented("#### Carriers that mix home and mobile lines")
+            .into_iter()
+            .flat_map(|(_, networks)| networks)
+            .collect();
+        assert!(!mixed.is_empty());
+        for (name, networks) in MOBILE_NETWORKS {
+            for network in networks {
+                assert!(!mixed.contains(network), "{name} AS{network}");
+            }
+        }
+    }
+
+    #[test]
     fn lists_every_company_network_as_the_ip_types_doc_does() {
         for (heading, table) in [
             ("### Game server", &GAME_NETWORKS[..]),
             ("### VPN", &VPN_NETWORKS[..]),
             ("### Satellite", &SATELLITE_NETWORKS[..]),
             ("### Hosting, from published lists", &HOSTING_NETWORKS[..]),
+            ("### Mobile", &MOBILE_NETWORKS[..]),
         ] {
             assert_eq!(documented(heading), listed(table), "{heading}");
         }

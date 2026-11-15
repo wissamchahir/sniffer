@@ -121,6 +121,27 @@ Telegram's networks aren't here, since their registry holder is Telegram Messeng
 
 ### Mobile
 
+The peer's network is one of these mobile-only carriers, or its own reverse DNS name or RDAP record says mobile.
+
+| Company         | Networks |
+| --------------- | -------- |
+| Three UK        | AS206067 |
+| WindTre         | AS24608  |
+| Vodafone Turkey | AS15897  |
+| T-Mobile        | AS6614   |
+| Telcel          | AS28403  |
+| Boost Mobile    | AS398378 |
+
+A network here reads Mobile before the registered hosting, education and ISP rules, so ipverse filing it as `isp` or `business` doesn't change it.
+Each one went in after its registry records or reverse DNS names, checked on 2026-11-15, said mobile on a sample of its announced blocks, and none said fixed line.
+Three UK's AS206067 is held by Hutchison 3G UK Limited, and [RIPE](https://rdap.db.ripe.net/ip/92.40.0.0) says "Mobile Broadband Service" on 23 of the 25 blocks sampled.
+Three also sells home broadband over the same 4G and 5G network, so a peer here is on a mobile network, not always on a phone.
+WindTre's AS24608 is held by WIND TRE S.P.A., and [RIPE](https://rdap.db.ripe.net/ip/5.84.0.0) says "UMTS company" on 10 of its 16 announced blocks, the others are corporate or network blocks, and none says fixed line.
+Vodafone Turkey's AS15897 is held by Vodafone Telekomunikasyon A.S., and [RIPE](https://rdap.db.ripe.net/ip/176.54.4.0) says "Vodafone Turkey 3G IP Pool" on 11 of the 20 IPv4 blocks sampled, while the rest carry no text and none says fixed line.
+T-Mobile's AS6614, named `USCC-ASN`, is held by T-Mobile USA, Inc. in [ARIN's record](https://rdap.arin.net/registry/autnum/6614), its blocks carry no text, and 11 of 17 sampled addresses have reverse DNS names under `mobile.uscc.net` or `mobile.uscc.com`, while the other 6 have none.
+Telcel's AS28403 is held by RadioMovil Dipsa, S.A. de C.V. in [LACNIC's record](https://rdap.lacnic.net/rdap/autnum/28403), its blocks carry no text, and 20 of 21 sampled addresses have reverse DNS names `movil-*.itelcel.com`, "movil" being Spanish for mobile, while the last one timed out.
+Boost Mobile's AS398378 is held by Boost Mobile in [ARIN's record](https://rdap.arin.net/registry/autnum/398378), which registers 24 of 25 sampled blocks to Boost Mobile under names like `AMAZON-DISH` and `DISH-WIRELESS`, and 6 of 9 sampled addresses have reverse DNS names under `ue.boostmobile.com`.
+
 Only a reverse DNS name that points back to the peer counts, since a name that points elsewhere or no longer resolves may come from the peer's own reverse zone.
 That verified name says mobile when it has a part `mobile`, `wireless` or `mbb`, or ends in `myvzw.com`, `mycingular.net`, `threembb.co.uk` or `coucou-networks.fr`.
 Otherwise, its RDAP network name or remarks say mobile when they contain `MOBILE`, `H3G`, `HI3G`, `UMTS` or `GPRS`, or `MBB`, `MOBILITY`, `WIRELESSDATANETWORK`, `3G`, `4G` or `5G` as a whole word.
@@ -129,6 +150,59 @@ The words `AUTOMOBIL`, `IMMOBIL`, `INMOBIL`, `EXXONMOBIL` and `REISEMOBIL` are t
 Either way, a verified reverse DNS name with `ftth`, `dsl`, `cable`, `hfc`, `fixed`, `bredband` or `broadband` means a fixed line, not mobile.
 An unverified name says nothing about the type, so the RDAP answers decide it.
 Until a peer's reverse DNS answer settles it, or both lookups finish, its type is provisional, and it shows what the answers so far point to.
+
+#### Carriers that mix home and mobile lines
+
+These carriers sell home and mobile lines under one network, so a peer on them reads Mobile only when its own reverse DNS name or RDAP record says so, never from its network, and none of them may join the table above.
+
+| Company                                       | Networks         |
+| --------------------------------------------- | ---------------- |
+| Telefonica Spain                              | AS3352           |
+| Orange Spain                                  | AS12479          |
+| Vodafone Spain                                | AS12430          |
+| Xtra Telecom                                  | AS15704          |
+| BT                                            | AS2856           |
+| O2 UK                                         | AS35228          |
+| Vodafone UK                                   | AS25135          |
+| Orange                                        | AS3215           |
+| Bouygues Telecom                              | AS5410           |
+| SFR                                           | AS15557          |
+| Deutsche Telekom                              | AS3320           |
+| Vodafone Germany                              | AS3209           |
+| Telefonica Germany                            | AS6805           |
+| WindTre                                       | AS1267           |
+| Iliad Italia                                  | AS29447          |
+| Fastweb                                       | AS30722          |
+| NOS                                           | AS2860           |
+| Vodafone Portugal                             | AS12353          |
+| KPN                                           | AS1136           |
+| Vodafone Libertel                             | AS33915          |
+| Odido                                         | AS31615          |
+| Verizon                                       | AS701, AS22394   |
+| AT&T                                          | AS7018, AS20057  |
+| Rogers                                        | AS812            |
+| Telus                                         | AS852            |
+| Etisalat                                      | AS5384, AS8966   |
+| du                                            | AS15802          |
+| STC                                           | AS39891          |
+| Mobily                                        | AS35819          |
+| Mobile Telecommunication Company Saudi Arabia | AS43766          |
+| Turkcell                                      | AS16135          |
+| Vodafone Net                                  | AS8386           |
+| Telefonica Brasil                             | AS26599, AS27699 |
+| Etisalat Misr                                 | AS36992          |
+| Maroc Telecom                                 | AS36903, AS6713  |
+
+The list is Sniffer's reading of 2026-11-15: a sample of each network's registry records and reverse DNS names showed home or business lines beside mobile ones, or no mobile sign at all.
+Each holder was checked on [RIPEstat](https://stat.ripe.net/) that day.
+Verizon's AS22394 is here because [ARIN](https://rdap.arin.net/registry/autnum/22394) names 6 of 25 sampled blocks `MCICS`, the Verizon Business handle that also holds its wired network AS701, and one `NETBLK-UUNET97DU`.
+AT&T's AS20057 is here because 3 of 16 named addresses sampled are dial-up names under `dial-access.att.net`, and [ARIN](https://rdap.arin.net/registry/ip/12.72.128.0) registers their block to "AT&T Worldnet Services".
+Iliad Italia's AS29447 is held by Scaleway SAS in [RIPE's record](https://rdap.db.ripe.net/autnum/29447), and it announces Iliad Italia's mobile blocks named `MOBILE-USERS-BLOCK` beside its Freebox home blocks named `IT-ILIAD-FTTH`.
+
+Three networks are in neither table, since their samples left doubt.
+Verizon's AS6167 has 4 of 57 sampled blocks named `MCICS`, like AS22394, though its other blocks and reverse DNS names say mobile, so its peers still read Mobile by those.
+Claro Brazil's AS22085 has 29 of its 109 IPv4 blocks registered with Embratel contacts and no reverse DNS name, beside `3g.claro.net.br` names elsewhere.
+Freedom Mobile's AS20365 shows no mobile word beyond its name, and part of it is fixed wireless home internet named `FWA`.
 
 ### Hosting, from registered networks
 

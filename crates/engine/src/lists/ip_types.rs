@@ -4,9 +4,9 @@ use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::{Category, Share};
 use super::names::{
     FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS, HOSTING_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, NON_EDUCATION_NETWORKS, NON_SATELLITE_NETWORKS,
-    SATELLITE_NETWORKS, VPN_NETWORKS, has_a_mobile_network, is_a_fixed_line_name,
-    is_a_mobile_line_name,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, MOBILE_NETWORKS, NON_EDUCATION_NETWORKS,
+    NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS, has_a_mobile_network,
+    is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
@@ -85,7 +85,7 @@ struct Precedence {
     check: Check,
 }
 
-const PRECEDENCE: [Precedence; 14] = [
+const PRECEDENCE: [Precedence; 15] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -125,6 +125,10 @@ const PRECEDENCE: [Precedence; 14] = [
     Precedence {
         ip_type: IpType::Hosting,
         check: Check::Company(&HOSTING_NETWORKS),
+    },
+    Precedence {
+        ip_type: IpType::Mobile,
+        check: Check::Company(&MOBILE_NETWORKS),
     },
     Precedence {
         ip_type: IpType::Mobile,
@@ -1236,6 +1240,47 @@ mod tests {
             lists.classify_on(ANNOUNCED_BY_MIT_ON_RIPESTAT, None, &SILENT),
             known(IpType::Unknown, Matched::Nothing)
         );
+    }
+
+    #[test]
+    fn reads_a_mobile_only_network_as_mobile_before_the_registered_rules() {
+        const IPVERSE_ROWS: &str = r#"[{"asn":206067,"metadata":{"handle":"H3GUK","description":"Hutchison 3G UK Limited","category":"isp"}},{"asn":24608,"metadata":{"handle":"WINDTRE-AS","description":"WIND TRE S.P.A.","category":"business"}},{"asn":15897,"metadata":{"handle":"VODAFONETURKEY","description":"Vodafone Telekomunikasyon A.S.","category":"isp"}},{"asn":6614,"metadata":{"handle":"USCC-ASN","description":"T-Mobile USA Inc.","category":"isp"}},{"asn":28403,"metadata":{"handle":"RADIOMOVIL-DIPSA","description":"RadioMovil Dipsa S.A. de C.V.","category":"business"}},{"asn":398378,"metadata":{"handle":"BOOST-MOBILE","description":"Boost Mobile","category":"isp"}}]"#;
+        const ANNOUNCED_ON_RIPESTAT: [(&str, AsNumber, Ipv4Addr); 6] = [
+            ("Three UK", AsNumber(206_067), Ipv4Addr::new(92, 40, 0, 0)),
+            ("WindTre", AsNumber(24_608), Ipv4Addr::new(5, 84, 0, 0)),
+            (
+                "Vodafone Turkey",
+                AsNumber(15_897),
+                Ipv4Addr::new(176, 54, 4, 0),
+            ),
+            ("T-Mobile", AsNumber(6_614), Ipv4Addr::new(166, 181, 6, 0)),
+            ("Telcel", AsNumber(28_403), Ipv4Addr::new(200, 68, 173, 0)),
+            (
+                "Boost Mobile",
+                AsNumber(398_378),
+                Ipv4Addr::new(35, 33, 128, 0),
+            ),
+        ];
+        let lists = shelves(
+            vec![(
+                "ipverse",
+                Index::Categories(
+                    categories(IPVERSE_ROWS.as_bytes()).expect("ipverse's real rows"),
+                ),
+            )],
+            &[],
+        );
+        let unanswered = Heard {
+            hostname: Answer::Waiting,
+            registered: Answer::Waiting,
+        };
+        for (name, network, address) in ANNOUNCED_ON_RIPESTAT {
+            assert_eq!(
+                lists.classify_on(address, Some(network), &unanswered),
+                known(IpType::Mobile, Matched::Company { name, network }),
+                "{name}"
+            );
+        }
     }
 
     #[test]
