@@ -7,6 +7,7 @@ What leaves the PC, to whom, and what never does.
 - Your labels, lists, notes, hide rules and history, kept in the files [storage.md](../reference/storage.md) lists.
 - What peers send: Sniffer keeps no packet's contents, and a recording holds each packet's time, direction, addresses, ports, size, the sender's hardware address and four fields of its IP header, its hop limit, DSCP, ECN and flags, the time, addresses, ports and hardware address of each TCP SYN a peer sends to your device, the notes you type, each run's number, origin, adapter and network, and Npcap's processed and dropped counts, in the file you name.
 - Usernames: Sniffer never looks them up.
+- An alert's notification: it carries a peer's address or a list name to Windows' notification centre on this PC, and Sniffer asks Windows not to mirror it to your other devices, as [alerts.md](../guides/alerts.md#windows-notifications) says.
 
 Sniffer sends no HTTP request or DNS query to check the internet connection, since Windows tells it whether the PC is online.
 While a capture runs, it sends one ICMP echo a second to your line's target, below, so it can show your own delay, jitter and loss.

@@ -1,10 +1,11 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use super::{Letter, Service};
+use crate::lock::Recovered;
 use crate::test_support::PATIENCE;
 
 thread_local! {
@@ -71,7 +72,7 @@ pub(crate) fn enter_errand(
 
 impl Presence {
     fn whereabouts(&self) -> std::sync::MutexGuard<'_, Whereabouts> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.0.lock().recovered()
     }
 
     pub(crate) fn leave(&self) {
@@ -177,7 +178,7 @@ impl Stepping {
     ) {
         self.services
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .push(Box::new(Followed { letters, presence }));
     }
 
@@ -203,7 +204,7 @@ impl Stepping {
         }
         self.services
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .retain(|service| service.is_running_once_settled());
         from.try_recv().map_err(|error| match error {
             TryRecvError::Empty => RecvTimeoutError::Timeout,

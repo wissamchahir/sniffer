@@ -1,12 +1,13 @@
 use std::fs;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use super::{Command, Event, LookUpAnswer, LookUpRefusal, LookupService};
 use crate::connectivity::{Link, Reach};
 use crate::folders::{FolderError, Folders};
+use crate::lock::Recovered;
 use crate::lookups::{
     Answers, Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, LookupSystem, Lookups,
     Pending, ResolvedHostname, ScriptedLookups,
@@ -172,7 +173,7 @@ pub(crate) fn run_with(
     let peers = Arc::new(Mutex::new(None));
     let kept = Arc::clone(&peers);
     let handle = start(Lookups::default(), &changes, move |publisher, mailbox| {
-        *kept.lock().unwrap_or_else(PoisonError::into_inner) = Some(mailbox.sink(Event::Peer));
+        *kept.lock().recovered() = Some(mailbox.sink(Event::Peer));
         LookupService::new(
             publisher,
             system,
@@ -185,7 +186,7 @@ pub(crate) fn run_with(
     .expect("the lookups service starts");
     let peers = peers
         .lock()
-        .unwrap_or_else(PoisonError::into_inner)
+        .recovered()
         .take()
         .expect("the build closure ran");
     LookupRun {

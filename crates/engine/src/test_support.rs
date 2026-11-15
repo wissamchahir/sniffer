@@ -5,7 +5,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, process};
@@ -17,7 +17,9 @@ use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
 use crate::capturing::{CaptureSystem, Feed, Subscription};
 use crate::datagram::{Datagram, LinkLayer};
-use crate::devices::{Neighbours, NoNeighbours};
+use crate::devices::{
+    Hotspot, NeighbourRow, Neighbours, NoNeighbours, Reading as NeighbourReading,
+};
 use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, Approved, Target};
 use crate::http::{
@@ -27,6 +29,7 @@ use crate::line::{Pinger, Reply};
 use crate::lists::{KnownDigests, ListsSystem};
 use crate::local_time::{NoZoneClock, ZoneClock};
 use crate::location::Locations;
+use crate::lock::Recovered;
 use crate::lookups::{LookupSystem, ScriptedLookups};
 use crate::message::Message;
 use crate::mirroring::Mirroring;
@@ -91,7 +94,7 @@ impl ManualClock {
     }
 
     pub fn advance(&self, by: Duration) {
-        let mut elapsed = self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut elapsed = self.elapsed.lock().recovered();
         *elapsed = elapsed.checked_add(by).unwrap_or(*elapsed);
     }
 
@@ -125,7 +128,7 @@ impl ManualClock {
     #[must_use]
     pub fn now(&self) -> Moment {
         self.reads.fetch_add(1, Ordering::SeqCst);
-        let elapsed = *self.elapsed.lock().unwrap_or_else(PoisonError::into_inner);
+        let elapsed = *self.elapsed.lock().recovered();
         Moment {
             instant: self
                 .base
@@ -210,6 +213,54 @@ impl Pinger for SteadyPinger {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct ScriptedNeighbours {
+    readings: Arc<Mutex<VecDeque<Vec<NeighbourRow>>>>,
+    reads: Arc<AtomicU32>,
+}
+
+impl ScriptedNeighbours {
+    #[must_use]
+    pub fn showing(rows: Vec<NeighbourRow>) -> Self {
+        Self {
+            readings: Arc::new(Mutex::new(VecDeque::from([rows]))),
+            reads: Arc::default(),
+        }
+    }
+
+    pub fn show(&self, rows: Vec<NeighbourRow>) {
+        *self.readings.lock().recovered() = VecDeque::from([rows]);
+    }
+
+    #[must_use]
+    pub fn then(self, rows: Vec<NeighbourRow>) -> Self {
+        self.readings.lock().recovered().push_back(rows);
+        self
+    }
+
+    #[must_use]
+    pub fn reads(&self) -> u32 {
+        self.reads.load(Ordering::Acquire)
+    }
+}
+
+impl Neighbours for ScriptedNeighbours {
+    fn read(&self, _adapter: &CaptureAdapter) -> NeighbourReading {
+        self.reads.fetch_add(1, Ordering::AcqRel);
+        let mut readings = self.readings.lock().recovered();
+        let rows = if readings.len() > 1 {
+            readings.pop_front()
+        } else {
+            readings.front().cloned()
+        };
+        NeighbourReading {
+            neighbour_table: Ok(rows.unwrap_or_default()),
+            hotspot: Hotspot::NotRunning,
+            own_hardware: Vec::new(),
+        }
+    }
+}
+
 pub struct UnpluggedPinger;
 
 impl Pinger for UnpluggedPinger {
@@ -249,17 +300,13 @@ impl ScriptedPinger {
 
     #[must_use]
     pub fn asked(&self) -> Vec<Asked> {
-        self.script
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .asked
-            .clone()
+        self.script.lock().recovered().asked.clone()
     }
 }
 
 impl Pinger for ScriptedPinger {
     fn echo(&self, target: IpAddr, timeout: Duration, hop_limit: Option<u8>) -> Reply {
-        let mut script = self.script.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut script = self.script.lock().recovered();
         script.asked.push(Asked {
             target,
             timeout,
@@ -439,7 +486,7 @@ pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
     let sink = Sink::new(move |_: Feed| {
         if is_first.swap(false, Ordering::AcqRel) {
             let _ = entered.send(());
-            let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+            let _ = gate.lock().recovered().recv();
         }
         true
     });
@@ -759,17 +806,11 @@ impl ServedPages {
     }
 
     pub fn ring_when_asked(&self, doorbell: Doorbell) {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .doorbell = Some(doorbell);
+        self.shared.lock().recovered().doorbell = Some(doorbell);
     }
 
     pub fn failing_missing(&self, reason: &str) {
-        self.shared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .missing = Missing::Failing(reason.to_owned());
+        self.shared.lock().recovered().missing = Missing::Failing(reason.to_owned());
     }
 
     #[must_use]
@@ -791,7 +832,7 @@ impl ServedPages {
     pub fn asked(&self) -> Vec<(String, Vec<Header>)> {
         self.shared
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .asked
             .iter()
             .map(|asked| (asked.address.clone(), asked.headers.clone()))
@@ -802,7 +843,7 @@ impl ServedPages {
     pub fn asked_at(&self) -> Vec<(String, Instant)> {
         self.shared
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .asked
             .iter()
             .map(|asked| (asked.address.clone(), asked.at))
@@ -810,7 +851,7 @@ impl ServedPages {
     }
 
     fn insert(&self, text: &str, matched: Matched, answer: Answer) {
-        let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut shared = self.shared.lock().recovered();
         if let Some(page) = shared
             .pages
             .iter_mut()
@@ -853,7 +894,7 @@ impl Exchange for ServedPages {
         }
         let mut final_address = address;
         let mut page = {
-            let mut shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut shared = self.shared.lock().recovered();
             shared.asked.push(AskedPage {
                 address: final_address.clone(),
                 headers: headers.clone(),
@@ -869,7 +910,7 @@ impl Exchange for ServedPages {
                 break;
             };
             final_address = destination;
-            let shared = self.shared.lock().unwrap_or_else(PoisonError::into_inner);
+            let shared = self.shared.lock().recovered();
             page = Self::page_for(&shared, &final_address)?;
         }
         if page.redirect.is_some() {
@@ -1075,16 +1116,13 @@ struct Endings(Mutex<Vec<Option<Sink<CaptureEvent>>>>);
 
 impl Endings {
     fn push(&self, unended: Option<Sink<CaptureEvent>>) {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(unended);
+        self.0.lock().recovered().push(unended);
     }
 
     fn take(&self, index: usize) -> Option<Sink<CaptureEvent>> {
         self.0
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .get_mut(index)
             .and_then(Option::take)
     }
@@ -1092,7 +1130,7 @@ impl Endings {
 
 impl Drop for Endings {
     fn drop(&mut self) {
-        let unended = self.0.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let unended = self.0.get_mut().recovered();
         for events in unended.drain(..).flatten() {
             events.has_delivered(CaptureEvent::Ended(CaptureEnd::Stopped));
         }
@@ -1185,68 +1223,39 @@ impl TestCapture {
     #[must_use]
     pub fn with_spawn_failure(reason: &str) -> Self {
         let capture = Self::opened();
-        *capture
-            .shared
-            .refusal
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(Unopened::Thread(Message::new(reason)));
+        *capture.shared.refusal.lock().recovered() = Some(Unopened::Thread(Message::new(reason)));
         capture
     }
 
     pub fn change_adapters(&self, adapters: Vec<Adapter>) {
-        *self
-            .shared
-            .adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Ok(adapters);
-        if let Some(watch) = self
-            .shared
-            .watch
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-        {
+        *self.shared.adapters.lock().recovered() = Ok(adapters);
+        if let Some(watch) = self.shared.watch.lock().recovered().as_ref() {
             watch.has_delivered(());
         }
     }
 
     pub fn set_adapters(&self, adapters: Vec<Adapter>) {
-        *self
-            .shared
-            .adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Ok(adapters);
+        *self.shared.adapters.lock().recovered() = Ok(adapters);
     }
 
     pub fn change_detection(&self, detection: Result<Npcap, NpcapProblem>) {
-        *self
-            .shared
-            .detection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(detection);
+        *self.shared.detection.lock().recovered() = Some(detection);
     }
 
     pub fn refuse_opens(&self, refusal: Option<Unopened>) {
-        *self
-            .shared
-            .refusal
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = refusal;
+        *self.shared.refusal.lock().recovered() = refusal;
     }
 
     pub fn probe_listings(&self, probe: impl Fn() + Send + Sync + 'static) {
-        *self
-            .shared
-            .probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(Arc::new(probe));
+        *self.shared.probe.lock().recovered() = Some(Arc::new(probe));
     }
 
+    #[must_use]
     pub fn has_failed_watch(&self, cause: Cause) -> bool {
         self.shared
             .failures
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .first()
             .is_some_and(|failures| failures.has_delivered(cause))
     }
@@ -1258,20 +1267,12 @@ impl TestCapture {
 
     #[must_use]
     pub fn opened_mirroring(&self) -> Vec<Mirroring> {
-        self.shared
-            .opened_mirroring
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.shared.opened_mirroring.lock().recovered().clone()
     }
 
     #[must_use]
     pub fn opened_adapters(&self) -> Vec<CaptureAdapter> {
-        self.shared
-            .opened
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.shared.opened.lock().recovered().clone()
     }
 
     pub fn plug(&self) {
@@ -1282,20 +1283,22 @@ impl TestCapture {
         self.change_adapters(Vec::new());
     }
 
+    #[must_use]
     pub fn has_delivered_to_latest(&self, event: CaptureEvent) -> bool {
         self.shared
             .captures
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .last()
             .is_some_and(|events| events.has_delivered(event))
     }
 
+    #[must_use]
     pub fn has_delivered(&self, index: usize, event: CaptureEvent) -> bool {
         self.shared
             .captures
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .get(index)
             .is_some_and(|events| events.has_delivered(event))
     }
@@ -1310,11 +1313,7 @@ impl TestCapture {
 
     #[must_use]
     pub fn open_count(&self) -> usize {
-        self.shared
-            .captures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+        self.shared.captures.lock().recovered().len()
     }
 
     #[must_use]
@@ -1324,16 +1323,8 @@ impl TestCapture {
 }
 
 fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
-    *shared
-        .adapters
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = Ok(adapters);
-    if let Some(watch) = shared
-        .watch
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .as_ref()
-    {
+    *shared.adapters.lock().recovered() = Ok(adapters);
+    if let Some(watch) = shared.watch.lock().recovered().as_ref() {
         watch.has_delivered(());
     }
 }
@@ -1341,29 +1332,19 @@ fn change_adapters(shared: &Shared, adapters: Vec<Adapter>) {
 impl CaptureSystem for TestCapture {
     fn read_processes(&self) -> Result<Reading, Message> {
         self.shared.process_reads.fetch_add(1, Ordering::AcqRel);
-        self.shared
-            .processes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.shared.processes.lock().recovered().clone()
     }
 
     fn detect_npcap(&self) -> Result<Npcap, NpcapProblem> {
         self.touched.store(true, Ordering::Release);
         if let Some(gate) = &self.gate {
-            let _ = crate::service::waiting_outside(|| {
-                gate.lock().unwrap_or_else(PoisonError::into_inner).recv()
-            });
+            let _ = crate::service::waiting_outside(|| gate.lock().recovered().recv());
         }
         assert!(
             !self.should_panic_on_detection,
             "this PC's Npcap check fails"
         );
-        let changed = *self
-            .shared
-            .detection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let changed = *self.shared.detection.lock().recovered();
         changed.or(self.npcap).unwrap_or(Err(NpcapProblem::Missing))
     }
 
@@ -1371,21 +1352,11 @@ impl CaptureSystem for TestCapture {
         let call = self.lists.fetch_add(1, Ordering::AcqRel);
         let is_panicking = self.panics_on_list == Some(call);
         assert!(!is_panicking, "the adapter list can't be read");
-        let probe = self
-            .shared
-            .probe
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let probe = self.shared.probe.lock().recovered().clone();
         if let Some(probe) = probe {
             probe();
         }
-        let adapters = self
-            .shared
-            .adapters
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let adapters = self.shared.adapters.lock().recovered().clone();
         if let Some(doorbell) = &self.doorbell {
             doorbell.ring();
         }
@@ -1398,25 +1369,17 @@ impl CaptureSystem for TestCapture {
 
     fn watch_addresses(&self, changes: Sink<()>, failures: Sink<Cause>) -> Option<Box<dyn Send>> {
         self.shared.registrations.fetch_add(1, Ordering::AcqRel);
-        self.shared
-            .failures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(failures);
+        self.shared.failures.lock().recovered().push(failures);
         if !self.is_watching {
             return None;
         }
-        *self
-            .shared
-            .watch
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(changes.clone());
+        *self.shared.watch.lock().recovered() = Some(changes.clone());
         changes.has_delivered(());
         Some(Box::new(DropGuard::new(
             Arc::downgrade(&self.shared),
             |shared: Weak<Shared>| {
                 if let Some(shared) = shared.upgrade() {
-                    *shared.watch.lock().unwrap_or_else(PoisonError::into_inner) = None;
+                    *shared.watch.lock().recovered() = None;
                 }
             },
         )))
@@ -1430,45 +1393,26 @@ impl CaptureSystem for TestCapture {
         _special: Arc<Registry>,
     ) -> Result<(), Unopened> {
         if let Some(reporter) = &self.opening_reporter {
-            let _ = reporter
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .send(());
+            let _ = reporter.lock().recovered().send(());
         }
         if let Some(gate) = &self.opening_gate {
-            let _ = crate::service::waiting_outside(|| {
-                gate.lock().unwrap_or_else(PoisonError::into_inner).recv()
-            });
+            let _ = crate::service::waiting_outside(|| gate.lock().recovered().recv());
         }
-        if let Some(reason) = self
-            .shared
-            .refusal
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-        {
+        if let Some(reason) = self.shared.refusal.lock().recovered().clone() {
             return Err(reason);
         }
         let is_asked_to_panic = matches!(self.opening, Opening::Panics);
         assert!(!is_asked_to_panic, "the capture can't open");
         let is_first = {
-            let mut captures = self
-                .shared
-                .captures
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
+            let mut captures = self.shared.captures.lock().recovered();
             captures.push(events.clone());
             captures.len() == 1
         };
-        self.shared
-            .opened
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(adapter.clone());
+        self.shared.opened.lock().recovered().push(adapter.clone());
         self.shared
             .opened_mirroring
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .push(mirroring);
         if let Some(doorbell) = &self.doorbell {
             doorbell.ring();
@@ -1486,10 +1430,7 @@ impl CaptureSystem for TestCapture {
             Opening::DeliversWhen(release, delivered) => {
                 let gated = events.clone();
                 later(move || {
-                    let _ = release
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .recv();
+                    let _ = release.lock().recovered().recv();
                     deliver(&gated, delivered);
                 })?;
                 false

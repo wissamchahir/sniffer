@@ -1,3 +1,4 @@
+mod alerts;
 mod analysis;
 mod capture;
 mod check;
@@ -16,6 +17,10 @@ mod storage;
 mod tests;
 mod traceroute;
 
+pub(crate) use alerts::{
+    ALERT_HEADINGS, ALERTS_SUMMARY, ALERTS_USAGE, alert, alert_state, alert_switched, alert_when,
+    notice, notice_refused,
+};
 pub(crate) use analysis::{numbers, owner, report};
 pub(crate) use capture::{
     ADAPTER_HEADINGS, ADAPTERS_SUMMARY, ADAPTERS_USAGE, CHECKING_NPCAP, DEVICE_HEADINGS,

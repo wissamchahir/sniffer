@@ -1,4 +1,6 @@
 #[cfg(any(windows, test))]
+mod alerts;
+#[cfg(any(windows, test))]
 mod capture;
 #[cfg(any(windows, test))]
 mod check;
@@ -33,6 +35,8 @@ mod table;
 #[cfg(test)]
 mod test_support;
 #[cfg(any(windows, test))]
+mod toast;
+#[cfg(any(windows, test))]
 mod traceroute;
 #[cfg(any(windows, test))]
 mod waiting;
@@ -61,7 +65,8 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(test)]
 mod tests {
-    const SOURCES: [(&str, &str); 36] = [
+    const SOURCES: [(&str, &str); 40] = [
+        ("alerts.rs", include_str!("alerts.rs")),
         ("capture.rs", include_str!("capture.rs")),
         ("check.rs", include_str!("check.rs")),
         ("command.rs", include_str!("command.rs")),
@@ -82,11 +87,14 @@ mod tests {
         ("storage.rs", include_str!("storage.rs")),
         ("storage/render.rs", include_str!("storage/render.rs")),
         ("table.rs", include_str!("table.rs")),
+        ("toast.rs", include_str!("toast.rs")),
+        ("toast/windows.rs", include_str!("toast/windows.rs")),
         ("test_support.rs", include_str!("test_support.rs")),
         ("traceroute.rs", include_str!("traceroute.rs")),
         ("waiting.rs", include_str!("waiting.rs")),
         ("windows.rs", include_str!("windows.rs")),
         ("wording.rs", include_str!("wording.rs")),
+        ("wording/alerts.rs", include_str!("wording/alerts.rs")),
         ("wording/capture.rs", include_str!("wording/capture.rs")),
         ("wording/check.rs", include_str!("wording/check.rs")),
         ("wording/general.rs", include_str!("wording/general.rs")),

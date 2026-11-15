@@ -40,12 +40,13 @@ impl Exchange for UnpluggedNetwork {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
     use super::{Network, UnpluggedNetwork};
     use crate::connectivity::Reach;
     use crate::http::{HttpsAddress, Outgoing, Unreached};
+    use crate::lock::Recovered;
     use crate::service::Sink;
 
     #[test]
@@ -53,19 +54,11 @@ mod tests {
         let heard = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&heard);
         let delivered = UnpluggedNetwork.watch_reach(Sink::new(move |reach| {
-            log.lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(reach);
+            log.lock().recovered().push(reach);
             true
         }));
         assert_eq!(delivered.map(drop), Some(()));
-        assert_eq!(
-            heard
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_slice(),
-            [Reach::Offline]
-        );
+        assert_eq!(heard.lock().recovered().as_slice(), [Reach::Offline]);
         let mut exchange = UnpluggedNetwork
             .exchange()
             .expect("an unplugged exchange exists");

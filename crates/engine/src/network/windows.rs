@@ -1,8 +1,9 @@
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 use super::Network;
 use crate::connectivity::{ConnectivityWatch, Reach};
 use crate::http::{Exchange, WinHttp};
+use crate::lock::Recovered;
 use crate::service::Sink;
 
 pub struct WindowsNetwork {
@@ -23,7 +24,7 @@ impl WindowsNetwork {
         let heard = Arc::clone(&reach);
         let watch = ConnectivityWatch::start(move |reach| {
             let sinks = {
-                let mut heard = heard.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut heard = heard.lock().recovered();
                 heard.reach = Some(reach);
                 heard.sinks.clone()
             };
@@ -44,11 +45,8 @@ impl Network for WindowsNetwork {
     }
 
     fn watch_reach(&self, changes: Sink<Reach>) -> Option<Box<dyn Send>> {
-        self.watch
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()?;
-        let mut heard = self.reach.lock().unwrap_or_else(PoisonError::into_inner);
+        self.watch.lock().recovered().as_ref()?;
+        let mut heard = self.reach.lock().recovered();
         let reach = heard.reach;
         heard.sinks.push(changes.clone());
         drop(heard);

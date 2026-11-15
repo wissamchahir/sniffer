@@ -27,6 +27,11 @@ The engine writes the session numbers' format, which it reads back, and leaves e
 Windows-only code sits in `windows.rs` files, kept thin, behind a trait the tests replace.
 Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so no `wpcap.dll` call can run before Sniffer has loaded the Npcap it found.
 
+## Shared code
+
+Small helpers over std sit at the engine's root, and the program uses the same ones rather than writing its own.
+`lock::Recovered` in `crates/engine/src/lock.rs` gives a lock's guard whether or not another thread panicked while holding it, so one `recovered()` call takes a poisoned lock, and no file outside it names `PoisonError`.
+
 ## Stack
 
 | Layer             | Built with                                                           |
@@ -41,6 +46,7 @@ Capture takes `npcap::NpcapLibrary`, which only a successful detection makes, so
 | Reverse DNS       | Windows' `DnsQueryRaw`                                               |
 | Console sharing   | Windows Mobile Hotspot or Internet Connection Sharing, set up by you |
 | Echoes            | Windows' IP Helper ICMP calls, `IcmpSendEcho2Ex` and `Icmp6SendEcho2`, through the generated bindings |
+| Notifications     | Windows' `ToastNotificationManager`, called by the program, not the engine |
 
 ## Services
 
@@ -99,6 +105,14 @@ A command waits once, through `Sniffer::ready` in `crates/engine/src/sniffer/rea
 `Sniffer::check` in `crates/engine/src/check.rs` joins one read of the capture's snapshot, the adapter list, the devices Windows names on the console's adapter and, once a capture ran, the sightings into findings, so a front end learns what is wrong with the setup from one call.
 Each finding is a value, and the program words it, with the Windows setting that fixes it, in `crates/app/src/wording/check.rs`.
 The check changes nothing: it reads state the services already hold.
+
+### Alerts
+
+`Sniffer::alerts` in `crates/engine/src/alerts.rs` joins the peer rows a front end already read, the notebook's lists, the neighbour reading `Sniffer::neighbours` gives and the line's echoes into the alerts that happened since its last call, so a front end learns what to tell you from one call.
+A `Tracker`, kept in `Sniffer` behind a lock, remembers the addresses, hardware addresses and echoes it already looked at, so each alert comes once.
+It reads only for the alerts you switched on, changes nothing and sends nothing.
+The program, not the engine, raises each notification: `crates/app/src/toast.rs` groups a frame's alerts into one `Notice` for each kind, `Host::notify` hands it to `toast::show` in `crates/app/src/toast/windows.rs`, and a test replaces `Host::notify`.
+`toast::show` registers the app's name in the registry once, asks the notifier whether Windows would show a notification, and builds the toast from the `Notice` with `ToastNotificationManager`, `XmlDocument` and `ToastNotification`, which it sends with notification mirroring turned off.
 
 ### The service model
 
@@ -163,9 +177,10 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 | -------------------------------------------------------------- | --------------------------------------- | ------------------ |
 | The peer table and the session model                           | Memory                                  | No                 |
 | Your line's delay, jitter and loss                             | Memory                                  | No                 |
-| Labels, lists, notes, hide rules, choice and the line's target | `Sniffer.sqlite`                        | Yes                |
+| Labels, lists, notes, hide rules, choices, alert switches and the line's target | `Sniffer.sqlite`          | Yes                |
 | History                                                        | `History.sqlite`, saved every 5 seconds | Yes                |
 | Downloaded lists, RDAP and DNS answers                         | `%LOCALAPPDATA%\Sniffer\Cache\`         | Yes                |
+| The peers, devices and echoes alerts already told you of       | Memory                                  | No                 |
 
 Where each file lives is in [storage.md](../reference/storage.md).
 

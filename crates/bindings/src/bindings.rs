@@ -411,6 +411,37 @@ pub unsafe fn RegCloseKey(hkey: HKEY) -> LSTATUS {
     unsafe { RegCloseKey(hkey) }
 }
 #[inline]
+pub unsafe fn RegCreateKeyExW<P1, P3>(
+    hkey: HKEY,
+    lpsubkey: P1,
+    reserved: Option<u32>,
+    lpclass: P3,
+    dwoptions: u32,
+    samdesired: REGSAM,
+    lpsecurityattributes: Option<*const SECURITY_ATTRIBUTES>,
+    phkresult: *mut HKEY,
+    lpdwdisposition: Option<*mut u32>,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+    P3: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegCreateKeyExW(hkey : HKEY, lpsubkey : windows_core::PCWSTR, reserved : u32, lpclass : windows_core::PCWSTR, dwoptions : u32, samdesired : REGSAM, lpsecurityattributes : *const SECURITY_ATTRIBUTES, phkresult : *mut HKEY, lpdwdisposition : *mut u32) -> LSTATUS);
+    unsafe {
+        RegCreateKeyExW(
+            hkey,
+            lpsubkey.param().abi(),
+            reserved.unwrap_or(core::mem::zeroed()) as _,
+            lpclass.param().abi(),
+            dwoptions,
+            samdesired,
+            lpsecurityattributes.unwrap_or(core::mem::zeroed()) as _,
+            phkresult as _,
+            lpdwdisposition.unwrap_or(core::mem::zeroed()) as _,
+        )
+    }
+}
+#[inline]
 pub unsafe fn RegGetValueW<P1, P2>(
     hkey: HKEY,
     lpsubkey: P1,
@@ -456,6 +487,29 @@ where
             uloptions.unwrap_or(core::mem::zeroed()) as _,
             samdesired,
             phkresult as _,
+        )
+    }
+}
+#[inline]
+pub unsafe fn RegSetValueExW<P1>(
+    hkey: HKEY,
+    lpvaluename: P1,
+    reserved: Option<u32>,
+    dwtype: u32,
+    lpdata: Option<&[u8]>,
+) -> LSTATUS
+where
+    P1: windows_core::Param<windows_core::PCWSTR>,
+{
+    windows_core::link!("advapi32.dll" "system" fn RegSetValueExW(hkey : HKEY, lpvaluename : windows_core::PCWSTR, reserved : u32, dwtype : u32, lpdata : *const u8, cbdata : u32) -> LSTATUS);
+    unsafe {
+        RegSetValueExW(
+            hkey,
+            lpvaluename.param().abi(),
+            reserved.unwrap_or(core::mem::zeroed()) as _,
+            dwtype,
+            lpdata.map_or(core::ptr::null(), |slice| slice.as_ptr()),
+            lpdata.map_or(0, |slice| slice.len().try_into().unwrap_or(u32::MAX)),
         )
     }
 }
@@ -1623,6 +1677,7 @@ pub struct HINTERNET(pub *mut core::ffi::c_void);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct HKEY(pub *mut core::ffi::c_void);
+pub const HKEY_CURRENT_USER: HKEY = HKEY(-2147483647 as _);
 pub const HKEY_LOCAL_MACHINE: HKEY = HKEY(-2147483646 as _);
 pub type HLOCAL = HANDLE;
 pub type HMODULE = HINSTANCE;
@@ -2592,7 +2647,461 @@ pub const IP_SUCCESS: i32 = 0;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct IP_SUFFIX_ORIGIN(pub NL_SUFFIX_ORIGIN);
 pub const IP_TTL_EXPIRED_TRANSIT: i32 = 11013;
+windows_core::imp::define_interface!(
+    IStorageFile,
+    IStorageFile_Vtbl,
+    0xfa3f6186_4214_428c_a64c_14c9ac7315ea
+);
+impl windows_core::RuntimeType for IStorageFile {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Storage.IStorageFile");
+}
+windows_core::imp::interface_hierarchy!(
+    IStorageFile,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeName for IStorageFile {
+    const NAME: &'static str = "Windows.Storage.IStorageFile";
+}
+#[repr(C)]
+pub struct IStorageFile_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotification,
+    IToastNotification_Vtbl,
+    0x997e2675_059e_4e60_8b06_1760917c8b80
+);
+impl windows_core::RuntimeType for IToastNotification {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.UI.Notifications.IToastNotification");
+}
+#[repr(C)]
+pub struct IToastNotification_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Content: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IToastNotification3,
+    IToastNotification3_Vtbl,
+    0x31e8aed8_8141_4f99_bc0a_c4ed21297d77
+);
+impl windows_core::RuntimeType for IToastNotification3 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.UI.Notifications.IToastNotification3");
+}
+#[repr(C)]
+pub struct IToastNotification3_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub NotificationMirroring: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut NotificationMirroring,
+    ) -> windows_core::HRESULT,
+    pub SetNotificationMirroring: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        NotificationMirroring,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationFactory,
+    IToastNotificationFactory_Vtbl,
+    0x04124b20_82c6_4229_b109_fd9ed4662b53
+);
+impl windows_core::RuntimeType for IToastNotificationFactory {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationFactory",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateToastNotification: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationHistory,
+    IToastNotificationHistory_Vtbl,
+    0x5caddc63_01d3_4c97_986f_0533483fee14
+);
+impl windows_core::RuntimeType for IToastNotificationHistory {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationHistory",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationHistory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationManagerForUser,
+    IToastNotificationManagerForUser_Vtbl,
+    0x79ab57f6_43fe_487b_8a7f_99567200ae94
+);
+impl windows_core::RuntimeType for IToastNotificationManagerForUser {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationManagerForUser",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationManagerForUser_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationManagerStatics,
+    IToastNotificationManagerStatics_Vtbl,
+    0x50ac103f_d235_4598_bbef_98fe4d1a3ad4
+);
+impl windows_core::RuntimeType for IToastNotificationManagerStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationManagerStatics",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationManagerStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    CreateToastNotifier: usize,
+    pub CreateToastNotifierWithId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationManagerStatics2,
+    IToastNotificationManagerStatics2_Vtbl,
+    0x7ab93c52_0e48_4750_ba9d_1a4113981847
+);
+impl windows_core::RuntimeType for IToastNotificationManagerStatics2 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationManagerStatics2",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationManagerStatics2_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationManagerStatics4,
+    IToastNotificationManagerStatics4_Vtbl,
+    0x8f993fd3_e516_45fb_8130_398e93fa52c3
+);
+impl windows_core::RuntimeType for IToastNotificationManagerStatics4 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationManagerStatics4",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationManagerStatics4_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotificationManagerStatics5,
+    IToastNotificationManagerStatics5_Vtbl,
+    0xd6f5f569_d40d_407c_8989_88cab42cfd14
+);
+impl windows_core::RuntimeType for IToastNotificationManagerStatics5 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.IToastNotificationManagerStatics5",
+    );
+}
+#[repr(C)]
+pub struct IToastNotificationManagerStatics5_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IToastNotifier,
+    IToastNotifier_Vtbl,
+    0x75927b93_03f3_41ec_91d3_6e5bac1b38e7
+);
+impl windows_core::RuntimeType for IToastNotifier {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.UI.Notifications.IToastNotifier");
+}
+#[repr(C)]
+pub struct IToastNotifier_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub Show: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    Hide: usize,
+    pub Setting: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut NotificationSetting,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUriEscapeStatics,
+    IUriEscapeStatics_Vtbl,
+    0xc1d432ba_c824_4452_a7fd_512bc3bbe9a1
+);
+impl windows_core::RuntimeType for IUriEscapeStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Foundation.IUriEscapeStatics");
+}
+#[repr(C)]
+pub struct IUriEscapeStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub UnescapeComponent: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub EscapeComponent: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUriRuntimeClass,
+    IUriRuntimeClass_Vtbl,
+    0x9e365e57_48b2_4160_956f_c7385120bbfc
+);
+impl windows_core::RuntimeType for IUriRuntimeClass {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Foundation.IUriRuntimeClass");
+}
+#[repr(C)]
+pub struct IUriRuntimeClass_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IUriRuntimeClassFactory,
+    IUriRuntimeClassFactory_Vtbl,
+    0x44a9796f_723e_4fdf_a218_033e75b0c084
+);
+impl windows_core::RuntimeType for IUriRuntimeClassFactory {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Foundation.IUriRuntimeClassFactory");
+}
+#[repr(C)]
+pub struct IUriRuntimeClassFactory_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateUri: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub CreateWithRelativeUri: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(IUser, IUser_Vtbl, 0xdf9a26c6_e746_4bcd_b5d4_120103c4209b);
+impl windows_core::RuntimeType for IUser {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.IUser");
+}
+#[repr(C)]
+pub struct IUser_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IUserStatics,
+    IUserStatics_Vtbl,
+    0x155eb23b_242a_45e0_a2e9_3171fc6a7fdd
+);
+impl windows_core::RuntimeType for IUserStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.IUserStatics");
+}
+#[repr(C)]
+pub struct IUserStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub CreateWatcher: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    FindAllAsync: usize,
+    FindAllAsyncByType: usize,
+    FindAllAsyncByTypeAndStatus: usize,
+    pub GetFromId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUserStatics2,
+    IUserStatics2_Vtbl,
+    0x74a37e11_2eb5_4487_b0d5_2c6790e013e9
+);
+impl windows_core::RuntimeType for IUserStatics2 {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.IUserStatics2");
+}
+#[repr(C)]
+pub struct IUserStatics2_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetDefault: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUserWatcher,
+    IUserWatcher_Vtbl,
+    0x155eb23b_242a_45e0_a2e9_3171fc6a7fbb
+);
+impl windows_core::RuntimeType for IUserWatcher {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.IUserWatcher");
+}
+#[repr(C)]
+pub struct IUserWatcher_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IXmlDocument,
+    IXmlDocument_Vtbl,
+    0xf7f3a506_1e87_42d6_bcfb_b8c809fa5494
+);
+impl windows_core::RuntimeType for IXmlDocument {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Data.Xml.Dom.IXmlDocument");
+}
+#[repr(C)]
+pub struct IXmlDocument_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IXmlDocumentIO,
+    IXmlDocumentIO_Vtbl,
+    0x6cd0e74e_ee65_4489_9ebf_ca43e87ba637
+);
+impl windows_core::RuntimeType for IXmlDocumentIO {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Data.Xml.Dom.IXmlDocumentIO");
+}
+#[repr(C)]
+pub struct IXmlDocumentIO_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub LoadXml: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IXmlDocumentStatics,
+    IXmlDocumentStatics_Vtbl,
+    0x5543d254_d757_4b79_9539_232b18f50bf1
+);
+impl windows_core::RuntimeType for IXmlDocumentStatics {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Data.Xml.Dom.IXmlDocumentStatics");
+}
+#[repr(C)]
+pub struct IXmlDocumentStatics_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IXmlLoadSettings,
+    IXmlLoadSettings_Vtbl,
+    0x58aa07a8_fed6_46f7_b4c5_fb1ba72108d6
+);
+impl windows_core::RuntimeType for IXmlLoadSettings {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Data.Xml.Dom.IXmlLoadSettings");
+}
+#[repr(C)]
+pub struct IXmlLoadSettings_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+}
+windows_core::imp::define_interface!(
+    IXmlNodeSerializer,
+    IXmlNodeSerializer_Vtbl,
+    0x5cc5b382_e6dd_4991_abef_06d8d2e7bd0c
+);
+impl windows_core::RuntimeType for IXmlNodeSerializer {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_interface::<Self>();
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.Data.Xml.Dom.IXmlNodeSerializer");
+}
+windows_core::imp::interface_hierarchy!(
+    IXmlNodeSerializer,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl IXmlNodeSerializer {
+    pub fn GetXml(&self) -> windows_core::Result<windows_core::HSTRING> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetXml)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+}
+impl windows_core::RuntimeName for IXmlNodeSerializer {
+    const NAME: &'static str = "Windows.Data.Xml.Dom.IXmlNodeSerializer";
+}
+#[repr(C)]
+pub struct IXmlNodeSerializer_Vtbl {
+    pub base__: windows_core::IInspectable_Vtbl,
+    pub GetXml: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
 pub const KEY_READ: i32 = 131097;
+pub const KEY_SET_VALUE: i32 = 2;
 pub const KF_FLAG_DEFAULT: KNOWN_FOLDER_FLAG = 0;
 pub type KNOWNFOLDERID = windows_core::GUID;
 pub type KNOWN_FOLDER_FLAG = u32;
@@ -3113,6 +3622,44 @@ pub const NlnsProbe: NL_NEIGHBOR_STATE = 2;
 pub const NlnsReachable: NL_NEIGHBOR_STATE = 5;
 pub const NlnsStale: NL_NEIGHBOR_STATE = 4;
 pub const NlnsUnreachable: NL_NEIGHBOR_STATE = 0;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NotificationMirroring(pub i32);
+impl NotificationMirroring {
+    pub const Allowed: Self = Self(0);
+    pub const Disabled: Self = Self(1);
+}
+impl windows_core::imp::TypeKind for NotificationMirroring {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for NotificationMirroring {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.UI.Notifications.NotificationMirroring;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"Windows.UI.Notifications.NotificationMirroring",
+    );
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct NotificationSetting(pub i32);
+impl NotificationSetting {
+    pub const Enabled: Self = Self(0);
+    pub const DisabledForApplication: Self = Self(1);
+    pub const DisabledForUser: Self = Self(2);
+    pub const DisabledByGroupPolicy: Self = Self(3);
+    pub const DisabledByManifest: Self = Self(4);
+}
+impl windows_core::imp::TypeKind for NotificationSetting {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for NotificationSetting {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.UI.Notifications.NotificationSetting;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.UI.Notifications.NotificationSetting");
+}
 pub type PBYTE = *mut u8;
 pub type PCHAR = *mut i8;
 pub type PDNS_RECORD = *mut DNS_RECORDA;
@@ -3175,10 +3722,13 @@ pub type PUNICAST_IPADDRESS_CHANGE_CALLBACK = Option<
 >;
 pub type PWCHAR = *mut u16;
 pub type REGSAM = ACCESS_MASK;
+pub const REG_OPTION_NON_VOLATILE: i32 = 0;
+pub const REG_SZ: u32 = 1;
 pub const RO_INIT_MULTITHREADED: RO_INIT_TYPE = 1;
 pub type RO_INIT_TYPE = i32;
 pub const RPC_E_CHANGED_MODE: windows_core::HRESULT = windows_core::HRESULT(0x80010106_u32 as _);
 pub const RRF_RT_REG_DWORD: i32 = 16;
+pub const RRF_RT_REG_SZ: i32 = 2;
 pub const RT_MANIFEST: windows_core::PCWSTR = windows_core::PCWSTR(24 as _);
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -3219,6 +3769,13 @@ impl SCOPE_ID_0_0 {
     pub fn set_Level(&mut self, value: u32) {
         self._bitfield = (self._bitfield & !(15 << 28)) | ((value & 15) << 28);
     }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct SECURITY_ATTRIBUTES {
+    pub nLength: u32,
+    pub lpSecurityDescriptor: *mut core::ffi::c_void,
+    pub bInheritHandle: windows_core::BOOL,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -3347,8 +3904,454 @@ impl windows_core::RuntimeType for TetheringOperationalState {
         b"Windows.Networking.NetworkOperators.TetheringOperationalState",
     );
 }
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToastNotification(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ToastNotification,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl ToastNotification {
+    pub fn Content(&self) -> windows_core::Result<XmlDocument> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Content)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub fn NotificationMirroring(&self) -> windows_core::Result<NotificationMirroring> {
+        let this = &windows_core::Interface::cast::<IToastNotification3>(self)?;
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).NotificationMirroring)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub fn SetNotificationMirroring(
+        &self,
+        value: NotificationMirroring,
+    ) -> windows_core::Result<()> {
+        let this = &windows_core::Interface::cast::<IToastNotification3>(self)?;
+        unsafe {
+            (windows_core::Interface::vtable(this).SetNotificationMirroring)(
+                windows_core::Interface::as_raw(this),
+                value,
+            )
+            .ok()
+        }
+    }
+    pub fn CreateToastNotification<P0>(content: P0) -> windows_core::Result<Self>
+    where
+        P0: windows_core::Param<XmlDocument>,
+    {
+        Self::IToastNotificationFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateToastNotification)(
+                windows_core::Interface::as_raw(this),
+                content.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn IToastNotificationFactory<
+        R,
+        F: FnOnce(&IToastNotificationFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ToastNotification,
+            IToastNotificationFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for ToastNotification {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IToastNotification>();
+}
+unsafe impl windows_core::Interface for ToastNotification {
+    type Vtable = <IToastNotification as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IToastNotification as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ToastNotification {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastNotification";
+}
+unsafe impl Send for ToastNotification {}
+unsafe impl Sync for ToastNotification {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToastNotificationHistory(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ToastNotificationHistory,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for ToastNotificationHistory {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IToastNotificationHistory>();
+}
+unsafe impl windows_core::Interface for ToastNotificationHistory {
+    type Vtable = <IToastNotificationHistory as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IToastNotificationHistory as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ToastNotificationHistory {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastNotificationHistory";
+}
+pub struct ToastNotificationManager;
+impl ToastNotificationManager {
+    pub fn CreateToastNotifierWithId(
+        applicationid: &windows_core::HSTRING,
+    ) -> windows_core::Result<ToastNotifier> {
+        Self::IToastNotificationManagerStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateToastNotifierWithId)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(applicationid),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn IToastNotificationManagerStatics<
+        R,
+        F: FnOnce(&IToastNotificationManagerStatics) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ToastNotificationManager,
+            IToastNotificationManagerStatics,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IToastNotificationManagerStatics2<
+        R,
+        F: FnOnce(&IToastNotificationManagerStatics2) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ToastNotificationManager,
+            IToastNotificationManagerStatics2,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IToastNotificationManagerStatics4<
+        R,
+        F: FnOnce(&IToastNotificationManagerStatics4) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ToastNotificationManager,
+            IToastNotificationManagerStatics4,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IToastNotificationManagerStatics5<
+        R,
+        F: FnOnce(&IToastNotificationManagerStatics5) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            ToastNotificationManager,
+            IToastNotificationManagerStatics5,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeName for ToastNotificationManager {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastNotificationManager";
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToastNotificationManagerForUser(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ToastNotificationManagerForUser,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for ToastNotificationManagerForUser {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IToastNotificationManagerForUser>();
+}
+unsafe impl windows_core::Interface for ToastNotificationManagerForUser {
+    type Vtable = <IToastNotificationManagerForUser as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID =
+        <IToastNotificationManagerForUser as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ToastNotificationManagerForUser {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastNotificationManagerForUser";
+}
+unsafe impl Send for ToastNotificationManagerForUser {}
+unsafe impl Sync for ToastNotificationManagerForUser {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ToastNotifier(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    ToastNotifier,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl ToastNotifier {
+    pub fn Show<P0>(&self, notification: P0) -> windows_core::Result<()>
+    where
+        P0: windows_core::Param<ToastNotification>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).Show)(
+                windows_core::Interface::as_raw(self),
+                notification.param().abi(),
+            )
+            .ok()
+        }
+    }
+    pub fn Setting(&self) -> windows_core::Result<NotificationSetting> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Setting)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+impl windows_core::RuntimeType for ToastNotifier {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IToastNotifier>();
+}
+unsafe impl windows_core::Interface for ToastNotifier {
+    type Vtable = <IToastNotifier as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IToastNotifier as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for ToastNotifier {
+    const NAME: &'static str = "Windows.UI.Notifications.ToastNotifier";
+}
+unsafe impl Send for ToastNotifier {}
+unsafe impl Sync for ToastNotifier {}
 pub type UDP_TABLE_CLASS = i32;
 pub const UDP_TABLE_OWNER_PID: UDP_TABLE_CLASS = 1;
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Uri(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(Uri, windows_core::IUnknown, windows_core::IInspectable);
+impl Uri {
+    pub fn UnescapeComponent(
+        tounescape: &windows_core::HSTRING,
+    ) -> windows_core::Result<windows_core::HSTRING> {
+        Self::IUriEscapeStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).UnescapeComponent)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(tounescape),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        })
+    }
+    pub fn EscapeComponent(
+        toescape: &windows_core::HSTRING,
+    ) -> windows_core::Result<windows_core::HSTRING> {
+        Self::IUriEscapeStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).EscapeComponent)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(toescape),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        })
+    }
+    pub fn CreateUri(uri: &windows_core::HSTRING) -> windows_core::Result<Self> {
+        Self::IUriRuntimeClassFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateUri)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(uri),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn CreateWithRelativeUri(
+        baseuri: &windows_core::HSTRING,
+        relativeuri: &windows_core::HSTRING,
+    ) -> windows_core::Result<Self> {
+        Self::IUriRuntimeClassFactory(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateWithRelativeUri)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(baseuri),
+                core::mem::transmute_copy(relativeuri),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn IUriEscapeStatics<R, F: FnOnce(&IUriEscapeStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<Uri, IUriEscapeStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IUriRuntimeClassFactory<
+        R,
+        F: FnOnce(&IUriRuntimeClassFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<Uri, IUriRuntimeClassFactory> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for Uri {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IUriRuntimeClass>();
+}
+unsafe impl windows_core::Interface for Uri {
+    type Vtable = <IUriRuntimeClass as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IUriRuntimeClass as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for Uri {
+    const NAME: &'static str = "Windows.Foundation.Uri";
+}
+unsafe impl Send for Uri {}
+unsafe impl Sync for Uri {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct User(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(User, windows_core::IUnknown, windows_core::IInspectable);
+impl User {
+    pub fn CreateWatcher() -> windows_core::Result<UserWatcher> {
+        Self::IUserStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).CreateWatcher)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn GetFromId(nonroamableid: &windows_core::HSTRING) -> windows_core::Result<Self> {
+        Self::IUserStatics(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetFromId)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(nonroamableid),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    pub fn GetDefault() -> windows_core::Result<Self> {
+        Self::IUserStatics2(|this| unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetDefault)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        })
+    }
+    fn IUserStatics<R, F: FnOnce(&IUserStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<User, IUserStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    fn IUserStatics2<R, F: FnOnce(&IUserStatics2) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<User, IUserStatics2> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for User {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IUser>();
+}
+unsafe impl windows_core::Interface for User {
+    type Vtable = <IUser as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IUser as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for User {
+    const NAME: &'static str = "Windows.System.User";
+}
+unsafe impl Send for User {}
+unsafe impl Sync for User {}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct UserAuthenticationStatus(pub i32);
+impl UserAuthenticationStatus {
+    pub const Unauthenticated: Self = Self(0);
+    pub const LocallyAuthenticated: Self = Self(1);
+    pub const RemotelyAuthenticated: Self = Self(2);
+}
+impl windows_core::imp::TypeKind for UserAuthenticationStatus {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for UserAuthenticationStatus {
+    const SIGNATURE: windows_core::imp::ConstBuffer = windows_core::imp::ConstBuffer::from_slice(
+        b"enum(Windows.System.UserAuthenticationStatus;i4)",
+    );
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.UserAuthenticationStatus");
+}
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct UserType(pub i32);
+impl UserType {
+    pub const LocalUser: Self = Self(0);
+    pub const RemoteUser: Self = Self(1);
+    pub const LocalGuest: Self = Self(2);
+    pub const RemoteGuest: Self = Self(3);
+    pub const SystemManaged: Self = Self(4);
+}
+impl windows_core::imp::TypeKind for UserType {
+    type TypeKind = windows_core::imp::CopyType;
+}
+impl windows_core::RuntimeType for UserType {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"enum(Windows.System.UserType;i4)");
+    const NAME: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::from_slice(b"Windows.System.UserType");
+}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UserWatcher(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    UserWatcher,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl windows_core::RuntimeType for UserWatcher {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IUserWatcher>();
+}
+unsafe impl windows_core::Interface for UserWatcher {
+    type Vtable = <IUserWatcher as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IUserWatcher as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for UserWatcher {
+    const NAME: &'static str = "Windows.System.UserWatcher";
+}
+unsafe impl Send for UserWatcher {}
+unsafe impl Sync for UserWatcher {}
 pub const WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY: i32 = 4;
 pub const WINHTTP_ACCESS_TYPE_NAMED_PROXY: i32 = 3;
 pub const WINHTTP_ACCESS_TYPE_NO_PROXY: i32 = 1;
@@ -3451,3 +4454,107 @@ pub const WinHttpTlsHandshakeClientLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 2;
 pub const WinHttpTlsHandshakeClientLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 4;
 pub const WinHttpTlsHandshakeServerLeg1Size: WINHTTP_REQUEST_STAT_ENTRY = 3;
 pub const WinHttpTlsHandshakeServerLeg2Size: WINHTTP_REQUEST_STAT_ENTRY = 5;
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct XmlDocument(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    XmlDocument,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl XmlDocument {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            XmlDocument,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+    pub fn LoadXml(&self, xml: &windows_core::HSTRING) -> windows_core::Result<()> {
+        let this = &windows_core::Interface::cast::<IXmlDocumentIO>(self)?;
+        unsafe {
+            (windows_core::Interface::vtable(this).LoadXml)(
+                windows_core::Interface::as_raw(this),
+                core::mem::transmute_copy(xml),
+            )
+            .ok()
+        }
+    }
+    pub fn GetXml(&self) -> windows_core::Result<windows_core::HSTRING> {
+        let this = &windows_core::Interface::cast::<IXmlNodeSerializer>(self)?;
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(this).GetXml)(
+                windows_core::Interface::as_raw(this),
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    fn IXmlDocumentStatics<R, F: FnOnce(&IXmlDocumentStatics) -> windows_core::Result<R>>(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<XmlDocument, IXmlDocumentStatics> =
+            windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for XmlDocument {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IXmlDocument>();
+}
+unsafe impl windows_core::Interface for XmlDocument {
+    type Vtable = <IXmlDocument as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IXmlDocument as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for XmlDocument {
+    const NAME: &'static str = "Windows.Data.Xml.Dom.XmlDocument";
+}
+unsafe impl Send for XmlDocument {}
+unsafe impl Sync for XmlDocument {}
+#[repr(transparent)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct XmlLoadSettings(windows_core::IUnknown);
+windows_core::imp::interface_hierarchy!(
+    XmlLoadSettings,
+    windows_core::IUnknown,
+    windows_core::IInspectable
+);
+impl XmlLoadSettings {
+    pub fn new() -> windows_core::Result<Self> {
+        Self::IActivationFactory(|f| f.ActivateInstance::<Self>())
+    }
+    fn IActivationFactory<
+        R,
+        F: FnOnce(&windows_core::imp::IGenericFactory) -> windows_core::Result<R>,
+    >(
+        callback: F,
+    ) -> windows_core::Result<R> {
+        static SHARED: windows_core::imp::FactoryCache<
+            XmlLoadSettings,
+            windows_core::imp::IGenericFactory,
+        > = windows_core::imp::FactoryCache::new();
+        SHARED.call(callback)
+    }
+}
+impl windows_core::RuntimeType for XmlLoadSettings {
+    const SIGNATURE: windows_core::imp::ConstBuffer =
+        windows_core::imp::ConstBuffer::for_class::<Self, IXmlLoadSettings>();
+}
+unsafe impl windows_core::Interface for XmlLoadSettings {
+    type Vtable = <IXmlLoadSettings as windows_core::Interface>::Vtable;
+    const IID: windows_core::GUID = <IXmlLoadSettings as windows_core::Interface>::IID;
+}
+impl windows_core::RuntimeName for XmlLoadSettings {
+    const NAME: &'static str = "Windows.Data.Xml.Dom.XmlLoadSettings";
+}
+unsafe impl Send for XmlLoadSettings {}
+unsafe impl Sync for XmlLoadSettings {}

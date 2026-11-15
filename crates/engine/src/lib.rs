@@ -1,6 +1,7 @@
 pub(crate) type StaticText<'text> = &'text str;
 
 pub mod adapter;
+pub mod alerts;
 pub mod analysis;
 pub mod arp;
 pub mod block;
@@ -26,6 +27,7 @@ pub mod line;
 pub mod lists;
 pub mod local_time;
 pub mod location;
+pub mod lock;
 pub mod lookups;
 pub mod message;
 pub mod microseconds;

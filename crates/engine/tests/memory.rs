@@ -1,11 +1,12 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::net::Ipv4Addr;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use sniffer_engine::datagram::{AddressReading, Datagram, Direction};
 use sniffer_engine::devices::Devices;
+use sniffer_engine::lock::Recovered;
 use sniffer_engine::peers::{PEER_LIMIT, Peers};
 
 struct Counting;
@@ -68,7 +69,7 @@ fn filled(count: u32) -> Peers {
 #[test]
 fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
     const DEVICES: u32 = 1_000;
-    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _measuring = MEASURING.lock().recovered();
     let mut devices = Devices::default();
     for host in 0..DEVICES {
         devices.record(datagram(host, Direction::Sent, 0));
@@ -91,7 +92,7 @@ fn a_snapshot_shares_the_devices_and_copies_them_only_for_a_new_device() {
 #[ignore = "a measurement, run by hand on Windows with --ignored --nocapture"]
 #[expect(clippy::print_stdout, reason = "the test reports by printing")]
 fn measures_the_memory_each_peer_holds() {
-    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _measuring = MEASURING.lock().recovered();
     println!("peers  held bytes  bytes per peer  most held while filling  with one snapshot");
     for count in [
         1_000,
@@ -118,7 +119,7 @@ fn keeps_the_measured_memory_of_each_peer_and_a_full_table() {
     const BYTES_PER_PEER_AT_ONE_THOUSAND_MEASURED_ON_PC: usize = 742;
     const BYTES_OF_ONE_SNAPSHOT_MEASURED_ON_PC: usize = 20_000;
     const CEILING_DIVISOR: usize = 20;
-    let _measuring = MEASURING.lock().unwrap_or_else(PoisonError::into_inner);
+    let _measuring = MEASURING.lock().recovered();
 
     for count in [1_000, u32::try_from(PEER_LIMIT).expect("the limit fits")] {
         let before = HELD.load(Ordering::Relaxed);

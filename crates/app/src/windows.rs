@@ -1,14 +1,16 @@
 use std::io;
 use std::process::ExitCode;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex};
 
 use sniffer_bindings::BOOL;
 use sniffer_bindings::{CTRL_BREAK_EVENT, CTRL_C_EVENT, CTRL_CLOSE_EVENT, SetConsoleCtrlHandler};
+use sniffer_engine::lock::Recovered;
 use sniffer_engine::sniffer::Parts;
 
 use crate::command::{self, Host};
 use crate::interrupt;
 use crate::recording;
+use crate::toast;
 
 struct Finish {
     state: Mutex<Finishing>,
@@ -34,23 +36,20 @@ impl Finish {
     }
 
     fn signal(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().recovered();
         state.is_finished = true;
         self.changed.notify_all();
     }
 
     fn wait(&self) {
-        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self.state.lock().recovered();
         #[cfg(test)]
         {
             state.waiting = state.waiting.saturating_add(1);
             self.changed.notify_all();
         }
         while !state.is_finished {
-            state = self
-                .changed
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state = self.changed.wait(state).recovered();
         }
         #[cfg(test)]
         {
@@ -74,6 +73,7 @@ pub(crate) fn main() -> ExitCode {
             create: &recording::create,
             link: &crate::recording::link,
             is_interrupted: &interrupt::is_requested,
+            notify: &toast::show,
             pending_stop: Mutex::new(None),
         },
     );

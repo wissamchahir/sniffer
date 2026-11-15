@@ -1,0 +1,532 @@
+use std::net::{IpAddr, Ipv4Addr};
+use std::time::{Duration, SystemTime};
+
+use super::{Alert, AlertKind, AlertSettings, OFF_WORD, ON_WORD, Tracker, switch_of, switch_word};
+use crate::capture::CaptureEvent;
+use crate::datagram::Datagram;
+use crate::devices::{Neighbour, NeighbourRow, NeighbourState, Neighbourhood, SeenBy};
+use crate::hiding::Target;
+use crate::line::{DEFAULT_TARGET, ECHO_INTERVAL, LOG_LIMIT, LineState};
+use crate::sniffer::{Need, Readiness, Sniffer, StorageOnly};
+use crate::storage::Edit;
+use crate::test_support::{
+    CONSOLE, FRIEND, GOOGLE, INTERNET_PEER, ManualClock, Opening, STEADY_DELAY, Scratch,
+    ScriptedNeighbours, ScriptedPinger, TestCapture, TestEngine, UnpluggedPinger, hotspot,
+    reply_after, until, wi_fi,
+};
+
+const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+const PHONE: Ipv4Addr = Ipv4Addr::new(192, 168, 137, 31);
+
+#[test]
+fn reads_on_and_off_in_any_case_and_nothing_else() {
+    assert_eq!(switch_of("on"), Some(true));
+    assert_eq!(switch_of(" ON "), Some(true));
+    assert_eq!(switch_of("Off"), Some(false));
+    assert_eq!(switch_of("yes"), None);
+    assert_eq!(switch_of(""), None);
+}
+
+#[test]
+fn writes_the_word_it_reads() {
+    for is_on in [true, false] {
+        assert_eq!(switch_of(switch_word(is_on)), Some(is_on));
+    }
+    assert_eq!((switch_word(true), switch_word(false)), (ON_WORD, OFF_WORD));
+}
+
+#[test]
+fn names_each_kind_by_a_word_that_parses_back_to_it() {
+    let words: Vec<&str> = AlertKind::ALL.iter().map(|kind| kind.word()).collect();
+    assert_eq!(
+        words,
+        ["new-peer", "listed-peer", "new-device", "line-loss"]
+    );
+    for kind in AlertKind::ALL {
+        assert_eq!(AlertKind::parse(kind.word()), Some(kind));
+    }
+    assert_eq!(AlertKind::parse("New-Peer"), None);
+    assert_eq!(AlertKind::parse("peer"), None);
+}
+
+#[test]
+fn starts_with_every_kind_off_and_switches_one_without_touching_the_rest() {
+    let off = AlertSettings::default();
+    assert!(!off.has_any());
+    for kind in AlertKind::ALL {
+        assert!(!off.is_enabled(kind));
+    }
+    let one = off.with(AlertKind::NewDevice, true);
+    assert!(one.has_any());
+    for kind in AlertKind::ALL {
+        assert_eq!(
+            one.is_enabled(kind),
+            kind == AlertKind::NewDevice,
+            "{kind:?}"
+        );
+    }
+    let two = one.with(AlertKind::LineLoss, true);
+    assert!(two.is_enabled(AlertKind::NewDevice) && two.is_enabled(AlertKind::LineLoss));
+    assert_eq!(two.with(AlertKind::LineLoss, false), one);
+    assert_eq!(one.with(AlertKind::NewDevice, false), off);
+}
+
+fn switched_on(scratch: &Scratch, kinds: &[AlertKind], listed: &[(&str, Ipv4Addr)]) {
+    let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+    for &kind in kinds {
+        assert_eq!(
+            storage.edit(Edit::SetAlert {
+                kind,
+                is_enabled: true
+            }),
+            Ok(())
+        );
+    }
+    for &(list, peer) in listed {
+        assert_eq!(
+            storage.edit(Edit::AddToList {
+                list: list.to_owned(),
+                peer: peer.into()
+            }),
+            Ok(())
+        );
+    }
+    assert_eq!(storage.stop(), Ok(()));
+}
+
+fn engine(scratch: &Scratch, clock: &ManualClock, capture: &TestCapture) -> TestEngine {
+    TestEngine::default()
+        .on(clock)
+        .keeping(scratch)
+        .capturing(capture.clone())
+}
+
+fn ready(sniffer: &Sniffer) {
+    assert_eq!(
+        sniffer.ready(
+            &[Need::Started(None), Need::Notebook, Need::Lists],
+            None,
+            &|| false
+        ),
+        Readiness::Ready
+    );
+}
+
+fn told(sniffer: &Sniffer) -> Vec<Alert> {
+    sniffer.alerts(&sniffer.sightings())
+}
+
+fn heard(
+    sniffer: &Sniffer,
+    capture: &TestCapture,
+    clock: &ManualClock,
+    remote: Ipv4Addr,
+    peers: usize,
+) {
+    let datagram = Datagram {
+        time: clock.start(),
+        ..Datagram::sample(remote.into())
+    };
+    assert!(capture.has_delivered_to_latest(CaptureEvent::Datagram(datagram)));
+    assert!(until(sniffer, || sniffer.capture().peer_count == peers));
+}
+
+fn new_peer(address: Ipv4Addr) -> Alert {
+    Alert::NewPeer {
+        address: address.into(),
+    }
+}
+
+fn row(hardware: [u8; 6], address: Ipv4Addr) -> NeighbourRow {
+    NeighbourRow {
+        hardware,
+        addresses: vec![address.into()],
+        state: NeighbourState::Usable,
+    }
+}
+
+fn echoed(sniffer: &Sniffer, clock: &ManualClock, sent: u64) {
+    clock.advance(ECHO_INTERVAL);
+    assert!(sniffer.has_flushed_line() && sniffer.has_flushed_line());
+    assert_eq!(sniffer.line().sent, sent);
+}
+
+#[test]
+fn tells_each_new_peer_once_as_it_appears() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewPeer], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert_eq!(told(&sniffer), []);
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
+    assert_eq!(told(&sniffer), [new_peer(GOOGLE), new_peer(INTERNET_PEER)]);
+    assert_eq!(told(&sniffer), []);
+    heard(&sniffer, &capture, &clock, GOOGLE, 2);
+    assert_eq!(told(&sniffer), []);
+    heard(&sniffer, &capture, &clock, FRIEND, 3);
+    assert_eq!(told(&sniffer), [new_peer(FRIEND)]);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_nothing_of_a_peer_a_hide_rule_hides_and_never_does_later() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewPeer], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert!(
+        sniffer
+            .hide(vec![Target::Address(INTERNET_PEER.into())], &[])
+            .is_ok()
+    );
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
+    assert_eq!(told(&sniffer), [new_peer(GOOGLE)]);
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 2);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_when_a_peer_on_one_of_your_lists_joins_with_the_lists_it_is_on() {
+    let scratch = Scratch::new();
+    switched_on(
+        &scratch,
+        &[AlertKind::ListedPeer],
+        &[
+            ("Friends", FRIEND),
+            ("Avoid", FRIEND),
+            ("Avoid", INTERNET_PEER),
+        ],
+    );
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
+    assert_eq!(told(&sniffer), []);
+    heard(&sniffer, &capture, &clock, FRIEND, 2);
+    assert_eq!(
+        told(&sniffer),
+        [Alert::ListedPeer {
+            address: FRIEND.into(),
+            lists: vec!["Avoid".to_owned(), "Friends".to_owned()],
+        }]
+    );
+    heard(&sniffer, &capture, &clock, INTERNET_PEER, 3);
+    assert_eq!(
+        told(&sniffer),
+        [Alert::ListedPeer {
+            address: INTERNET_PEER.into(),
+            lists: vec!["Avoid".to_owned()],
+        }]
+    );
+    heard(&sniffer, &capture, &clock, FRIEND, 3);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_a_listed_peer_beside_the_new_peer_only_when_both_alerts_are_on() {
+    let scratch = Scratch::new();
+    switched_on(
+        &scratch,
+        &[AlertKind::NewPeer, AlertKind::ListedPeer],
+        &[("Friends", FRIEND)],
+    );
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    heard(&sniffer, &capture, &clock, GOOGLE, 1);
+    heard(&sniffer, &capture, &clock, FRIEND, 2);
+    let alerts = told(&sniffer);
+    assert_eq!(
+        alerts,
+        [
+            new_peer(GOOGLE),
+            new_peer(FRIEND),
+            Alert::ListedPeer {
+                address: FRIEND.into(),
+                lists: vec!["Friends".to_owned()],
+            },
+        ]
+    );
+    assert_eq!(
+        alerts.iter().map(Alert::kind).collect::<Vec<_>>(),
+        [
+            AlertKind::NewPeer,
+            AlertKind::NewPeer,
+            AlertKind::ListedPeer
+        ]
+    );
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_a_device_that_joins_the_console_network_after_the_first_look_once() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewDevice], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::with(vec![hotspot()], Opening::Holds);
+    let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
+    let sniffer = engine(&scratch, &clock, &capture)
+        .naming(neighbours.clone())
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert_eq!(told(&sniffer), []);
+    neighbours.show(vec![
+        row(CONSOLE_HARDWARE, CONSOLE),
+        row(PHONE_HARDWARE, PHONE),
+    ]);
+    assert_eq!(
+        told(&sniffer),
+        [Alert::NewDevice {
+            hardware: PHONE_HARDWARE,
+            addresses: vec![PHONE.into()],
+            maker: None,
+        }]
+    );
+    assert_eq!(told(&sniffer), []);
+    neighbours.show(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
+    assert_eq!(told(&sniffer), []);
+    neighbours.show(vec![
+        row(CONSOLE_HARDWARE, CONSOLE),
+        row(PHONE_HARDWARE, PHONE),
+    ]);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn reads_no_neighbours_on_this_pcs_own_adapter_or_before_a_capture_runs() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::NewDevice], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::with(vec![hotspot()], Opening::Holds);
+    let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
+    let before = engine(&scratch, &clock, &capture)
+        .naming(neighbours.clone())
+        .build()
+        .expect("the services start");
+    assert_eq!(
+        before.ready(&[Need::Notebook, Need::Lists], None, &|| false),
+        Readiness::Ready
+    );
+    assert_eq!(told(&before), []);
+    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(before.stop(), Ok(()));
+    let own = TestCapture::with(vec![wi_fi()], Opening::Holds);
+    let sniffer = engine(&scratch, &clock, &own)
+        .naming(neighbours.clone())
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert_eq!(told(&sniffer), []);
+    neighbours.show(vec![
+        row(CONSOLE_HARDWARE, CONSOLE),
+        row(PHONE_HARDWARE, PHONE),
+    ]);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_when_the_line_loses_an_echo_after_answering_and_again_after_it_recovers() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::LineLoss], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let answers = [
+        Some(STEADY_DELAY),
+        Some(STEADY_DELAY),
+        None,
+        None,
+        Some(STEADY_DELAY),
+        None,
+    ];
+    let sniffer = engine(&scratch, &clock, &capture)
+        .pinging(ScriptedPinger::replying(
+            answers.map(|delay| reply_after(DEFAULT_TARGET, delay)),
+        ))
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert!(until(&sniffer, || sniffer.line().sent == 1));
+    assert_eq!(told(&sniffer), []);
+    echoed(&sniffer, &clock, 2);
+    assert_eq!(told(&sniffer), []);
+    echoed(&sniffer, &clock, 3);
+    let third = sniffer.line().log.get(2).expect("a third echo").at;
+    assert_eq!(
+        told(&sniffer),
+        [Alert::LineLoss {
+            target: DEFAULT_TARGET,
+            at: third,
+            lost: 1,
+            sent: 3,
+        }]
+    );
+    echoed(&sniffer, &clock, 4);
+    assert_eq!(told(&sniffer), []);
+    echoed(&sniffer, &clock, 5);
+    assert_eq!(told(&sniffer), []);
+    echoed(&sniffer, &clock, 6);
+    let sixth = sniffer.line().log.get(5).expect("a sixth echo").at;
+    assert_eq!(
+        told(&sniffer),
+        [Alert::LineLoss {
+            target: DEFAULT_TARGET,
+            at: sixth,
+            lost: 3,
+            sent: 6,
+        }]
+    );
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+#[test]
+fn tells_nothing_while_every_alert_is_off() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[], &[("Friends", FRIEND)]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::with(vec![hotspot()], Opening::Holds);
+    let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
+    let sniffer = engine(&scratch, &clock, &capture)
+        .naming(neighbours.clone())
+        .pinging(ScriptedPinger::replying([
+            reply_after(DEFAULT_TARGET, Some(STEADY_DELAY)),
+            reply_after(DEFAULT_TARGET, None),
+        ]))
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert!(until(&sniffer, || sniffer.line().sent == 1));
+    heard(&sniffer, &capture, &clock, FRIEND, 1);
+    neighbours.show(vec![
+        row(CONSOLE_HARDWARE, CONSOLE),
+        row(PHONE_HARDWARE, PHONE),
+    ]);
+    echoed(&sniffer, &clock, 2);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(neighbours.reads(), 0);
+    assert_eq!(sniffer.stop(), Ok(()));
+}
+
+fn at(seconds: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+}
+
+fn echoes(line: &mut LineState, from: u64, answers: &[bool]) {
+    for (second, &is_answered) in (from..).zip(answers) {
+        line.record(at(second), is_answered.then_some(STEADY_DELAY));
+    }
+}
+
+#[test]
+fn starts_a_loss_only_where_an_echo_goes_unanswered_after_an_answered_one() {
+    let mut tracker = Tracker::default();
+    let mut line = LineState::default();
+    echoes(&mut line, 1, &[false, false, false]);
+    assert_eq!(tracker.line_losses(&line), []);
+    echoes(
+        &mut line,
+        4,
+        &[true, false, true, false, false, true, false],
+    );
+    assert_eq!(tracker.line_losses(&line), [at(5), at(7), at(10)]);
+    assert_eq!(tracker.line_losses(&line), []);
+}
+
+#[test]
+fn keeps_a_losing_line_losing_across_looks_until_it_answers() {
+    let mut tracker = Tracker::default();
+    let mut line = LineState::default();
+    echoes(&mut line, 1, &[true, false]);
+    assert_eq!(tracker.line_losses(&line), [at(2)]);
+    echoes(&mut line, 3, &[false, false]);
+    assert_eq!(tracker.line_losses(&line), []);
+    echoes(&mut line, 5, &[true, false]);
+    assert_eq!(tracker.line_losses(&line), [at(6)]);
+}
+
+#[test]
+fn reads_only_the_echoes_the_log_still_holds() {
+    let mut tracker = Tracker::default();
+    let mut line = LineState::default();
+    let answered = vec![true; 3_650];
+    echoes(&mut line, 1, &answered);
+    echoes(&mut line, 3_651, &[false; 50]);
+    assert_eq!(line.sent, 3_700);
+    assert_eq!(line.log.len(), LOG_LIMIT);
+    assert_eq!(tracker.line_losses(&line), [at(3_651)]);
+}
+
+fn neighbour(hardware: [u8; 6], address: Ipv4Addr) -> Neighbour {
+    Neighbour {
+        hardware,
+        addresses: vec![IpAddr::V4(address)],
+        seen_by: SeenBy::default(),
+        maker: None,
+    }
+}
+
+#[test]
+fn takes_the_first_look_at_the_neighbours_as_the_ones_already_there() {
+    let mut tracker = Tracker::default();
+    let first = Neighbourhood {
+        neighbours: vec![neighbour(CONSOLE_HARDWARE, CONSOLE)],
+        problems: Vec::new(),
+    };
+    assert!(tracker.new_devices(&first).is_empty());
+    let later = Neighbourhood {
+        neighbours: vec![
+            neighbour(CONSOLE_HARDWARE, CONSOLE),
+            neighbour(PHONE_HARDWARE, PHONE),
+        ],
+        problems: Vec::new(),
+    };
+    let found: Vec<[u8; 6]> = tracker
+        .new_devices(&later)
+        .iter()
+        .map(|found| found.hardware)
+        .collect();
+    assert_eq!(found, [PHONE_HARDWARE]);
+    assert!(tracker.new_devices(&later).is_empty());
+}
+
+#[test]
+fn counts_a_line_dead_from_the_start_as_no_loss_to_tell() {
+    let scratch = Scratch::new();
+    switched_on(&scratch, &[AlertKind::LineLoss], &[]);
+    let clock = ManualClock::default();
+    let capture = TestCapture::opened();
+    let sniffer = engine(&scratch, &clock, &capture)
+        .pinging(UnpluggedPinger)
+        .build()
+        .expect("the services start");
+    ready(&sniffer);
+    assert!(until(&sniffer, || sniffer.line().sent == 1));
+    echoed(&sniffer, &clock, 2);
+    echoed(&sniffer, &clock, 3);
+    assert_eq!(sniffer.line().lost, 3);
+    assert_eq!(told(&sniffer), []);
+    assert_eq!(sniffer.stop(), Ok(()));
+}

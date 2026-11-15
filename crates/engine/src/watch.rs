@@ -3,6 +3,7 @@ use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
 use crate::adapter::Choice;
+use crate::alerts::Alert;
 use crate::arp;
 use crate::capture::Statistics;
 use crate::capturing::{CaptureState, Snapshot, Source};
@@ -37,6 +38,7 @@ pub struct WatchView {
     pub maker: Option<String>,
     pub recording: Option<RecordingProgress>,
     pub arp_warnings: Vec<arp::Warning>,
+    pub alerts: Vec<Alert>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -49,6 +51,7 @@ pub struct RecordingProgress {
 pub struct Watcher {
     shown: Option<Shown>,
     told: HashSet<arp::Warning>,
+    alerts_told: u64,
     revision: Revision,
 }
 
@@ -73,6 +76,10 @@ impl Watcher {
             .into_iter()
             .filter(|warning| self.told.insert(*warning))
             .collect();
+        let alerts = sniffer.alerts(&sightings);
+        self.alerts_told = self
+            .alerts_told
+            .saturating_add(u64::try_from(alerts.len()).unwrap_or(u64::MAX));
         self.revise(WatchView {
             revision: self.revision,
             now: sniffer.now().wall,
@@ -83,11 +90,12 @@ impl Watcher {
             maker,
             recording,
             arp_warnings,
+            alerts,
         })
     }
 
     fn revise(&mut self, mut view: WatchView) -> WatchView {
-        let shown = Shown::of(&view, self.told.len());
+        let shown = Shown::of(&view, self.told.len(), self.alerts_told);
         if self.shown.as_ref() != Some(&shown) {
             self.revision = Revision(self.revision.0.wrapping_add(1));
             self.shown = Some(shown);
@@ -103,6 +111,7 @@ struct Shown {
     capture: ShownCapture,
     recording: Option<ShownRecording>,
     arp_told: usize,
+    alerts_told: u64,
 }
 
 #[derive(PartialEq)]
@@ -179,7 +188,7 @@ struct ShownRecording {
 }
 
 impl Shown {
-    fn of(view: &WatchView, arp_told: usize) -> Self {
+    fn of(view: &WatchView, arp_told: usize, alerts_told: u64) -> Self {
         let capture = &view.capture;
         let watched = match capture.device_choice {
             DeviceChoice::Device(hardware) => Some(Watched {
@@ -204,6 +213,7 @@ impl Shown {
                 failure: recording.progress.failure.clone(),
             }),
             arp_told,
+            alerts_told,
         }
     }
 }
@@ -369,6 +379,7 @@ mod tests {
             maker: None,
             recording: None,
             arp_warnings: Vec::new(),
+            alerts: Vec::new(),
         }
     }
 
@@ -672,6 +683,71 @@ mod tests {
         let heard = watcher.look(&sniffer, None);
         assert_eq!(heard.sightings.rows.len(), 1);
         assert_ne!(heard.revision, empty.revision);
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
+    fn hands_over_each_alert_once_and_moves_when_one_comes_with_nothing_else_changed() {
+        use crate::alerts::{Alert, AlertKind};
+        use crate::devices::{NeighbourRow, NeighbourState};
+        use crate::sniffer::StorageOnly;
+        use crate::storage::Edit;
+        use crate::test_support::{CONSOLE, ScriptedNeighbours, hotspot};
+
+        const CONSOLE_HARDWARE: [u8; 6] = [0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03];
+        const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+        let phone = Ipv4Addr::new(192, 168, 137, 31);
+        let row = |hardware, address: Ipv4Addr| NeighbourRow {
+            hardware,
+            addresses: vec![address.into()],
+            state: NeighbourState::Usable,
+        };
+        let scratch = Scratch::new();
+        let storage = StorageOnly::open(Ok(scratch.folders())).expect("the storage starts");
+        assert_eq!(
+            storage.edit(Edit::SetAlert {
+                kind: AlertKind::NewDevice,
+                is_enabled: true
+            }),
+            Ok(())
+        );
+        assert_eq!(storage.stop(), Ok(()));
+        let neighbours = ScriptedNeighbours::showing(vec![row(CONSOLE_HARDWARE, CONSOLE)]);
+        let sniffer = TestEngine::default()
+            .on(&ManualClock::default())
+            .keeping(&scratch)
+            .capturing(TestCapture::with(vec![hotspot()], Opening::Holds))
+            .naming(neighbours.clone())
+            .build()
+            .expect("the Sniffer starts");
+        assert_eq!(
+            sniffer.ready(
+                &[Need::Started(None), Need::Notebook, Need::Lists],
+                None,
+                &|| false
+            ),
+            Readiness::Ready
+        );
+        let mut watcher = Watcher::default();
+        let quiet = watcher.look(&sniffer, None);
+        assert_eq!(quiet.alerts, []);
+        neighbours.show(vec![
+            row(CONSOLE_HARDWARE, CONSOLE),
+            row(PHONE_HARDWARE, phone),
+        ]);
+        let joined = watcher.look(&sniffer, None);
+        assert_eq!(
+            joined.alerts,
+            [Alert::NewDevice {
+                hardware: PHONE_HARDWARE,
+                addresses: vec![phone.into()],
+                maker: None,
+            }]
+        );
+        assert_ne!(joined.revision, quiet.revision);
+        let again = watcher.look(&sniffer, None);
+        assert_eq!(again.alerts, []);
+        assert_eq!(again.revision, joined.revision);
         assert_eq!(sniffer.stop(), Ok(()));
     }
 

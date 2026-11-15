@@ -1,6 +1,6 @@
 use crate::capture::NpcapError;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 #[cfg(windows)]
 use crate::capturing::fixture::ready;
@@ -10,6 +10,7 @@ use crate::peers::PEER_LIMIT;
 use crate::adapter::{Absence, Adapter};
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Statistics, Unopened};
 use crate::datagram::{Datagram, Direction, Syn};
+use crate::lock::Recovered;
 use crate::message::Message;
 use crate::mirroring::Mirroring;
 use crate::npcap::NpcapProblem;
@@ -610,9 +611,7 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
         .set_adapters(computer_adapters(HOME, IDLE, IDLE));
     bench.capture.probe_listings(move || {
         let state = reader.read(|capturing| capturing.state().clone());
-        seen.lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .push(state);
+        seen.lock().recovered().push(state);
     });
     assert!(bench.has_captured(
         0,
@@ -623,7 +622,7 @@ fn a_reader_never_sees_a_failure_that_listing_again_turns_into_a_pause() {
     assert!(
         bench.has_settled(|capturing| matches!(capturing.state(), CaptureState::Paused { .. }))
     );
-    let read = read.lock().unwrap_or_else(PoisonError::into_inner).clone();
+    let read = read.lock().recovered().clone();
     assert!(
         matches!(read.as_slice(), [CaptureState::Capturing { .. }]),
         "{read:?}"
@@ -895,10 +894,7 @@ fn datagrams_that_wait_together_reach_the_history_in_one_letter() {
                     && is_holding.swap(false, std::sync::atomic::Ordering::AcqRel)
                 {
                     let _ = entered.send(());
-                    let _ = gate
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .recv_timeout(PATIENCE);
+                    let _ = gate.lock().recovered().recv_timeout(PATIENCE);
                 }
                 true
             })))

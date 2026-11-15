@@ -1,10 +1,11 @@
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 
 use super::Network;
 use crate::connectivity::Reach;
 use crate::http::Exchange;
+use crate::lock::Recovered;
 use crate::service::Sink;
 use crate::test_support::ServedPages;
 
@@ -32,12 +33,7 @@ impl Hold {
 
     fn wait(&self) {
         let _ = self.entered.send(());
-        let _ = crate::service::waiting_outside(|| {
-            self.release
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .recv()
-        });
+        let _ = crate::service::waiting_outside(|| self.release.lock().recovered().recv());
     }
 }
 
@@ -111,7 +107,7 @@ impl ScriptedNetwork {
     }
 
     fn script(&self) -> MutexGuard<'_, Script> {
-        self.script.lock().unwrap_or_else(PoisonError::into_inner)
+        self.script.lock().recovered()
     }
 
     #[must_use]

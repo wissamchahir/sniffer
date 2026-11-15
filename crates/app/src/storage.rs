@@ -304,7 +304,7 @@ fn choose(
     let mirroring = match options.get(MIRROR_FLAG).filter(|given| has_words(given)) {
         Some(given) => Some(
             Mirroring::parse(given)
-                .ok_or_else(|| CommandFailure::Usage(wording::not_on_or_off(given)))?,
+                .ok_or_else(|| CommandFailure::Usage(wording::not_on_or_off(MIRROR_FLAG, given)))?,
         ),
         None => None,
     };

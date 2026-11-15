@@ -10,6 +10,7 @@ use std::net::IpAddr;
 use std::time::SystemTime;
 
 use crate::adapter::Choice;
+use crate::alerts::AlertSettings;
 use crate::mirroring::Mirroring;
 use crate::watching::DeviceChoice;
 
@@ -87,6 +88,11 @@ impl Stored {
         self.settings.line_target()
     }
 
+    #[must_use]
+    pub fn alerts(&self) -> AlertSettings {
+        self.settings.alerts()
+    }
+
     pub(crate) fn readable(&self) -> Result<(), Problem> {
         match &self.notebook_problem {
             Some(problem) => Err(problem.clone()),
@@ -146,6 +152,7 @@ impl Stored {
             Change::ChoseDevice(device) => self.settings.apply_device(device),
             Change::ChoseMirroring(mirroring) => self.settings.apply_mirroring(mirroring),
             Change::ChoseTarget(target) => self.settings.apply_line_target(target),
+            Change::SetAlert { kind, is_enabled } => self.settings.apply_alert(kind, is_enabled),
         }
     }
 }
@@ -166,7 +173,7 @@ pub(crate) mod tests {
     use std::io::Cursor;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
     use std::sync::mpsc;
-    use std::sync::{Arc, Mutex, PoisonError};
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use super::{
@@ -185,6 +192,7 @@ pub(crate) mod tests {
     use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::location::{AsNumber, Country};
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
@@ -302,19 +310,13 @@ pub(crate) mod tests {
 
     impl RecordingPinger {
         fn asked(&self) -> Vec<IpAddr> {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone()
+            self.asked.lock().recovered().clone()
         }
     }
 
     impl Pinger for RecordingPinger {
         fn echo(&self, target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
-            self.asked
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .push(target);
+            self.asked.lock().recovered().push(target);
             Reply::TimedOut
         }
     }

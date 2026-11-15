@@ -1,13 +1,14 @@
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
 
+use sniffer_engine::lock::Recovered;
 use sniffer_engine::service::Doorbell;
 
 static IS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static DOORBELL: Mutex<Option<Doorbell>> = Mutex::new(None);
 
 fn doorbell() -> std::sync::MutexGuard<'static, Option<Doorbell>> {
-    DOORBELL.lock().unwrap_or_else(PoisonError::into_inner)
+    DOORBELL.lock().recovered()
 }
 
 #[cfg(any(windows, test))]
@@ -38,7 +39,7 @@ pub(crate) fn stop_listening() {
 #[cfg(test)]
 pub(crate) fn serialize_interrupt_tests() -> std::sync::MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
-    LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+    LOCK.lock().recovered()
 }
 
 #[cfg(test)]

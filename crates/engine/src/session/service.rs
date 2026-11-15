@@ -113,7 +113,7 @@ impl SessionService {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Mutex, PoisonError, mpsc};
+    use std::sync::{Mutex, mpsc};
     use std::time::{Duration, Instant, SystemTime};
 
     use super::super::clock::TICK;
@@ -123,6 +123,7 @@ mod tests {
     use crate::capture::CaptureEvent;
     use crate::capturing::{Closing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
+    use crate::lock::Recovered;
     use crate::service::Sink;
     use crate::service::{Changes, Handle, MAILBOX_CEILING, Waited, start};
     use crate::session::numbers::tests::report_with;
@@ -672,7 +673,7 @@ mod tests {
             )));
         let found = Mutex::new(None);
         assert!(until(&sniffer, || {
-            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = found.lock().recovered();
             *found = sniffer
                 .history(Query::Peer(PLAYER.into()))
                 .expect("history answers")
@@ -710,7 +711,7 @@ mod tests {
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
         assert!(until(&sniffer, || {
-            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = found.lock().recovered();
             *found = sniffer
                 .history(Query::Peer(PLAYER.into()))
                 .expect("history answers")
@@ -719,7 +720,7 @@ mod tests {
         }));
         let found = found
             .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .expect("the peer is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
         assert_eq!(sniffer.stop(), Ok(()));
@@ -749,11 +750,7 @@ mod tests {
         fn owner(&self, _address: IpAddr) -> Owner {
             let visit = self.visits.fetch_add(1, Ordering::AcqRel) + 1;
             if visit == self.held_at
-                && let Some(release) = self
-                    .release
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .take()
+                && let Some(release) = self.release.lock().recovered().take()
             {
                 let _ = release.recv();
             }
@@ -799,7 +796,7 @@ mod tests {
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
         assert!(until(&sniffer, || {
-            let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = found.lock().recovered();
             *found = sniffer
                 .history(Query::Peer(PLAYER.into()))
                 .expect("history answers")
@@ -814,7 +811,7 @@ mod tests {
         }));
         let found = found
             .into_inner()
-            .unwrap_or_else(PoisonError::into_inner)
+            .recovered()
             .expect("the peer is in history");
         assert_eq!((found.sniffs, found.join_count, found.rejoins()), (1, 2, 1));
         let joins: Vec<(SystemTime, SystemTime, u64, u64)> = found

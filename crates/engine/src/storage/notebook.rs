@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::net::IpAddr;
 
 use crate::adapter::Choice;
+use crate::alerts::AlertKind;
 use crate::database::{Database, DatabaseError, DatabaseFailure, Row, Value};
 use crate::hiding::{Outcome, Rule, RuleBook, RuleId, Step};
 use crate::mirroring::Mirroring;
@@ -178,6 +179,10 @@ pub enum Edit {
     ChooseDevice(DeviceChoice),
     ChooseMirroring(Mirroring),
     LineTarget(IpAddr),
+    SetAlert {
+        kind: AlertKind,
+        is_enabled: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -208,6 +213,7 @@ pub(crate) enum Change {
     ChoseDevice(DeviceChoice),
     ChoseMirroring(Mirroring),
     ChoseTarget(IpAddr),
+    SetAlert { kind: AlertKind, is_enabled: bool },
 }
 
 pub(crate) struct Loaded {
@@ -261,6 +267,8 @@ pub(crate) fn apply(database: &Database, edit: &Edit) -> Result<Change, EditErro
         Edit::LineTarget(target) => {
             settings::set_line_target(database, *target).map(Change::ChoseTarget)
         }
+        Edit::SetAlert { kind, is_enabled } => settings::set_alert(database, *kind, *is_enabled)
+            .map(|(kind, is_enabled)| Change::SetAlert { kind, is_enabled }),
     })
 }
 
@@ -480,6 +488,7 @@ fn read<T>(
 
 #[cfg(test)]
 mod tests {
+    use crate::alerts::{AlertKind, AlertSettings};
     use crate::database::DatabaseFailure;
     use crate::mirroring::Mirroring;
     use std::collections::BTreeSet;
@@ -577,6 +586,18 @@ mod tests {
             ))),
             Edit::ChooseDevice(DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])),
             Edit::ChooseMirroring(Mirroring::On),
+            Edit::SetAlert {
+                kind: AlertKind::ListedPeer,
+                is_enabled: true,
+            },
+            Edit::SetAlert {
+                kind: AlertKind::LineLoss,
+                is_enabled: true,
+            },
+            Edit::SetAlert {
+                kind: AlertKind::LineLoss,
+                is_enabled: false,
+            },
         ];
         for (seconds, change) in (1..).zip(changes) {
             assert_eq!(edit(&database, &change, seconds), Ok(()));
@@ -619,6 +640,10 @@ mod tests {
             DeviceChoice::Device([0x28, 0x6f, 0xb9, 0x01, 0x02, 0x03])
         );
         assert_eq!(loaded.settings.mirroring(), Mirroring::On);
+        assert_eq!(
+            loaded.settings.alerts(),
+            AlertSettings::default().with(AlertKind::ListedPeer, true)
+        );
     }
 
     #[test]
@@ -987,6 +1012,37 @@ mod tests {
             [(RuleId(1), Target::Address(FRIEND.into()), true)]
         );
         assert_eq!(loaded.settings.choice(), &Choice::Automatic);
+    }
+
+    #[test]
+    fn reads_each_alert_as_off_unless_its_row_says_on() {
+        let scratch = Scratch::new();
+        let database = File::Notebook.open(scratch.path()).expect("it opens");
+        assert_eq!(
+            opened(&database).settings.alerts(),
+            AlertSettings::default()
+        );
+        for (name, value) in [
+            ("alert-new-peer", "on"),
+            ("alert-listed-peer", "maybe"),
+            ("alert-new-device", "OFF"),
+            ("alert-line-loss", " On "),
+            ("alert-from-a-newer-sniffer", "on"),
+        ] {
+            database
+                .prepare("INSERT INTO settings(name, value) VALUES (?, ?)")
+                .expect("an insert")
+                .run(&[Value::Text(name), Value::Text(value)])
+                .expect("SQLite stores the row");
+        }
+        let loaded = load(&database).expect("it reads the rows");
+        assert_eq!(loaded.skipped, 0);
+        assert_eq!(
+            loaded.settings.alerts(),
+            AlertSettings::default()
+                .with(AlertKind::NewPeer, true)
+                .with(AlertKind::LineLoss, true)
+        );
     }
 
     #[test]

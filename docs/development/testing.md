@@ -23,6 +23,24 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 `#![deny(unreachable_pub)]` in `crates/engine/src/lib.rs` and `Sniffer`'s private fields are rules, so no test checks that they are there.
 Four source checks stay because no compiler or Clippy rule can say what they say: `libpcap.rs` binds no function that sends, `Neighbours` in `devices.rs` declares only `read`, `lib.rs` keeps the modules the app never uses private, and each shared number is written once.
 
+## The test runner
+
+`cargo test --workspace --locked` stays the runner: cargo-nextest 0.9.152 measured no faster, and it is a second tool to install.
+The comparison on 2026-11-16 ran `cargo test --workspace --locked` against `cargo nextest run --workspace --locked --no-fail-fast`, with nextest installed by `cargo install cargo-nextest --version 0.9.152 --locked`.
+`--no-fail-fast` makes nextest run every test after a failure, as `cargo test` does.
+Three cold runs and six warm runs of each, alternating the two runners so both saw the same other work on the machine, took these wall times:
+
+| System                      | Runner       | Cold, median (range), s | Warm, median (range), s |
+| --------------------------- | ------------ | ----------------------- | ----------------------- |
+| macOS, 10 logical cores     | `cargo test` | 62.9 (51.0 to 74.6)     | 29.9 (25.1 to 53.1)     |
+| macOS, 10 logical cores     | nextest      | 51.4 (51.0 to 52.6)     | 35.2 (25.0 to 42.2)     |
+| Windows 11, 8 logical cores | `cargo test` | 112.4 (99.8 to 153.0)   | 37.5 (30.5 to 53.2)     |
+| Windows 11, 8 logical cores | nextest      | 101.3 (100.7 to 114.3)  | 42.6 (34.8 to 57.1)     |
+
+The cold runs are mostly the build, and their low ends agree within a second on each system, so their medians show the load rather than the runner.
+The warm gap is smaller than the spread on both systems, so the two runners measured the same within the noise, and most of the suite is the engine's own binary, 1,504 of the 1,917 tests on Windows 11, where both runners already use every core.
+`cargo test` also runs the doc tests, and it needs no second tool.
+
 ## Tests that stay independent
 
 Ten ways a test once broke another test, or passed only by timing, and what to do instead:
@@ -63,6 +81,7 @@ Each seam a test replaces has one scripted test adapter, kept beside the seam, t
 - `sniffer_engine::lists::KnownDigests` answers the hashing seam with real SHA-256 digests from a table of fixed inputs, each named by its source, and `KnownDigests::refusing` answers as a failed BCrypt call does.
   A Windows test checks every digest in the table against BCrypt, and an input outside the table ends the test, so no test passes on a wrong digest.
 - `sniffer_engine::local_time::ScriptedZoneClock` answers the zone clock seam from the UTC offset in minutes a test gives each zone, and `TestEngine::zoning` hands it to the engine, so a test needs no ICU.
+- `sniffer_engine::test_support::ScriptedNeighbours` answers the neighbour seam from the table rows a test gives it: `showing` sets the first reading, `then` adds each later one, `show` replaces them between two reads, and `reads` counts how often the engine read, so a test of the alerts can add a device between two looks and prove that nothing was read while no capture ran, and `TestEngine::naming` hands it to the engine.
   The Windows tests read `WindowsZoneClock` at fixed instants, with and without daylight saving time, and check that Windows' ICU knows every zone of the built-in cities.
 - `sniffer_engine::network::ScriptedNetwork` answers the network seam: it serves the pages of a `ServedPages`, or refuses with a reason, reports the reach the test names to every watcher, and can go offline when an address is fetched.
   A service that has to stop is scripted by name, with `dying_in_watch` or `dying_in_exchange`, and a start the test holds is scripted with a `Hold` it releases.

@@ -4,11 +4,12 @@ use std::ops::Deref;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::capture::STATISTICS_INTERVAL;
+use crate::lock::Recovered;
 use crate::message::Message;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -249,7 +250,7 @@ struct Lifecycle {
 
 impl Lifecycle {
     fn die(&self, cause: Cause) {
-        let mut death = self.death.write().unwrap_or_else(PoisonError::into_inner);
+        let mut death = self.death.write().recovered();
         if death.is_none() {
             let order = self.deaths.fetch_add(1, Ordering::Relaxed);
             *death = Some(Death { order, cause });
@@ -257,10 +258,7 @@ impl Lifecycle {
     }
 
     fn death(&self) -> Option<Death> {
-        self.death
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.death.read().recovered().clone()
     }
 
     fn phase(&self) -> ServicePhase {
@@ -708,10 +706,7 @@ impl<S: Service> Handle<S> {
 
     pub fn finish_within(mut self, longest: Duration) -> Result<(), FinishError> {
         self.commands.finish();
-        let ending = self
-            .ending
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner);
+        let ending = self.ending.get_mut().recovered();
         match ending.recv_timeout(longest) {
             Err(RecvTimeoutError::Timeout) => Err(FinishError::StillRunning(S::THREAD.to_owned())),
             Ok(()) | Err(RecvTimeoutError::Disconnected) => {
@@ -1068,13 +1063,7 @@ impl<T> Publisher<T> {
 
 impl<T: Clone> Publisher<T> {
     pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
-        let result = change(Arc::make_mut(
-            &mut self
-                .view
-                .shared
-                .write()
-                .unwrap_or_else(PoisonError::into_inner),
-        ));
+        let result = change(Arc::make_mut(&mut self.view.shared.write().recovered()));
         self.doorbell.ring();
         result
     }
@@ -1136,7 +1125,7 @@ impl<T> View<T> {
 }
 
 fn latest<T>(shared: &RwLock<Arc<T>>) -> Arc<T> {
-    Arc::clone(&shared.read().unwrap_or_else(PoisonError::into_inner))
+    Arc::clone(&shared.read().recovered())
 }
 
 #[cfg(test)]
@@ -1145,7 +1134,7 @@ pub(crate) mod tests {
     use std::iter;
     use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
     use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
-    use std::sync::{Arc, Mutex, PoisonError, RwLock};
+    use std::sync::{Arc, Mutex, RwLock};
     use std::thread;
     use std::time::{Duration, Instant};
 
@@ -1154,6 +1143,7 @@ pub(crate) mod tests {
         MAILBOX_CEILING, Mailbox, Moment, Publisher, Reply, Service, ServicePhase, Sink,
         StartError, StartFailure, Stopped, View, Worker, cause_of, start, start_on,
     };
+    use crate::lock::Recovered;
     use crate::message::Message;
     use crate::test_support::{ManualClock, settle, until};
 
@@ -2602,10 +2592,7 @@ pub(crate) mod tests {
                 |word: String| word,
                 move |_| {
                     let _ = entered.send(());
-                    let _ = gate
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .recv_timeout(PATIENCE);
+                    let _ = gate.lock().recovered().recv_timeout(PATIENCE);
                     true
                 },
                 |_| 1,

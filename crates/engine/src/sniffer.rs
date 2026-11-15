@@ -1,9 +1,10 @@
 use std::net::IpAddr;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::adapter::{CaptureAdapter, Choice};
+use crate::alerts::{AlertSettings, Tracker};
 use crate::analysis::NetworkOwners;
 use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
@@ -122,6 +123,7 @@ pub struct Sniffer {
     neighbours: Box<dyn Neighbours>,
     owners: NetworkOwners,
     zones: Box<dyn ZoneClock>,
+    alerts: Mutex<Tracker>,
 }
 
 fn history_sink<S: Service>(
@@ -358,6 +360,7 @@ impl Sniffer {
             neighbours,
             owners: NetworkOwners::built_in(),
             zones,
+            alerts: Mutex::default(),
         })
     }
 
@@ -587,6 +590,14 @@ impl Sniffer {
         &self.lists
     }
 
+    pub(crate) fn line_handle(&self) -> &Handle<LineService> {
+        &self.line
+    }
+
+    pub(crate) fn alert_tracker(&self) -> &Mutex<Tracker> {
+        &self.alerts
+    }
+
     pub(crate) fn session_handle(&self) -> Option<&Handle<SessionService>> {
         self.session.as_ref()
     }
@@ -655,6 +666,10 @@ impl Sniffer {
 
     pub(crate) fn has_flushed_capture(&self) -> bool {
         self.capture.has_flushed()
+    }
+
+    pub(crate) fn has_flushed_line(&self) -> bool {
+        self.line.has_flushed()
     }
 
     #[cfg(windows)]
@@ -746,6 +761,11 @@ impl StorageOnly {
         self.storage.read(|stored| stored.notes(peer))
     }
 
+    #[must_use]
+    pub fn alert_settings(&self) -> AlertSettings {
+        self.storage.read(Stored::alerts)
+    }
+
     pub fn export(&self) -> Result<Export, ExportFailure> {
         let file = self
             .storage
@@ -790,7 +810,7 @@ impl StorageOnly {
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex, PoisonError, mpsc};
+    use std::sync::{Arc, Mutex, mpsc};
     use std::time::{Duration, Instant};
 
     use super::{Sniffer, StopError, StorageOnly, Wiring, stop_error, wait_for_answer};
@@ -811,6 +831,7 @@ mod tests {
     use crate::lists::tests::Computer;
     use crate::local_time::{ScriptedZoneClock, ZoneClock};
     use crate::location::Zone;
+    use crate::lock::Recovered;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
     use crate::message::Message;
@@ -1683,11 +1704,7 @@ mod tests {
     impl Pinger for HeldPinger {
         fn echo(&self, _target: IpAddr, _timeout: Duration, _hop_limit: Option<u8>) -> Reply {
             let _ = self.started.send(());
-            let _ = self
-                .gate
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .recv();
+            let _ = self.gate.lock().recovered().recv();
             Reply::TimedOut
         }
     }

@@ -1,8 +1,9 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, RwLock};
 
 use crate::block::AddressBlock;
 use crate::lists::csv::rows;
+use crate::lock::Recovered;
 use crate::lookups::Family;
 use crate::teredo;
 
@@ -181,7 +182,7 @@ impl Registry {
     }
 
     pub(crate) fn install(&self, blocks: &SpecialBlocks) {
-        let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        let mut held = self.0.write().recovered();
         match held.as_mut() {
             Some(installed) => installed.replace(blocks),
             None => *held = Some(blocks.clone()),
@@ -189,11 +190,7 @@ impl Registry {
     }
 
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
-        let specials = self
-            .0
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let specials = self.0.read().recovered().clone();
         specials.is_some_and(|specials| specials.is_public(address))
     }
 }

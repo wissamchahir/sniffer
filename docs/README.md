@@ -14,6 +14,7 @@ Every doc, sorted by what you need from it.
 
 | Doc                                            | Covers                                                      |
 | ---------------------------------------------- | ----------------------------------------------------------- |
+| [Alerts](guides/alerts.md)                     | What `watch` and `record` tell you as it happens            |
 | [Hiding peers](guides/hiding-peers.md)         | Hide rules, with examples                                   |
 | [Labels and lists](guides/labels-and-lists.md) | Labels, notes and lists of your own                         |
 | [Recording](guides/recording.md)               | Recording a session at the console, and the report it gives |
