@@ -299,7 +299,7 @@ impl Lists {
                     is_stale: upkeep.is_stale,
                     is_fetching: upkeep.is_fetching,
                     error: upkeep.memory.error().cloned(),
-                    credit: entry.credit,
+                    credit: entry.credit.map(|credit| credit.text),
                 }
             })
             .collect()
@@ -310,7 +310,7 @@ impl Lists {
 pub fn credits() -> Vec<(StaticText<'static>, StaticText<'static>)> {
     CATALOGUE
         .iter()
-        .filter_map(|entry| entry.credit.map(|credit| (entry.owner, credit)))
+        .filter_map(|entry| entry.credit.map(|credit| (credit.owner, credit.text)))
         .collect()
 }
 

@@ -13,7 +13,13 @@ pub(crate) struct CatalogueEntry {
     pub(crate) source: ListSource,
     pub(crate) is_built_in: bool,
     pub(crate) every: Every,
-    pub(crate) credit: Option<&'static str>,
+    pub(crate) credit: Option<Credit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Credit {
+    pub(crate) owner: &'static str,
+    pub(crate) text: &'static str,
 }
 
 pub(crate) enum ListKind {
@@ -698,7 +704,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
         is_built_in: false,
         every: WEEKLY,
-        credit: Some(BRIANHAMA_LICENSE),
+        credit: Some(Credit {
+            owner: "brianhama",
+            text: BRIANHAMA_LICENSE,
+        }),
     },
     CatalogueEntry {
         key: "apnic",
@@ -713,9 +722,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         }),
         is_built_in: false,
         every: WEEKLY,
-        credit: Some(
-            "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.",
-        ),
+        credit: Some(Credit {
+            owner: "APNIC",
+            text: "Users per network by APNIC, https://stats.labs.apnic.net/aspop/. (C) APNIC Pty/Ltd. Re-use with attribution permitted.",
+        }),
     },
     CatalogueEntry {
         key: "user-country",
@@ -780,9 +790,10 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         },
         is_built_in: false,
         every: Every::Month,
-        credit: Some(
-            "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
-        ),
+        credit: Some(Credit {
+            owner: "DB-IP",
+            text: "IP Geolocation by DB-IP, https://db-ip.com, under CC BY 4.0, https://creativecommons.org/licenses/by/4.0/.",
+        }),
     },
     CatalogueEntry {
         key: "ieee-oui",
@@ -1078,6 +1089,7 @@ mod tests {
             .iter()
             .find(|entry| entry.key == "brianhama")
             .and_then(|entry| entry.credit)
+            .map(|credit| credit.text)
             .expect("brianhama's notice");
         assert!(brianhama.starts_with("MIT License\n\nCopyright (c) 2025 Brian Hamachek"));
     }
@@ -1085,31 +1097,35 @@ mod tests {
     #[test]
     fn credits_match_their_rows_in_the_notices() {
         const NOTICES: &str = include_str!("../../../../docs/reference/notices.md");
-        for entry in CATALOGUE.iter().filter(|entry| entry.credit.is_some()) {
-            let credit = entry.credit.expect("a credit");
+        for credit in CATALOGUE.iter().filter_map(|entry| entry.credit) {
             let row = NOTICES
                 .lines()
                 .filter(|line| line.starts_with("| "))
                 .find(|line| {
                     line.split('|')
                         .nth(1)
-                        .is_some_and(|owner| owner.trim() == entry.owner)
+                        .is_some_and(|owner| owner.trim() == credit.owner)
                 })
                 .map(|line| line.split('|').nth(2).expect("a credit cell").trim())
                 .expect("a row for every credited owner")
                 .replace(['<', '>'], "");
             if row.ends_with("below") {
-                let heading = format!("### {}'s ", entry.owner);
+                let heading = format!("### {}'s ", credit.owner);
                 let below = NOTICES.split(&heading).nth(1).expect("the notice below");
                 let block = below.split("```text\n").nth(1).expect("a fenced notice");
                 let text = block.split("\n```").next().expect("a closed notice").trim();
-                assert_eq!(text, credit.trim(), "{}'s notice differs", entry.owner);
+                assert_eq!(
+                    text,
+                    credit.text.trim(),
+                    "{}'s notice differs",
+                    credit.owner
+                );
             } else {
                 assert_eq!(
                     row.trim_end_matches('.'),
-                    credit.trim_end_matches('.'),
+                    credit.text.trim_end_matches('.'),
                     "{}'s credit differs from the notices",
-                    entry.owner
+                    credit.owner
                 );
             }
         }
@@ -1153,6 +1169,32 @@ mod tests {
             .collect();
         large.sort_unstable();
         assert_eq!(named, large);
+    }
+
+    #[test]
+    fn measurements_names_the_size_of_each_downloaded_list() {
+        for entry in CATALOGUE {
+            let sizes = match &entry.source {
+                ListSource::Feed(download) => {
+                    vec![(entry.key.to_owned(), download.expected.measured)]
+                }
+                ListSource::Page { page, file, .. } => vec![
+                    (format!("{} page", entry.key), page.expected.measured),
+                    (format!("{} file", entry.key), file.measured),
+                ],
+                ListSource::Monthly { packed, .. } => {
+                    vec![(entry.key.to_owned(), packed.measured)]
+                }
+                ListSource::Checksummed { .. } => vec![],
+            };
+            for (title, measured) in sizes {
+                assert_eq!(
+                    crate::test_support::measurement(&title),
+                    Some(measured.value()),
+                    "{title}"
+                );
+            }
+        }
     }
 
     #[test]
