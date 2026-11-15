@@ -905,6 +905,7 @@ mod tests {
                 stayed: Duration::from_secs(90),
             }),
             process: None,
+            rate_factors: None,
         }
     }
 

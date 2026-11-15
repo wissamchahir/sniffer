@@ -630,6 +630,7 @@ fn row(
         hidden_by,
         session: None,
         process: None,
+        rate_factors: None,
     }
 }
 

@@ -1,12 +1,13 @@
 use std::fmt::Display;
 
+use sniffer_engine::rates::Factors;
 use sniffer_engine::source::Sourced;
 
 use crate::command::SAVE_FLAG;
 
 use super::general::{counted, shown, source};
 
-pub(crate) const SIGHTINGS_HEADINGS: [&str; 15] = [
+pub(crate) const SIGHTINGS_HEADINGS: [&str; 16] = [
     "Country",
     "City",
     "Address",
@@ -15,6 +16,7 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 15] = [
     "Sent rate",
     "Received",
     "Received rate",
+    "Rate factor",
     "Last packet",
     "Type",
     "Owner",
@@ -23,6 +25,9 @@ pub(crate) const SIGHTINGS_HEADINGS: [&str; 15] = [
     "Session",
     "Stayed",
 ];
+pub(crate) const RATE_FACTOR_LABEL: &str = "Rate factor";
+pub(crate) const RATE_FACTOR_SOURCE: &str =
+    "against the mean of the peers that spoke in the last whole second";
 pub(crate) const PROCESS_HEADING: &str = "Process";
 pub(crate) const PROCESS_SOURCE: &str = "from Windows' table of each UDP port's process";
 pub(crate) const PEER_DETAIL_LABELS: [&str; 6] = [
@@ -73,4 +78,14 @@ pub(crate) fn not_a_table_file(path: &str) -> String {
 
 pub(crate) fn table_unsaved(path: impl Display, error: impl Display) -> String {
     format!("Sniffer couldn't save the table to {path}: {error}")
+}
+
+pub(crate) fn rate_factor(factors: Factors) -> Option<String> {
+    let parts: Vec<String> = [(factors.packets, "packets"), (factors.bytes, "bytes")]
+        .into_iter()
+        .filter_map(|(factor, unit)| {
+            factor.map(|factor| format!("{}.{}x {unit}", factor.whole, factor.tenths))
+        })
+        .collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
 }

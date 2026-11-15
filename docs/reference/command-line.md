@@ -179,9 +179,9 @@ Capturing, run 1, kernel drops 0
 Watching A4:FC:77:01:02:03, Sony Interactive Entertainment Inc.
 Your line: 14 ms delay, 1.2 ms jitter, 3 of 600 lost, to 1.1.1.1
 Device 192.168.1.17, Intel Corporate, from IEEE ieee-oui, 2026-11-09
-Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Last packet   Type                      Owner     Organization      Label  Session     Stayed
-US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
-US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
+Country  City                       Address         Network                     Sent               Sent rate             Received            Received rate         Rate factor               Last packet   Type                      Owner     Organization      Label  Session     Stayed
+US       Mountain View, California  74.125.250.129  Google LLC (AS15169)        912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, ipverse AS15169  Unlisted  Google LLC               Unmeasured  Unknown
+US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  912 B, 19 packets  19 packets/s, 912 B/s  1.1 kB, 19 packets  19 packets/s, 1.1 kB/s  1.0x packets, 1.0x bytes  1 second ago  Hosting, Cloudflare       Unlisted  Cloudflare, Inc.         Unmeasured  Unknown
 ```
 
 | Line      | Shows                                                                                                                                                                         |
@@ -195,7 +195,7 @@ US       Toronto, Ontario           162.159.207.0   Cloudflare, Inc. (AS13335)  
 | Peers     | How many, with the packets and distinct addresses from before your console sent to them, those left out past 20000 peers, and those left out because another device sent them |
 | Watching  | The chosen device and its maker, once `sniffer choose --device` names one, and the process `--process` names                                                                 |
 | Devices   | Each device on the PC's side, in the order it first sent, with its maker when the IEEE list names one                                                                         |
-| Table     | Each shown peer in the order it first appeared, with its city, its IP type, its owner, its RDAP organization or block name, and your label                                               |
+| Table     | Each shown peer in the order it first appeared, with its city, its rate factor, its IP type, its owner, its RDAP organization or block name, and your label                                               |
 | Stayed    | How long the peer stayed this session, summed over its stays, with time away left out, or `Unknown` without `--numbers`                                                       |
 | Process   | On this PC's own traffic, the program that owns the port the peer's latest packet used, a column shown only once one peer has one                                             |
 
@@ -203,6 +203,9 @@ With a device chosen, the Watching line names it and its maker, and the Peers li
 A chosen device counts in both directions, and a datagram with no hardware address never matches, so the frame adds the sentence `This adapter's packets carry no hardware address, so Sniffer can't tell the devices apart.`.
 The Peers line also counts the IPv6 and Teredo packets Sniffer can't read, each only when it isn't 0.
 The Sent rate and Received rate columns count the packets in the last whole second that ended, by each packet's own time, and say `0 packets/s, 0 B/s` when the peer was silent in that second.
+The Rate factor column divides the peer's packets, and its bytes, in that same second, sent and received together, by the mean of the peers that spoke in it, and shows tenths as `4.0x packets, 4.1x bytes`, so `1.0x` is the session's own average.
+A peer a hide rule hides is left out of the mean, and the column says `Unknown` when no peer spoke in that second.
+Sniffer sets no cut-off for a high rate, since no source gives one, so the factor is always shown and you decide what is high.
 The Your line line shows the last round-trip time and the RFC 3550 jitter over consecutive answers, with the session's lost echoes out of the echoes sent, and the target from `Sniffer.sqlite`, `1.1.1.1` by default.
 No command changes the target yet.
 Before the first answer it says `no answer yet`; while no echo has been lost it says `no echoes lost`, and after one is lost it keeps both counts, as `3 of 600 lost`.
