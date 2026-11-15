@@ -210,7 +210,12 @@ fn show(
         SightingsLayout::Watch,
         view.line.as_ref(),
         watching(&view).as_deref(),
-    ) + &recording;
+    ) + &recording
+        + &view
+            .arp_warnings
+            .iter()
+            .map(|warning| wording::arp_warning(warning) + "\n")
+            .collect::<String>();
     if let Some(save) = save {
         save.save(&view.sightings, view.now)?;
     }
@@ -342,6 +347,7 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
 
     use sniffer_engine::adapter::{Adapter, AdapterId, Choice, ListFailure};
+    use sniffer_engine::arp::Claim;
     use sniffer_engine::capture::{
         CaptureEnd, CaptureEvent, CaptureFailure, NpcapError, Statistics, Unopened,
     };
@@ -772,6 +778,68 @@ pub(crate) mod tests {
             "{}",
             outcome.output
         );
+    }
+
+    fn arp_claim(address: [u8; 4], hardware: [u8; 6]) -> CaptureEvent {
+        CaptureEvent::Arp(Claim {
+            address: Ipv4Addr::from(address),
+            hardware,
+        })
+    }
+
+    const ROUTER: [u8; 4] = [192, 168, 137, 1];
+    const PHONE: [u8; 4] = [192, 168, 137, 31];
+    const ROUTER_HARDWARE: [u8; 6] = [0x2c, 0x30, 0x33, 0x01, 0x02, 0x03];
+    const PHONE_HARDWARE: [u8; 6] = [0xb2, 0xe8, 0x59, 0x76, 0x0c, 0x90];
+
+    #[test]
+    fn warns_once_of_each_arp_spoofing_case_with_both_addresses() {
+        let outcome = watch(&["--for", "1"], || {
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![
+                    arp_claim(ROUTER, ROUTER_HARDWARE),
+                    arp_claim(PHONE, PHONE_HARDWARE),
+                    arp_claim(ROUTER, PHONE_HARDWARE),
+                    arp_claim(ROUTER, PHONE_HARDWARE),
+                    arp_claim(ROUTER, PHONE_HARDWARE),
+                ]),
+            )
+        });
+        assert_eq!(outcome.code, 0);
+        let spoofing = "Someone on this network may be ARP spoofing. Sniffer only listens and changed nothing.";
+        assert_eq!(
+            outcome
+                .output
+                .lines()
+                .filter(|line| line.starts_with("Warning: "))
+                .collect::<Vec<_>>(),
+            [
+                format!(
+                    "Warning: 192.168.137.1 was at 2C:30:33:01:02:03 and now answers from B2:E8:59:76:0C:90. {spoofing}"
+                ),
+                format!(
+                    "Warning: B2:E8:59:76:0C:90 claimed 192.168.137.31 and now also claims 192.168.137.1. {spoofing}"
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn warns_of_nothing_when_each_address_keeps_its_hardware_address() {
+        let outcome = watch(&["--for", "1"], || {
+            TestCapture::with(
+                vec![wi_fi()],
+                Opening::Delivers(vec![
+                    arp_claim(ROUTER, ROUTER_HARDWARE),
+                    arp_claim(PHONE, PHONE_HARDWARE),
+                    arp_claim(ROUTER, ROUTER_HARDWARE),
+                    arp_claim(PHONE, PHONE_HARDWARE),
+                ]),
+            )
+        });
+        assert_eq!(outcome.code, 0);
+        assert!(!outcome.output.contains("Warning"), "{}", outcome.output);
     }
 
     const REPORT: &str = "## Session numbers\n\n\

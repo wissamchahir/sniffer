@@ -8,6 +8,7 @@ use std::time::Duration;
 use std::time::{Instant, SystemTime};
 
 use crate::StaticText;
+use crate::arp::Claim;
 #[cfg(any(windows, test))]
 use crate::block::AddressBlock;
 #[cfg(any(windows, test))]
@@ -100,6 +101,7 @@ pub enum CaptureEnd {
 pub enum CaptureEvent {
     Datagram(Datagram),
     Unread(Unread),
+    Arp(Claim),
     Statistics(Statistics),
     Idle,
     Ended(CaptureEnd),
@@ -221,7 +223,7 @@ pub(crate) fn filter(network: AddressBlock) -> String {
         "(ip and udp and ip[6:2] & 0x1fff = 0 and {left_out} and \
          ((src net {network} and not dst net {network}) or \
          (dst net {network} and not src net {network}))) or \
-         (ip6 and udp and {left_out})"
+         (ip6 and udp and {left_out}) or arp"
     )
 }
 
@@ -243,7 +245,8 @@ fn run(
             Next::Frame { time, bytes } => {
                 let reading = Datagram::read(bytes, link, network, time, special)
                     .map(CaptureEvent::Datagram)
-                    .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread));
+                    .or_else(|| Unread::of(bytes, link, network).map(CaptureEvent::Unread))
+                    .or_else(|| Claim::of(bytes, link).map(CaptureEvent::Arp));
                 if let Some(reading) = reading
                     && !send(reading)
                 {
@@ -1011,8 +1014,44 @@ mod tests {
             "(ip and udp and ip[6:2] & 0x1fff = 0 and not port 53 and not port 123 and \
              ((src net 192.168.137.0/24 and not dst net 192.168.137.0/24) or \
              (dst net 192.168.137.0/24 and not src net 192.168.137.0/24))) or \
-             (ip6 and udp and not port 53 and not port 123)"
+             (ip6 and udp and not port 53 and not port 123) or arp"
         );
+    }
+
+    #[test]
+    fn reports_the_sender_of_each_arp_frame_beside_the_udp_it_keeps() {
+        use crate::arp::tests::{ROUTER, ROUTER_HARDWARE, arp_frame, claim};
+        use etherparse::ArpOperation;
+
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_793_999_535);
+        let frames = [
+            arp_frame(ArpOperation::REPLY, ROUTER_HARDWARE, ROUTER),
+            udp([192, 168, 1, 17], [74, 125, 250, 129], (50_000, 3478), 20),
+            arp_frame(
+                ArpOperation::REQUEST,
+                ROUTER_HARDWARE,
+                Ipv4Addr::UNSPECIFIED,
+            ),
+        ];
+        let mut script = Script {
+            link_type: libpcap::Linktype::ETHERNET,
+            frames: frames
+                .into_iter()
+                .map(|bytes| Next::Frame {
+                    time,
+                    bytes: bytes.leak(),
+                })
+                .collect(),
+            statistics: Ok(None),
+        };
+        let (events, end) = replay(&mut script);
+        assert_eq!(end, CaptureEnd::Finished);
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events.first(),
+            Some(&CaptureEvent::Arp(claim(ROUTER, ROUTER_HARDWARE)))
+        );
+        assert!(matches!(events.get(1), Some(CaptureEvent::Datagram(_))));
     }
 
     #[test]

@@ -164,6 +164,7 @@ Sniffer checks the frame at most once a second, so a change shows in the next fr
 At a `--for` deadline above zero it takes one last snapshot, and prints that frame when the text changed.
 A peer's row growing older on its own doesn't count as a change.
 Before its first frame, `watch` reads the lists Sniffer cached, so a city, type or maker those lists know shows at once.
+When someone on the network may be ARP spoofing, the frame that first sees it ends with a `Warning:` line for each case, and later frames leave it out, as [capture.md](../concepts/capture.md#the-arp-spoofing-warning) says.
 
 ```text
 Npcap 1.88, captures as a standard user

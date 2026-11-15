@@ -148,8 +148,8 @@ A watch dropped inside its own callback cancels on a new thread, and when that t
 
 ## From a packet to a row
 
-1. Npcap applies the capture filter: IPv4 UDP, a datagram's first fragment only, not port 53 or 123, and only packets that cross the adapter's network boundary, plus every IPv6 UDP packet outside ports 53 and 123.
-2. The capture thread reads each frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
+1. Npcap applies the capture filter: IPv4 UDP, a datagram's first fragment only, not port 53 or 123, and only packets that cross the adapter's network boundary, plus every IPv6 UDP packet outside ports 53 and 123, and every ARP frame.
+2. The capture thread reads each ARP frame into the claim its sender makes, an IPv4 address at a hardware address, which `capturing` checks against the claims it saw before, and each UDP frame into a `Datagram`: its direction, both addresses, both ports and its size, and, for a Teredo packet, the peer its tunnel carries and how its address was read.
 3. On this PC's own traffic, `capturing` names the process that owns the datagram's local port from Windows' UDP table, and with `--process` drops every other process's datagram.
 4. `capturing` counts packets from addresses before your console sent to them, with their distinct addresses, packets left out once the table holds 20,000 peers, and the IPv6 and Teredo packets it can't name as peers, and records the rest in the peer table.
 5. It rings `Changes`, announces each peer's address once when the table first keeps it, and sends each datagram it kept on its feed.

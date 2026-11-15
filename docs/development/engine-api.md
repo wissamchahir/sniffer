@@ -399,6 +399,8 @@ A device's line is not a peer row.
 `Devices::count()` is how many it keeps, and a snapshot shares the devices, so a packet from a known device copies nothing.
 `sniffer.neighbours(&adapter)` adds what Windows already knows without capturing: the neighbour table rows of that adapter's interface, and the Mobile Hotspot clients while a hotspot runs.
 It merges the three sources by hardware address, keeps every address a source named without duplicates, and says which sources named each device.
+`arp::Claim::of(frame, link)` reads the sender of an ARP request or reply, and `Claim::sent_by(&datagram)` reads the sender of a datagram the PC's side sent; the capture reports the first as `capture::CaptureEvent::Arp`.
+`arp::Watch`, which `capturing::Capturing` resets with each run, remembers each address's hardware address and each hardware address's address, and `sniffer.arp_warnings()` lists its `arp::Warning`s in the order they came: `AddressMoved { address, was, now }`, an address that changed hardware address, and `HardwareHoldsTwo { hardware, was, now }`, a hardware address that changed address.
 It reads the neighbour table and the client list, and never sends an ARP request, ping or scan.
 It works while no capture runs, since the capture service lists the adapters and keeps an empty device list.
 
@@ -881,6 +883,7 @@ for row in &sightings.rows {
 ## The watch view
 
 `watch::Watcher::look(&sniffer, recording)` reads one `watch::WatchView`, everything `sniffer watch` shows: `now`, the capture's `Snapshot`, the `Sightings`, the `Locations`, the `line` once an echo was sent, the watched device's `maker`, and, given a `Recording`, its `RecordingProgress`, the recording's `Progress` and the datagrams left behind.
+`arp_warnings` holds the ARP warnings this `Watcher` has not handed over yet, so each one reaches a view once, and the revision moves when one arrives.
 Each view carries a `watch::Revision`, which moves exactly when what the view shows changes, so a front end renders a view only when its revision moved since the one it last showed.
 The revision compares what the watch shows, not the state behind it: kernel drops but not the packets the kernel received, the line's delay in whole milliseconds and its jitter in tenths of one, `line::tenths_of_a_millisecond`, its sent count only once an echo was lost, a hidden peer's address, type and rule but not its traffic, and each rate at the view's `now`.
 A peer's last packet is a time, so `now` moving on alone, which changes only how long ago it reads, keeps the revision; until Npcap is ready, only Npcap's state, the watched device and the recording count, as nothing else shows.

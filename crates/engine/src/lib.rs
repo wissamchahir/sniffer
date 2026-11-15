@@ -2,6 +2,7 @@ pub(crate) type StaticText<'text> = &'text str;
 
 pub mod adapter;
 pub mod analysis;
+pub mod arp;
 pub mod block;
 mod cache;
 pub mod capture;

@@ -4,6 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::adapter::{CaptureAdapter, Choice};
+use crate::arp;
 use crate::capture::STATISTICS_INTERVAL;
 use crate::capturing::{
     Adapters, CaptureService, CaptureSystem, Capturing, Command, Feed, Handled, PauseAnswer,
@@ -415,6 +416,12 @@ impl Sniffer {
     #[must_use]
     pub fn capture(&self) -> Snapshot {
         self.capture.read(Capturing::snapshot)
+    }
+
+    #[must_use]
+    pub fn arp_warnings(&self) -> Vec<arp::Warning> {
+        self.capture
+            .read(|capturing| capturing.arp_warnings().to_vec())
     }
 
     #[must_use]

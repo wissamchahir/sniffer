@@ -61,6 +61,7 @@ Every command and its exit codes are in [command-line.md](../reference/command-l
 | `120 IPv6 packets Sniffer can't read yet`                             | IPv6 UDP crossed the adapter between two addresses that are not link-local or unique-local, and Sniffer can't name its peer yet |
 | `1 Teredo packet Sniffer can't read yet`                              | UDP port 3544 carried an inner packet from a native global address, which Sniffer couldn't name as a peer                       |
 | `Capturing, run 1, kernel drops 5`                                    | Npcap's own buffer dropped 5 packets before Sniffer could read them                                                             |
+| `Warning: ADDRESS was at HARDWARE and now answers from HARDWARE.`     | Someone may be ARP spoofing, and so may a device with a new DHCP address; Sniffer only listens                                  |
 | `Your line: no answer yet, 1 of 1 lost, to 1.1.1.1`                   | The target didn't answer the echo in a second, so this session has lost every echo so far                                       |
 | `Stopped, run 1: Sniffer couldn't start the capture: REASON`          | Windows couldn't start the capture thread, and REASON says why                                                                  |
 | `Stopped, run 1: REASON`                                              | Npcap couldn't open the adapter, and REASON is libpcap's own message                                                            |

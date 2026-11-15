@@ -36,6 +36,21 @@ By default any device on the adapter counts as the console, so a phone or second
 `sniffer devices` names those devices from Windows' neighbour table, the hotspot's client list and the packets a capture saw, without sending anything.
 Sniffer keeps at most 20,000 peers in a capture, and counts the packets it leaves out.
 
+## The ARP spoofing warning
+
+Besides UDP, the capture reads every ARP frame the adapter sees, and each datagram the console sends, as a claim: an IPv4 address at a hardware address.
+Sniffer remembers the hardware address each IPv4 address last claimed and the address each hardware address last claimed, and warns in `sniffer watch` the first time one of two things happens, which an ARP spoofer does:
+
+- One IPv4 address claims a different hardware address than it did.
+- One hardware address claims a different IPv4 address than it did.
+
+The warning names both hardware addresses, or both IPv4 addresses, and prints once for each pair in a capture run, however often the claim repeats.
+A claim from an address of 0.0.0.0, a hardware address of zeros and a multicast hardware address is ignored.
+Sniffer only listens: it never answers, blocks or repairs anything.
+Without promiscuous mode the adapter sees broadcast ARP and the frames addressed to the PC, so a spoofer's reply to another device may go unseen.
+A new address from DHCP, or a device that swaps its network card, makes the same claims a spoofer does, and Sniffer can't tell them apart without a time limit no source gives.
+Sniffer keeps at most 20,000 addresses and 20,000 warnings in a run, as it does peers.
+
 ## Finding the adapter
 
 | Way                         | Sniffer finds it by                        |
