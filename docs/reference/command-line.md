@@ -26,7 +26,8 @@ On any system but Windows, every command prints `Sniffer runs on Windows 11.` an
 | `sniffer analyse FILE [--save NEW]`                                             | Prints a recording's report, and saves its session numbers alone to a new file                                                                                              |
 | `sniffer details ADDRESS`                                                       | Looks up one public IP address through RDAP and reverse DNS                                                                                                                 |
 | `sniffer lists [--for N] [--try LIST --from ADDRESS]`                           | Refreshes the lists that are due, and prints each one's age, records and last error                                                                                         |
-| `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it                                                         |
+| `sniffer rules`                                                                 | Lists each kept hide rule with its number, and whether it is off                                                                                                            |
+| `sniffer unhide KIND RULE`                                                      | Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it                                           |
 | `sniffer type ADDRESS...`                                                       | Prints each IPv4 or IPv6 address's IP type, and whose list matched                                                                                                          |
 | `sniffer types --for N [--adapter ID] [--hide-KIND RULE] [--confirm KIND:RULE]` | Captures for N seconds, then prints each peer's IP type, hiding peers by your rules                                                                                         |
 
@@ -348,6 +349,8 @@ Captures like `watch` for N seconds, prints its last frame, then one type line p
 | `--hide-network AS15169`      | In that network                                                                        |
 | `--hide-organization NAME`    | Whose RDAP answer names that organization, or that block when it lists no organization |
 | `--hide-type hosting`         | Of that type                                                                           |
+| `--hide-country FI`           | In that country, by its two-letter code, as the table shows it                         |
+| `--hide-port 3074/udp`        | That used that port, with `/udp` or `/tcp` to name the protocol                        |
 
 A type is one of `local`, `game-server`, `relay`, `vpn`, `satellite`, `hosting`, `mobile`, `education`, `isp` or `unknown`, and the name Sniffer shows, such as `Hosting`, reads too.
 Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the number it was given, so a removed rule leaves the other numbers as they are and later runs of `types` and `watch` hide by it too, until `sniffer unhide KIND RULE` removes it.
@@ -360,9 +363,18 @@ Each option comes once, and Sniffer keeps each rule in `Sniffer.sqlite` with the
 
 A rule that would hide a Game server network, or the Game server type, stops the command with 2 before it captures, and runs only with `--confirm`, such as `--confirm network:AS46555`, with several rules separated by commas.
 
+### `sniffer rules`
+
+Prints each kept hide rule on its own line with its number, and `(off)` after a rule that is off, or `No hide rules are kept.` when there are none.
+
+```text
+rule 1: country FI
+rule 2: port 3074/udp (off)
+```
+
 ### `sniffer unhide KIND RULE`
 
-Removes the kept rule a hidden peer's line names, by its kind and rule, such as `sniffer unhide organization "Google LLC"`.
+Removes the kept rule a hidden peer's line names, by its kind and rule, such as `sniffer unhide organization "Google LLC"`, `sniffer unhide country fi` or `sniffer unhide port 3074/udp`.
 
 ```text
 The rule for organization Google LLC hides no peer from now on.

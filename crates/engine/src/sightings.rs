@@ -105,7 +105,14 @@ impl Sniffer {
         devices: &Devices,
     ) -> Sightings {
         let (answered, hostnames, registrations) = self.answered(addresses);
-        let (observed, mut located, devices) = self.listed(addresses, &answered, devices);
+        let (mut observed, mut located, devices) = self.listed(addresses, &answered, devices);
+        for peer in &mut observed {
+            peer.country = located.country_code(peer.address);
+            peer.ports = peers
+                .get(peer.address)
+                .map(|found| found.remote_ports.all().collect())
+                .unwrap_or_default();
+        }
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
         let (shown, hidden): (Vec<Observed>, Vec<(Observed, &Rule)>) = match book {
@@ -286,6 +293,14 @@ fn organization_of(
 struct Placings(HashMap<IpAddr, (usize, Located)>);
 
 impl Placings {
+    fn country_code(&self, address: IpAddr) -> Option<String> {
+        let (_, located) = self.0.get(&address)?;
+        located
+            .country
+            .as_ref()
+            .map(|country| country.value.code.clone())
+    }
+
     fn take(&mut self, address: IpAddr) -> Located {
         let Entry::Occupied(mut entry) = self.0.entry(address) else {
             return Located::default();
@@ -385,6 +400,23 @@ mod tests {
     }
 
     #[test]
+    fn names_the_country_code_the_sourced_location_gives_a_peer() {
+        let lists = holding_at(
+            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
+            Some(clock()),
+        );
+        let located_address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
+        let unlocated = IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1));
+        let located = located(&lists, &[located_address, unlocated]);
+        assert_eq!(located.country_code(located_address).as_deref(), Some("FI"));
+        assert_eq!(located.country_code(unlocated), None);
+        assert_eq!(
+            located.country_code(IpAddr::V4(Ipv4Addr::new(9, 9, 9, 9))),
+            None
+        );
+    }
+
+    #[test]
     fn places_every_row_of_an_address_named_twice() {
         let lists = holding_at(
             &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
@@ -420,6 +452,8 @@ mod tests {
             address,
             network: None,
             organization: None,
+            country: None,
+            ports: Vec::new(),
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
                 matched: Matched::Hostname,

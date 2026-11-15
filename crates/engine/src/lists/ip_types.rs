@@ -1753,6 +1753,8 @@ mod tests {
                 address: IpAddr::V6(address),
                 network: Some(AsNumber(15_169)),
                 organization: None,
+                country: None,
+                ports: Vec::new(),
                 classification: known(IpType::Hosting, by("ipverse", AsNumber(15_169))),
                 classification_source: None,
             }

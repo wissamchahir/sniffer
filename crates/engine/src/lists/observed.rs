@@ -10,6 +10,8 @@ pub struct Observed {
     pub address: IpAddr,
     pub network: Option<AsNumber>,
     pub organization: Option<String>,
+    pub country: Option<String>,
+    pub ports: Vec<u16>,
     pub classification: Classification<'static>,
     pub classification_source: Option<Source>,
 }
@@ -28,6 +30,8 @@ impl Lists {
                 Answer::Found(registered) => registered.organization().map(str::to_owned),
                 _ => None,
             },
+            country: None,
+            ports: Vec::new(),
             classification,
             classification_source,
         }

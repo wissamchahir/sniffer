@@ -173,11 +173,11 @@ pub(crate) mod tests {
     use crate::capturing::{CaptureState, Closing, Feed};
     use crate::datagram::Direction;
     use crate::folders::{FolderError, Folders};
-    use crate::hiding::{HideError, Outcome, Rule, RuleId, Target};
+    use crate::hiding::{HideError, Outcome, Protocol, Rule, RuleId, Target};
     use crate::line::Pinger;
     use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
-    use crate::location::AsNumber;
+    use crate::location::{AsNumber, Country};
     use crate::message::Message;
     use crate::service::{Changes, Sink, start};
     use crate::sniffer::{Need, Readiness, Sniffer, StopError, StorageOnly, Why};
@@ -494,6 +494,77 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn saved_country_and_port_rules_hide_their_peers_after_a_restart() {
+        let scratch = Scratch::new();
+        let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
+        let country = Target::Country(Country {
+            code: "FI".to_owned(),
+        });
+        let port = Target::Port {
+            port: 3074,
+            protocol: Some(Protocol::Udp),
+        };
+        assert_eq!(
+            first.hide(vec![country.clone(), port.clone()], &[]),
+            Ok(vec![Outcome::Added(RuleId(1)), Outcome::Added(RuleId(2))])
+        );
+        assert_eq!(first.stop(), Ok(()));
+        let second = sniffer(Ok(scratch.folders()), TestCapture::opened());
+        assert_eq!(
+            second.storage_handle().read(kept),
+            [(RuleId(1), country, true), (RuleId(2), port, true)]
+        );
+        let peer = |address: Ipv4Addr, country: Option<&str>, ports: Vec<u16>| Observed {
+            address: address.into(),
+            network: None,
+            organization: None,
+            country: country.map(str::to_owned),
+            ports,
+            classification: Classification::Known(Typing {
+                ip_type: IpType::Isp,
+                matched: Matched::Hostname,
+                is_stale: false,
+            }),
+            classification_source: None,
+        };
+        let hidden_by = |sniffer: &Sniffer| {
+            sniffer.storage_handle().read(|stored| {
+                stored
+                    .rules
+                    .sort([
+                        peer(Ipv4Addr::new(192, 0, 2, 1), Some("FI"), vec![50_000]),
+                        peer(Ipv4Addr::new(192, 0, 2, 2), Some("SE"), vec![50_000, 3074]),
+                        peer(Ipv4Addr::new(192, 0, 2, 3), Some("SE"), vec![50_000]),
+                    ])
+                    .hidden
+                    .iter()
+                    .map(|(peer, rule)| (peer.address, rule.id))
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            hidden_by(&second),
+            [
+                (Ipv4Addr::new(192, 0, 2, 1).into(), RuleId(1)),
+                (Ipv4Addr::new(192, 0, 2, 2).into(), RuleId(2)),
+            ]
+        );
+        assert_eq!(
+            ask(second.storage_handle(), |reply| {
+                Command::RemoveRule(RuleId(1), reply)
+            }),
+            Ok(())
+        );
+        assert_eq!(second.stop(), Ok(()));
+        let third = sniffer(Ok(scratch.folders()), TestCapture::opened());
+        assert_eq!(
+            hidden_by(&third),
+            [(Ipv4Addr::new(192, 0, 2, 2).into(), RuleId(2))]
+        );
+        assert_eq!(third.stop(), Ok(()));
+    }
+
+    #[test]
     fn a_saved_organization_rule_hides_the_peer_it_names() {
         let scratch = Scratch::new();
         let first = sniffer(Ok(scratch.folders()), TestCapture::opened());
@@ -503,6 +574,8 @@ pub(crate) mod tests {
             address: address.into(),
             network: None,
             organization: organization.map(str::to_owned),
+            country: None,
+            ports: Vec::new(),
             classification: Classification::Known(Typing {
                 ip_type: IpType::Mobile,
                 matched: Matched::Hostname,
@@ -623,6 +696,8 @@ pub(crate) mod tests {
                 address: IpAddr::V6(FRIEND6),
                 network: None,
                 organization: None,
+                country: None,
+                ports: Vec::new(),
                 classification: Classification::Known(Typing {
                     ip_type: IpType::Isp,
                     matched: Matched::Hostname,

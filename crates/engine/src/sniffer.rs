@@ -1258,6 +1258,52 @@ mod tests {
     }
 
     #[test]
+    fn a_port_rule_hides_the_peer_that_used_that_port_and_a_protocol_rule_it_never_saw_hides_none()
+    {
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::default()
+            .capturing(one_pc())
+            .keeping(&scratch)
+            .build()
+            .expect("the services start");
+        assert!(settle(&sniffer.changes, &sniffer.capture, |capturing| {
+            capturing.npcap().is_some()
+        }));
+        assert!(sniffer.capture.has_sent(Command::start()));
+        assert!(until(&sniffer.changes, || {
+            sniffer
+                .capture
+                .read(|capturing| capturing.peers().count() == 1)
+        }));
+        let port = |port, protocol| Target::Port { port, protocol };
+        assert_eq!(
+            sniffer.hide(
+                vec![
+                    port(3075, None),
+                    port(3074, Some(crate::hiding::Protocol::Tcp))
+                ],
+                &[]
+            ),
+            Ok(vec![Outcome::Added(RuleId(1)), Outcome::Added(RuleId(2))])
+        );
+        let hidden = |sniffer: &Sniffer| {
+            sniffer
+                .sightings()
+                .rows
+                .iter()
+                .map(|row| row.hidden_by.as_ref().map(|rule| rule.id))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(hidden(&sniffer), [None]);
+        assert_eq!(
+            sniffer.hide(vec![port(3074, None)], &[]),
+            Ok(vec![Outcome::Added(RuleId(3))])
+        );
+        assert_eq!(hidden(&sniffer), [Some(RuleId(3))]);
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
     fn a_wiring_send_that_a_stopped_capture_refuses_names_it() {
         let changes = Changes::default();
         let capture = start(Capturing::default(), &changes, |publisher, mailbox| {

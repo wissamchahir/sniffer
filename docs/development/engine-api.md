@@ -810,6 +810,7 @@ Rules are kept in `Sniffer.sqlite` through `Sniffer::rules()`, saved the moment 
 A saved rule Sniffer can't read is skipped and counted with the notebook's other bad rows.
 Each rule keeps its number for life, a number is never reused, and a rule keeps whether it is on.
 `hiding::Target` parses a rule's kind and pattern, through `Target::parse(kind, text)`, `Target::from_entry` and `entry` for `kind:pattern`, so the command line and the saved row share one grammar, and the app words a rule in `wording::rule_target`.
+A rule is one of `Target::Address`, `Block`, `Network`, `Organization`, `Type`, `Country(Country)` or `Port { port, protocol }`, and `RuleBook::sort` matches the last two against `Observed::country`, the code of the country the sighting shows, and `Observed::ports`, the ports kept for the peer.
 
 `Sniffer::hide(targets, confirmations)` is the one way to hide, and `crates/engine/src/hiding.rs` owns all of it.
 It refuses a confirmation of no given target, then each target in turn that would hide a Game server network without its own confirmation, then a confirmation of a target that warns of nothing.

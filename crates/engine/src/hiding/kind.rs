@@ -1,9 +1,9 @@
-use super::Target;
+use super::{Protocol, Target};
 use crate::StaticText;
 use crate::block::AddressBlock;
 use crate::lists::ip_types::IpType;
 use crate::lists::{AS_PREFIX, AS_PREFIX_LOWERCASE};
-use crate::location::AsNumber;
+use crate::location::{AsNumber, Country};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum RuleKind {
@@ -12,6 +12,8 @@ pub enum RuleKind {
     Network,
     Organization,
     Type,
+    Country,
+    Port,
 }
 
 struct RuleKindEntry {
@@ -21,7 +23,7 @@ struct RuleKindEntry {
     parse: fn(&str) -> Option<Target>,
 }
 
-const RULE_KINDS: [RuleKindEntry; 5] = [
+const RULE_KINDS: [RuleKindEntry; 7] = [
     RuleKindEntry {
         kind: RuleKind::Address,
         name: "address",
@@ -60,15 +62,46 @@ const RULE_KINDS: [RuleKindEntry; 5] = [
         option: "--hide-type",
         parse: |text| IpType::of(text).map(Target::Type),
     },
+    RuleKindEntry {
+        kind: RuleKind::Country,
+        name: "country",
+        option: "--hide-country",
+        parse: |text| country_of(text).map(Target::Country),
+    },
+    RuleKindEntry {
+        kind: RuleKind::Port,
+        name: "port",
+        option: "--hide-port",
+        parse: |text| port_of(text).map(|(port, protocol)| Target::Port { port, protocol }),
+    },
 ];
 
+fn country_of(text: &str) -> Option<Country> {
+    let is_code =
+        text.len() == COUNTRY_CODE_LEN && text.bytes().all(|byte| byte.is_ascii_alphabetic());
+    is_code.then(|| Country {
+        code: text.to_ascii_uppercase(),
+    })
+}
+
+fn port_of(text: &str) -> Option<(u16, Option<Protocol>)> {
+    match text.split_once('/') {
+        Some((port, protocol)) => Some((port.parse().ok()?, Some(Protocol::named(protocol)?))),
+        None => Some((text.parse().ok()?, None)),
+    }
+}
+
+const COUNTRY_CODE_LEN: usize = 2;
+
 impl RuleKind {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Address,
         Self::Block,
         Self::Network,
         Self::Organization,
         Self::Type,
+        Self::Country,
+        Self::Port,
     ];
 
     fn entry(self) -> &'static RuleKindEntry {
@@ -110,6 +143,8 @@ impl Target {
             Self::Network(_) => RuleKind::Network,
             Self::Organization(_) => RuleKind::Organization,
             Self::Type(_) => RuleKind::Type,
+            Self::Country(_) => RuleKind::Country,
+            Self::Port { .. } => RuleKind::Port,
         }
     }
 
@@ -120,6 +155,11 @@ impl Target {
             Self::Network(network) => format!("{AS_PREFIX}{}", network.number()),
             Self::Organization(organization) => organization.clone(),
             Self::Type(ip_type) => ip_type.key().to_owned(),
+            Self::Country(country) => country.code.clone(),
+            Self::Port { port, protocol } => match protocol {
+                Some(protocol) => format!("{port}/{}", protocol.name()),
+                None => port.to_string(),
+            },
         }
     }
 
@@ -153,9 +193,10 @@ mod tests {
 
     use super::RuleKind;
     use crate::block::AddressBlock;
+    use crate::hiding::Protocol;
     use crate::hiding::Target;
     use crate::lists::ip_types::IpType;
-    use crate::location::AsNumber;
+    use crate::location::{AsNumber, Country};
 
     #[test]
     fn gives_every_rule_kind_its_own_table_entry() {
@@ -175,6 +216,17 @@ mod tests {
             Target::Network(AsNumber(46_555)),
             Target::Organization("Example Hosting".to_owned()),
             Target::Type(IpType::GameServer),
+            Target::Country(Country {
+                code: "FI".to_owned(),
+            }),
+            Target::Port {
+                port: 3074,
+                protocol: None,
+            },
+            Target::Port {
+                port: 3074,
+                protocol: Some(Protocol::Tcp),
+            },
         ];
         for target in targets {
             assert_eq!(
@@ -195,9 +247,71 @@ mod tests {
             "network:AS46555"
         );
         assert_eq!(
+            Target::Country(Country {
+                code: "FI".to_owned()
+            })
+            .entry(),
+            "country:FI"
+        );
+        assert_eq!(
+            Target::Port {
+                port: 3074,
+                protocol: Some(Protocol::Udp)
+            }
+            .entry(),
+            "port:3074/udp"
+        );
+        assert_eq!(
+            Target::Port {
+                port: 3074,
+                protocol: None
+            }
+            .entry(),
+            "port:3074"
+        );
+        assert_eq!(
             Target::from_entry("network:AS46555"),
             Some(Target::Network(AsNumber(46_555)))
         );
+    }
+
+    #[test]
+    fn reads_a_country_by_its_code_and_a_port_by_its_number_and_protocol() {
+        assert_eq!(
+            Target::parse(RuleKind::Country, " fi "),
+            Some(Target::Country(Country {
+                code: "FI".to_owned()
+            }))
+        );
+        for refused in ["", "F", "FIN", "F1", "Finland", "é1"] {
+            assert_eq!(Target::parse(RuleKind::Country, refused), None, "{refused}");
+        }
+        assert_eq!(
+            Target::parse(RuleKind::Port, "3074/UDP"),
+            Some(Target::Port {
+                port: 3074,
+                protocol: Some(Protocol::Udp)
+            })
+        );
+        assert_eq!(
+            Target::parse(RuleKind::Port, "65535"),
+            Some(Target::Port {
+                port: 65_535,
+                protocol: None
+            })
+        );
+        for refused in [
+            "",
+            "65536",
+            "-1",
+            "3074/",
+            "3074/icmp",
+            "/udp",
+            "udp",
+            "3074/udp/x",
+        ] {
+            assert_eq!(Target::parse(RuleKind::Port, refused), None, "{refused}");
+        }
     }
 
     fn fixed(cases: u32) -> ProptestConfig {
@@ -228,6 +342,12 @@ mod tests {
             any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
             "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
             prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+            "[A-Z]{2}".prop_map(|code| Target::Country(Country { code })),
+            (
+                any::<u16>(),
+                prop::option::of(prop::sample::select(vec![Protocol::Udp, Protocol::Tcp]))
+            )
+                .prop_map(|(port, protocol)| Target::Port { port, protocol }),
         ]
     }
 
