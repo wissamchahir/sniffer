@@ -173,14 +173,20 @@ mod tests {
     }
 
     #[test]
-    fn reads_the_example_address_from_the_rfc() {
-        let example = "2001:0:4136:e378:8000:63bf:3fff:fdd2"
-            .parse()
-            .expect("an address");
-        assert_eq!(
-            super::mapped(example),
-            Some((Ipv4Addr::new(192, 0, 2, 45), 40_000))
-        );
+    fn reads_the_example_addresses_of_rfc_6081_figure_2() {
+        for (example, mapped) in [
+            (
+                "2001:0:cb00:7178:0:efff:3fff:fdfe",
+                (Ipv4Addr::new(192, 0, 2, 1), 4_096),
+            ),
+            (
+                "2001:0:c633:6476:0:dfff:3fff:fdf5",
+                (Ipv4Addr::new(192, 0, 2, 10), 8_192),
+            ),
+        ] {
+            let address = example.parse().expect("an address");
+            assert_eq!(super::mapped(address), Some(mapped), "{example}");
+        }
     }
 
     #[test]

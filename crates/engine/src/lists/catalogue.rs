@@ -249,7 +249,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://api.steampowered.com/ISteamApps/GetSDRConfig/v1/?appid=730",
             expected: Expected {
-                measured: Bytes::of(28_807),
+                measured: Bytes::of(28_790),
                 conditional: Unconditional,
             },
         }),
@@ -303,7 +303,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://check.torproject.org/torbulkexitlist",
             expected: Expected {
-                measured: Bytes::of(17_806),
+                measured: Bytes::of(17_775),
                 conditional: IfChanged,
             },
         }),
@@ -324,7 +324,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://api.nordvpn.com/v1/servers?limit=10000&fields[servers.station]&fields[servers.ipv6_station]",
             expected: Expected {
-                measured: Bytes::of(326_310),
+                measured: Bytes::of(320_568),
                 conditional: Unconditional,
             },
         }),
@@ -349,7 +349,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://api.mullvad.net/www/relays/all/",
             expected: Expected {
-                measured: Bytes::of(294_007),
+                measured: Bytes::of(296_085),
                 conditional: IfChanged,
             },
         }),
@@ -370,7 +370,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://serverlist.piaservers.net/vpninfo/servers/v6",
             expected: Expected {
-                measured: Bytes::of(183_075),
+                measured: Bytes::of(171_258),
                 conditional: Unconditional,
             },
         }),
@@ -413,7 +413,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://api.ivpn.net/v5/servers.json",
             expected: Expected {
-                measured: Bytes::of(73_754),
+                measured: Bytes::of(74_348),
                 conditional: Unconditional,
             },
         }),
@@ -618,7 +618,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://www.gstatic.com/vpn/geofeed",
             expected: Expected {
-                measured: Bytes::of(1_078_375),
+                measured: Bytes::of(1_186_032),
                 conditional: IfChanged,
             },
         }),
@@ -642,7 +642,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://ip-ranges.amazonaws.com/ip-ranges.json",
             expected: Expected {
-                measured: Bytes::of(2_753_473),
+                measured: Bytes::of(2_754_476),
                 conditional: IfChanged,
             },
         }),
@@ -694,7 +694,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             page: Remote {
                 address: "https://www.microsoft.com/en-us/download/details.aspx?id=56519",
                 expected: Expected {
-                    measured: Bytes::of(128_294),
+                    measured: Bytes::of(128_298),
                     conditional: Unconditional,
                 },
             },
@@ -703,7 +703,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
                 ends: ".json",
             },
             file: Expected {
-                measured: Bytes::of(4_570_790),
+                measured: Bytes::of(4_655_501),
                 conditional: IfChanged,
             },
         },
@@ -745,7 +745,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://www.digitalocean.com/geo/google.csv",
             expected: Expected {
-                measured: Bytes::of(53_286),
+                measured: Bytes::of(53_437),
                 conditional: Unconditional,
             },
         }),
@@ -781,7 +781,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://geofeed.constant.com/",
             expected: Expected {
-                measured: Bytes::of(21_039),
+                measured: Bytes::of(20_991),
                 conditional: Unconditional,
             },
         }),
@@ -871,7 +871,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://raw.githubusercontent.com/ipverse/as-metadata/master/as.json",
             expected: Expected {
-                measured: Bytes::of(70_098_296),
+                measured: Bytes::of(70_172_159),
                 conditional: IfChanged,
             },
         }),
@@ -904,7 +904,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://stats.labs.apnic.net/aspop/?f=c",
             expected: Expected {
-                measured: Bytes::of(3_884_963),
+                measured: Bytes::of(3_907_689),
                 conditional: Unconditional,
             },
         }),
@@ -920,7 +920,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/user-country.mmdb",
                 expected: Expected {
-                    measured: Bytes::of(7_844_864),
+                    measured: Bytes::of(7_919_072),
                     conditional: Unconditional,
                 },
             },
@@ -944,7 +944,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
             file: Remote {
                 address: "https://github.com/sapics/ip-location-db/releases/download/latest/origin-asn.mmdb",
                 expected: Expected {
-                    measured: Bytes::of(10_604_740),
+                    measured: Bytes::of(10_606_287),
                     conditional: Unconditional,
                 },
             },
@@ -987,7 +987,7 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
         source: ListSource::Feed(Remote {
             address: "https://standards-oui.ieee.org/oui/oui.csv",
             expected: Expected {
-                measured: Bytes::of(3_870_579),
+                measured: Bytes::of(3_875_121),
                 conditional: IfChanged,
             },
         }),

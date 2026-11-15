@@ -644,6 +644,8 @@ mod tests {
     const FLAGGED_ONLY: AsNumber = AsNumber(3_005);
     const FLAGGED_OVER_ITS_CAP: AsNumber = AsNumber(3_006);
     const COUNTED_BY_APNIC: AsNumber = AsNumber(3_007);
+    const ANNOUNCED_BY_GCORE_ON_RIPESTAT: &str = "193.36.180.0/24";
+    const ANNOUNCED_BY_MULLVAD_ON_RIPESTAT: &str = "2a10:7402::/32";
 
     struct Heard {
         hostname: Answer<Hostname<'static>>,
@@ -720,10 +722,18 @@ mod tests {
     fn world(stale: &[&str]) -> Lists {
         shelves(
             vec![
-                ("steam", blocks(&["8.8.8.0/24"])),
+                (
+                    "steam",
+                    blocks(&["8.8.8.0/24", ANNOUNCED_BY_MULLVAD_ON_RIPESTAT]),
+                ),
                 (
                     "nordvpn",
-                    blocks(&["8.8.8.0/24", "9.9.9.0/24", "5.5.5.0/24"]),
+                    blocks(&[
+                        "8.8.8.0/24",
+                        "9.9.9.0/24",
+                        "5.5.5.0/24",
+                        ANNOUNCED_BY_GCORE_ON_RIPESTAT,
+                    ]),
                 ),
                 ("starlink", blocks(&["4.4.4.0/24"])),
                 (
@@ -840,11 +850,6 @@ mod tests {
                 ),
             ),
             (
-                [8, 8, 8, 8],
-                Some(AsNumber(216_025)),
-                known(IpType::GameServer, Matched::List("Valve")),
-            ),
-            (
                 [4, 4, 4, 4],
                 None,
                 known(IpType::Satellite, Matched::List("Starlink")),
@@ -875,17 +880,34 @@ mod tests {
                     },
                 ),
             ),
-            (
-                [9, 9, 9, 9],
-                Some(AsNumber(199_524)),
-                known(IpType::Vpn, Matched::List("NordVPN")),
-            ),
             ([7, 7, 7, 7], None, known(IpType::Unknown, Matched::Nothing)),
         ] {
             assert_eq!(
                 lists.classify_on(Ipv4Addr::from(address), network, &SILENT),
                 expected,
                 "{address:?} on {network:?}"
+            );
+        }
+        for (block, network, expected) in [
+            (
+                ANNOUNCED_BY_GCORE_ON_RIPESTAT,
+                AsNumber(199_524),
+                known(IpType::Vpn, Matched::List("NordVPN")),
+            ),
+            (
+                ANNOUNCED_BY_MULLVAD_ON_RIPESTAT,
+                AsNumber(216_025),
+                known(IpType::GameServer, Matched::List("Valve")),
+            ),
+        ] {
+            let address: IpAddr = block
+                .split_once('/')
+                .and_then(|(first, _)| first.parse().ok())
+                .expect("a block starts with its first address");
+            assert_eq!(
+                lists.classify_on(address, Some(network), &SILENT),
+                expected,
+                "{block}"
             );
         }
     }

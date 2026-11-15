@@ -156,10 +156,10 @@ Anything else, like a government or business network.
 MegaFon's records say mobile on some blocks: [RIPE](https://rest.db.ripe.net/search.json?query-string=MF-CENTER-3G-Static-Pool&type-filter=inetnum) names seven of them `MF-CENTER-3G-Static-Pool`, like `37.28.185.0 - 37.28.185.255`, "Center Branch of OJSC MegaFon GPRS Static Pool", and Sniffer reads those blocks as Mobile, as checked on 2026-11-15.
 A mobile address on a console means a phone hotspot or a 4G or 5G router, and Sniffer cannot tell which.
 
-## Measured so far
+## Not measured yet
 
-The reverse DNS rules were checked by hand on a sample of carrier addresses, and named no fixed line as mobile.
-The RDAP rules also call some fixed lines mobile, like a Spanish cable network whose remarks mention mobile and Wi-Fi.
-The 1% and 3% caps were checked by hand on a sample of known networks.
-The sample and the check are not in this repository, so the results can't be re-run.
-Both get checked again on real captures before Sniffer relies on them.
+The 1% and 3% caps, and the mobile and fixed-line words and domains above, are Sniffer's own choice, unmeasured, as of 2026-11-15.
+No ground truth exists for them before a capture.
+An earlier hand check on a sample of carrier addresses and known networks isn't in this repository, so it can't be re-run and counts as no measurement.
+That check saw the RDAP rules call some fixed lines mobile, like a Spanish cable network whose remarks mention mobile and Wi-Fi.
+Real captures measure them before Sniffer relies on them.
