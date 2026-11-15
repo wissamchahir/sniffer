@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::time::SystemTime;
 
-use sniffer_engine::hiding::{RuleKind, Target};
+use sniffer_engine::hiding::{Rule, RuleKind, Target};
 use sniffer_engine::http::{FetchError, HttpsAddress};
 use sniffer_engine::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched};
 use sniffer_engine::lists::{
@@ -21,9 +21,13 @@ pub(crate) const TYPE_USAGE: &str = "sniffer type ADDRESS...";
 pub(crate) const TYPE_SUMMARY: &str =
     "Prints each IPv4 or IPv6 address's IP type and whose list matched";
 pub(crate) const TYPES_USAGE: &str = "sniffer types --for N [--adapter ID] [--hide-KIND RULE, once per kind] [--confirm KIND:RULE,...]";
-pub(crate) const TYPES_SUMMARY: &str = "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization or type";
+pub(crate) const TYPES_SUMMARY: &str = "Captures like watch for N seconds, then prints each peer's IP type and whose list matched, hiding peers by address, block, network, organization, type, country or port";
 pub(crate) const UNHIDE_USAGE: &str = "sniffer unhide KIND RULE";
-pub(crate) const UNHIDE_SUMMARY: &str = "Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it";
+pub(crate) const UNHIDE_SUMMARY: &str = "Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it";
+pub(crate) const RULES_USAGE: &str = "sniffer rules";
+pub(crate) const RULES_SUMMARY: &str =
+    "Lists each kept hide rule with its number, and whether it is off";
+pub(crate) const NO_RULES_KEPT: &str = "No hide rules are kept.";
 pub(crate) const LIST_HEADINGS: [&str; 5] = ["List", "Owner", "Age", "Records", "Last error"];
 pub(crate) const CREDITS_HEADING: &str = "Credits";
 pub(crate) const NO_ADDRESS_GIVEN: &str = "Give at least one IPv4 or IPv6 address.";
@@ -106,6 +110,11 @@ pub(crate) fn rule_expects(kind: RuleKind) -> String {
         RuleKind::Block => "an IP block like 203.0.113.0/24 or 2001:db8::/32".to_owned(),
         RuleKind::Network => "an AS number like AS46555".to_owned(),
         RuleKind::Organization => "an organization's name".to_owned(),
+        RuleKind::Country => "a two-letter country code like FI".to_owned(),
+        RuleKind::Port => {
+            "a port from 0 to 65535, with /udp or /tcp to name the protocol, like 3074 or 3074/udp"
+                .to_owned()
+        }
         RuleKind::Type => format!(
             "one of {}",
             IpType::ALL
@@ -117,6 +126,11 @@ pub(crate) fn rule_expects(kind: RuleKind) -> String {
     }
 }
 
+pub(crate) fn rule_line(rule: &Rule) -> String {
+    let off = if rule.is_on { "" } else { " (off)" };
+    format!("rule {}: {}{off}", rule.id.0, rule_target(&rule.target))
+}
+
 pub(crate) fn rule_target(target: &Target) -> String {
     match target {
         Target::Address(address) => format!("address {address}"),
@@ -124,6 +138,15 @@ pub(crate) fn rule_target(target: &Target) -> String {
         Target::Network(network) => format!("network {}", as_number(*network)),
         Target::Organization(organization) => format!("organization {organization}"),
         Target::Type(named) => format!("type {}", ip_type(*named)),
+        Target::Country(country) => format!("country {}", country.code),
+        Target::Port {
+            port,
+            protocol: None,
+        } => format!("port {port}"),
+        Target::Port {
+            port,
+            protocol: Some(protocol),
+        } => format!("port {port}/{}", protocol.name()),
     }
 }
 
@@ -418,14 +441,14 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::hiding::{RuleKind, Target};
+    use sniffer_engine::hiding::{Protocol, Rule, RuleId, RuleKind, Target};
     use sniffer_engine::lists::ip_types::{Classification, IpType, Matched, Typing};
-    use sniffer_engine::location::{AsNumber, GeoIpError};
+    use sniffer_engine::location::{AsNumber, Country, GeoIpError};
     use sniffer_engine::message::Message;
 
     use super::{
         classification, ip_type, ip_type_named, list_failure, lists_problem, parse_error,
-        rule_expects, rule_target,
+        rule_expects, rule_line, rule_target,
     };
 
     #[test]
@@ -913,6 +936,21 @@ mod tests {
     }
 
     #[test]
+    fn words_a_kept_rule_with_its_number_and_marks_one_that_is_off() {
+        let target = Target::Port {
+            port: 6672,
+            protocol: Some(Protocol::Udp),
+        };
+        let rule = |is_on| Rule {
+            id: RuleId(7),
+            target: target.clone(),
+            is_on,
+        };
+        assert_eq!(rule_line(&rule(true)), "rule 7: port 6672/udp");
+        assert_eq!(rule_line(&rule(false)), "rule 7: port 6672/udp (off)");
+    }
+
+    #[test]
     fn words_each_hide_rule_and_what_each_kind_takes() {
         let block = AddressBlock::try_from("203.0.113.0/24").expect("a block");
         assert_eq!(
@@ -922,6 +960,17 @@ mod tests {
                 Target::Network(AsNumber(46_555)),
                 Target::Organization("Example Hosting".to_owned()),
                 Target::Type(IpType::GameServer),
+                Target::Country(Country {
+                    code: "FI".to_owned(),
+                }),
+                Target::Port {
+                    port: 3074,
+                    protocol: None,
+                },
+                Target::Port {
+                    port: 3074,
+                    protocol: Some(Protocol::Udp),
+                },
             ]
             .iter()
             .map(rule_target)
@@ -932,6 +981,9 @@ mod tests {
                 "network AS46555",
                 "organization Example Hosting",
                 "type Game server",
+                "country FI",
+                "port 3074",
+                "port 3074/udp",
             ]
         );
         assert_eq!(
@@ -942,6 +994,9 @@ mod tests {
                 "an AS number like AS46555".to_owned(),
                 "an organization's name".to_owned(),
                 "one of local, game-server, relay, vpn, satellite, hosting, mobile, education, isp, unknown"
+                    .to_owned(),
+                "a two-letter country code like FI".to_owned(),
+                "a port from 0 to 65535, with /udp or /tcp to name the protocol, like 3074 or 3074/udp"
                     .to_owned(),
             ]
         );

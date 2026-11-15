@@ -3,7 +3,7 @@ use std::net::IpAddr;
 use crate::block::AddressBlock;
 use crate::lists::Observed;
 use crate::lists::ip_types::{Classification, CompanyNetwork, IpType};
-use crate::location::{AsNumber, Locations};
+use crate::location::{AsNumber, Country, Locations};
 use crate::storage::Problem;
 
 mod filter;
@@ -20,6 +20,36 @@ pub enum Target {
     Network(AsNumber),
     Organization(String),
     Type(IpType),
+    Country(Country),
+    Port {
+        port: u16,
+        protocol: Option<Protocol>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Protocol {
+    Udp,
+    Tcp,
+}
+
+impl Protocol {
+    pub const SEEN: Self = Self::Udp;
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Udp => "udp",
+            Self::Tcp => "tcp",
+        }
+    }
+
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Udp, Self::Tcp]
+            .into_iter()
+            .find(|protocol| protocol.name().eq_ignore_ascii_case(name))
+    }
 }
 
 impl Target {
@@ -27,7 +57,11 @@ impl Target {
         match self {
             Self::Block(block) => locations.networks_within(*block),
             Self::Address(address) => locations.network_number(*address).into_iter().collect(),
-            Self::Network(_) | Self::Organization(_) | Self::Type(_) => Vec::new(),
+            Self::Network(_)
+            | Self::Organization(_)
+            | Self::Type(_)
+            | Self::Country(_)
+            | Self::Port { .. } => Vec::new(),
         }
     }
 
@@ -43,6 +77,7 @@ impl Target {
                 has_company_name(organization, &company_network.company)
             }
             Self::Type(ip_type) => *ip_type == IpType::GameServer,
+            Self::Country(_) | Self::Port { .. } => false,
         }
     }
 
@@ -59,6 +94,11 @@ impl Target {
                 peer.classification,
                 Classification::Known(typing) if typing.ip_type == *ip_type
             ),
+            Self::Country(country) => peer.country.as_ref() == Some(&country.code),
+            Self::Port { port, protocol } => {
+                protocol.is_none_or(|protocol| protocol == Protocol::SEEN)
+                    && peer.ports.contains(port)
+            }
         }
     }
 }
@@ -170,11 +210,11 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
     use std::sync::Arc;
 
-    use super::{Approved, Refusal, Rule, RuleBook, RuleId, Step, Target, approve};
+    use super::{Approved, Protocol, Refusal, Rule, RuleBook, RuleId, Step, Target, approve};
     use crate::block::AddressBlock;
     use crate::lists::Observed;
     use crate::lists::ip_types::{Classification, CompanyNetwork, IpType, Matched, Typing};
-    use crate::location::{AsNumber, Locations, MaxMindDatabase, MaxMindLayout};
+    use crate::location::{AsNumber, Country, Locations, MaxMindDatabase, MaxMindLayout};
     use crate::test_support::GOOGLE;
     use crate::test_support::fixtures::NETWORKS;
 
@@ -212,6 +252,8 @@ mod tests {
             address: Ipv4Addr::from(address).into(),
             network,
             organization: None,
+            country: None,
+            ports: Vec::new(),
             classification: if is_known {
                 Classification::Known(typing)
             } else {
@@ -269,6 +311,69 @@ mod tests {
                     .map(|(peer, rule)| (peer.address, Some(rule.id))),
             )
             .collect()
+    }
+
+    #[test]
+    fn hides_a_peer_by_its_country_code_and_by_each_port_it_used() {
+        let book = book(vec![
+            Target::Country(Country {
+                code: "FI".to_owned(),
+            }),
+            Target::Port {
+                port: 3074,
+                protocol: None,
+            },
+            Target::Port {
+                port: 6672,
+                protocol: Some(Protocol::Udp),
+            },
+            Target::Port {
+                port: 6673,
+                protocol: Some(Protocol::Tcp),
+            },
+        ]);
+        let peer = |address: [u8; 4], country: Option<&str>, ports: Vec<u16>| {
+            let mut peer = known_peer(address, None, IpType::Isp);
+            peer.country = country.map(str::to_owned);
+            peer.ports = ports;
+            peer
+        };
+        let peers = vec![
+            peer([10, 0, 0, 1], Some("FI"), vec![]),
+            peer([10, 0, 0, 2], Some("SE"), vec![50_000, 3074]),
+            peer([10, 0, 0, 3], None, vec![6672]),
+            peer([10, 0, 0, 4], None, vec![6673]),
+            peer([10, 0, 0, 5], Some("fi"), vec![50_000]),
+            peer([10, 0, 0, 6], None, vec![]),
+        ];
+        assert_eq!(
+            hidden_by(&book, peers),
+            vec![
+                (Ipv4Addr::new(10, 0, 0, 4).into(), None),
+                (Ipv4Addr::new(10, 0, 0, 5).into(), None),
+                (Ipv4Addr::new(10, 0, 0, 6).into(), None),
+                (Ipv4Addr::new(10, 0, 0, 1).into(), Some(RuleId(1))),
+                (Ipv4Addr::new(10, 0, 0, 2).into(), Some(RuleId(2))),
+                (Ipv4Addr::new(10, 0, 0, 3).into(), Some(RuleId(3))),
+            ]
+        );
+    }
+
+    #[test]
+    fn asks_no_confirmation_for_a_country_or_a_port_rule() {
+        assert_eq!(
+            warning(Target::Country(Country {
+                code: "US".to_owned()
+            })),
+            None
+        );
+        assert_eq!(
+            warning(Target::Port {
+                port: 3074,
+                protocol: None
+            }),
+            None
+        );
     }
 
     #[test]

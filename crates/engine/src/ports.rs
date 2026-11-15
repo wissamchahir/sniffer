@@ -88,6 +88,12 @@ impl PortTrail {
         }
     }
 
+    pub fn all(&self) -> impl Iterator<Item = u16> + '_ {
+        [self.first, self.last]
+            .into_iter()
+            .chain(self.between.ports())
+    }
+
     pub fn add(&mut self, port: u16) {
         if port == self.last {
             return;

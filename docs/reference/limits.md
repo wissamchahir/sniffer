@@ -109,7 +109,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 
 ## Storage
 
-- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `types` and `unhide` refuse to run.
+- Only one Sniffer at a time can use your storage, so while `watch` or `record` runs, `label`, `note`, `list`, `export`, `import`, `peer`, `history`, `choose`, `types`, `rules` and `unhide` refuse to run.
 - History keeps one entry per join, so a peer that leaves and comes back in one capture has two entries, and without a report the session model counts no rejoin.
 - History keeps each join's ports from layout 7 on, and a join saved by an earlier Sniffer shows no ports.
 - Hide rules come only from `sniffer types`, and only `sniffer unhide KIND RULE` removes one.

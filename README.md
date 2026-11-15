@@ -52,7 +52,8 @@ Open a terminal in the folder that holds `sniffer.exe`, and run one command at a
 | `sniffer type ADDRESS`                       | Prints an address's IP type, and whose list matched                                                                 |
 | `sniffer types --for 60`                     | Captures for 60 seconds, then prints each peer's IP type                                                            |
 | `sniffer label --peer ADDRESS --text "TEXT"` | Saves your label for a peer                                                                                         |
-| `sniffer unhide KIND RULE`                   | Removes the kept hide rule for that address, block, network, organization or type, as a hidden peer's rule names it |
+| `sniffer rules`                              | Lists each kept hide rule with its number, and whether it is off                                                    |
+| `sniffer unhide KIND RULE`                   | Removes the kept hide rule for that address, block, network, organization, type, country or port, as a hidden peer's rule names it |
 | `sniffer history`                            | Lists every peer in your history                                                                                    |
 | `sniffer lists`                              | Refreshes the IP lists that are due, and prints each one's age                                                      |
 | `sniffer record FILE`                        | Captures as `watch` does, and saves each packet's time, addresses, ports and size to a new file                     |

@@ -34,12 +34,13 @@ pub(crate) use history::{
     EMPTY_HISTORY, NEVER_SEEN, join_lines, peer_notes, peer_summary, seen, times_rows,
 };
 pub(crate) use lists::{
-    CREDITS_HEADING, LIST_HEADINGS, LISTS_SUMMARY, LISTS_USAGE, NO_ADDRESS_GIVEN, TYPE_SUMMARY,
-    TYPE_USAGE, TYPES_SUMMARY, TYPES_USAGE, UNHIDE_ARGUMENTS, UNHIDE_SUMMARY, UNHIDE_USAGE,
-    classification, credits, ip_type_named, list_age, list_failure, lists_problem, no_duration,
-    no_rule_hides, not_a_rule, not_a_rule_kind, not_an_https_source, not_an_ip_address,
-    not_an_unhide_rule, rule_expects, rule_target, stray_confirmation, tried, try_without_from,
-    unconfirmed, unfinished_trial, unhidden,
+    CREDITS_HEADING, LIST_HEADINGS, LISTS_SUMMARY, LISTS_USAGE, NO_ADDRESS_GIVEN, NO_RULES_KEPT,
+    RULES_SUMMARY, RULES_USAGE, TYPE_SUMMARY, TYPE_USAGE, TYPES_SUMMARY, TYPES_USAGE,
+    UNHIDE_ARGUMENTS, UNHIDE_SUMMARY, UNHIDE_USAGE, classification, credits, ip_type_named,
+    list_age, list_failure, lists_problem, no_duration, no_rule_hides, not_a_rule, not_a_rule_kind,
+    not_an_https_source, not_an_ip_address, not_an_unhide_rule, rule_expects, rule_line,
+    rule_target, stray_confirmation, tried, try_without_from, unconfirmed, unfinished_trial,
+    unhidden,
 };
 pub(crate) use lookups::{
     DETAILS_ARGUMENTS, DETAILS_LABELS, DETAILS_SUMMARY, DETAILS_USAGE, NO_HOSTNAME, NOT_REGISTERED,

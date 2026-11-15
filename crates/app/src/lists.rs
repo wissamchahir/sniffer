@@ -40,6 +40,12 @@ pub(crate) const COMMANDS: &[Subcommand] = &[
         run: capture_types,
     },
     Subcommand {
+        name: "rules",
+        usage: wording::RULES_USAGE,
+        summary: wording::RULES_SUMMARY,
+        run: rules,
+    },
+    Subcommand {
         name: "unhide",
         usage: wording::UNHIDE_USAGE,
         summary: wording::UNHIDE_SUMMARY,
@@ -190,6 +196,25 @@ fn capture_types(
             Ok(())
         }
     })
+}
+
+fn rules(
+    arguments: &[String],
+    output: &mut dyn Write,
+    host: &Host<'_>,
+) -> Result<(), CommandFailure> {
+    options(arguments, &[])?;
+    let text = with_engine(host, |sniffer| {
+        let kept = crate::storage::rules(sniffer)?;
+        if kept.is_empty() {
+            return Ok(format!("{}\n", wording::NO_RULES_KEPT));
+        }
+        Ok(kept
+            .iter()
+            .map(|rule| format!("{}\n", wording::rule_line(rule)))
+            .collect::<String>())
+    })?;
+    write!(output, "{text}").map_err(|error| unwritable(&error))
 }
 
 fn unhide(
@@ -346,11 +371,11 @@ pub(crate) mod tests {
     use proptest::test_runner::RngSeed;
 
     use sniffer_engine::block::AddressBlock;
-    use sniffer_engine::hiding::{RuleKind, Target};
+    use sniffer_engine::hiding::{Protocol, RuleKind, Target};
     use sniffer_engine::http::HttpsAddress;
     use sniffer_engine::lists::KnownDigests;
     use sniffer_engine::lists::ip_types::IpType;
-    use sniffer_engine::location::AsNumber;
+    use sniffer_engine::location::{AsNumber, Country};
     use sniffer_engine::lookups::ScriptedLookups;
     use sniffer_engine::message::Message;
     use sniffer_engine::network::{Hold, NO_SERVER, ScriptedNetwork};
@@ -970,6 +995,95 @@ pub(crate) mod tests {
                 ),
                 "{}",
                 outcome.output
+            );
+        }
+    }
+
+    #[test]
+    fn hides_peers_by_country_and_by_port_keeps_both_rules_and_removes_each() {
+        let root = fresh();
+        let run = |arguments: &[&str]| {
+            run_creating(
+                arguments,
+                kept(
+                    root.clone(),
+                    vec![wi_fi()],
+                    vec![peer_datagram(), datagram([9, 9, 9, 9])],
+                ),
+                "",
+                crate::recording::create,
+            )
+        };
+        assert_eq!(run(&["lists"]).code, 0);
+        let hiding = run(&[
+            "types",
+            "--for",
+            "1",
+            "--hide-country",
+            "fi",
+            "--hide-port",
+            "3074/udp",
+        ]);
+        assert_eq!(hiding.code, 0, "{}", hiding.errors);
+        assert!(hiding.output.contains("\n2 hidden\n"), "{}", hiding.output);
+        assert!(
+            hiding.output.contains("hidden by rule 1: country FI"),
+            "{}",
+            hiding.output
+        );
+        assert!(
+            hiding.output.contains("hidden by rule 2: port 3074/udp"),
+            "{}",
+            hiding.output
+        );
+        let kept_for_next_run = run(&["types", "--for", "1"]);
+        assert_eq!(kept_for_next_run.output, hiding.output);
+        let listed = run(&["rules"]);
+        assert_eq!(listed.code, 0, "{}", listed.errors);
+        assert_eq!(listed.output, "rule 1: country FI\nrule 2: port 3074/udp\n");
+        let removed = run(&["unhide", "country", "FI"]);
+        assert_eq!(removed.code, 0, "{}", removed.errors);
+        assert_eq!(
+            removed.output,
+            "The rule for country FI hides no peer from now on.\n"
+        );
+        let after = run(&["types", "--for", "1"]);
+        assert!(after.output.contains("\n1 hidden\n"), "{}", after.output);
+        assert!(!after.output.contains("country FI"), "{}", after.output);
+        let removed = run(&["unhide", "port", "3074/udp"]);
+        assert_eq!(removed.code, 0, "{}", removed.errors);
+        assert!(!run(&["types", "--for", "1"]).output.contains("hidden"));
+        assert_eq!(run(&["unhide", "port", "3074/udp"]).code, 1);
+        assert_eq!(run(&["rules"]).output, "No hide rules are kept.\n");
+        let refused = run(&["rules", "--for", "1"]);
+        assert_eq!(refused.code, 2);
+        assert!(refused.errors.contains("--for"), "{}", refused.errors);
+    }
+
+    #[test]
+    fn refuses_a_country_or_port_rule_it_cannot_read() {
+        for (option, given, expects) in [
+            (
+                "--hide-country",
+                "Finland",
+                "a two-letter country code like FI",
+            ),
+            ("--hide-port", "70000", "a port from 0 to 65535"),
+            ("--hide-port", "3074/icmp", "a port from 0 to 65535"),
+        ] {
+            let refused = run_creating(
+                &["types", "--for", "1", option, given],
+                served(),
+                "",
+                crate::recording::create,
+            );
+            assert_eq!(refused.code, 2, "{option} {given}");
+            assert!(
+                refused
+                    .errors
+                    .starts_with(&format!("{option} takes {expects}")),
+                "{}",
+                refused.errors
             );
         }
     }
@@ -1803,6 +1917,12 @@ pub(crate) mod tests {
             any::<u32>().prop_map(|number| Target::Network(AsNumber(number))),
             "[a-z][a-z ]{0,10}[a-z]".prop_map(Target::Organization),
             prop::sample::select(IpType::ALL.to_vec()).prop_map(Target::Type),
+            "[A-Z]{2}".prop_map(|code| Target::Country(Country { code })),
+            (
+                any::<u16>(),
+                prop::option::of(prop::sample::select(vec![Protocol::Udp, Protocol::Tcp]))
+            )
+                .prop_map(|(port, protocol)| Target::Port { port, protocol }),
         ]
     }
 
