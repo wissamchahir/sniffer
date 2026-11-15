@@ -70,6 +70,12 @@ Each part of the engine is a service: one thread that owns its state, takes comm
 The lists service also subscribes to the feed, and uses only a capture's start and end, to keep large downloads out of a capture.
 The line service subscribes to a run's start, resume, pause and close alone, never to its datagrams, so no peer's address can reach it.
 
+### One interface
+
+`Sniffer` in `crates/engine/src/sniffer.rs` holds every service's handle and hands none out: a front end reads through methods that answer what it shows, such as `Sniffer::capture`, `Sniffer::lists` and `Sniffer::sightings`, and acts through intents, such as `Sniffer::ready`, `Sniffer::choose` and `Sniffer::pause`, never through a closure over a service's state.
+Only the engine's own joins reach the handles: `sightings.rs` reads each service once for a row, `Sniffer::record` hands the recorder the capture's handle, and a service's own tests may reach that service's handle.
+The engine's tests need a few states no intent reaches, and `Sniffer` keeps them in test-only methods: `stop_capture`, `has_flushed_capture` and `queues`, each service's backlog and the letters it left behind.
+
 ### Watching for changes
 
 The engine, not the program, decides when the watch screen changed, so the console and a window front end ask the same question the same way.

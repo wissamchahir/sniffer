@@ -3,7 +3,7 @@ use std::mem::DropGuard;
 use std::net::{IpAddr, Ipv4Addr};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -14,7 +14,7 @@ use crate::block::AddressBlock;
 #[cfg(test)]
 use crate::cache::Shelf;
 use crate::capture::{CaptureEnd, CaptureEvent, CaptureFailure, Unopened};
-use crate::capturing::CaptureSystem;
+use crate::capturing::{CaptureSystem, Feed, Subscription};
 use crate::datagram::Datagram;
 use crate::devices::{Neighbours, NoNeighbours};
 use crate::folders::{FolderError, Folders};
@@ -32,8 +32,9 @@ use crate::npcap::{CaptureAccess, Npcap, NpcapInstall, NpcapProblem, NpcapVersio
 use crate::service::Doorbell;
 use crate::service::{Cause, Clock, Moment, Sink, StartError, Stepping};
 use crate::session::{Numbers, Owners};
-use crate::sniffer::{Parts, SessionParts, Sniffer};
+use crate::sniffer::{Need, Parts, Readiness, SessionParts, Sniffer};
 use crate::special::Registry;
+use crate::storage::{Command as StorageCommand, PeerHistory, Problem, Query, StorageReply};
 
 mod wait;
 
@@ -41,7 +42,7 @@ pub use crate::connectivity::Reach;
 pub use crate::service::waiting_outside;
 pub use crate::sizes::Sizes;
 pub use crate::sniffer::waiting_for;
-pub use wait::{PATIENCE, has_rung, has_rung_already, settle, until};
+pub use wait::{PATIENCE, Rings, has_rung, has_rung_already, settle, until};
 pub const SECONDS_PER_DAY: i64 = crate::time::SECONDS_PER_DAY;
 
 const PREFIX_LENGTH: u8 = 24;
@@ -317,6 +318,66 @@ impl TestEngine {
         let session = self.session.take();
         Sniffer::assemble(self.parts(), session)
     }
+}
+
+#[must_use]
+pub fn has_started(sniffer: &Sniffer) -> bool {
+    sniffer.ready(&[Need::Started(None)], None, &|| false) == Readiness::Ready
+}
+
+pub struct HeldStorage {
+    pub started: Receiver<()>,
+    pub finished: Receiver<()>,
+}
+
+#[must_use]
+pub fn hold_storage_until_asked_to_stop(sniffer: &Sniffer) -> HeldStorage {
+    let storage = sniffer.storage_handle().commands();
+    let (started, has_started) = mpsc::channel();
+    let (finished, has_finished) = mpsc::channel();
+    let busy = StorageReply::to(Sink::new(move |_: Result<Vec<PeerHistory>, Problem>| {
+        let _ = started.send(());
+        let deadline = Instant::now() + PATIENCE;
+        while storage.is_accepting() && Instant::now() < deadline {
+            thread::yield_now();
+        }
+        let _ = finished.send(());
+        true
+    }));
+    let _ = sniffer
+        .storage_handle()
+        .has_sent(StorageCommand::History(Query::Everyone, busy));
+    HeldStorage {
+        started: has_started,
+        finished: has_finished,
+    }
+}
+
+pub struct HeldCapture {
+    pub entered: Receiver<()>,
+    pub release: Sender<()>,
+}
+
+#[must_use]
+pub fn hold_capture_at_its_next_feed(sniffer: &Sniffer) -> Option<HeldCapture> {
+    let (entered, has_entered) = mpsc::channel();
+    let (release, gate) = mpsc::channel();
+    let gate = Mutex::new(gate);
+    let is_first = AtomicBool::new(true);
+    let sink = Sink::new(move |_: Feed| {
+        if is_first.swap(false, Ordering::AcqRel) {
+            let _ = entered.send(());
+            let _ = gate.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        }
+        true
+    });
+    sniffer
+        .capture_handle()
+        .has_subscribed(Subscription::Feed(sink))
+        .then_some(HeldCapture {
+            entered: has_entered,
+            release,
+        })
 }
 
 #[must_use]

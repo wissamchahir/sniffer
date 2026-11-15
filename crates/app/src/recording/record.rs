@@ -67,17 +67,17 @@ fn record_to(
 mod tests {
     use std::fs;
     use std::io::{self, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
+
     use std::sync::{Arc, Mutex, mpsc};
     use std::thread;
     use std::time::{Duration, SystemTime};
 
     use sniffer_engine::adapter::Choice;
     use sniffer_engine::capture::{CaptureEvent, CaptureFailure};
-    use sniffer_engine::capturing::{Feed, RunNumber, Subscription};
+    use sniffer_engine::capturing::RunNumber;
     use sniffer_engine::datagram::{Datagram, Ports};
     use sniffer_engine::recording::Entry;
-    use sniffer_engine::service::{Changes, Doorbell, Sink};
+    use sniffer_engine::service::{Changes, Doorbell};
     use sniffer_engine::test_support::{INTERNET_PEER, PATIENCE, until};
 
     use super::super::Recording;
@@ -449,25 +449,10 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(sniffer.capture(|capturing| capturing.state().live_run().is_some()));
-        let sent_before = sniffer.capture(|capturing| capturing.feeds_sent());
-        let (entered, is_entered) = mpsc::channel();
-        let (release, gate) = mpsc::channel();
-        let gate = Mutex::new(gate);
-        let is_first = Arc::new(AtomicBool::new(true));
-        let sink = Sink::new(move |_: Feed| {
-            if is_first.swap(false, Ordering::AcqRel) {
-                let _ = entered.send(());
-                let _ = gate.lock().expect("the gate").recv();
-            }
-            true
-        });
-        assert!(
-            sniffer
-                .capture_commands()
-                .has_subscribed(Subscription::Feed(sink))
-        );
-        is_entered
+        assert!(sniffer.capture().state.live_run().is_some());
+        let held = sniffer_engine::test_support::hold_capture_at_its_next_feed(&sniffer)
+            .expect("the capture service takes the subscriber");
+        held.entered
             .recv()
             .expect("the capture service reaches the subscriber");
         let mut sent = 0_u64;
@@ -476,11 +461,14 @@ mod tests {
             sent = sent.saturating_add(1);
         }
         let left_behind = sniffer.left_behind();
-        release.send(()).expect("the capture service is released");
+        held.release
+            .send(())
+            .expect("the capture service is released");
         let drained = sent.saturating_sub(1);
-        assert!(crate::test_support::until(&sniffer, |capturing| capturing
-            .feeds_sent()
-            == sent_before.saturating_add(drained)));
+        assert!(crate::test_support::until_true(&sniffer, || sniffer
+            .handled()
+            .total()
+            == drained));
         let recording = Recording::new();
         let path = recording.path().to_owned();
         let host = crate::test_support::host();

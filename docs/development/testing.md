@@ -21,18 +21,22 @@ A Windows test's name says what it needs, with `over_the_internet` or `with_npca
 
 ## Tests that stay independent
 
-Nine ways a test once broke another test, or passed only by timing, and what to do instead:
+Ten ways a test once broke another test, or passed only by timing, and what to do instead:
 
-- A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring of `Changes`, and `has_rung` waits for a ring.
+- A test waits through the one wait module, `crates/engine/src/test_support/wait.rs`: `until` and `settle` look first and look again at each ring, and `has_rung` waits for a ring.
+  `until` takes anything that `Rings`, a `Changes` or a whole `Sniffer`, so a test of the engine never reaches past the `Sniffer`'s interface for its `Changes`.
   Each waits up to `PATIENCE`, the one deadline the tests own: 60 seconds, the time after which Rust's test harness reports a test as running too long.
-  The app's tests reach it through `crate::test_support::until`, which waits on the `Sniffer`'s own `Changes`.
+  The app's tests reach it through `crate::test_support::until`, which waits on the `Sniffer`.
   A test adapter that changes what a test waits on rings the test's `Changes`, as `ServedPages::ring_when_asked` does after each request and `TestCapture` after each adapter listing.
-- A test that needs the engine ready to read waits through `Sniffer::ready`, as a command does.
+- A test that needs the engine ready to read waits through `Sniffer::ready`, as a command does, and a test that starts a capture does it through `sniffer_engine::test_support::has_started`, the same `Need::Started`.
+- A test crosses the `Sniffer`'s interface and never its services' handles or commands, which only the engine's own joins and a service's own tests reach, as [architecture.md](architecture.md#one-interface) says.
+  A test of the engine that needs a capture stopped, flushed or measured uses the `Sniffer`'s test-only `stop_capture`, `has_flushed_capture` or `queues`, and a test that needs only one service's behaviour builds that service alone, as the recorder's tests build a bare capture service to refuse a recording.
+  A test that needs a service held at a point no intent reaches holds it through one helper in `sniffer_engine::test_support`: `hold_storage_until_asked_to_stop` keeps the storage service busy until its stop comes, and `hold_capture_at_its_next_feed` keeps the capture service inside a feed subscriber until the test releases it.
 - A test of the whole engine builds it with `crate::test_support::TestEngine`, which assembles every service on a `ManualClock`, handed in with `TestEngine::on` when the test steps it, so a timer fires only when the test advances the clock and flushes the service twice, and a late answer or a wake comes from stepped time, not from a sleep.
   The app's tests build every engine from `crate::test_support::stepped`, a `TestEngine` on a `ManualClock::stepped_by_waits`, which steps itself: a wait that ends at a time on the clock, a readiness deadline or the screen's next frame, lets every service on the clock go idle, as `Handle::has_gone_idle` does, returns if anything arrived meanwhile, and otherwise advances the clock by the whole wait and lets the services go idle again, so the clock moves only when nothing else can happen, and a timer due by then has fired before the wait returns.
   It starts at the tests' fixed time, `test_support::clock`, so a command's times read the same in every run, and a source check in `crates/app/src/main.rs` fails when an app test builds an engine on a clock no wait steps, since its timed waits would never end.
   A test adapter that holds on purpose waits inside `sniffer_engine::test_support::waiting_outside`, so the stepped clock counts its worker as idle, or its service as away, while it waits, as `ScriptedNetwork`'s holds, `TestCapture`'s gates, the `Slow` and `Trickle` pages and the record test's held recording do.
-  A test that needs a service still busy when its stop comes keeps it busy with `crate::test_support::busy_until_asked_to_stop`, which yields until the service stops accepting letters, as `Commands::is_accepting` tells, so a stop that doesn't join the service's thread is caught without a sleep.
+  `hold_storage_until_asked_to_stop` yields until the service stops accepting letters, as `Commands::is_accepting` tells, so a stop that doesn't join the service's thread is caught without a sleep.
 - A test proves that something did not happen with `Handle::has_gone_idle`, never by waiting out a timeout.
   It answers once the service has no letter waiting, no timer already due and no worker still owing an answer, because `Mailbox::spawn` and the `lookups-fetch` courier hold an `Errand` until their answer is delivered.
 - A test of a whole command can't reach `has_gone_idle`, since the command builds its own `Sniffer`, so it acts from the command's interrupt check instead.

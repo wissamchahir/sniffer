@@ -339,9 +339,9 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::{CAPTURE_PATIENCE, Need, Readiness, Why, waiting_for};
-    use crate::adapter::Choice;
+    use crate::adapter::{AdapterId, Choice};
     use crate::capture::{CaptureEvent, STATISTICS_INTERVAL};
-    use crate::capturing::Capturing;
+    use crate::capturing::{CaptureState, Capturing, Command, Source};
     use crate::datagram::Datagram;
     use crate::folders::FolderError;
     use crate::line::Pinger;
@@ -477,9 +477,9 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(
-            crate::test_support::until(&sniffer.changes, || sniffer.capture(Capturing::is_settled))
-        );
+        assert!(crate::test_support::until(&sniffer.changes, || sniffer
+            .capture
+            .read(Capturing::is_settled)));
         assert_eq!(
             sniffer.ready(
                 &[Need::Settled(None)],
@@ -495,7 +495,9 @@ mod tests {
             Readiness::Ready
         );
         assert_eq!(
-            sniffer.line(|line| (line.sent, line.delay.map(|delay| delay.last))),
+            sniffer
+                .line
+                .read(|line| (line.sent, line.delay.map(|delay| delay.last))),
             (1, Some(STEADY_DELAY))
         );
         assert!(sniffer.stop().is_ok());
@@ -519,13 +521,13 @@ mod tests {
             Readiness::Ready
         );
         assert!(crate::test_support::until(&sniffer.changes, || {
-            sniffer.capture(|capturing| capturing.peers().count() == 1)
+            sniffer.capture().peer_count == 1
         }));
         assert_eq!(
             sniffer.ready(&[Need::Settled(None)], None, &is_never_interrupted),
             Readiness::Ready
         );
-        let sent = sniffer.capture(|capturing| capturing.feeds_sent());
+        let sent = sniffer.capture.read(Capturing::feeds_sent);
         assert_eq!(sent, 2);
         let session = sniffer.session.as_ref().expect("a session");
         assert_eq!(
@@ -623,6 +625,50 @@ mod tests {
         assert_eq!(waiting_for(), None);
         let _ = release.send(());
         drop(release);
+        assert!(sniffer.stop().is_ok());
+    }
+
+    #[test]
+    fn waits_for_the_capture_it_asked_for_before_it_answers() {
+        let (release, gate) = mpsc::channel();
+        let sniffer = stepped(
+            TestCapture {
+                gate: Some(Arc::new(Mutex::new(gate))),
+                ..TestCapture::with(vec![wi_fi()], Opening::Delivers(Vec::new()))
+            },
+            &ManualClock::stepped_by_waits(),
+        );
+        let missing = Choice::Chosen(AdapterId::of("{00000000-0000-0000-0000-000000000000}"));
+        assert!(sniffer.capture.has_sent(Command::Choose(missing.clone())));
+        assert!(sniffer.capture.has_sent(Command::CheckNpcap));
+        release.send(()).expect("the first Npcap check continues");
+        assert!(crate::test_support::until(&sniffer, || {
+            let capture = sniffer.capture();
+            capture.choice == missing && !matches!(capture.source, Source::Unchecked)
+        }));
+        sniffer.doorbell().ring();
+        let asked = Need::Started(Some(Choice::Automatic));
+        let release = Mutex::new(Some(release));
+        let released_when_waiting = || {
+            if waiting_for().as_ref() == Some(&asked)
+                && let Some(release) = release.lock().expect("the release").take()
+            {
+                release.send(()).expect("the second Npcap check continues");
+            }
+            false
+        };
+        assert_eq!(
+            sniffer.ready(std::slice::from_ref(&asked), None, &released_when_waiting),
+            Readiness::Ready
+        );
+        assert!(
+            release.lock().expect("the release").is_none(),
+            "the start was waiting when the second Npcap check was released"
+        );
+        assert!(matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        ));
         assert!(sniffer.stop().is_ok());
     }
 }

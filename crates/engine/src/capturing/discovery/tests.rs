@@ -167,15 +167,30 @@ fn says_when_it_is_settled_and_can_start() {
     let mut checking = Capturing::default();
     assert!(!checking.is_settled());
     assert!(!checking.can_start());
+    assert_eq!(
+        checking.snapshot().start_refusal,
+        Some(StartRefusal::Unchecked)
+    );
     checking.detected(Err(NpcapProblem::Missing));
     assert!(checking.is_settled());
     assert!(!checking.can_start());
+    assert_eq!(
+        checking.snapshot().start_refusal,
+        Some(StartRefusal::Npcap(NpcapProblem::Missing))
+    );
     let listed = ready(computer_adapters(HOME, SHARED, IDLE));
     assert!(listed.is_settled());
     assert!(listed.can_start());
+    assert!(listed.snapshot().can_start());
+    assert_eq!(listed.snapshot().start_refusal, None);
     let absent = ready(Vec::new());
     assert!(absent.is_settled());
     assert!(!absent.can_start());
+    assert!(!absent.snapshot().can_start());
+    assert_eq!(
+        absent.snapshot().start_refusal,
+        Some(StartRefusal::NoAutomaticAdapter)
+    );
 }
 
 #[test]

@@ -1,11 +1,11 @@
 use std::net::IpAddr;
 use std::time::{Duration, SystemTime};
 
+use crate::adapter::Choice;
 use crate::capture::Statistics;
-use crate::capturing::{CaptureState, Capturing, Snapshot, Source};
+use crate::capturing::{CaptureState, Snapshot, Source};
 use crate::hiding::{RuleId, Target};
 use crate::line::{self, LineState};
-use crate::lists::Lists;
 use crate::lists::ip_types::Classification;
 use crate::location::{Location, Locations, Place};
 use crate::lookups::ResolvedHostname;
@@ -49,12 +49,12 @@ pub struct Watcher {
 
 impl Watcher {
     pub fn look(&mut self, sniffer: &Sniffer, recording: Option<&Recording>) -> WatchView {
-        let capture = sniffer.capture(Capturing::snapshot);
+        let capture = sniffer.capture();
         let sightings = sniffer.sightings();
-        let locations = sniffer.lists(Lists::locations);
-        let line = sniffer.line(|line| (line.sent > 0).then(|| line.clone()));
+        let locations = sniffer.locations();
+        let line = Some(sniffer.line()).filter(|line| line.sent > 0);
         let maker = match capture.device_choice {
-            DeviceChoice::Device(hardware) => sniffer.lists(|lists| lists.maker(hardware)),
+            DeviceChoice::Device(hardware) => sniffer.maker(hardware),
             DeviceChoice::AllDevices => None,
         };
         let recording = recording.map(|recording| RecordingProgress {
@@ -217,6 +217,8 @@ fn shown_capture(capture: &Snapshot) -> Snapshot {
         peer_count: 0,
         device_choice: DeviceChoice::AllDevices,
         can_tell_devices_apart: true,
+        choice: Choice::Automatic,
+        start_refusal: None,
         ..capture.clone()
     }
 }
@@ -635,7 +637,7 @@ mod tests {
             ),
             Readiness::Ready
         );
-        assert!(until(sniffer.changes(), || sniffer.line(|line| line.sent > 0)));
+        assert!(until(&sniffer, || sniffer.line().sent > 0));
         let mut watcher = Watcher::default();
         let empty = watcher.look(&sniffer, None);
         assert!(empty.sightings.rows.is_empty());
@@ -643,9 +645,7 @@ mod tests {
         assert_eq!(empty.now, clock.start());
         assert_eq!(watcher.look(&sniffer, None).revision, empty.revision);
         release.send(()).expect("the capture delivers");
-        assert!(until(sniffer.changes(), || {
-            sniffer.capture(|capturing| capturing.peers().count() == 1)
-        }));
+        assert!(until(&sniffer, || sniffer.capture().peer_count == 1));
         let heard = watcher.look(&sniffer, None);
         assert_eq!(heard.sightings.rows.len(), 1);
         assert_ne!(heard.revision, empty.revision);

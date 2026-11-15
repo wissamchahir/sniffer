@@ -104,7 +104,7 @@ impl Sniffer {
         peers: &Peers,
         devices: &Devices,
     ) -> Sightings {
-        let (answered, hostnames, registrations) = self.answers(addresses);
+        let (answered, hostnames, registrations) = self.answered(addresses);
         let (observed, mut located, devices) = self.listed(addresses, &answered, devices);
         let (labels, problems) = self.labels(addresses);
         let session = self.sessions(addresses);
@@ -175,7 +175,10 @@ impl Sniffer {
         }
     }
 
-    fn answers(&self, addresses: &[IpAddr]) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
+    fn answered(
+        &self,
+        addresses: &[IpAddr],
+    ) -> (AnswerSet, SourcedHostnames, SourcedRegistrations) {
         self.lookups_handle()
             .read(|lookups| sourced_maps(addresses, lookups))
     }

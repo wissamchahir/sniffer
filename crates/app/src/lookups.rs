@@ -3,7 +3,7 @@ use std::net::IpAddr;
 
 use sniffer_engine::location::Place;
 use sniffer_engine::lookups::{Answers, Lookup, Registration};
-use sniffer_engine::sniffer::{Need, Sniffer};
+use sniffer_engine::sniffer::{Answered, Need, Sniffer};
 
 use crate::command::{CommandFailure, Host, Subcommand, unwritable, with_engine};
 use crate::waiting;
@@ -43,11 +43,15 @@ fn look_up(
         host,
         &[Need::Lists, Need::Addresses(vec![address])],
     )?;
-    let Some(answers) = sniffer.lookups(|lookups| lookups.answers(address)) else {
+    let Some(answered) = sniffer.answers(address) else {
         return Err(CommandFailure::Usage(wording::not_public(address)));
     };
-    let place = sniffer.lists(|lists| lists.place(address));
-    if let Some(problem) = sniffer.lookups(|lookups| lookups.problem().cloned()) {
+    let Answered {
+        answers,
+        place,
+        problem,
+    } = answered;
+    if let Some(problem) = problem {
         writeln!(output, "{}", wording::lookup_problem(&problem))
             .map_err(|error| unwritable(&error))?;
     }

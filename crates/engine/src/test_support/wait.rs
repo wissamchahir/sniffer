@@ -4,8 +4,24 @@ use crate::service::{Changes, View};
 
 pub const PATIENCE: Duration = Duration::from_secs(60);
 
-pub fn until(changes: &Changes, is_done: impl Fn() -> bool) -> bool {
-    until_deadline(changes, Instant::now() + PATIENCE, is_done)
+pub trait Rings {
+    fn has_rung_within(&self, longest: Duration) -> bool;
+}
+
+impl Rings for Changes {
+    fn has_rung_within(&self, longest: Duration) -> bool {
+        self.has_woken_within(longest)
+    }
+}
+
+impl<R: Rings + ?Sized> Rings for &R {
+    fn has_rung_within(&self, longest: Duration) -> bool {
+        (**self).has_rung_within(longest)
+    }
+}
+
+pub fn until(rings: &impl Rings, is_done: impl Fn() -> bool) -> bool {
+    until_deadline(rings, Instant::now() + PATIENCE, is_done)
 }
 
 pub fn settle<T>(changes: &Changes, view: &View<T>, is_done: impl Fn(&T) -> bool) -> bool {
@@ -22,7 +38,7 @@ pub fn has_rung_already(changes: &Changes) -> bool {
     changes.has_woken_within(Duration::ZERO)
 }
 
-fn until_deadline(changes: &Changes, deadline: Instant, is_done: impl Fn() -> bool) -> bool {
+fn until_deadline(rings: &impl Rings, deadline: Instant, is_done: impl Fn() -> bool) -> bool {
     loop {
         if is_done() {
             return true;
@@ -31,7 +47,7 @@ fn until_deadline(changes: &Changes, deadline: Instant, is_done: impl Fn() -> bo
         if left.is_zero() {
             return false;
         }
-        let _ = changes.has_woken_within(left);
+        let _ = rings.has_rung_within(left);
     }
 }
 

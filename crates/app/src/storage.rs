@@ -388,9 +388,9 @@ mod tests {
     use sniffer_engine::capture::CaptureEvent;
     use sniffer_engine::datagram::{Datagram, Direction};
     use sniffer_engine::hiding::RuleId;
-    use sniffer_engine::service::Sink;
+
     use sniffer_engine::sniffer::{Parts, Sniffer};
-    use sniffer_engine::storage::{Command as StorageCommand, Problem, Query, StorageReply};
+
     use sniffer_engine::test_support::{Scratch, WI_FI_ID};
 
     use crate::capture::tests::{Opening, TestCapture, wi_fi};
@@ -1743,20 +1743,9 @@ mod tests {
                 .parts()
         };
         let host = crate::test_support::host().assembling(&parts);
-        let (started, is_started) = std::sync::mpsc::channel();
         let outcome = with_engine(&host, |sniffer| {
-            let storage = sniffer.storage_commands();
-            let busy = StorageReply::to(Sink::new(
-                move |_: Result<Vec<super::PeerHistory>, Problem>| {
-                    let _ = started.send(());
-                    crate::test_support::busy_until_asked_to_stop(&storage);
-                    true
-                },
-            ));
-            sniffer
-                .storage_commands()
-                .has_sent(StorageCommand::History(Query::Everyone, busy));
-            is_started
+            sniffer_engine::test_support::hold_storage_until_asked_to_stop(sniffer)
+                .started
                 .recv_timeout(sniffer_engine::test_support::PATIENCE)
                 .expect("the storage thread takes the query");
             Err::<(), CommandFailure>(CommandFailure::Unable("the work failed.".to_owned()))

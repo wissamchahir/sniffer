@@ -3,9 +3,9 @@ pub(crate) use sniffer_engine::test_support::UnpluggedPinger;
 #[cfg(test)]
 pub(crate) fn until(
     sniffer: &sniffer_engine::sniffer::Sniffer,
-    is_done: impl Fn(&sniffer_engine::capturing::Capturing) -> bool,
+    is_done: impl Fn(&sniffer_engine::capturing::Snapshot) -> bool,
 ) -> bool {
-    until_true(sniffer, || sniffer.capture(&is_done))
+    until_true(sniffer, || is_done(&sniffer.capture()))
 }
 
 #[cfg(test)]
@@ -13,7 +13,7 @@ pub(crate) fn until_true(
     sniffer: &sniffer_engine::sniffer::Sniffer,
     is_done: impl Fn() -> bool,
 ) -> bool {
-    sniffer_engine::test_support::until(sniffer.changes(), is_done)
+    sniffer_engine::test_support::until(sniffer, is_done)
 }
 
 #[cfg(test)]
@@ -30,16 +30,6 @@ pub(crate) fn engine(
 pub(crate) fn stepped() -> sniffer_engine::test_support::TestEngine {
     sniffer_engine::test_support::TestEngine::default()
         .on(&sniffer_engine::test_support::ManualClock::stepped_by_waits())
-}
-
-#[cfg(test)]
-pub(crate) fn busy_until_asked_to_stop<S: sniffer_engine::service::Service>(
-    commands: &sniffer_engine::service::Commands<S>,
-) {
-    let deadline = std::time::Instant::now() + sniffer_engine::test_support::PATIENCE;
-    while commands.is_accepting() && std::time::Instant::now() < deadline {
-        std::thread::yield_now();
-    }
 }
 
 #[cfg(test)]

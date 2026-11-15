@@ -15,7 +15,6 @@ use crate::service::{
     self, Changes, Commands, FinishError, Handle, Mailbox, Moment, Publisher, Service, Sink,
     StartError, StartFailure, Stopped, View,
 };
-use crate::sniffer::Sniffer;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecordingFailure {
@@ -178,8 +177,9 @@ pub struct Recording {
     capture: Commands<CaptureService>,
 }
 
-pub fn start(
-    sniffer: &Sniffer,
+pub(crate) fn start(
+    capture: &Handle<CaptureService>,
+    changes: &Changes,
     path: &str,
     create: impl FnOnce(&str) -> io::Result<Box<dyn Write + Send>>,
 ) -> Result<Recording, RecordingError> {
@@ -187,10 +187,9 @@ pub fn start(
         path: path.to_owned(),
         reason: Message::new(error.to_string()),
     })?;
-    let capture = sniffer.capture_handle().commands();
-    let view = sniffer.capture_handle().view();
-    let recorder =
-        attach(&capture, view, sniffer.changes_handle(), output).map_err(RecordingError::Start)?;
+    let view = capture.view();
+    let capture = capture.commands();
+    let recorder = attach(&capture, view, changes, output).map_err(RecordingError::Start)?;
     Ok(Recording { recorder, capture })
 }
 
@@ -497,23 +496,25 @@ mod tests {
 
     use super::{
         Output, Progress, Recorder, Recording, RecordingError, RecordingFailure, Written, attach,
-        attach_on, start,
+        attach_on,
     };
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
     use crate::capture::{CaptureEvent, NpcapError, STATISTICS_INTERVAL, Statistics};
     use crate::capturing::{
-        CaptureState, Capturing, Closing, Command as CaptureCommand, Feed, Run, RunNumber,
+        CaptureService, CaptureState, Capturing, Closing, Feed, Run, RunNumber,
     };
     use crate::datagram::{Datagram, Ports};
     use crate::message::Message;
     use crate::recording::{Entry, RunStatistics, Runs, entries, first_line};
     use crate::service::{
-        Cause, Changes, FinishError, Moment, Service, StartFailure, Stopped, publishing,
+        self, Cause, Changes, FinishError, Handle, Moment, Service, StartFailure, Stopped,
+        publishing,
     };
     use crate::sniffer::Sniffer;
-    use crate::test_support::until;
+    use crate::special::Registry;
     use crate::test_support::{ManualClock, Scratch, TestCapture, TestEngine};
+    use crate::test_support::{has_started, until};
 
     const PATIENCE: Duration = crate::test_support::PATIENCE;
 
@@ -707,36 +708,38 @@ mod tests {
             .on(clock)
             .build()
             .expect("the engine starts");
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| capturing.npcap().is_some())));
+        assert!(until(&sniffer, || sniffer.capture().npcap.is_some()));
         sniffer
     }
 
     fn recording(sniffer: &Sniffer, file: &File) -> Recording {
         let scratch = Scratch::new();
         let path = scratch.path().join("recording");
-        start(sniffer, path.to_str().expect("a path"), |_| {
-            Ok(Box::new(file.clone()))
-        })
-        .expect("the recorder starts")
+        sniffer
+            .record(path.to_str().expect("a path"), |_| {
+                Ok(Box::new(file.clone()))
+            })
+            .expect("the recorder starts")
     }
 
-    fn with_output(sniffer: &Sniffer, output: Output) -> Recording {
-        Recording {
-            recorder: attach(
-                &sniffer.capture_handle().commands(),
-                sniffer.capture_handle().view(),
-                sniffer.changes_handle(),
-                output,
+    fn writing_to(sniffer: &Sniffer, writer: impl Write + Send + 'static) -> Recording {
+        sniffer
+            .record(scratch_file().to_str().expect("a path"), move |_| {
+                Ok(Box::new(writer))
+            })
+            .expect("the recorder starts")
+    }
+
+    fn bare_capture(changes: &Changes) -> Handle<CaptureService> {
+        service::start(Capturing::default(), changes, |publisher, mailbox| {
+            CaptureService::new(
+                publisher,
+                Box::new(TestCapture::opened()),
+                mailbox,
+                Arc::new(Registry::built_in()),
             )
-            .expect("the recorder starts"),
-            capture: sniffer.capture_handle().commands(),
-        }
-    }
-
-    fn datagrams_fed(capturing: &Capturing) -> u64 {
-        capturing.feeds_sent().saturating_sub(capturing.runs_sent())
+        })
+        .expect("the capture service starts")
     }
 
     fn saved(
@@ -745,10 +748,8 @@ mod tests {
         clock: &ManualClock,
         datagrams: u64,
     ) -> Progress {
-        let capture = sniffer.capture_handle();
-        let has_fed = || capture.read(datagrams_fed) >= datagrams;
-        assert!(until(sniffer.changes_handle(), has_fed));
-        assert!(capture.has_flushed() && recording.recorder.has_flushed());
+        assert!(until(&sniffer, || sniffer.handled().kept >= datagrams));
+        assert!(sniffer.has_flushed_capture() && recording.recorder.has_flushed());
         clock.advance(STATISTICS_INTERVAL);
         assert!(recording.recorder.has_flushed() && recording.recorder.has_flushed());
         recording.progress()
@@ -781,7 +782,7 @@ mod tests {
         let sniffer = engine_on(&computer, &clock);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
+        assert!(has_started(&sniffer));
         assert_eq!(saved(&sniffer, &recording, &clock, 2).datagrams, 2);
         assert!(recording.finish().is_ok());
         assert_eq!(
@@ -809,15 +810,12 @@ mod tests {
         let sniffer = engine_on(&computer, &clock);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
+        assert!(has_started(&sniffer));
         assert_eq!(saved(&sniffer, &recording, &clock, 2).datagrams, 2);
         assert_eq!(recording.backlog(), 0);
         assert_eq!(recording.left_behind(), 0);
         recording.take_notes(Box::new(Cursor::new("friend left\n")));
-        assert!(until(sniffer.changes_handle(), || recording
-            .progress()
-            .notes
-            == 1));
+        assert!(until(&sniffer, || recording.progress().notes == 1));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(RunNumber::of(1)));
         let saved = file.entries();
@@ -836,22 +834,18 @@ mod tests {
     fn records_a_capture_it_joins_late_and_finishes_its_pause() {
         let computer = TestCapture::opened();
         let sniffer = engine(&computer);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
         let file = File::default();
         let recording = recording(&sniffer, &file);
         computer.unplug();
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Paused { .. }
-            ))));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Paused { .. }
+        )));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(RunNumber::of(1)));
         assert_eq!(
@@ -874,7 +868,7 @@ mod tests {
         let sniffer = engine_on(&computer, &clock);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
+        assert!(has_started(&sniffer));
         assert_eq!(saved(&sniffer, &recording, &clock, 1).datagrams, 1);
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(RunNumber::of(1)));
@@ -924,14 +918,12 @@ mod tests {
                 .filter(|entry| matches!(entry, Entry::Statistics { .. }))
                 .count()
         };
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
-        assert!(until(sniffer.changes_handle(), || computer
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
+        assert!(until(&sniffer, || computer
             .has_delivered(0, CaptureEvent::Statistics(first))));
         assert_eq!(saved(&sniffer, &recording, &clock, 0).datagrams, 0);
         assert_eq!(statistics_rows(), 1);
@@ -980,28 +972,23 @@ mod tests {
                 .filter(|entry| matches!(entry, Entry::Statistics { .. }))
                 .count()
         };
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
         let mut statistics = Statistics::default();
         let mut fed = 0;
         for tick in 1..=2 {
             for _ in 0..BURST {
                 statistics.received += 1;
-                assert!(until(sniffer.changes_handle(), || computer
+                assert!(until(&sniffer, || computer
                     .has_delivered(0, CaptureEvent::Statistics(statistics))));
                 assert!(computer.has_delivered(0, CaptureEvent::Datagram(datagram(48))));
                 fed += 1;
             }
-            let capture = sniffer.capture_handle();
-            assert!(until(sniffer.changes_handle(), || capture
-                .read(datagrams_fed)
-                == fed));
-            assert!(capture.has_flushed());
+            assert!(until(&sniffer, || sniffer.handled().kept == fed));
+            assert!(sniffer.has_flushed_capture());
             assert!(recording.recorder.has_flushed());
             assert_eq!(recording.progress().datagrams, fed - BURST);
             assert_eq!(saved(&sniffer, &recording, &clock, fed).datagrams, fed);
@@ -1038,32 +1025,26 @@ mod tests {
             let sniffer = engine(&computer);
             let file = File::default();
             let recording = recording(&sniffer, &file);
-            assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-            assert!(until(sniffer.changes_handle(), || sniffer
-                .capture_handle()
-                .read(|capturing| matches!(
-                    capturing.state(),
-                    CaptureState::Capturing { .. }
-                ))));
-            assert!(until(sniffer.changes_handle(), || computer
+            assert!(has_started(&sniffer));
+            assert!(until(&sniffer, || matches!(
+                sniffer.capture().state,
+                CaptureState::Capturing { .. }
+            )));
+            assert!(until(&sniffer, || computer
                 .has_delivered(0, CaptureEvent::Statistics(statistics))));
-            assert!(until(sniffer.changes_handle(), || sniffer
-                .capture_handle()
-                .read(|capturing| matches!(
-                    capturing.state(),
-                    CaptureState::Capturing {
+            assert!(until(
+                &sniffer,
+                || matches!(sniffer.capture().state, CaptureState::Capturing {
                         statistics: Some(latest),
                         ..
-                    } if *latest == statistics
-                ))));
+                    } if latest == statistics)
+            ));
             if is_paused {
                 computer.unplug();
-                assert!(until(sniffer.changes_handle(), || sniffer
-                    .capture_handle()
-                    .read(|capturing| matches!(
-                        capturing.state(),
-                        CaptureState::Paused { .. }
-                    ))));
+                assert!(until(&sniffer, || matches!(
+                    sniffer.capture().state,
+                    CaptureState::Paused { .. }
+                )));
             }
             let progress = recording.finish().expect("the recording finishes");
             assert_eq!(progress.closed, Some(RunNumber::of(1)));
@@ -1176,13 +1157,11 @@ mod tests {
         let sniffer = engine(&computer);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Failed { .. }
-            ))));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Failed { .. }
+        )));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(kinds(&file.entries()), ["started", "closed", "ended"]);
         assert_eq!(progress.closed, Some(RunNumber::of(1)));
@@ -1194,25 +1173,21 @@ mod tests {
         let sniffer = engine(&computer);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
-        assert!(until(sniffer.changes_handle(), || computer.has_delivered(
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
+        assert!(until(&sniffer, || computer.has_delivered(
             0,
             CaptureEvent::Ended(crate::capture::CaptureEnd::Failed(
                 crate::capture::CaptureFailure::Npcap(NpcapError::Said(Message::new("read error")))
             ))
         )));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Failed { .. }
-            ))));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Failed { .. }
+        )));
         let progress = recording.finish().expect("the recording finishes");
         assert_eq!(progress.closed, Some(RunNumber::of(1)));
         assert_eq!(
@@ -1223,7 +1198,8 @@ mod tests {
 
     #[test]
     fn examines_a_recording_that_cannot_start_without_leaving_its_file() {
-        let sniffer = engine(&TestCapture::opened());
+        let changes = Changes::default();
+        let capture = bare_capture(&changes);
         let scratch = Scratch::new();
         let path = scratch.path().join("recording");
         let output =
@@ -1231,9 +1207,9 @@ mod tests {
         assert!(path.exists());
         let refused = attach_on(
             thread::Builder::new().stack_size(1 << 50),
-            &sniffer.capture_handle().commands(),
-            sniffer.capture_handle().view(),
-            sniffer.changes_handle(),
+            &capture.commands(),
+            capture.view(),
+            &changes,
             output,
         )
         .err()
@@ -1244,10 +1220,11 @@ mod tests {
 
     #[test]
     fn refuses_a_recording_when_the_capture_feed_is_gone() {
-        let sniffer = engine(&TestCapture::opened());
-        let capture = sniffer.capture_handle().commands();
-        let view = sniffer.capture_handle().view();
-        assert!(sniffer.stop().is_ok());
+        let changes = Changes::default();
+        let running = bare_capture(&changes);
+        let capture = running.commands();
+        let view = running.view();
+        assert_eq!(running.finish(), Ok(()));
         let scratch = Scratch::new();
         let path = scratch.path().join("recording");
         let output =
@@ -1271,10 +1248,9 @@ mod tests {
             opener,
             bytes,
         } = Gate::new();
-        let recording = start(&sniffer, path.to_str().expect("a path"), |_| {
-            Ok(Box::new(writer))
-        })
-        .expect("the recorder starts");
+        let recording = sniffer
+            .record(path.to_str().expect("a path"), |_| Ok(Box::new(writer)))
+            .expect("the recorder starts");
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
         assert_eq!(
             String::from_utf8(lock(&bytes).clone()).expect("text"),
@@ -1290,11 +1266,8 @@ mod tests {
         let header = format!("{}\n", first_line());
         let sniffer = engine(&TestCapture::opened());
         let full = Full::with_room(0);
-        let recording = with_output(&sniffer, Output::new(scratch_file(), full.clone()));
-        assert!(until(sniffer.changes_handle(), || recording
-            .progress()
-            .failure
-            .is_some()));
+        let recording = writing_to(&sniffer, full.clone());
+        assert!(until(&sniffer, || recording.progress().failure.is_some()));
         assert_eq!(recording.progress().notes, 0);
         let error = recording.finish().expect_err("the disk is full");
         assert!(matches!(
@@ -1306,12 +1279,9 @@ mod tests {
 
         let sniffer = engine(&TestCapture::opened());
         let full = Full::with_room(header.len());
-        let recording = with_output(&sniffer, Output::new(scratch_file(), full.clone()));
+        let recording = writing_to(&sniffer, full.clone());
         recording.take_notes(Box::new(Cursor::new(format!("{}\n", "long ".repeat(2000)))));
-        assert!(until(sniffer.changes_handle(), || recording
-            .progress()
-            .failure
-            .is_some()));
+        assert!(until(&sniffer, || recording.progress().failure.is_some()));
         assert_eq!(recording.progress().notes, 0);
         let error = recording.finish().expect_err("the disk is full");
         assert!(matches!(
@@ -1342,7 +1312,7 @@ mod tests {
     #[test]
     fn reports_a_recorder_that_panicked_as_a_failure() {
         let sniffer = engine(&TestCapture::opened());
-        let recording = with_output(&sniffer, Output::new(scratch_file(), Panicking));
+        let recording = writing_to(&sniffer, Panicking);
         let error = recording.finish().expect_err("the recorder panicked");
         assert!(matches!(
             error,
@@ -1362,10 +1332,9 @@ mod tests {
         } = Gate::new();
         let scratch = Scratch::new();
         let path = scratch.path().join("recording");
-        let recording = start(&sniffer, path.to_str().expect("a path"), |_| {
-            Ok(Box::new(writer))
-        })
-        .expect("the recorder starts");
+        let recording = sniffer
+            .record(path.to_str().expect("a path"), |_| Ok(Box::new(writer)))
+            .expect("the recorder starts");
         assert_eq!(is_flushed.recv_timeout(PATIENCE), Ok(()));
         assert!(!recording.note(" \t "));
         assert!(recording.note("friend left"));
@@ -1401,19 +1370,14 @@ mod tests {
         let sniffer = engine(&computer);
         let file = File::default();
         let recording = recording(&sniffer, &file);
-        assert!(sniffer.capture_handle().has_sent(CaptureCommand::start()));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| matches!(
-                capturing.state(),
-                CaptureState::Capturing { .. }
-            ))));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || matches!(
+            sniffer.capture().state,
+            CaptureState::Capturing { .. }
+        )));
         recording.take_notes(Box::new(io::BufReader::new(Unreadable)));
         assert!(
-            until(sniffer.changes_handle(), || recording
-                .progress()
-                .failure
-                .is_some()),
+            until(&sniffer, || recording.progress().failure.is_some()),
             "the recorder never learned the notes could not be read"
         );
         assert!(matches!(

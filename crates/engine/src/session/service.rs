@@ -121,17 +121,17 @@ mod tests {
     use crate::adapter::{CaptureAdapter, Origin};
     use crate::block::AddressBlock;
     use crate::capture::CaptureEvent;
-    use crate::capturing::{Closing, Command, Feed, Run, RunNumber};
+    use crate::capturing::{Closing, Feed, PauseAnswer, ResumeAnswer, Run, RunNumber};
     use crate::datagram::{AddressReading, Datagram, Direction, Ports, Unread};
     use crate::service::Sink;
-    use crate::service::{Changes, Handle, MAILBOX_CEILING, start};
+    use crate::service::{Changes, Handle, MAILBOX_CEILING, Waited, start};
     use crate::session::numbers::tests::report_with;
     use crate::session::{Kind, Numbers, Owner, Owners, Phase, Session, State};
     use crate::sniffer::Sniffer;
-    use crate::storage::{Command as StorageCommand, Event as StorageEvent, Query, ask};
-    use crate::test_support::until;
+    use crate::storage::{Event as StorageEvent, Query};
     use crate::test_support::{ManualClock, Opening, TestCapture, wi_fi};
     use crate::test_support::{Scratch, THIS_COMPUTER, TestEngine, WI_FI_DESCRIPTION, WI_FI_ID};
+    use crate::test_support::{has_started, until};
 
     const PLAYER: Ipv4Addr = Ipv4Addr::new(81, 12, 40, 7);
     const OTHER: Ipv4Addr = Ipv4Addr::new(86, 4, 11, 200);
@@ -265,7 +265,7 @@ mod tests {
 
     fn has_seen(sniffer: &Sniffer, is_done: impl Fn(&Session) -> bool) -> bool {
         let session = sniffer.session_handle().expect("a session service");
-        until(sniffer.changes_handle(), || session.read(&is_done))
+        until(&sniffer, || session.read(&is_done))
     }
 
     fn peer(session: &Session) -> Option<(Kind, State)> {
@@ -281,7 +281,7 @@ mod tests {
             .on(clock)
             .build()
             .expect("the services start");
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(has_started(&sniffer));
         sniffer
     }
 
@@ -345,7 +345,7 @@ mod tests {
             .session_handle()
             .expect("the session starts with the others");
         assert_eq!(session.read(Session::phase), Phase::Idle);
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(has_started(&sniffer));
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live));
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
@@ -386,7 +386,7 @@ mod tests {
             session.read(|session| state_of(session, OTHER)),
             Some(State::Left)
         );
-        assert!(sniffer.capture_handle().has_sent(Command::Stop));
+        assert!(sniffer.stop_capture());
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Closed));
     }
 
@@ -626,7 +626,7 @@ mod tests {
             .with_session(quick(), Companies)
             .build()
             .expect("the services start");
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
+        assert!(has_started(&sniffer));
         assert!(has_seen(&sniffer, |session| peer(session)
             .is_some_and(|(kind, _)| kind == Kind::Service)));
     }
@@ -641,18 +641,24 @@ mod tests {
             .with_session(slow(), EveryAddressUnlisted)
             .build()
             .expect("the services start");
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || computer.open_count() > 0));
         for direction in [Direction::Sent, Direction::Received] {
             assert!(computer.has_delivered_to_latest(packet(PLAYER, direction, 60)));
         }
         assert!(has_seen(&sniffer, |session| peer(session)
             == Some((Kind::Player, State::Active))));
-        assert!(sniffer.capture_handle().has_sent(Command::pause()));
+        assert!(matches!(
+            sniffer.pause(),
+            Waited::Ready(PauseAnswer::Paused(_))
+        ));
         assert!(has_seen(&sniffer, |session| session.phase()
             == Phase::Paused
             && state_of(session, PLAYER) == Some(State::Paused)));
-        assert!(sniffer.capture_handle().has_sent(Command::resume()));
+        assert!(matches!(
+            sniffer.resume(),
+            Waited::Ready(ResumeAnswer::Resumed(_))
+        ));
         assert!(has_seen(&sniffer, |session| session.phase() == Phase::Live
             && state_of(session, PLAYER) == Some(State::Active)));
         assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
@@ -662,13 +668,12 @@ mod tests {
                 |peer| peer.rejoins == 0 && peer.earlier.is_empty()
             )));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), || {
+        assert!(until(&sniffer, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            *found = ask(sniffer.storage_handle(), |reply| {
-                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
-            })
-            .expect("history answers")
-            .pop();
+            *found = sniffer
+                .history(Query::Peer(PLAYER.into()))
+                .expect("history answers")
+                .pop();
             found
                 .as_ref()
                 .is_some_and(|found| found.join_count == 1 && found.joins.len() == 1)
@@ -688,8 +693,8 @@ mod tests {
             .with_session(quick(), EveryAddressUnlisted)
             .build()
             .expect("the services start");
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || computer.open_count() > 0));
         assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Sent, 60)));
         assert!(computer.has_delivered_to_latest(packet(PLAYER, Direction::Received, 60)));
         assert!(has_seen(&sniffer, |session| peer(session)
@@ -701,13 +706,12 @@ mod tests {
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), || {
+        assert!(until(&sniffer, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            *found = ask(sniffer.storage_handle(), |reply| {
-                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
-            })
-            .expect("history answers")
-            .pop();
+            *found = sniffer
+                .history(Query::Peer(PLAYER.into()))
+                .expect("history answers")
+                .pop();
             found.as_ref().is_some_and(|found| found.join_count == 2)
         }));
         let found = found
@@ -767,8 +771,8 @@ mod tests {
             .with_session(quick(), owners)
             .build()
             .expect("the services start");
-        assert!(sniffer.capture_handle().has_sent(Command::start()));
-        assert!(until(sniffer.changes_handle(), || computer.open_count() > 0));
+        assert!(has_started(&sniffer));
+        assert!(until(&sniffer, || computer.open_count() > 0));
         let opening = [
             heard(PLAYER, Direction::Sent, 60),
             heard(PLAYER, Direction::Received, 60),
@@ -785,21 +789,18 @@ mod tests {
         assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(returning)));
         assert!(computer.has_delivered_to_latest(CaptureEvent::Datagram(later)));
         assert!(computer.has_delivered_to_latest(CaptureEvent::Unread(Unread::Ipv6)));
-        assert!(until(sniffer.changes_handle(), || sniffer
-            .capture_handle()
-            .read(|capturing| capturing.unread_ipv6() == 1)));
+        assert!(until(&sniffer, || sniffer.capture().unread_ipv6 == 1));
         assert!(release.send(()).is_ok());
         assert!(has_seen(&sniffer, |session| session
             .peer(PLAYER.into())
             .is_some_and(|peer| peer.rejoins == 1)));
         let found = Mutex::new(None);
-        assert!(until(sniffer.changes_handle(), || {
+        assert!(until(&sniffer, || {
             let mut found = found.lock().unwrap_or_else(PoisonError::into_inner);
-            *found = ask(sniffer.storage_handle(), |reply| {
-                StorageCommand::History(Query::Peer(PLAYER.into()), reply)
-            })
-            .expect("history answers")
-            .pop();
+            *found = sniffer
+                .history(Query::Peer(PLAYER.into()))
+                .expect("history answers")
+                .pop();
             found.as_ref().is_some_and(|found| {
                 found.join_count == 2
                     && found

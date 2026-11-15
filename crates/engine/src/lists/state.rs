@@ -173,6 +173,13 @@ impl Shelved {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Report {
+    pub statuses: Vec<ListStatus>,
+    pub problem: Option<ListsProblem>,
+    pub trial: Option<Trial>,
+}
+
 #[derive(Clone)]
 pub struct Lists {
     pub(super) shelved: Vec<Shelved>,
@@ -282,6 +289,15 @@ impl Lists {
     #[must_use]
     pub fn problem(&self) -> Option<&ListsProblem> {
         self.problem.as_ref()
+    }
+
+    #[must_use]
+    pub fn report(&self) -> Report {
+        Report {
+            statuses: self.statuses(),
+            problem: self.problem.clone(),
+            trial: self.trial.clone(),
+        }
     }
 
     #[must_use]
