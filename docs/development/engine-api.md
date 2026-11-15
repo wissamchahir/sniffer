@@ -60,7 +60,7 @@ When more than one applies, `stop` reports `Save` first, then `StillRunning`, th
 `sniffer::StorageOnly` starts the storage service alone, for a command or a window that reads or writes storage and starts no capture, lookups or lists.
 `StorageOnly::open(parts.folders)` takes the folders from `sniffer::Parts`, and `StorageOnly::stop` gives the same `StopError` for storage alone.
 `StorageOnly::edit(Edit)` saves one edit, `StorageOnly::history(Query)` reads history, and `StorageOnly::notes(peer)` gives one peer's label, note and lists.
-`Parts::windows()` exists only on Windows, and its seven fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line` and `neighbours`, are public, so tests and previews can build fake ones.
+`Parts::windows()` exists only on Windows, and its nine fields, `capture`, `folders`, `network`, `lookups`, `lists`, `line`, `neighbours`, `zones` and `clock`, are public, so tests and previews can build fake ones.
 `Parts.folders` is the one answer to where Sniffer keeps its files, and one `network::Network` gives both the lists and lookups services their reach and their requests.
 `assemble` takes a second argument, `Some(sniffer::SessionParts { numbers, owners })` to start the session model with the other services, or `None` to leave every peer unmeasured.
 
@@ -486,10 +486,15 @@ The app words a source in `wording::source`, and `source::Sourced<T>` pairs a `v
 | `source::Source`   | `origin: Origin`, `as_of: SystemTime`                                                                         |
 | `source::Sourced`  | `value: T`, `source: Source`                                                                                  |
 | `details::Located` | `country: Option<Sourced<Country>>`, `place: Option<Sourced<Place>>`, `network: Option<Sourced<NetworkName>>` |
+| `location::Zone`   | An IANA time zone name, `as_str()`, such as `America/Chicago`                                                 |
 
 `Sniffer::sightings_of(&addresses)` reads each address's place, country, network, organization and hostname, each beside its `Source`, from one read of each service, as [One read of a peer](#one-read-of-a-peer) says.
 A device's maker comes with the IEEE list's source, in `Sighting`'s devices and `Neighbour::maker`.
 A value no list or lookup matched is `None`, so it has no source.
+`Sniffer::local_time(address)` gives a `local_time::PeerTime`: `zone: Sourced<Zone>`, the zone `Lists::zone` gives, and `time: Option<LocalTime>`, what that zone's clock reads now, which is `None` when the clock can't read the zone, and the method itself is `None` for an address with no zone.
+`LocalTime` is `weekday: Weekday`, `hour`, `minute` and `utc_offset_minutes`, the offset with daylight saving time in it, and the seam is `local_time::ZoneClock`, whose `read(zone, at)` answers for one instant.
+`Parts.zones` is the `ZoneClock`: `WindowsZoneClock` asks Windows' own ICU and loads `icu.dll` the first time it is asked, `NoZoneClock` reads nothing, and `ScriptedZoneClock::keeping(zone, utc_offset_minutes)` is the test's, which `TestEngine::zoning` takes.
+`Lists::zone(address)` gives an address's IANA time zone as a `Sourced<Zone>`, the zone of the GeoNames place nearest to the point DB-IP City Lite gives for it, with GeoNames' `cities5000` as its `ListSource` and the day that file was taken as its date, and `None` for an address whose row names no city, whose place a geofeed states, or that City Lite doesn't hold.
 
 ```rust
 use sniffer_engine::source::Source;

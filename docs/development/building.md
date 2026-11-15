@@ -40,6 +40,9 @@ On 2026-11-15, with rustc 1.100.0 and the generated bindings, `sniffer.exe` meas
 - `crates/engine/build.rs` turns the two ip-location-db files, kept as hex text in `src/location/`, into the `.mmdb` files built into the .exe, refusing one that holds an odd number of digits or anything but hexadecimal digits and whitespace, and records the build date that dates the data built into the .exe.
 - That date is `SOURCE_DATE_EPOCH` when it is set, and otherwise the day the build script last ran, which Cargo runs again only when `build.rs`, a hex file or `SOURCE_DATE_EPOCH` changes.
 - SQLite isn't a crate: on Windows the engine links Windows' own `winsqlite3.dll`, and elsewhere the system's SQLite, for the tests.
+- `crates/engine/src/location/geonames-cities5000.tsv` is GeoNames' cities5000 file cut to four columns, the country, the latitude, the longitude and the zone, with the day it was taken on its first line, and `scripts/zones.sh` downloads it and writes it again.
+  The engine builds it into the .exe with `include_str!` and reads it the first time a peer's zone is asked for.
+- `crates/engine/src/local_time/windows.rs` loads Windows' own `icu.dll` from System32 the first time a peer's local time is asked for, and resolves the five `ucal_` functions it calls by name, so `sniffer.exe` loads ICU for no other command and `crates/bindings` binds none of them.
 - Nothing in the build downloads anything once Cargo has fetched the crates.
 
 ## Signing a release

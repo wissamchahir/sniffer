@@ -370,10 +370,11 @@ fn peer(
             .pop();
         crate::waiting::ready(sniffer, host, &[Need::Lists, Need::Addresses(vec![peer])])?;
         let sightings = sniffer.sightings_of(&[peer]);
+        let peer_time = sniffer.local_time(peer);
         let details = sightings
             .rows
             .first()
-            .map_or_default(crate::sightings::peer_details);
+            .map_or_default(|row| crate::sightings::peer_details(row, peer_time.as_ref()));
         Ok(render::peer(peer, &notes, found, &details))
     })?;
     writeln!(output, "{text}").map_err(|error| unwritable(&error))

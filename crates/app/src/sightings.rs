@@ -4,6 +4,7 @@ use std::time::SystemTime;
 use sniffer_engine::capturing::Snapshot;
 use sniffer_engine::hiding::Rule;
 use sniffer_engine::line::LineState;
+use sniffer_engine::local_time::PeerTime;
 use sniffer_engine::location::Locations;
 use sniffer_engine::peers::Traffic;
 use sniffer_engine::processes::ProcessName;
@@ -103,7 +104,7 @@ fn process(sighting: &Sighting) -> Option<&str> {
     sighting.process.as_ref().map(ProcessName::as_str)
 }
 
-pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
+pub(crate) fn peer_details(sighting: &Sighting, peer_time: Option<&PeerTime>) -> Vec<String> {
     let [country, place, network, kind, organization, hostname] = wording::PEER_DETAIL_LABELS;
     [
         detail(
@@ -119,6 +120,16 @@ pub(crate) fn peer_details(sighting: &Sighting) -> Vec<String> {
             sighting.place.as_ref().map(wording::place),
             sighting.place_source,
         ),
+        peer_time.and_then(|peer_time| {
+            detail(
+                wording::ZONE_LABEL,
+                Some(wording::zone(peer_time.zone.value)),
+                Some(peer_time.zone.source),
+            )
+        }),
+        peer_time
+            .and_then(|peer_time| peer_time.time)
+            .map(wording::local_time_detail),
         detail(
             network,
             sighting.network.as_ref().map(wording::network_name),
@@ -519,13 +530,13 @@ mod tests {
     fn names_the_process_in_a_peers_details_with_where_it_came_from() {
         let mut named = sighting([74, 125, 250, 129], None);
         assert!(
-            !super::peer_details(&named)
+            !super::peer_details(&named, None)
                 .iter()
                 .any(|line| line.starts_with("Process"))
         );
         named.process = sniffer_engine::processes::ProcessName::new("cs2.exe");
         assert_eq!(
-            super::peer_details(&named).last().map(String::as_str),
+            super::peer_details(&named, None).last().map(String::as_str),
             Some("Process: cs2.exe, from Windows' table of each UDP port's process")
         );
     }
@@ -593,7 +604,7 @@ mod tests {
         quiet.rate_factors = None;
         assert_eq!(super::factor(&quiet), "Unknown");
         assert!(
-            !super::peer_details(&quiet)
+            !super::peer_details(&quiet, None)
                 .iter()
                 .any(|line| line.starts_with("Rate factor"))
         );
@@ -604,7 +615,7 @@ mod tests {
         let mut fast_peer = sighting([74, 125, 250, 129], None);
         fast_peer.rate_factors = Some(fast());
         assert_eq!(
-            super::peer_details(&fast_peer)
+            super::peer_details(&fast_peer, None)
                 .iter()
                 .find(|line| line.starts_with("Rate factor"))
                 .map(String::as_str),
@@ -612,6 +623,45 @@ mod tests {
                 "Rate factor: 4.0x packets, 4.1x bytes, against the mean of the peers that spoke in the last whole second"
             )
         );
+    }
+
+    #[test]
+    fn shows_a_peers_zone_and_local_time_each_with_its_source() {
+        use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+        use sniffer_engine::location::Zone;
+
+        let row = sighting([74, 125, 250, 129], None);
+        let at = |time| PeerTime {
+            zone: Sourced {
+                value: Zone::named("America/Chicago"),
+                source: value_source(),
+            },
+            time,
+        };
+        let saturday = LocalTime {
+            weekday: Weekday::Saturday,
+            hour: 6,
+            minute: 0,
+            utc_offset_minutes: -360,
+        };
+        let lines = |peer_time: Option<PeerTime>| {
+            super::peer_details(&row, peer_time.as_ref())
+                .into_iter()
+                .filter(|line| line.starts_with("Time zone") || line.starts_with("Local time"))
+                .collect::<Vec<String>>()
+        };
+        assert_eq!(
+            lines(Some(at(Some(saturday)))),
+            [
+                "Time zone: America/Chicago, from RDAP, 2026-11-07",
+                "Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules",
+            ]
+        );
+        assert_eq!(
+            lines(Some(at(None))),
+            ["Time zone: America/Chicago, from RDAP, 2026-11-07"]
+        );
+        assert_eq!(lines(None), [] as [&str; 0]);
     }
 
     #[test]

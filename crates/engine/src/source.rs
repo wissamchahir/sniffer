@@ -21,6 +21,10 @@ impl ListSource {
         }
     }
 
+    pub(crate) fn named(owner: StaticText<'static>, key: StaticText<'static>) -> Self {
+        Self { key, owner }
+    }
+
     #[must_use]
     pub fn key(self) -> StaticText<'static> {
         self.key
@@ -65,6 +69,13 @@ impl Source {
     pub(crate) fn list(entry: &'static CatalogueEntry, as_of: SystemTime) -> Self {
         Self {
             origin: Origin::List(ListSource::of(entry)),
+            as_of,
+        }
+    }
+
+    pub(crate) fn built_in(list: ListSource, as_of: SystemTime) -> Self {
+        Self {
+            origin: Origin::List(list),
             as_of,
         }
     }

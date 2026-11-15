@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use ipnetwork::IpNetwork;
 use maxminddb::{Metadata, Mmap, Reader, WithinOptions, geoip2};
 
-use crate::location::{AsNumber, Country, NetworkName, Place};
+use crate::location::{AsNumber, Country, NetworkName, Place, Zone, ZoneCities};
 use crate::message::Message;
 
 const BUILT_IN_COUNTRIES: &[u8] =
@@ -316,6 +316,16 @@ impl Cities {
         })
     }
 
+    pub(crate) fn zone(&self, address: IpAddr) -> Option<Zone> {
+        let record = self.reader.city(address)?;
+        record.city.names.english?;
+        ZoneCities::built_in()?.nearest(
+            record.country.iso_code?,
+            record.location.latitude?,
+            record.location.longitude?,
+        )
+    }
+
     pub(crate) fn place(&self, address: IpAddr) -> Option<Place> {
         let record = self.reader.city(address)?;
         let place = Place {
@@ -349,10 +359,10 @@ mod tests {
     use std::net::{IpAddr, Ipv4Addr};
 
     use super::{Cities, GeoIpError, MaxMindDatabase, MaxMindLayout, Message, WALKS};
-    use crate::location::{Country, Place};
+    use crate::location::{Country, Place, Zone};
     use crate::test_support::Scratch;
     use crate::test_support::fixtures::{
-        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, NETWORKS,
+        CITIES, CITIES_CITY_ONLY, CITIES_NAMELESS, CITIES_V6, CITIES_ZONES, NETWORKS,
     };
 
     const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
@@ -398,6 +408,19 @@ mod tests {
         );
         let nameless = Cities::open(CITIES_NAMELESS.to_vec()).expect("the fixture opens");
         assert_eq!(nameless.place(HELSINKI), None);
+    }
+
+    #[test]
+    fn reads_the_zone_of_a_city_row_that_names_a_city_and_gives_its_point() {
+        let cities = Cities::open(CITIES_ZONES.to_vec()).expect("the fixture opens");
+        let zone = |address: [u8; 4]| cities.zone(IpAddr::from(address));
+        assert_eq!(zone([5, 6, 7, 8]), Some(Zone::named("America/Chicago")));
+        assert_eq!(zone([9, 10, 11, 12]), Some(Zone::named("America/Denver")));
+        assert_eq!(zone([13, 14, 15, 16]), None, "a city with no point");
+        assert_eq!(zone([17, 18, 19, 20]), None, "a point with no city");
+        assert_eq!(zone([99, 99, 99, 99]), None, "an address no row covers");
+        let helsinki = Cities::open(CITIES.to_vec()).expect("the fixture opens");
+        assert_eq!(helsinki.zone(HELSINKI), None);
     }
 
     #[test]

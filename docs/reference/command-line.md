@@ -284,6 +284,7 @@ Never seen.
 
 A missing or whitespace-only `--text` clears the label or note, and `--remove LIST` takes the peer off that list.
 `sniffer peer` prints each value it knows with the list or lookup that gave it and the date of that data, such as `Country: US, from ip-location-db user-country, 2026-11-09`; a value no list or lookup matched prints no line.
+It prints the peer's zone as `Time zone: America/Chicago, from GeoNames cities5000, 2026-11-15` and its clock as `Local time: Saturday 6:00 AM, UTC-6, from Windows' time zone rules`, the way `details` does, and prints neither line for a peer City Lite names no city for, nor the second for a zone Windows doesn't know.
 `sniffer peer` prints each saved join's ports as `Peer ports: first 3074, last 61234, between 50000 50001, 3 changes` and `Console ports: first 3074, last 3074, between none, 0 changes`, with `none` for a join saved before Sniffer kept ports and `and more` after the kept eight when a side used more.
 `sniffer peer` prints each saved join's highest whole second for packets and for bytes, with that second's start, such as `Highest sent: 19 packets/s at 2026-11-07 14:58:01 UTC, 912 B/s at 2026-11-07 14:58:01 UTC`, and `none` for a join that never held a whole second.
 It also prints the time between packets the peer received, such as `Time between packets: 16.6 ms median, 15.9 to 17.2 ms middle half, 2.1 ms smallest, 240 ms largest, over the last 64`, and `none` for a join with fewer than two received packets.
@@ -405,6 +406,8 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
   Address block       8.8.8.0 - 8.8.8.255 (GOGL)
   Registered country  Not listed
   Region and city     Mountain View, California
+  Time zone           America/Los_Angeles, from GeoNames cities5000, 2026-11-15
+  Local time          Saturday 4:00 AM, UTC-8, from Windows' time zone rules
   Abuse contact       network-abuse@google.com
   Hostname            dns.google, verified
   Owner               Unlisted
@@ -413,6 +416,7 @@ Both are in [recording.md](../guides/recording.md), and the file is in [recordin
 It exits with 0 once RDAP and reverse DNS both answered, and with 1 when one couldn't, such as `Not looked up, offline`.
 The Owner line is `Unlisted`, `Company` or `PartyHost`, the class `sniffer analyse` gives the address from the AS list built into `sniffer.exe`, so it needs no lookup.
 Before it names a place, `details` reads the lists Sniffer cached.
+`Time zone` is the zone of the GeoNames place nearest to the point DB-IP City Lite gives the address, and `Local time` is what Windows' own time zone rules read for that zone at that moment, each with its source; both read `Unknown` where City Lite names no city for the address, and `Local time` alone reads `Unknown` for a zone Windows doesn't know.
 When RDAP lists no organization, the Organization line names the address block, and `--hide-organization` matches that name.
 A lookup that failed and will try again puts `, trying again` after its reason.
 When Sniffer can't use its folder for kept answers, it prints `Sniffer couldn't keep lookup answers: REASON` above the details.

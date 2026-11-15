@@ -182,6 +182,35 @@ Otherwise Sniffer shows City Lite's region and city, from the same row as the co
 Every one of the 14,288,137 rows of the 2026-11 City Lite file names a country, by Sniffer's own count on 2026-11-15.
 For 104.28.88.130, City Lite says Algiers in Algeria while Cloudflare's geofeed row `104.28.88.130/32,ES,ES-MD,Madrid,` says Madrid in Spain, so Sniffer shows Spain and Madrid.
 
+### Time zone
+
+| Owner    | Source                                                                 | Refreshed                                           |
+| -------- | ---------------------------------------------------------------------- | --------------------------------------------------- |
+| GeoNames | [cities5000](https://download.geonames.org/export/dump/cities5000.zip) | Built in, and again by hand with `scripts/zones.sh` |
+
+DB-IP City Lite gives a place's point and no time zone, as its [MMDB format page](https://db-ip.com/db/format/ip-to-city-lite/mmdb.html) lists, and by Sniffer's own count on 2026-11-15 none of the 14,288,137 rows of the 2026-11 file holds one.
+GeoNames' cities5000 file holds the 70,042 places of 5,000 people or more, or a seat of government, each with its point and the IANA zone it keeps, as its [readme](https://download.geonames.org/export/dump/readme.txt) says.
+`crates/engine/src/location/geonames-cities5000.tsv` is four of that file's columns, the country, the latitude, the longitude and the zone, as GeoNames wrote them on 2026-11-15, with the day the file was taken on its first line, and `scripts/zones.sh` writes it again.
+Sniffer takes a peer's zone from the GeoNames place nearest to the point City Lite gives, among the places of the country City Lite names for the same row, so a peer near a border never takes the other side's zone.
+A row that names no city gets no zone, since its point is not a city's, and a place a geofeed row states gets none, since that row's city is not City Lite's.
+Of the 14,288,137 rows of the 2026-11 file, 94 name no city, in UM, HM, BV, ZZ and IO, by Sniffer's own count on 2026-11-15.
+`sniffer peer` and `sniffer details` show the zone with this source, and beside it the local time that Windows' own time zone rules read for the zone, as [peer-details.md](peer-details.md) says.
+The nearest of the 29 United States entries in the tz database's [zone.tab](https://data.iana.org/time-zones/tzdb/zone.tab) of 2026f to Dallas is America/Indiana/Vincennes, 1,062 km away, an Eastern zone, while Dallas keeps America/Chicago, so Sniffer reads places and not that table.
+
+How often the nearest place keeps the zone of a place of the same name, by Sniffer's own count on 2026-11-15:
+
+| GeoNames file | Places  | Same zone         | Same clock, other zone | Other clock  |
+| ------------- | ------- | ----------------- | ---------------------- | ------------ |
+| cities15000   | 34,216  | 385,482 (99.558%) | 1,076 (0.278%)         | 624 (0.161%) |
+| cities5000    | 70,042  | 386,336 (99.779%) | 530 (0.137%)           | 322 (0.083%) |
+| cities1000    | 171,939 | 387,029 (99.958%) | 133 (0.034%)           | 31 (0.008%)  |
+
+The points are the 387,193 distinct city points of the 2026-11 City Lite file that have a GeoNames place of 500 people or more with the same name, in the same country and within 50 km, and that place's zone is the one taken as right.
+Two zones have the same clock when GeoNames' [timeZones.txt](https://download.geonames.org/export/dump/timeZones.txt) gives them the same offset on 2026-01-01 and on 2026-07-01, as Mexico's several zones do.
+Most of the 322 points with another clock in cities5000 are in the United States (193), Canada (57) and Mexico (29).
+The points are counted once each, not by how many peers sit behind them, and a same-named place is not always the right one, so these counts say how well the nearest place agrees, not how often a peer's clock is right.
+The four columns take 1.23 MB for cities15000, 2.52 MB for cities5000 and 6.17 MB for cities1000, so Sniffer reads cities5000, which takes 302 fewer other clocks than cities15000 for 1.3 MB more, while cities1000 would take 291 fewer for another 3.6 MB.
+
 ### Device maker
 
 | Owner | Source                                                          | Refreshed                       |

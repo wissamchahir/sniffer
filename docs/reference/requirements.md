@@ -7,6 +7,7 @@ What Sniffer needs to run.
 | Windows  | Windows 11                                                                             |
 | Hardware | x64 or ARM64                                                                           |
 | Capture  | [Npcap](https://npcap.com/#download) 1.86 or newer, installed by you                   |
+| Clock    | Windows' own ICU, `icu.dll`, which Windows 11 holds, for a peer's local time           |
 
 Sniffer doesn't support Windows 10.
 

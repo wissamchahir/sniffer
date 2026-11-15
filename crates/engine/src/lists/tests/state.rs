@@ -86,7 +86,12 @@ fn credits_exactly_the_lists_whose_license_asks_for_it() {
             .iter()
             .any(|&(owner, credit)| owner == "gluetun" && credit.starts_with("MIT License"))
     );
-    assert_eq!(credits.len(), 3);
+    assert!(credits.iter().any(|&(owner, credit)| {
+        owner == "GeoNames"
+            && credit
+                .starts_with("Time zones by GeoNames, https://www.geonames.org, under CC BY 4.0")
+    }));
+    assert_eq!(credits.len(), 4);
 }
 
 #[test]

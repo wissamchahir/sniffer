@@ -49,8 +49,8 @@ pub(crate) use lists::{
 };
 pub(crate) use lookups::{
     DETAILS_ARGUMENTS, DETAILS_LABELS, DETAILS_SUMMARY, DETAILS_USAGE, NO_HOSTNAME, NOT_REGISTERED,
-    address_block, hostname, listed, lookup, lookup_problem, network_name, not_public, place,
-    place_text,
+    ZONE_LABEL, address_block, hostname, listed, local_time_detail, local_time_text, lookup,
+    lookup_problem, network_name, not_public, place, place_text, zone, zone_text,
 };
 pub(crate) use ping::{
     PING_ARGUMENTS, PING_SUMMARY, PING_USAGE, echo_reply, not_a_count, not_a_listed_peer,

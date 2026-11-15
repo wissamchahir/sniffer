@@ -16,6 +16,7 @@ use crate::folders::{FolderError, Folders};
 use crate::hiding::{self, HideError, Outcome, Rule, RuleId, Target};
 use crate::line::{LineService, LineState, Pinger};
 use crate::lists::{Lists, ListsService, ListsSystem, Report, Sources};
+use crate::local_time::{PeerTime, ZoneClock};
 use crate::location::{Locations, Place};
 use crate::lookups::{self, Answers, LookupProblem, LookupService, LookupSystem, Lookups};
 use crate::mirroring::Mirroring;
@@ -75,6 +76,7 @@ pub struct Parts {
     pub lists: Arc<dyn ListsSystem>,
     pub line: Box<dyn Pinger>,
     pub neighbours: Box<dyn Neighbours>,
+    pub zones: Box<dyn ZoneClock>,
     pub clock: Clock,
 }
 
@@ -95,6 +97,7 @@ impl Parts {
             lists: Arc::new(crate::lists::WindowsLists),
             line: Box::new(crate::line::WindowsPinger),
             neighbours: Box::new(devices::WindowsNeighbours),
+            zones: Box::new(crate::local_time::WindowsZoneClock::default()),
             clock: Clock::system(),
         }
     }
@@ -118,6 +121,7 @@ pub struct Sniffer {
     session: Option<Handle<SessionService>>,
     neighbours: Box<dyn Neighbours>,
     owners: NetworkOwners,
+    zones: Box<dyn ZoneClock>,
 }
 
 fn history_sink<S: Service>(
@@ -293,6 +297,7 @@ impl Sniffer {
             lists: lists_system,
             line: line_system,
             neighbours,
+            zones,
             clock,
         } = parts;
         let changes = Changes::with_clock(clock);
@@ -352,6 +357,7 @@ impl Sniffer {
             session,
             neighbours,
             owners: NetworkOwners::built_in(),
+            zones,
         })
     }
 
@@ -483,6 +489,13 @@ impl Sniffer {
 
     pub(crate) fn owner_of(&self, address: IpAddr) -> Owner {
         self.owners.owner(address)
+    }
+
+    #[must_use]
+    pub fn local_time(&self, address: IpAddr) -> Option<PeerTime> {
+        let zone = self.lists.read(|lists| lists.zone(address))?;
+        let time = self.zones.read(zone.value, self.now().wall);
+        Some(PeerTime { zone, time })
     }
 
     #[must_use]
@@ -796,6 +809,8 @@ mod tests {
     use crate::lists::Lists;
     use crate::lists::ip_types::{Classification, IpType, Matched, Typing};
     use crate::lists::tests::Computer;
+    use crate::local_time::{ScriptedZoneClock, ZoneClock};
+    use crate::location::Zone;
     use crate::lookups::Command as LookupCommand;
     use crate::lookups::{LookUpAnswer, LookUpRefusal, Lookup, ScriptedLookups};
     use crate::message::Message;
@@ -809,10 +824,14 @@ mod tests {
     use crate::special::Registry;
     use crate::storage::tests::refuse_joins;
     use crate::storage::{Command as StorageCommand, Edit, NonEmptyText, Problem, ask};
+    use crate::test_support::fixtures::CITIES_ZONES;
     use crate::test_support::{GOOGLE, ManualClock, Opening, TestCapture, TestEngine};
     use crate::test_support::{PATIENCE, has_started, settle, until};
     use crate::test_support::{Page, Scratch, ServedPages};
     use crate::watching::DeviceChoice;
+    use flate2::Compression;
+    use flate2::write::GzEncoder;
+    use std::io::Write;
 
     const CLOUDFLARE: Ipv4Addr = Ipv4Addr::new(1, 1, 1, 1);
 
@@ -883,6 +902,80 @@ mod tests {
             Page::answering(200, crate::test_support::fixtures::CLOUDFLARE),
         );
         ScriptedNetwork::serving(pages)
+    }
+
+    fn only_zoned_cities() -> ScriptedNetwork {
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        encoder
+            .write_all(CITIES_ZONES)
+            .expect("the fixture compresses");
+        let packed = encoder.finish().expect("the encoder finishes");
+        let pages = ServedPages::default();
+        pages.failing_missing("this test downloads only the City Lite list");
+        pages.serve_containing("dbip-city-lite", Page::answering(200, packed));
+        ScriptedNetwork::serving(pages)
+    }
+
+    const DALLAS: IpAddr = IpAddr::V4(Ipv4Addr::new(5, 6, 7, 8));
+    const DENVER: IpAddr = IpAddr::V4(Ipv4Addr::new(9, 10, 11, 12));
+    const HELSINKI: IpAddr = IpAddr::V4(Ipv4Addr::new(13, 14, 15, 16));
+
+    #[test]
+    fn reads_the_local_time_of_two_peers_in_two_zones_and_none_for_a_city_without_a_point() {
+        let scratch = Scratch::new();
+        let zones = ScriptedZoneClock::default()
+            .keeping("America/Chicago", -360)
+            .keeping("America/Denver", -420);
+        let sniffer = TestEngine::default()
+            .capturing(one_pc())
+            .keeping(&scratch)
+            .watching(only_zoned_cities())
+            .zoning(zones.clone())
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, || {
+            sniffer.lists.read(|lists| lists.zone(DALLAS).is_some())
+        }));
+        let now = sniffer.now().wall;
+        let dallas = sniffer.local_time(DALLAS).expect("Dallas has a zone");
+        let denver = sniffer.local_time(DENVER).expect("Denver has a zone");
+        let (chicago, mountain) = (
+            Zone::named("America/Chicago"),
+            Zone::named("America/Denver"),
+        );
+        assert_eq!(dallas.zone.value, chicago);
+        assert_eq!(dallas.time, zones.read(chicago, now));
+        assert_eq!(denver.zone.value, mountain);
+        assert_eq!(denver.time, zones.read(mountain, now));
+        assert_eq!(
+            [dallas.time, denver.time].map(|time| time.map(|time| time.utc_offset_minutes)),
+            [Some(-360), Some(-420)]
+        );
+        assert_eq!(sniffer.local_time(HELSINKI), None);
+        assert_eq!(
+            sniffer.local_time(IpAddr::V4(Ipv4Addr::new(99, 99, 99, 99))),
+            None
+        );
+        assert_eq!(sniffer.stop(), Ok(()));
+    }
+
+    #[test]
+    fn names_a_zone_the_clock_cannot_read_without_a_time() {
+        let scratch = Scratch::new();
+        let sniffer = TestEngine::default()
+            .capturing(one_pc())
+            .keeping(&scratch)
+            .watching(only_zoned_cities())
+            .zoning(ScriptedZoneClock::default().keeping("America/Chicago", -360))
+            .build()
+            .expect("the services start");
+        assert!(until(&sniffer.changes, || {
+            sniffer.lists.read(|lists| lists.zone(DENVER).is_some())
+        }));
+        let denver = sniffer.local_time(DENVER).expect("Denver has a zone");
+        assert_eq!(denver.zone.value, Zone::named("America/Denver"));
+        assert_eq!(denver.time, None);
+        assert_eq!(sniffer.stop(), Ok(()));
     }
 
     #[test]

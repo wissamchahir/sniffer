@@ -24,6 +24,7 @@ mod json;
 mod libpcap;
 pub mod line;
 pub mod lists;
+pub mod local_time;
 pub mod location;
 pub mod lookups;
 pub mod message;

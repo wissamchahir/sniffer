@@ -127,6 +127,9 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
 - The line's delay is an ICMP echo's round trip to its target, not a game packet's round trip, and a target that blocks ICMP reads as every echo lost.
 - The City column says `Unknown` until DB-IP City Lite is downloaded, and wherever City Lite's country differs from the country shown, and a device shows no maker until the IEEE OUI list is downloaded.
+- The Time zone and Local time lines read `Unknown` until DB-IP City Lite is downloaded, and for an address City Lite names no city for, since a point with no city is not a city's, and wherever a geofeed states the place.
+- A peer's zone is that of the nearest GeoNames place of 5,000 people or more in the country City Lite names, so a peer near the edge of a zone can get the next one, and a peer behind a VPN or a relay gets the zone of where its address is placed, not of where the player sits.
+- The Local time line comes from Windows' own time zone rules, so a zone newer than the PC's Windows shows its zone and no local time: `America/Coyhaique` and `Asia/Urumqi`, 164 of the 70,042 places of the built-in file, were unknown to Windows 11 25H2 build 26200.8457 on 2026-11-15.
 - `sniffer devices` lists what Windows has learned recently, not a scan, so a device that has never exchanged a packet with this PC is missing, and a neighbour entry Windows drops disappears.
 - `sniffer devices` reads the Mobile Hotspot client list through the connection profile Windows uses for the internet, so a PC with no internet profile names those clients from the neighbour table only.
 - A Mobile Hotspot client whose host names are not addresses shows `Unknown` in the Address column until the neighbour table names its address.

@@ -2,26 +2,34 @@ use std::fmt::Display;
 use std::net::IpAddr;
 
 use sniffer_engine::http::AddressError;
-use sniffer_engine::location::{AsNumber, NetworkName, Place};
+use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
 use sniffer_engine::lookups::{
     HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
 };
 
-use super::general::{UNKNOWN, folder_error, shown, unreached};
+use super::general::{UNKNOWN, folder_error, shown, source, unreached};
 
 pub(crate) const DETAILS_USAGE: &str = "sniffer details ADDRESS";
 pub(crate) const DETAILS_SUMMARY: &str =
     "Looks up one public IP address through RDAP and reverse DNS, and prints its details";
 pub(crate) const DETAILS_ARGUMENTS: &str = "details takes one address.";
-pub(crate) const DETAILS_LABELS: [&str; 7] = [
+pub(crate) const DETAILS_LABELS: [&str; 9] = [
     "Organization",
     "Address block",
     "Registered country",
     "Region and city",
+    ZONE_LABEL,
+    LOCAL_TIME_LABEL,
     "Abuse contact",
     "Hostname",
     "Owner",
 ];
+pub(crate) const ZONE_LABEL: &str = "Time zone";
+const LOCAL_TIME_LABEL: &str = "Local time";
+const LOCAL_TIME_SOURCE: &str = "from Windows' time zone rules";
+const HOURS_ON_A_CLOCK: u8 = 12;
+const MINUTES_PER_HOUR: u32 = 60;
 pub(crate) const NOT_REGISTERED: &str = "Not registered";
 pub(crate) const NO_HOSTNAME: &str = "None";
 
@@ -53,6 +61,78 @@ pub(crate) fn place(place: &Place) -> String {
         (Some(city), Some(region)) => format!("{}, {}", shown(city), shown(region)),
         (Some(text), None) | (None, Some(text)) => shown(text),
         (None, None) => UNKNOWN.to_owned(),
+    }
+}
+
+pub(crate) fn zone(zone: Zone) -> String {
+    shown(zone.as_str())
+}
+
+pub(crate) fn zone_text(peer_time: Option<&PeerTime>) -> String {
+    peer_time.map_or_else(
+        || UNKNOWN.to_owned(),
+        |peer_time| {
+            format!(
+                "{}, {}",
+                zone(peer_time.zone.value),
+                source(peer_time.zone.source)
+            )
+        },
+    )
+}
+
+pub(crate) fn local_time(time: LocalTime) -> String {
+    let meridiem = if time.hour < HOURS_ON_A_CLOCK {
+        "AM"
+    } else {
+        "PM"
+    };
+    let hour = match time.hour % HOURS_ON_A_CLOCK {
+        0 => HOURS_ON_A_CLOCK,
+        hour => hour,
+    };
+    format!(
+        "{} {hour}:{:02} {meridiem}, {}",
+        weekday(time.weekday),
+        time.minute,
+        utc_offset(time.utc_offset_minutes)
+    )
+}
+
+pub(crate) fn local_time_text(peer_time: Option<&PeerTime>) -> String {
+    peer_time.and_then(|peer_time| peer_time.time).map_or_else(
+        || UNKNOWN.to_owned(),
+        |time| format!("{}, {LOCAL_TIME_SOURCE}", local_time(time)),
+    )
+}
+
+pub(crate) fn local_time_detail(time: LocalTime) -> String {
+    format!(
+        "{LOCAL_TIME_LABEL}: {}, {LOCAL_TIME_SOURCE}",
+        local_time(time)
+    )
+}
+
+fn weekday(weekday: Weekday) -> &'static str {
+    match weekday {
+        Weekday::Sunday => "Sunday",
+        Weekday::Monday => "Monday",
+        Weekday::Tuesday => "Tuesday",
+        Weekday::Wednesday => "Wednesday",
+        Weekday::Thursday => "Thursday",
+        Weekday::Friday => "Friday",
+        Weekday::Saturday => "Saturday",
+    }
+}
+
+fn utc_offset(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let total = minutes.unsigned_abs();
+    let (hours, rest) = (total / MINUTES_PER_HOUR, total % MINUTES_PER_HOUR);
+    match (total, rest) {
+        (0, _) => "UTC".to_owned(),
+        (_, 0) => format!("UTC{sign}{hours}"),
+        _ => format!("UTC{sign}{hours}:{rest:02}"),
     }
 }
 
@@ -195,16 +275,86 @@ mod tests {
 
     use sniffer_engine::folders::FolderError;
     use sniffer_engine::http::{AddressError, Ceiling};
-    use sniffer_engine::location::{AsNumber, NetworkName, Place};
+    use sniffer_engine::local_time::{LocalTime, PeerTime, Weekday};
+    use sniffer_engine::location::{AsNumber, NetworkName, Place, Zone};
     use sniffer_engine::lookups::{
         Host, HostnameFailure, Lookup, LookupFailure, LookupProblem, Pending, ResolvedHostname,
     };
     use sniffer_engine::message::Message;
+    use sniffer_engine::source::{Origin, Source, Sourced};
+    use sniffer_engine::test_support::clock;
 
     use super::{
-        address_error, as_number, hostname, hostname_failure, lookup, lookup_failure,
-        lookup_problem, network_name, place_text,
+        address_error, as_number, hostname, hostname_failure, local_time, local_time_detail,
+        local_time_text, lookup, lookup_failure, lookup_problem, network_name, place_text,
+        zone_text,
     };
+
+    fn at(weekday: Weekday, hour: u8, minute: u8, utc_offset_minutes: i32) -> LocalTime {
+        LocalTime {
+            weekday,
+            hour,
+            minute,
+            utc_offset_minutes,
+        }
+    }
+
+    fn madrid(time: Option<LocalTime>) -> PeerTime {
+        PeerTime {
+            zone: Sourced {
+                value: Zone::named("Europe/Madrid"),
+                source: Source {
+                    origin: Origin::Rdap,
+                    as_of: clock(),
+                },
+            },
+            time,
+        }
+    }
+
+    #[test]
+    fn words_a_local_time_with_its_weekday_a_twelve_hour_clock_and_the_offset() {
+        for (time, text) in [
+            (at(Weekday::Sunday, 21, 40, 60), "Sunday 9:40 PM, UTC+1"),
+            (at(Weekday::Monday, 0, 5, 330), "Monday 12:05 AM, UTC+5:30"),
+            (
+                at(Weekday::Saturday, 12, 0, -360),
+                "Saturday 12:00 PM, UTC-6",
+            ),
+            (at(Weekday::Thursday, 11, 30, 0), "Thursday 11:30 AM, UTC"),
+            (at(Weekday::Friday, 13, 59, 345), "Friday 1:59 PM, UTC+5:45"),
+            (
+                at(Weekday::Tuesday, 3, 15, -570),
+                "Tuesday 3:15 AM, UTC-9:30",
+            ),
+            (
+                at(Weekday::Wednesday, 23, 59, 630),
+                "Wednesday 11:59 PM, UTC+10:30",
+            ),
+        ] {
+            assert_eq!(local_time(time), text);
+        }
+    }
+
+    #[test]
+    fn words_a_zone_and_a_local_time_each_with_its_source_or_unknown() {
+        let sunday = at(Weekday::Sunday, 21, 40, 60);
+        assert_eq!(
+            zone_text(Some(&madrid(None))),
+            "Europe/Madrid, from RDAP, 2026-11-07"
+        );
+        assert_eq!(
+            local_time_text(Some(&madrid(Some(sunday)))),
+            "Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+        );
+        assert_eq!(local_time_text(Some(&madrid(None))), "Unknown");
+        assert_eq!(zone_text(None), "Unknown");
+        assert_eq!(local_time_text(None), "Unknown");
+        assert_eq!(
+            local_time_detail(sunday),
+            "Local time: Sunday 9:40 PM, UTC+1, from Windows' time zone rules"
+        );
+    }
 
     #[test]
     fn words_why_a_lookup_failed() {
