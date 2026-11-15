@@ -12,6 +12,7 @@ Each list is read for IPv4 and IPv6 ranges where its source publishes both.
 | Owner | Source                                                                                                                        | Refreshed                   |
 | ----- | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | IANA  | [IPv4 special-purpose registry](https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv) | Built in, and every 30 days |
+| IANA  | [IPv6 special-purpose registry](https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv) | Built in, and every 30 days |
 
 ### Game server
 

@@ -628,7 +628,9 @@ mod tests {
         let broken = CatalogueEntry {
             key: "bad/name",
             owner: "somebody",
-            kind: ListKind::Special,
+            kind: ListKind::Special {
+                family: crate::lookups::Family::Ipv4,
+            },
             source: ListSource::BuiltIn,
             is_built_in: true,
             every: Every::Never,

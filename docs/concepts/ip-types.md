@@ -25,6 +25,7 @@ Mobile comes before registered hosting networks, because those lists wrongly cou
 ### Local
 
 The address is multicast, or the most specific IANA special-purpose range it falls in isn't globally reachable.
+IANA marks 6to4 (`2002::/16`, RFC 3056) and Teredo (`2001::/32`, RFC 4380) as neither, so such an address counts as local exactly when the IPv4 address it carries does: the one after `2002:` for 6to4, and the client's mapped address for Teredo.
 If the built-in registry can't be parsed, every address counts as local until a good one is installed.
 
 ### Game server

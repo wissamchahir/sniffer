@@ -1,18 +1,28 @@
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::block::AddressBlock;
 use crate::lists::csv::rows;
+use crate::lookups::Family;
+use crate::teredo;
 
 const BUILT_IN_REGISTRY: &str = include_str!("special/iana-ipv4-special-registry-1.csv");
 const BUILT_IN_REGISTRY_V6: &str = include_str!("special/iana-ipv6-special-registry-1.csv");
 const ADDRESS_BLOCK: &str = "Address Block";
 const GLOBALLY_REACHABLE: &str = "Globally Reachable";
+const SIX_TO_FOUR_PREFIX: u16 = 0x2002;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SpecialBlock {
     block: AddressBlock,
-    is_globally_reachable: bool,
+    reachability: Reachability,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reachability {
+    Reachable,
+    Unreachable,
+    ByCarriedAddress,
 }
 
 #[must_use]
@@ -43,58 +53,99 @@ impl PublicAddress {
 
 #[derive(Clone)]
 pub(crate) struct SpecialBlocks {
-    ipv4: Arc<Vec<SpecialBlock>>,
+    ipv4: Option<Arc<Vec<SpecialBlock>>>,
     ipv6: Option<Arc<Vec<SpecialBlock>>>,
 }
 
 impl SpecialBlocks {
     pub(crate) fn built_in() -> Self {
         Self {
-            ipv4: Arc::new(parse_registry(BUILT_IN_REGISTRY).unwrap_or_default()),
-            ipv6: parse_registry(BUILT_IN_REGISTRY_V6).map(Arc::new),
+            ipv4: family_blocks(BUILT_IN_REGISTRY, Family::Ipv4),
+            ipv6: family_blocks(BUILT_IN_REGISTRY_V6, Family::Ipv6),
         }
     }
 
-    pub(crate) fn parse(registry: &str) -> Option<Self> {
-        parse_registry(registry).map(|ipv4| Self {
-            ipv4: Arc::new(ipv4),
-            ipv6: None,
+    pub(crate) fn parse(registry: &str, family: Family) -> Option<Self> {
+        let blocks = family_blocks(registry, family)?;
+        Some(match family {
+            Family::Ipv4 => Self {
+                ipv4: Some(blocks),
+                ipv6: None,
+            },
+            Family::Ipv6 => Self {
+                ipv4: None,
+                ipv6: Some(blocks),
+            },
         })
     }
 
-    pub(crate) fn replace_ipv4(&mut self, other: &Self) {
-        self.ipv4 = Arc::clone(&other.ipv4);
+    pub(crate) fn replace(&mut self, other: &Self) {
+        if let Some(ipv4) = &other.ipv4 {
+            self.ipv4 = Some(Arc::clone(ipv4));
+        }
+        if let Some(ipv6) = &other.ipv6 {
+            self.ipv6 = Some(Arc::clone(ipv6));
+        }
     }
 
     pub(crate) fn records(&self) -> usize {
-        self.ipv4.len()
+        [&self.ipv4, &self.ipv6]
+            .into_iter()
+            .flatten()
+            .map(|blocks| blocks.len())
+            .sum()
     }
 
     pub(crate) fn is_public(&self, address: impl Into<IpAddr>) -> bool {
         match address.into() {
             IpAddr::V4(address) => {
                 !AddressBlock::MULTICAST.has_address(address)
-                    && is_globally_reachable(self.ipv4.as_slice(), IpAddr::V4(address))
+                    && self.ipv4.as_ref().is_some_and(|ipv4| {
+                        reachability(ipv4.as_slice(), IpAddr::V4(address))
+                            == Reachability::Reachable
+                    })
             }
             IpAddr::V6(address) => {
                 !address.is_multicast()
                     && self.ipv6.as_ref().is_some_and(|ipv6| {
-                        is_globally_reachable(ipv6.as_slice(), IpAddr::V6(address))
+                        match reachability(ipv6.as_slice(), IpAddr::V6(address)) {
+                            Reachability::Reachable => true,
+                            Reachability::Unreachable => false,
+                            Reachability::ByCarriedAddress => {
+                                carried(address).is_some_and(|carried| self.is_public(carried))
+                            }
+                        }
                     })
             }
         }
     }
 }
 
-fn is_globally_reachable(blocks: &[SpecialBlock], address: IpAddr) -> bool {
+fn reachability(blocks: &[SpecialBlock], address: IpAddr) -> Reachability {
     if blocks.is_empty() {
-        return false;
+        return Reachability::Unreachable;
     }
     blocks
         .iter()
         .filter(|special| special.block.has_address(address))
         .max_by_key(|special| special.block.prefix_length())
-        .is_none_or(|special| special.is_globally_reachable)
+        .map_or(Reachability::Reachable, |special| special.reachability)
+}
+
+fn family_blocks(registry: &str, family: Family) -> Option<Arc<Vec<SpecialBlock>>> {
+    let blocks: Vec<SpecialBlock> = parse_registry(registry)?
+        .into_iter()
+        .filter(|special| Family::of(special.block.first_address()) == family)
+        .collect();
+    (!blocks.is_empty()).then(|| Arc::new(blocks))
+}
+
+fn carried(address: Ipv6Addr) -> Option<Ipv4Addr> {
+    let [prefix, high, low, ..] = address.segments();
+    if prefix == SIX_TO_FOUR_PREFIX {
+        return Some(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low)));
+    }
+    teredo::mapped(address).map(|(mapped, _)| mapped)
 }
 
 pub struct Registry(RwLock<Option<SpecialBlocks>>);
@@ -107,13 +158,13 @@ impl Registry {
 
     #[cfg(test)]
     fn from_text(text: &str) -> Self {
-        Self(RwLock::new(SpecialBlocks::parse(text)))
+        Self(RwLock::new(SpecialBlocks::parse(text, Family::Ipv4)))
     }
 
     pub(crate) fn install(&self, blocks: &SpecialBlocks) {
         let mut held = self.0.write().unwrap_or_else(PoisonError::into_inner);
         match held.as_mut() {
-            Some(installed) => installed.replace_ipv4(blocks),
+            Some(installed) => installed.replace(blocks),
             None => *held = Some(blocks.clone()),
         }
     }
@@ -135,17 +186,16 @@ fn parse_registry(registry: &str) -> Option<Vec<SpecialBlock>> {
     let reachable_column = header.iter().position(|name| name == GLOBALLY_REACHABLE)?;
     let mut specials = Vec::new();
     for row in rows {
-        let is_globally_reachable = row
-            .fields
-            .get(reachable_column)?
-            .split_whitespace()
-            .next()
-            .is_some_and(|status| status.eq_ignore_ascii_case("true"));
+        let reachability = match row.fields.get(reachable_column)?.split_whitespace().next() {
+            Some(status) if status.eq_ignore_ascii_case("true") => Reachability::Reachable,
+            Some(status) if status.eq_ignore_ascii_case("n/a") => Reachability::ByCarriedAddress,
+            Some(_) | None => Reachability::Unreachable,
+        };
         for cell in row.fields.get(block_column)?.split(',') {
             let block = AddressBlock::try_from(cell.split_whitespace().next()?).ok()?;
             specials.push(SpecialBlock {
                 block,
-                is_globally_reachable,
+                reachability,
             });
         }
     }
@@ -158,10 +208,11 @@ mod tests {
     use std::sync::Arc;
 
     use super::{
-        BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, PublicAddress, Registry, SpecialBlock,
-        SpecialBlocks, is_public, parse_registry,
+        BUILT_IN_REGISTRY, BUILT_IN_REGISTRY_V6, PublicAddress, Reachability, Registry,
+        SpecialBlock, SpecialBlocks, is_public, parse_registry,
     };
     use crate::block::AddressBlock;
+    use crate::lookups::Family;
     use crate::test_support::{GOOGLE, INTERNET_PEER};
 
     fn ipv6(text: &str) -> IpAddr {
@@ -188,6 +239,7 @@ mod tests {
         assert!(registry.is_public(google));
         let refreshed = SpecialBlocks::parse(
             "Address Block,Globally Reachable\n8.8.8.0/24,False\n10.0.0.0/8,False\n",
+            Family::Ipv4,
         )
         .expect("a registry");
         assert_eq!(refreshed.records(), 2);
@@ -196,7 +248,7 @@ mod tests {
         assert!(registry.is_public(Ipv4Addr::new(9, 9, 9, 9)));
         assert!(other.is_public(google));
         assert!(is_public(google));
-        assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n").is_none());
+        assert!(SpecialBlocks::parse("Prefix\n10.0.0.0/8\n", Family::Ipv4).is_none());
     }
 
     #[test]
@@ -205,18 +257,48 @@ mod tests {
         let player = ipv6("2606:4700:4700::1111");
         assert!(registry.is_public(player));
         registry.install(
-            &SpecialBlocks::parse("Address Block,Globally Reachable\n8.8.8.0/24,False\n")
-                .expect("a registry"),
+            &SpecialBlocks::parse(
+                "Address Block,Globally Reachable\n8.8.8.0/24,False\n",
+                Family::Ipv4,
+            )
+            .expect("a registry"),
         );
         assert!(registry.is_public(player));
         assert!(!registry.is_public(Ipv4Addr::new(8, 8, 8, 8)));
     }
 
     #[test]
+    fn replaces_only_the_family_a_refreshed_registry_holds() {
+        let registry = Registry::built_in();
+        let documentation = ipv6("2001:db8::1");
+        let link_local = ipv6("fe80::1");
+        assert!(!registry.is_public(documentation));
+        assert!(!registry.is_public(link_local));
+        let refreshed = SpecialBlocks::parse(
+            "Address Block,Name,RFC,Allocation Date,Termination Date,Source,Destination,Forwardable,Globally Reachable,Reserved-by-Protocol\n\
+             2001:db8::/32,Documentation,[RFC 3849],2004-07,N/A,False,False,False,False,False\n",
+            Family::Ipv6,
+        )
+        .expect("an IPv6 registry");
+        assert_eq!(refreshed.records(), 1);
+        registry.install(&refreshed);
+        assert!(!registry.is_public(documentation));
+        assert!(registry.is_public(link_local));
+        assert!(!registry.is_public(Ipv4Addr::new(10, 0, 0, 1)));
+        assert!(
+            SpecialBlocks::parse(
+                "Address Block,Globally Reachable\n10.0.0.0/8,False\n",
+                Family::Ipv6
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
     fn counts_no_address_as_public_when_a_registry_has_no_rows() {
         let registry = SpecialBlocks {
-            ipv4: Arc::new(Vec::new()),
-            ipv6: None,
+            ipv4: Some(Arc::new(Vec::new())),
+            ipv6: Some(Arc::new(Vec::new())),
         };
         for address in [
             IpAddr::V4(Ipv4Addr::new(10, 1, 2, 3)),
@@ -250,8 +332,11 @@ mod tests {
                 assert!(!registry.is_public(address), "{address} with {broken:?}");
             }
             registry.install(
-                &SpecialBlocks::parse("Address Block,Globally Reachable\n10.0.0.0/8,False\n")
-                    .expect("a registry"),
+                &SpecialBlocks::parse(
+                    "Address Block,Globally Reachable\n10.0.0.0/8,False\n",
+                    Family::Ipv4,
+                )
+                .expect("a registry"),
             );
             assert!(!registry.is_public(Ipv4Addr::new(10, 1, 2, 3)));
             assert!(registry.is_public(GOOGLE));
@@ -260,24 +345,20 @@ mod tests {
 
     #[test]
     fn keeps_every_block_of_the_built_in_registries() {
+        let count = |specials: &[SpecialBlock], reachability| {
+            specials
+                .iter()
+                .filter(|special| special.reachability == reachability)
+                .count()
+        };
         let specials = parse_registry(BUILT_IN_REGISTRY).expect("the built-in registry parses");
         assert_eq!(specials.len(), 26);
-        assert_eq!(
-            specials
-                .iter()
-                .filter(|special| special.is_globally_reachable)
-                .count(),
-            5
-        );
+        assert_eq!(count(&specials, Reachability::Reachable), 5);
+        assert_eq!(count(&specials, Reachability::ByCarriedAddress), 0);
         let specials = parse_registry(BUILT_IN_REGISTRY_V6).expect("the IPv6 registry parses");
         assert_eq!(specials.len(), 25);
-        assert_eq!(
-            specials
-                .iter()
-                .filter(|special| special.is_globally_reachable)
-                .count(),
-            9
-        );
+        assert_eq!(count(&specials, Reachability::Reachable), 9);
+        assert_eq!(count(&specials, Reachability::ByCarriedAddress), 2);
     }
 
     #[test]
@@ -289,9 +370,10 @@ mod tests {
             ("False", false),
             ("false", false),
         ] {
-            let registry = SpecialBlocks::parse(&format!(
-                "Address Block,Globally Reachable\n192.0.2.0/24,{status} [1]\n"
-            ))
+            let registry = SpecialBlocks::parse(
+                &format!("Address Block,Globally Reachable\n192.0.2.0/24,{status} [1]\n"),
+                Family::Ipv4,
+            )
             .expect("a registry");
             assert_eq!(
                 registry.is_public(Ipv4Addr::new(192, 0, 2, 1)),
@@ -308,8 +390,8 @@ mod tests {
              \"192.0.0.170/32, 192.0.0.171/32\",False\n\
              192.0.0.0/24 [2],False [1]\n\
              192.88.99.0/24,\n\
-             2001::/32,True [2]\n\
-             2002::/16 [3],False [3]\n",
+             2001::/32,N/A [2]\n\
+             2002::/16 [3],N/A [3]\n",
         )
         .expect("a registry");
         let blocks: Vec<String> = specials
@@ -327,8 +409,14 @@ mod tests {
                 "2002::/16"
             ]
         );
-        assert!(specials.iter().all(|special| special.is_globally_reachable
-            == special.block.to_string().starts_with("2001:")));
+        assert!(specials.iter().all(|special| {
+            let expected = if special.block.to_string().starts_with("200") {
+                Reachability::ByCarriedAddress
+            } else {
+                Reachability::Unreachable
+            };
+            special.reachability == expected
+        }));
     }
 
     #[test]
@@ -347,12 +435,12 @@ mod tests {
         assert!(
             specials
                 .first()
-                .is_some_and(|special| special.is_globally_reachable)
+                .is_some_and(|special| special.reachability == Reachability::Reachable)
         );
         assert!(
             specials
                 .get(1)
-                .is_some_and(|special| !special.is_globally_reachable)
+                .is_some_and(|special| special.reachability == Reachability::Unreachable)
         );
     }
 
@@ -389,7 +477,7 @@ mod tests {
             parse_registry("Address Block,Globally Reachable\n192.31.196.0/24,True\n"),
             Some(vec![SpecialBlock {
                 block: AddressBlock::try_from("192.31.196.0/24").expect("a block"),
-                is_globally_reachable: true,
+                reachability: Reachability::Reachable,
             }])
         );
     }
@@ -453,6 +541,43 @@ mod tests {
         ] {
             assert!(!is_public(ipv6(address)), "{address}");
         }
+    }
+
+    #[test]
+    fn judges_a_6to4_or_teredo_address_by_the_ipv4_address_it_carries() {
+        let specials = parse_registry(
+            "Address Block,Name,RFC,Allocation Date,Termination Date,Source,Destination,Forwardable,Globally Reachable,Reserved-by-Protocol\n\
+             2001::/23,IETF Protocol Assignments,[RFC 2928],2000-09,N/A,False [1],False [1],False [1],False [1],False\n\
+             2001::/32,TEREDO,[RFC 4380]; [RFC 8190],2006-01,N/A,True,True,True,N/A [2],False\n\
+             2002::/16 [3],6to4,[RFC 3056],2001-02,N/A,True,True,True,N/A [3],False\n",
+        )
+        .expect("the IPv6 rows parse");
+        let registry = SpecialBlocks {
+            ipv4: Some(Arc::new(
+                parse_registry(BUILT_IN_REGISTRY).expect("the IPv4 registry parses"),
+            )),
+            ipv6: Some(Arc::new(specials)),
+        };
+        for address in [
+            "2002:808:808::1",
+            "2002:4a7d:fa81:1::7",
+            "2001:0:4136:e378:8000:63bf:f7f7:f7f7",
+            "2001:0:4136:e378:8000:63bf:b582:57e",
+        ] {
+            assert!(registry.is_public(ipv6(address)), "{address}");
+        }
+        for address in [
+            "2002::1",
+            "2002:c000:22d::1",
+            "2002:c0a8:8917::1",
+            "2001::1",
+            "2001:0:4136:e378:8000:63bf:3fff:fdd2",
+            "2001:2::1",
+        ] {
+            assert!(!registry.is_public(ipv6(address)), "{address}");
+        }
+        assert!(is_public(ipv6("2002:808:808::1")));
+        assert!(is_public(ipv6("2001:0:4136:e378:8000:63bf:f7f7:f7f7")));
     }
 
     #[test]

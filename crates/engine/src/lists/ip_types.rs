@@ -12,6 +12,7 @@ use super::refresh::Index;
 use super::{Lists, Shelved};
 use crate::StaticText;
 use crate::location::AsNumber;
+use crate::lookups::Family;
 use crate::source::Source;
 use crate::special::PublicAddress;
 use crate::text;
@@ -295,9 +296,10 @@ impl Lists {
     ) -> Option<(Classification<'static>, Option<Source>)> {
         PRECEDENCE.iter().find_map(|row| match row.check {
             Check::Local => public.is_none().then(|| {
+                let family = Family::of(address);
                 (
-                    Classification::Known(self.local()),
-                    self.source_of(|kind| matches!(kind, ListKind::Special)),
+                    Classification::Known(self.local(family)),
+                    self.source_of(|kind| is_special(kind, family)),
                 )
             }),
             Check::Listed(role) => self
@@ -386,11 +388,11 @@ impl Lists {
             .map(|shelved| (shelved.entry(), shelved))
     }
 
-    fn local(&self) -> Typing<'static> {
-        let held = self.held(|kind| matches!(kind, ListKind::Special));
+    fn local(&self, family: Family) -> Typing<'static> {
+        let held = self.held(|kind| is_special(kind, family));
         let owner = CATALOGUE
             .iter()
-            .find(|entry| matches!(entry.kind, ListKind::Special))
+            .find(|entry| is_special(&entry.kind, family))
             .map_or("", |entry| entry.owner);
         Typing {
             ip_type: IpType::Local,
@@ -531,6 +533,10 @@ impl Names {
     }
 }
 
+fn is_special(kind: &ListKind, family: Family) -> bool {
+    matches!(kind, ListKind::Special { family: held } if *held == family)
+}
+
 fn decided(typing: Typing<'static>, is_pending: bool) -> Classification<'static> {
     if is_pending {
         Classification::Provisional(typing)
@@ -639,6 +645,7 @@ mod tests {
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
     use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout, Place};
+    use crate::lookups::Family;
     use crate::source::Source;
     use crate::special::SpecialBlocks;
     use crate::test_support::fixtures::{
@@ -881,6 +888,7 @@ mod tests {
                     Index::Special(
                         SpecialBlocks::parse(
                             "Address Block,Globally Reachable\n192.168.0.0/16,False\n",
+                            Family::Ipv4,
                         )
                         .expect("a registry"),
                     ),
@@ -930,6 +938,12 @@ mod tests {
         }
         let (_, source) = lists.classify_with_source(Ipv4Addr::new(7, 7, 7, 7), None, &SILENT);
         assert_eq!(source, None);
+        let link_local = Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1);
+        let (_, source) = lists.classify_with_source(link_local, None, &SILENT);
+        assert_eq!(
+            source,
+            Some(Source::list(entry("iana-ipv6"), crate::source::built_at()))
+        );
     }
 
     #[test]
@@ -1328,9 +1342,10 @@ mod tests {
     fn decides_local_from_the_special_list_it_holds() {
         let special = |reachable| {
             Some(Index::Special(
-                SpecialBlocks::parse(&format!(
-                    "Address Block,Globally Reachable\n8.8.8.0/24,{reachable}\n"
-                ))
+                SpecialBlocks::parse(
+                    &format!("Address Block,Globally Reachable\n8.8.8.0/24,{reachable}\n"),
+                    Family::Ipv4,
+                )
                 .expect("a registry"),
             ))
         };
@@ -1366,6 +1381,21 @@ mod tests {
             first.observe(public, &SILENT).classification,
             Classification::unknown()
         );
+        for tunnel in [
+            Ipv6Addr::new(0x2002, 0x0808, 0x0808, 0, 0, 0, 0, 1),
+            Ipv6Addr::new(0x2001, 0, 0x4136, 0xe378, 0x8000, 0x63bf, 0xf7f7, 0xf7f7),
+        ] {
+            assert_eq!(
+                first.observe(tunnel, &SILENT).classification,
+                known(IpType::Local, Matched::List("IANA")),
+                "{tunnel}"
+            );
+            assert_eq!(
+                second.observe(tunnel, &SILENT).classification,
+                Classification::unknown(),
+                "{tunnel}"
+            );
+        }
     }
 
     #[test]

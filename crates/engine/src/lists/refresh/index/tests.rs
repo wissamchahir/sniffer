@@ -6,7 +6,12 @@ use crate::cache::FileName;
 use crate::lists::catalogue::ListKind;
 use crate::lists::failure::{Failure, SavedFailure};
 use crate::location::{Cities, MaxMindDatabase, MaxMindLayout};
+use crate::lookups::Family;
 use crate::test_support::fixtures::{CITIES, COUNTRIES, NETWORKS, NETWORKS_V6, looping};
+
+const IPV4_SPECIAL: ListKind = ListKind::Special {
+    family: Family::Ipv4,
+};
 
 #[test]
 fn says_when_a_saved_list_cannot_be_read() {
@@ -87,12 +92,28 @@ fn opens_each_kind_of_database_and_refuses_another_kind() {
     }
     assert!(ListKind::Cities.parse(b"not a database".to_vec()).is_err());
     let registry =
-        ListKind::Special.parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec());
+        IPV4_SPECIAL.parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec());
     assert_eq!(registry.map(|index| index.records()), Ok(1));
     assert!(
-        ListKind::Special
+        IPV4_SPECIAL
             .parse(b"Prefix\n10.0.0.0/8\n".to_vec())
             .is_err()
+    );
+    let ipv6_special = ListKind::Special {
+        family: Family::Ipv6,
+    };
+    assert!(
+        ipv6_special
+            .parse(b"Address Block,Globally Reachable\n10.0.0.0/8,False\n".to_vec())
+            .is_err()
+    );
+    assert_eq!(
+        ipv6_special
+            .parse(
+                b"Address Block,Globally Reachable\n10.0.0.0/8,False\nfe80::/10,False\n".to_vec()
+            )
+            .map(|index| index.records()),
+        Ok(1)
     );
     for (kind, list) in [
         (

@@ -82,7 +82,7 @@ fn is_remote(address: Ipv6Addr) -> bool {
         || address.is_unique_local())
 }
 
-fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
+pub(crate) fn mapped(address: Ipv6Addr) -> Option<(Ipv4Addr, u16)> {
     if !is_teredo(address) {
         return None;
     }
