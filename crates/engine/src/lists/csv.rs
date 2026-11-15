@@ -97,21 +97,26 @@ impl<'input> Rows<'input> {
         loop {
             let Some(found) = bytes.get(index..).and_then(|rest| {
                 if is_quoted {
-                    quoted_special(rest)
+                    memchr::memchr2(b'"', b'\n', rest)
                 } else {
-                    special(rest)
+                    memchr::memchr3(b'"', b',', b'\n', rest)
                 }
             }) else {
-                append(&mut field, bytes.get(run..).unwrap_or_default());
+                let last = bytes.get(run..).unwrap_or_default();
+                let piece = if is_quoted {
+                    last
+                } else {
+                    without_carriage_return(last)
+                };
+                append(&mut field, piece);
                 self.position = bytes.len();
                 return (field, Ending::Input);
             };
             index += found;
-            let next = bytes.get(index + 1).copied();
             match bytes.get(index).copied() {
                 Some(b'"') => {
                     append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    if is_quoted && next == Some(b'"') {
+                    if is_quoted && bytes.get(index + 1) == Some(&b'"') {
                         append(&mut field, bytes.get(index..=index).unwrap_or_default());
                         index += 2;
                     } else {
@@ -125,14 +130,10 @@ impl<'input> Rows<'input> {
                     self.position = index + 1;
                     return (field, Ending::Field);
                 }
-                Some(b'\r') if !is_quoted && matches!(next, None | Some(b'\n')) => {
-                    append(&mut field, bytes.get(run..index).unwrap_or_default());
-                    index += 1;
-                    run = index;
-                }
                 Some(b'\n') if !is_quoted => {
                     self.line += 1;
-                    append(&mut field, bytes.get(run..index).unwrap_or_default());
+                    let piece = bytes.get(run..index).unwrap_or_default();
+                    append(&mut field, without_carriage_return(piece));
                     self.position = index + 1;
                     return (field, Ending::Record);
                 }
@@ -146,6 +147,10 @@ impl<'input> Rows<'input> {
     }
 }
 
+fn without_carriage_return(piece: &[u8]) -> &[u8] {
+    piece.strip_suffix(b"\r").unwrap_or(piece)
+}
+
 fn append<'input>(field: &mut Cow<'input, [u8]>, piece: &'input [u8]) {
     if piece.is_empty() {
         return;
@@ -157,42 +162,6 @@ fn append<'input>(field: &mut Cow<'input, [u8]>, piece: &'input [u8]) {
     }
 }
 
-const ONES: u64 = u64::from_le_bytes([1; 8]);
-const HIGHS: u64 = u64::from_le_bytes([0x80; 8]);
-
-fn special(bytes: &[u8]) -> Option<usize> {
-    first(bytes, |word| {
-        holding(word, b'"') | holding(word, b',') | holding(word, b'\r') | holding(word, b'\n')
-    })
-    .or_else(|| last(bytes, |byte| matches!(byte, b'"' | b',' | b'\r' | b'\n')))
-}
-
-fn quoted_special(bytes: &[u8]) -> Option<usize> {
-    first(bytes, |word| holding(word, b'"') | holding(word, b'\n'))
-        .or_else(|| last(bytes, |byte| matches!(byte, b'"' | b'\n')))
-}
-
-fn first(bytes: &[u8], found: impl Fn(u64) -> u64) -> Option<usize> {
-    let (words, _) = bytes.as_chunks::<8>();
-    words.iter().enumerate().find_map(|(number, word)| {
-        let found = found(u64::from_le_bytes(*word));
-        (found != 0).then(|| number * 8 + found.trailing_zeros() as usize / 8)
-    })
-}
-
-fn last(bytes: &[u8], is_special: impl Fn(&u8) -> bool) -> Option<usize> {
-    let (words, remainder) = bytes.as_chunks::<8>();
-    remainder
-        .iter()
-        .position(is_special)
-        .map(|found| words.len() * 8 + found)
-}
-
-fn holding(word: u64, byte: u8) -> u64 {
-    let difference = word ^ (ONES * u64::from(byte));
-    difference.wrapping_sub(ONES) & !difference & HIGHS
-}
-
 #[cfg(test)]
 mod tests {
     use std::borrow::Cow;
@@ -200,7 +169,7 @@ mod tests {
     use proptest::prelude::*;
     use proptest::test_runner::RngSeed;
 
-    use super::{Rows, is_blank, quoted_special, records, special};
+    use super::{Rows, is_blank, records};
 
     fn fixed(cases: u32) -> ProptestConfig {
         ProptestConfig {
@@ -309,27 +278,85 @@ mod tests {
         );
     }
 
+    fn reference(text: &str) -> Vec<(usize, Vec<String>)> {
+        let mut characters = text.chars().peekable();
+        let (mut rows, mut line, mut is_quoted) = (Vec::new(), 1, false);
+        loop {
+            let (start, mut fields, mut field) = (line, Vec::new(), String::new());
+            let mut has_characters = false;
+            let mut is_ended = false;
+            while let Some(character) = characters.next() {
+                has_characters = true;
+                match character {
+                    '"' if is_quoted && characters.peek() == Some(&'"') => {
+                        field.push('"');
+                        characters.next();
+                    }
+                    '"' => is_quoted = !is_quoted,
+                    ',' if !is_quoted => fields.push(std::mem::take(&mut field)),
+                    '\r' if !is_quoted && matches!(characters.peek(), None | Some('\n')) => {}
+                    '\n' => {
+                        line += 1;
+                        if is_quoted {
+                            field.push('\n');
+                        } else {
+                            fields.push(std::mem::take(&mut field));
+                            is_ended = true;
+                            break;
+                        }
+                    }
+                    other => field.push(other),
+                }
+            }
+            if !is_ended {
+                if has_characters {
+                    fields.push(field);
+                    rows.push((start, fields));
+                }
+                return rows;
+            }
+            rows.push((start, fields));
+        }
+    }
+
     proptest! {
-        #![proptest_config(fixed(512))]
+        #![proptest_config(fixed(4096))]
 
         #[test]
-        fn finds_the_same_first_special_byte_a_word_at_a_time(
-            bytes in prop::collection::vec(
+        fn reads_the_same_records_as_a_plain_walk_over_the_characters(
+            characters in prop::collection::vec(
                 prop_oneof![
-                    16 => Just(b'a'),
-                    1 => prop::sample::select(vec![b'"', b',', b'\r', b'\n', 0x80, 0xFF]),
+                    12 => Just('a'),
+                    2 => Just('é'),
+                    2 => Just('"'),
+                    2 => Just(','),
+                    2 => Just('\r'),
+                    2 => Just('\n'),
                 ],
-                0..64,
+                0..96,
             )
         ) {
-            prop_assert_eq!(
-                special(&bytes),
-                bytes.iter().position(|byte| matches!(byte, b'"' | b',' | b'\r' | b'\n'))
-            );
-            prop_assert_eq!(
-                quoted_special(&bytes),
-                bytes.iter().position(|byte| matches!(byte, b'"' | b'\n'))
-            );
+            let text: String = characters.into_iter().collect();
+            let found: Vec<_> = records(&text).map(|record| (record.line, record.fields)).collect();
+            prop_assert_eq!(found, reference(&text), "{:?}", text);
+        }
+
+        #[test]
+        fn reads_the_same_records_when_long_runs_lie_between_the_stops(
+            characters in prop::collection::vec(
+                prop_oneof![
+                    80 => Just('a'),
+                    1 => Just('"'),
+                    1 => Just(','),
+                    1 => Just('\r'),
+                    1 => Just('\n'),
+                ],
+                0..640,
+            )
+        ) {
+            let text: String = characters.into_iter().collect();
+            let found: Vec<_> = records(&text).map(|record| (record.line, record.fields)).collect();
+            prop_assert_eq!(found, reference(&text), "{:?}", text);
         }
     }
 }
