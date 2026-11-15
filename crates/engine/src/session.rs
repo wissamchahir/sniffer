@@ -105,12 +105,27 @@ pub enum Phase {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Heard {
+    Only(Direction),
+    Both,
+}
+
+impl Heard {
+    fn and(self, direction: Direction) -> Self {
+        match self {
+            Self::Only(heard) if heard == direction => self,
+            Self::Only(_) | Self::Both => Self::Both,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stream {
     Building {
         start: Duration,
         last: Duration,
-        has_sent: bool,
-        has_received: bool,
+        heard: Heard,
+        has_streamed: bool,
     },
     Steady {
         since: Duration,
@@ -120,12 +135,12 @@ enum Stream {
 }
 
 impl Stream {
-    fn starting(now: Duration) -> Self {
+    fn starting(now: Duration, direction: Direction, has_streamed: bool) -> Self {
         Self::Building {
             start: now,
             last: now,
-            has_sent: false,
-            has_received: false,
+            heard: Heard::Only(direction),
+            has_streamed,
         }
     }
 
@@ -135,39 +150,28 @@ impl Stream {
         }
     }
 
-    fn has_steadied(&mut self, now: Duration, direction: Direction, lasts: Duration) -> bool {
+    fn has_streamed(self) -> bool {
         match self {
-            Self::Steady { last, .. } => {
-                *last = (*last).max(now);
-                false
-            }
+            Self::Building { has_streamed, .. } => has_streamed,
+            Self::Steady { .. } => true,
+        }
+    }
+
+    fn hear(&mut self, now: Duration, direction: Direction, lasts: Duration) {
+        match self {
+            Self::Steady { last, .. } => *last = (*last).max(now),
             Self::Building {
-                start,
-                last,
-                has_sent,
-                has_received,
+                start, last, heard, ..
             } => {
-                let start = *start;
-                let last = (*last).max(now);
-                *direction.pick(&mut *has_sent, &mut *has_received) = true;
-                let has_sent = *has_sent;
-                let has_received = *has_received;
-                let is_steady = has_sent && has_received && last.saturating_sub(start) > lasts;
-                *self = if is_steady {
-                    Self::Steady {
-                        since: start,
-                        last,
+                *last = (*last).max(now);
+                *heard = heard.and(direction);
+                if *heard == Heard::Both && last.saturating_sub(*start) > lasts {
+                    *self = Self::Steady {
+                        since: *start,
+                        last: *last,
                         is_recognised: false,
-                    }
-                } else {
-                    Self::Building {
-                        start,
-                        last,
-                        has_sent,
-                        has_received,
-                    }
-                };
-                is_steady
+                    };
+                }
             }
         }
     }
@@ -193,7 +197,6 @@ struct Track {
     sent: u64,
     received: u64,
     stream: Stream,
-    has_streamed: bool,
     presence: State,
     since: Duration,
     latest: Join,
@@ -206,8 +209,7 @@ impl Track {
             owner,
             sent: 0,
             received: 0,
-            stream: Stream::starting(now),
-            has_streamed: false,
+            stream: Stream::starting(now, datagram.direction, false),
             presence: State::Active,
             since: now,
             latest: Join::starting(datagram),
@@ -219,14 +221,9 @@ impl Track {
         let stream_gap = numbers.stream_gap().amount();
         let stream_lasts = numbers.stream_lasts().amount();
         if now.saturating_sub(self.stream.last()) > stream_gap {
-            self.stream = Stream::starting(now);
+            self.stream = Stream::starting(now, datagram.direction, self.stream.has_streamed());
         }
-        if self
-            .stream
-            .has_steadied(now, datagram.direction, stream_lasts)
-        {
-            self.has_streamed = true;
-        }
+        self.stream.hear(now, datagram.direction, stream_lasts);
         match datagram.direction {
             Direction::Sent => self.sent = self.sent.saturating_add(1),
             Direction::Received => self.received = self.received.saturating_add(1),
@@ -258,7 +255,7 @@ impl Track {
 
     fn kind(&self, numbers: &Numbers) -> Kind {
         let enough = u64::from(numbers.packets_to_show().amount());
-        match (self.owner, self.has_streamed) {
+        match (self.owner, self.stream.has_streamed()) {
             (Owner::Unlisted, _) if self.sent >= enough && self.received >= enough => Kind::Player,
             (Owner::Unlisted, _) => Kind::Unconfirmed,
             (Owner::Company | Owner::PartyHost, true) => Kind::Relay,

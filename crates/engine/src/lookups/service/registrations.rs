@@ -4,7 +4,7 @@ use std::time::Duration;
 use super::super::hostname::Family;
 use super::super::registry::{Fetch, Job, spacing};
 use super::super::{Host, LookupFailure, Pending, Registration, Settled};
-use super::LookupService;
+use super::{Fetching, LookupService};
 use crate::http::{FetchError, HostName, NOT_FOUND, TOO_MANY_REQUESTS};
 use crate::json;
 use crate::lookups::Bootstrap;
@@ -12,7 +12,7 @@ use crate::service::Moment;
 
 impl LookupService {
     pub(super) fn fetch_next(&mut self, now: Moment) {
-        if !self.link.can_download() || self.is_fetching {
+        if !self.link.can_download() || self.fetching != Fetching::Idle {
             return;
         }
         let missing = self.registrations.each().find_map(|waiting| {
@@ -44,9 +44,10 @@ impl LookupService {
             });
         }
         if is_sent {
-            self.has_link_changed_since_fetch = false;
+            self.fetching = Fetching::Sent {
+                has_link_changed: false,
+            };
         }
-        self.is_fetching = is_sent;
     }
 
     fn next_registration(&mut self, now: Moment) -> Option<Job> {
@@ -74,9 +75,11 @@ impl LookupService {
     }
 
     pub(super) fn fetched(&mut self, fetch: Fetch, now: Moment) {
-        self.is_fetching = false;
-        let has_link_changed = self.has_link_changed_since_fetch;
-        self.has_link_changed_since_fetch = false;
+        let has_link_changed = self.fetching
+            == Fetching::Sent {
+                has_link_changed: true,
+            };
+        self.fetching = Fetching::Idle;
         match &fetch.job {
             Job::Bootstrap { family, .. } => {
                 self.bootstrap_fetched(*family, fetch.outcome, now, has_link_changed);

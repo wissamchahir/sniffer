@@ -111,11 +111,15 @@ impl LineState {
     }
 }
 
+enum Pinging {
+    Stopped,
+    Due(Instant),
+}
+
 pub struct LineService {
     state: Publisher<LineState>,
     pinger: Box<dyn Pinger>,
-    is_live: bool,
-    next: Option<Instant>,
+    pinging: Pinging,
 }
 
 impl LineService {
@@ -124,28 +128,18 @@ impl LineService {
         Self {
             state,
             pinger,
-            is_live: false,
-            next: None,
+            pinging: Pinging::Stopped,
         }
-    }
-
-    fn start(&mut self, now: Moment) {
-        if !self.is_live {
-            self.next = Some(now.instant);
-        }
-        self.is_live = true;
-    }
-
-    fn stop(&mut self) {
-        self.is_live = false;
-        self.next = None;
     }
 
     fn echo(&mut self, now: Moment) {
         let target = self.state.read(|state| state.target);
         let answer = self.pinger.ping(target, ECHO_TIMEOUT);
         self.state.update(|state| state.record(now.wall, answer));
-        self.next = now.instant.checked_add(ECHO_INTERVAL);
+        self.pinging = now
+            .instant
+            .checked_add(ECHO_INTERVAL)
+            .map_or(Pinging::Stopped, Pinging::Due);
     }
 }
 
@@ -162,11 +156,8 @@ impl Service for LineService {
 
     fn event(&mut self, event: Feed, now: Moment) {
         match event {
-            Feed::Started(_) | Feed::Resumed(_) => {
-                self.start(now);
-                self.echo(now);
-            }
-            Feed::Paused(_) | Feed::Closed(_) => self.stop(),
+            Feed::Started(_) | Feed::Resumed(_) => self.echo(now),
+            Feed::Paused(_) | Feed::Closed(_) => self.pinging = Pinging::Stopped,
             Feed::Datagram(_) => return,
         }
         self.state
@@ -174,7 +165,10 @@ impl Service for LineService {
     }
 
     fn due(&self, _now: Moment) -> Option<Instant> {
-        self.next
+        match self.pinging {
+            Pinging::Stopped => None,
+            Pinging::Due(next) => Some(next),
+        }
     }
 
     fn wake(&mut self, now: Moment) {

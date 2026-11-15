@@ -61,6 +61,12 @@ pub enum Event {
     Fetched(Fetch),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fetching {
+    Idle,
+    Sent { has_link_changed: bool },
+}
+
 pub struct LookupService {
     lookups: Publisher<Lookups>,
     system: Box<dyn LookupSystem>,
@@ -70,7 +76,6 @@ pub struct LookupService {
     special: Arc<Registry>,
     watch: Option<Box<dyn Send>>,
     link: Link,
-    has_link_changed_since_fetch: bool,
     hostnames: Queue,
     resolution: Option<Resolution>,
     paused_walks: VecDeque<PausedWalk>,
@@ -79,7 +84,7 @@ pub struct LookupService {
     bootstrap_missing: Vec<Family>,
     bootstrap_retries: HashMap<Family, BootstrapRetry>,
     registrations: Queue,
-    is_fetching: bool,
+    fetching: Fetching,
     hosts: Hosts,
     kept: Option<Kept>,
     shelf_problem: Option<LookupProblem>,
@@ -104,7 +109,6 @@ impl LookupService {
             special,
             watch: None,
             link: Link::Unsure,
-            has_link_changed_since_fetch: false,
             hostnames: Queue::default(),
             resolution: None,
             paused_walks: VecDeque::new(),
@@ -113,7 +117,7 @@ impl LookupService {
             bootstrap_missing: vec![Family::Ipv4, Family::Ipv6],
             bootstrap_retries: HashMap::new(),
             registrations: Queue::default(),
-            is_fetching: false,
+            fetching: Fetching::Idle,
             hosts: Hosts::default(),
             kept: None,
             shelf_problem: None,
@@ -200,8 +204,10 @@ impl LookupService {
     }
 
     fn link(&mut self, link: Link, now: Moment) {
-        if self.link != link {
-            self.has_link_changed_since_fetch = true;
+        if self.link != link
+            && let Fetching::Sent { has_link_changed } = &mut self.fetching
+        {
+            *has_link_changed = true;
         }
         self.link = link;
         let _ = self.lookups.update_if(
@@ -273,34 +279,35 @@ impl Service for LookupService {
         let hostname = (self.link.can_download() && self.resolution.is_none())
             .then(|| self.hostnames.next_time())
             .flatten();
-        let registration = (self.link.can_download() && !self.is_fetching && self.courier.is_ok())
-            .then(|| {
-                let bootstraps = self
-                    .registrations
-                    .each()
-                    .filter(|waiting| {
-                        self.bootstrap_missing
-                            .contains(&Family::of(waiting.address))
-                    })
-                    .filter_map(|waiting| {
-                        self.bootstrap_retries
-                            .get(&Family::of(waiting.address))
-                            .and_then(|retry| retry.not_before)
-                    })
-                    .min();
-                let registrations = self
-                    .registrations
-                    .each()
-                    .filter(|waiting| {
-                        !self
-                            .bootstrap_missing
-                            .contains(&Family::of(waiting.address))
-                    })
-                    .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
-                    .min();
-                bootstraps.into_iter().chain(registrations).min()
-            })
-            .flatten();
+        let registration =
+            (self.link.can_download() && self.fetching == Fetching::Idle && self.courier.is_ok())
+                .then(|| {
+                    let bootstraps = self
+                        .registrations
+                        .each()
+                        .filter(|waiting| {
+                            self.bootstrap_missing
+                                .contains(&Family::of(waiting.address))
+                        })
+                        .filter_map(|waiting| {
+                            self.bootstrap_retries
+                                .get(&Family::of(waiting.address))
+                                .and_then(|retry| retry.not_before)
+                        })
+                        .min();
+                    let registrations = self
+                        .registrations
+                        .each()
+                        .filter(|waiting| {
+                            !self
+                                .bootstrap_missing
+                                .contains(&Family::of(waiting.address))
+                        })
+                        .map(|waiting| waiting.due(&self.bootstrap, &self.hosts))
+                        .min();
+                    bootstraps.into_iter().chain(registrations).min()
+                })
+                .flatten();
         hostname.into_iter().chain(registration).min()
     }
 

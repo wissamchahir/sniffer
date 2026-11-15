@@ -7,8 +7,8 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Instant;
 
-use crate::capture::STATISTICS_INTERVAL;
-use crate::capturing::{self, CaptureService, Capturing, Feed, RunNumber, Subscription};
+use crate::capture::{STATISTICS_INTERVAL, Statistics};
+use crate::capturing::{self, CaptureService, Capturing, Feed, Run, RunNumber, Subscription};
 use crate::message::Message;
 use crate::recording::{Entry, Note, RunStatistics, first_line};
 use crate::service::{
@@ -148,14 +148,27 @@ impl Drop for Output {
     }
 }
 
+struct OpenRun {
+    number: RunNumber,
+    statistics: Option<Statistics>,
+}
+
+impl OpenRun {
+    fn of(run: &Run) -> Self {
+        Self {
+            number: run.number,
+            statistics: None,
+        }
+    }
+}
+
 pub struct Recorder {
     progress: Publisher<Progress>,
     written: Written,
     output: Output,
     read_failure: Option<RecordingFailure>,
     capture: View<Capturing>,
-    statistics: Option<RunStatistics>,
-    open_run: Option<RunNumber>,
+    open_run: Option<OpenRun>,
     next_save: Option<Instant>,
     is_joined: Arc<AtomicBool>,
 }
@@ -305,7 +318,6 @@ impl Recorder {
             output,
             read_failure: None,
             capture: view,
-            statistics: None,
             open_run: None,
             next_save: None,
             is_joined: Arc::clone(is_joined),
@@ -356,10 +368,11 @@ impl Recorder {
 
     fn record_statistics(&mut self, now: Moment, latest: Option<RunStatistics>) {
         if let Some(statistics) = latest
-            && Some(statistics.run) == self.open_run
-            && self.statistics != latest
+            && let Some(open) = &mut self.open_run
+            && open.number == statistics.run
+            && open.statistics != Some(statistics.statistics)
         {
-            self.statistics = latest;
+            open.statistics = Some(statistics.statistics);
             self.write(&Entry::Statistics {
                 time: now.wall,
                 statistics,
@@ -415,14 +428,14 @@ impl Service for Recorder {
         let should_publish = matches!(feed, Feed::Closed(_));
         let entry = match feed {
             Feed::Started(run) => {
-                self.open_run = Some(run.number);
+                self.open_run = Some(OpenRun::of(&run));
                 Entry::Started {
                     time,
                     opening: run.opening(),
                 }
             }
             Feed::Resumed(run) => {
-                self.open_run = Some(run.number);
+                self.open_run = Some(OpenRun::of(&run));
                 Entry::Resumed {
                     time,
                     opening: run.opening(),
@@ -1098,7 +1111,6 @@ mod tests {
             output: Output::new(scratch_file(), file.clone()),
             read_failure: None,
             capture: publishing(Capturing::default(), &changes).view(),
-            statistics: None,
             open_run: None,
             next_save: None,
             is_joined: Arc::new(AtomicBool::new(true)),
