@@ -12,7 +12,7 @@ The lists behind each type are in [ip-data.md](../reference/ip-data.md).
 | 3     | Relay       | An exit that many users share to hide their own address      |
 | 4     | VPN         | A VPN company's server                                       |
 | 5     | Satellite   | A satellite internet connection                              |
-| 6     | Hosting     | A cloud or hosting company's server, from its published list |
+| 6     | Hosting     | A cloud or hosting company's server, on its list or network  |
 | 7     | Mobile      | A phone or router on a mobile carrier                        |
 | 8     | Hosting     | A network registered to a hosting company                    |
 | 9     | ISP         | A home or office internet connection                         |
@@ -57,28 +57,57 @@ An address on the Tor Project's list of exits shows as Relay, Tor.
 
 ### VPN
 
-The address is on a VPN company's list.
+The address is on a VPN company's list, or its network is one of these.
+
+| Company    | Networks                     |
+| ---------- | ---------------------------- |
+| Mullvad    | AS216025                     |
+| Proton     | AS209103, AS199218, AS208172 |
+| Windscribe | AS397540                     |
+| IVPN       | AS203619                     |
+| IPVanish   | AS46253                      |
+| NoPing     | AS403010                     |
+
+Each network's registry holder is the VPN company, though it covers only part of that company's servers, since most of them sit on hosting networks.
+NoPing is a VPN for games, and its network's registry holder is its maker, 1ncrivel Sistemas.
 
 ### Satellite
 
 The address is in Starlink's feed, or its network is one of these.
+Starlink's feed also holds rows Cloudflare's AS13335 announces, such as `69.195.160.0/19`, which ARIN registers to Twitter, so a feed row on AS13335 is not Satellite.
 
-| Company   | Networks                            |
-| --------- | ----------------------------------- |
-| Starlink  | AS14593                             |
-| Viasat    | AS7155                              |
-| Hughes    | AS6621, AS28613, AS265705, AS17648  |
-| Eutelsat  | AS29286, AS800                      |
-| SES       | AS12684, AS60725                    |
-| Kacific   | AS135409                            |
-| Yahsat    | AS206283                            |
-| Hispasat  | AS197991                            |
+| Company            | Networks                           |
+| ------------------ | ---------------------------------- |
+| Starlink           | AS14593                            |
+| Viasat             | AS7155                             |
+| Hughes             | AS6621, AS28613, AS265705, AS17648 |
+| Eutelsat           | AS29286, AS800                     |
+| SES                | AS12684, AS60725                   |
+| Kacific            | AS135409                           |
+| Yahsat             | AS206283, AS208428                 |
+| Hispasat           | AS197991, AS39151                  |
+| Avanti             | AS39356                            |
+| Inmarsat           | AS31515                            |
+| Marlink            | AS5377                             |
+| Speedcast          | AS4913, AS5666                     |
+| Panasonic Avionics | AS64294                            |
+| Hispamar           | AS28273                            |
 
 Sniffer never matches satellite networks by name, because unrelated networks also carry names like Starlink or EchoStar.
 
 ### Hosting, from published lists
 
-The address is on a cloud or hosting company's own list, like AWS or Azure.
+The address is on a cloud or hosting company's own list, like AWS or Azure, or its network is one of these.
+
+| Company       | Networks                   |
+| ------------- | -------------------------- |
+| Gcore         | AS199524, AS202422         |
+| Alibaba Cloud | AS37963                    |
+| Fly.io        | AS40509                    |
+| Telegram      | AS59930, AS44907, AS211157 |
+| DigitalOcean  | AS393406, AS46652          |
+
+Each network's registry holder is the company named, while ipverse files most of them as `isp` or `business`, and DigitalOcean's own list leaves out its two.
 
 ### Mobile
 
@@ -111,7 +140,7 @@ Anything else, like a government or business network.
 | Peer                                                                          | Shows as  | Why                                                |
 | ----------------------------------------------------------------------------- | --------- | -------------------------------------------------- |
 | A phone on a carrier that hides it, like EE, Jio or MegaFon                   | ISP       | The carrier's records do not say mobile            |
-| A VPN with no public server list, like ExpressVPN, Proton or IPVanish         | Hosting   | Its servers sit on cloud and hosting networks      |
+| A VPN server off its company's list and networks, like most of Proton's       | Hosting   | Its servers sit on cloud and hosting networks      |
 | A VPN that runs through home connections, like Mysterium                      | ISP       | Its exits are real home connections                |
 | An Xbox service                                                               | Hosting   | Xbox services run on Azure                         |
 | A plane or ship on Viasat or Eutelsat                                         | Satellite | Those networks also carry aviation and sea traffic |

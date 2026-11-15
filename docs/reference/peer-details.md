@@ -19,10 +19,10 @@ A value no list or lookup matched has no source, and `sniffer peer` prints no li
 
 ## Location
 
-| Detail          | Source                        |
-| --------------- | ----------------------------- |
-| Country         | ip-location-db `user-country` |
-| Region and city | DB-IP City Lite               |
+| Detail          | Source                                             |
+| --------------- | -------------------------------------------------- |
+| Country         | ip-location-db `user-country`                      |
+| Region and city | DB-IP City Lite, when its country is the one shown |
 
 ## Network
 

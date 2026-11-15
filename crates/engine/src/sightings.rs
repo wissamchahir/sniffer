@@ -348,11 +348,14 @@ mod tests {
     use crate::special::{PublicAddress, Registry};
     use crate::test_support::GOOGLE;
     use crate::test_support::clock;
-    use crate::test_support::fixtures::CITIES;
+    use crate::test_support::fixtures::{CITIES, COUNTRIES};
 
     #[test]
     fn places_two_peers_from_one_location_snapshot() {
-        let lists = holding_at(&[("dbip-city-lite", CITIES)], Some(clock()));
+        let lists = holding_at(
+            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
+            Some(clock()),
+        );
         let addresses = [
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4)),
             IpAddr::V4(Ipv4Addr::new(1, 2, 3, 5)),
@@ -380,7 +383,10 @@ mod tests {
 
     #[test]
     fn places_every_row_of_an_address_named_twice() {
-        let lists = holding_at(&[("dbip-city-lite", CITIES)], Some(clock()));
+        let lists = holding_at(
+            &[("user-country", COUNTRIES), ("dbip-city-lite", CITIES)],
+            Some(clock()),
+        );
         let address = IpAddr::V4(Ipv4Addr::new(1, 2, 3, 4));
         let mut located = located(&lists, &[address, address]);
         let first = located.take(address);

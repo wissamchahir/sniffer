@@ -8,16 +8,38 @@ pub(super) const GAME_NETWORKS: [(&str, &[u32]); 6] = [
     ("Riot", &[6_507]),
     ("Bungie", &[394_073]),
 ];
-pub(super) const SATELLITE_NETWORKS: [(&str, &[u32]); 8] = [
+pub(super) const VPN_NETWORKS: [(&str, &[u32]); 6] = [
+    ("Mullvad", &[216_025]),
+    ("Proton", &[209_103, 199_218, 208_172]),
+    ("Windscribe", &[397_540]),
+    ("IVPN", &[203_619]),
+    ("IPVanish", &[46_253]),
+    ("NoPing", &[403_010]),
+];
+pub(super) const SATELLITE_NETWORKS: [(&str, &[u32]); 14] = [
     ("Starlink", &[14_593]),
     ("Viasat", &[7_155]),
     ("Hughes", &[6_621, 28_613, 265_705, 17_648]),
     ("Eutelsat", &[29_286, 800]),
     ("SES", &[12_684, 60_725]),
     ("Kacific", &[135_409]),
-    ("Yahsat", &[206_283]),
-    ("Hispasat", &[197_991]),
+    ("Yahsat", &[206_283, 208_428]),
+    ("Hispasat", &[197_991, 39_151]),
+    ("Avanti", &[39_356]),
+    ("Inmarsat", &[31_515]),
+    ("Marlink", &[5_377]),
+    ("Speedcast", &[4_913, 5_666]),
+    ("Panasonic Avionics", &[64_294]),
+    ("Hispamar", &[28_273]),
 ];
+pub(super) const HOSTING_NETWORKS: [(&str, &[u32]); 5] = [
+    ("Gcore", &[199_524, 202_422]),
+    ("Alibaba Cloud", &[37_963]),
+    ("Fly.io", &[40_509]),
+    ("Telegram", &[59_930, 44_907, 211_157]),
+    ("DigitalOcean", &[393_406, 46_652]),
+];
+pub(super) const NON_SATELLITE_NETWORKS: [u32; 1] = [13_335];
 pub(super) const HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT: u32 = 100;
 pub(super) const FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT: u32 = 300;
 pub(super) const MOBILE_PARTS: [&str; 3] = ["mobile", "wireless", "mbb"];
@@ -80,7 +102,7 @@ pub(super) fn has_a_mobile_network(text: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{GAME_NETWORKS, SATELLITE_NETWORKS};
+    use super::{GAME_NETWORKS, HOSTING_NETWORKS, SATELLITE_NETWORKS, VPN_NETWORKS};
 
     const IP_TYPES: &str = include_str!("../../../../docs/concepts/ip-types.md");
 
@@ -119,7 +141,9 @@ mod tests {
     fn lists_every_company_network_as_the_ip_types_doc_does() {
         for (heading, table) in [
             ("### Game server", &GAME_NETWORKS[..]),
+            ("### VPN", &VPN_NETWORKS[..]),
             ("### Satellite", &SATELLITE_NETWORKS[..]),
+            ("### Hosting, from published lists", &HOSTING_NETWORKS[..]),
         ] {
             assert_eq!(documented(heading), listed(table), "{heading}");
         }

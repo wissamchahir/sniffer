@@ -4,9 +4,9 @@ use std::net::IpAddr;
 use super::catalogue::{CATALOGUE, CatalogueEntry, ListKind, Role};
 use super::index::{Category, Share};
 use super::names::{
-    FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS,
-    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, SATELLITE_NETWORKS, has_a_mobile_network,
-    is_a_fixed_line_name, is_a_mobile_line_name,
+    FLAGGED_HOSTING_SHARE_UP_TO_HUNDREDTHS_OF_A_PERCENT, GAME_NETWORKS, HOSTING_NETWORKS,
+    HOSTING_SHARE_BELOW_HUNDREDTHS_OF_A_PERCENT, NON_SATELLITE_NETWORKS, SATELLITE_NETWORKS,
+    VPN_NETWORKS, has_a_mobile_network, is_a_fixed_line_name, is_a_mobile_line_name,
 };
 use super::refresh::Index;
 use super::{Lists, Shelved};
@@ -98,7 +98,7 @@ struct Precedence {
     check: Check,
 }
 
-const PRECEDENCE: [Precedence; 11] = [
+const PRECEDENCE: [Precedence; 13] = [
     Precedence {
         ip_type: IpType::Local,
         check: Check::Local,
@@ -120,6 +120,10 @@ const PRECEDENCE: [Precedence; 11] = [
         check: Check::Listed(Role::Vpn),
     },
     Precedence {
+        ip_type: IpType::Vpn,
+        check: Check::Company(&VPN_NETWORKS),
+    },
+    Precedence {
         ip_type: IpType::Satellite,
         check: Check::Listed(Role::Satellite),
     },
@@ -130,6 +134,10 @@ const PRECEDENCE: [Precedence; 11] = [
     Precedence {
         ip_type: IpType::Hosting,
         check: Check::Listed(Role::Hosting),
+    },
+    Precedence {
+        ip_type: IpType::Hosting,
+        check: Check::Company(&HOSTING_NETWORKS),
     },
     Precedence {
         ip_type: IpType::Mobile,
@@ -311,7 +319,7 @@ impl Lists {
                 )
             }),
             Check::Listed(role) => self
-                .listed(address, role, row.ip_type)
+                .listed(address, role, row.ip_type, network)
                 .map(|(typing, source)| (Classification::Known(typing), source)),
             Check::Company(companies) => {
                 self.company(network, companies, row.ip_type).map(|typing| {
@@ -414,7 +422,13 @@ impl Lists {
         address: IpAddr,
         wanted: Role,
         ip_type: IpType,
+        network: Option<AsNumber>,
     ) -> Option<(Typing<'static>, Option<Source>)> {
+        if wanted == Role::Satellite
+            && network.is_some_and(|network| NON_SATELLITE_NETWORKS.contains(&network.number()))
+        {
+            return None;
+        }
         self.shelved.iter().find_map(|shelved| {
             let entry = shelved.entry();
             let ListKind::Addresses { role, .. } = &entry.kind else {
@@ -653,7 +667,7 @@ mod tests {
     use crate::lists::index::{Blocks, Categories, Category, Networks, Share, Shares};
     use crate::lists::refresh::Index;
     use crate::lists::{Lists, Shelved};
-    use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout, Place};
+    use crate::location::{AsNumber, Cities, MaxMindDatabase, MaxMindLayout};
     use crate::lookups::Family;
     use crate::source::Source;
     use crate::special::SpecialBlocks;
@@ -865,6 +879,22 @@ mod tests {
                 known(IpType::Vpn, Matched::List("NordVPN")),
             ),
             (
+                [45, 92, 0, 1],
+                Some(AsNumber(216_025)),
+                known(
+                    IpType::Vpn,
+                    Matched::Company {
+                        name: "Mullvad",
+                        network: AsNumber(216_025),
+                    },
+                ),
+            ),
+            (
+                [8, 8, 8, 8],
+                Some(AsNumber(216_025)),
+                known(IpType::GameServer, Matched::List("Valve")),
+            ),
+            (
                 [4, 4, 4, 4],
                 None,
                 known(IpType::Satellite, Matched::List("Starlink")),
@@ -883,6 +913,22 @@ mod tests {
                 [7, 7, 7, 7],
                 Some(SOME_HOSTING),
                 known(IpType::Hosting, by("ipverse", SOME_HOSTING)),
+            ),
+            (
+                [85, 234, 68, 1],
+                Some(AsNumber(199_524)),
+                known(
+                    IpType::Hosting,
+                    Matched::Company {
+                        name: "Gcore",
+                        network: AsNumber(199_524),
+                    },
+                ),
+            ),
+            (
+                [9, 9, 9, 9],
+                Some(AsNumber(199_524)),
+                known(IpType::Vpn, Matched::List("NordVPN")),
             ),
             ([7, 7, 7, 7], None, known(IpType::Unknown, Matched::Nothing)),
         ] {
@@ -938,6 +984,33 @@ mod tests {
                 lists.classify_on(address, None, &SILENT).to_string(),
                 shown,
                 "{address}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_a_starlink_row_that_cloudflare_originates_as_no_satellite() {
+        let lists = shelves(
+            vec![(
+                "starlink",
+                excerpt(
+                    "starlink",
+                    "69.195.160.48/28,GB,GB-LND,London,\n2605:59c7:a000::/64,PA,PA-8,Panama City,\n98.97.8.0/24,US,US-IL,Chicago,\n",
+                ),
+            )],
+            &[],
+        );
+        for (address, network, shown) in [
+            ("69.195.160.49", Some(AsNumber(13_335)), "Unknown"),
+            ("2605:59c7:a000::1", Some(AsNumber(13_335)), "Unknown"),
+            ("69.195.160.49", None, "Satellite, Starlink"),
+            ("98.97.8.5", Some(AsNumber(14_593)), "Satellite, Starlink"),
+        ] {
+            let address: IpAddr = address.parse().expect("an address");
+            assert_eq!(
+                lists.classify_on(address, network, &SILENT).to_string(),
+                shown,
+                "{address} on {network:?}"
             );
         }
     }
@@ -1329,7 +1402,7 @@ mod tests {
     }
 
     #[test]
-    fn shows_the_country_network_city_and_type_of_an_ipv6_address() {
+    fn shows_the_country_network_and_type_of_an_ipv6_address_but_no_city_from_another_country() {
         let countries = MaxMindDatabase::open(COUNTRIES_V6.to_vec(), MaxMindLayout::Countries)
             .expect("the fixture is a country database");
         let networks = MaxMindDatabase::open(NETWORKS_V6.to_vec(), MaxMindLayout::Networks)
@@ -1374,13 +1447,7 @@ mod tests {
                 .map(|network| network.number),
             Some(AsNumber(15_169))
         );
-        assert_eq!(
-            locations.place(address),
-            Some(Place {
-                region: Some("Hesse".to_owned()),
-                city: Some("Frankfurt am Main".to_owned()),
-            })
-        );
+        assert_eq!(locations.place(address), None);
         assert_eq!(
             lists.classify_on(address, lists.network(address), &SILENT),
             known(IpType::Hosting, by("ipverse", AsNumber(15_169)))

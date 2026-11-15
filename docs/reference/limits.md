@@ -127,7 +127,7 @@ Which peers show as the wrong type, and why, is in [ip-types.md](../concepts/ip-
 - A hardware address never crosses a router, so Sniffer names the maker only of devices on the PC's side, never a peer's.
 - A link layer with no hardware address can't tell devices apart, so a chosen device counts none of its packets and `watch` says so.
 - The line's delay is an ICMP echo's round trip to its target, not a game packet's round trip, and a target that blocks ICMP reads as every echo lost.
-- The City column says `Unknown` until DB-IP City Lite is downloaded, and a device shows no maker until the IEEE OUI list is downloaded.
+- The City column says `Unknown` until DB-IP City Lite is downloaded, and wherever City Lite's country differs from the country shown, and a device shows no maker until the IEEE OUI list is downloaded.
 - `sniffer devices` lists what Windows has learned recently, not a scan, so a device that has never exchanged a packet with this PC is missing, and a neighbour entry Windows drops disappears.
 - `sniffer devices` reads the Mobile Hotspot client list through the connection profile Windows uses for the internet, so a PC with no internet profile names those clients from the neighbour table only.
 - A Mobile Hotspot client whose host names are not addresses shows `Unknown` in the Address column until the neighbour table names its address.
