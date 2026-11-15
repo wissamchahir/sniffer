@@ -212,7 +212,7 @@ impl ListKind {
             Self::HostingNetworks => formats::hosting_networks(&download).map(Index::Networks),
             Self::Shares => formats::shares(&download).map(Index::Shares),
             Self::Makers => formats::makers(&download).map(Index::Makers),
-            Self::Special => SpecialBlocks::parse(formats::text(&download)?)
+            Self::Special { family } => SpecialBlocks::parse(formats::text(&download)?, *family)
                 .map(Index::Special)
                 .ok_or(ParseError::NoRegistryRows),
             Self::Countries => database(download, MaxMindLayout::Countries),

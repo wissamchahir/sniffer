@@ -41,7 +41,7 @@ impl Locations {
 
     pub(crate) fn set_special(&mut self, special: SpecialBlocks) {
         match self.special.as_mut() {
-            Some(held) => held.replace_ipv4(&special),
+            Some(held) => held.replace(&special),
             None => self.special = Some(special),
         }
     }

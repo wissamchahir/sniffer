@@ -1,5 +1,5 @@
 use std::fs;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -40,6 +40,20 @@ fn fetches_what_is_due_at_each_launch() {
         (Age::BuiltIn, Some(1), None)
     );
     assert_eq!(refresher.status("iana").records, Some(1));
+    let ipv6 = refresher.status("iana-ipv6");
+    assert_eq!((ipv6.records, ipv6.error), (Some(1), None));
+    assert!(matches!(ipv6.age, Age::Updated(_)));
+    assert!(
+        !refresher
+            .special
+            .is_public(Ipv6Addr::new(0x2001, 0x0db8, 0, 0, 0, 0, 0, 1))
+    );
+    assert!(
+        refresher
+            .special
+            .is_public(Ipv6Addr::new(0xfe80, 0, 0, 0, 0, 0, 0, 1))
+    );
+    assert!(!refresher.special.is_public(Ipv4Addr::new(10, 0, 0, 1)));
     assert_eq!(refresher.status("origin-asn").records, Some(1));
     assert_eq!(refresher.status("user-country").records, Some(1));
     let asked = computer.asked();
@@ -55,6 +69,7 @@ fn fetches_what_is_due_at_each_launch() {
         newest.iter().all(|(address, _)| [
             "ips-v4",
             "iana-ipv4-special",
+            "iana-ipv6-special",
             "user-country",
             "origin-asn",
             "nordvpn"

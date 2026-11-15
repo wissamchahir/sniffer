@@ -29,6 +29,7 @@ pub(super) fn entry(key: &str) -> &'static CatalogueEntry {
 }
 
 pub(super) const IANA: &[u8] = b"Address Block,Globally Reachable\n10.0.0.0/8,False\n";
+pub(super) const IANA_V6: &[u8] = b"Address Block,Globally Reachable\n2001:db8::/32,False\n";
 pub(super) const MULLVAD: &[u8] = br#"[{"ipv4_addr_in":"45.142.26.2"}]"#;
 pub(super) const TAG: &str = "\"seven\"";
 
@@ -114,6 +115,7 @@ impl Computer {
         );
         pages.serve_containing("example.com/none", Page::answering(200, b"# nothing\n"));
         pages.serve_containing("iana-ipv4-special", Page::answering(200, IANA));
+        pages.serve_containing("iana-ipv6-special", Page::answering(200, IANA_V6));
         pages.serve_containing(
             "mullvad",
             Page::answering(200, MULLVAD).with_entity_tag(TAG),
@@ -213,6 +215,7 @@ impl Network for Computer {
 pub(super) struct Refresher {
     pub(super) changes: Changes,
     pub(super) handle: Handle<ListsService>,
+    pub(super) special: Arc<Registry>,
 }
 
 impl Refresher {
@@ -232,6 +235,7 @@ impl Refresher {
     ) -> Self {
         let changes = Changes::default();
         let special = Arc::new(Registry::built_in());
+        let installed = Arc::clone(&special);
         let system: Arc<dyn ListsSystem> = Arc::new(computer.clone());
         let network: Arc<dyn Network> = Arc::new(computer.clone());
         let folders = computer.folders();
@@ -253,7 +257,11 @@ impl Refresher {
             )
         })
         .expect("the refresher starts");
-        Self { changes, handle }
+        Self {
+            changes,
+            handle,
+            special: installed,
+        }
     }
 
     pub(super) fn status(&self, key: &str) -> ListStatus {

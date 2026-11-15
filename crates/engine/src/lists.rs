@@ -27,6 +27,7 @@ pub const SHA_256_BYTES: usize = 32;
 #[must_use]
 pub(crate) fn reads_list(download: &[u8]) -> usize {
     use crate::json::Part::{Any, Each, Key};
+    use crate::lookups::Family;
 
     const CEILING: u64 = 8 * 1024 * 1024;
     const PIA_PATHS: &[&[crate::json::Part<'_>]] =
@@ -77,8 +78,10 @@ pub(crate) fn reads_list(download: &[u8]) -> usize {
         if formats::link(text, "https://download.microsoft.com/", ".json").is_ok() {
             records = records.saturating_add(1);
         }
-        if let Some(special) = crate::special::SpecialBlocks::parse(text) {
-            records = records.saturating_add(special.records());
+        for family in [Family::Ipv4, Family::Ipv6] {
+            if let Some(special) = crate::special::SpecialBlocks::parse(text, family) {
+                records = records.saturating_add(special.records());
+            }
         }
     }
     records

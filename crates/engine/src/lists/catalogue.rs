@@ -1,5 +1,6 @@
 use super::formats::{AddressFormat, After};
 use crate::json::Part::{Any, Each, Key};
+use crate::lookups::Family;
 
 const CAPTURE_LIMIT: u64 = 5_000_000;
 pub(crate) const GROWTH: u64 = 4;
@@ -21,7 +22,7 @@ pub(crate) enum ListKind {
     HostingNetworks,
     Shares,
     Makers,
-    Special,
+    Special { family: Family },
     Countries,
     Networks,
     Cities,
@@ -194,11 +195,30 @@ pub(crate) const CATALOGUE: &[CatalogueEntry] = &[
     CatalogueEntry {
         key: "iana",
         owner: "IANA",
-        kind: ListKind::Special,
+        kind: ListKind::Special {
+            family: Family::Ipv4,
+        },
         source: ListSource::Feed(Remote {
             address: "https://www.iana.org/assignments/iana-ipv4-special-registry/iana-ipv4-special-registry-1.csv",
             expected: Expected {
                 measured: Bytes::of(2_445),
+                conditional: Unconditional,
+            },
+        }),
+        is_built_in: true,
+        every: MONTHLY,
+        credit: None,
+    },
+    CatalogueEntry {
+        key: "iana-ipv6",
+        owner: "IANA",
+        kind: ListKind::Special {
+            family: Family::Ipv6,
+        },
+        source: ListSource::Feed(Remote {
+            address: "https://www.iana.org/assignments/iana-ipv6-special-registry/iana-ipv6-special-registry-1.csv",
+            expected: Expected {
+                measured: Bytes::of(2_300),
                 conditional: Unconditional,
             },
         }),

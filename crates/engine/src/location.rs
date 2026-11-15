@@ -85,6 +85,7 @@ mod tests {
         MaxMindDatabase, MaxMindLayout, NetworkName, Place,
     };
     use crate::block::AddressBlock;
+    use crate::lookups::Family;
     use crate::special::SpecialBlocks;
     use crate::test_support::INTERNET_PEER;
     use crate::test_support::fixtures::{
@@ -372,8 +373,11 @@ mod tests {
     fn takes_the_special_registry_a_location_starts_without() {
         let mut locations = Locations::default();
         locations.set_special(
-            SpecialBlocks::parse("Address Block,Globally Reachable\n8.8.8.0/24,False\n")
-                .expect("a registry"),
+            SpecialBlocks::parse(
+                "Address Block,Globally Reachable\n8.8.8.0/24,False\n",
+                Family::Ipv4,
+            )
+            .expect("a registry"),
         );
         assert!(!locations.is_public(Ipv4Addr::new(8, 8, 8, 8)));
     }
@@ -382,8 +386,11 @@ mod tests {
     fn keeps_the_ipv6_registry_when_a_list_refreshes_the_ipv4_one() {
         let mut locations = Locations::built_in();
         locations.set_special(
-            SpecialBlocks::parse("Address Block,Globally Reachable\n8.8.8.0/24,False\n")
-                .expect("a registry"),
+            SpecialBlocks::parse(
+                "Address Block,Globally Reachable\n8.8.8.0/24,False\n",
+                Family::Ipv4,
+            )
+            .expect("a registry"),
         );
         assert!(
             locations.is_public(
